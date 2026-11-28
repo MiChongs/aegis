@@ -16,6 +16,7 @@ import { DeskContextPanel, type ContextTab } from "./desk-context-panel";
 import { useDesk } from "./desk-context";
 import { DeskInbox, deskViewCounts } from "./desk-inbox";
 import { DeskOverview } from "./desk-overview";
+import { DeskQueue } from "./desk-queue";
 import { deskListParams, type DeskState, type SetDeskState } from "./desk-state";
 import { DeskThread } from "./desk-thread";
 
@@ -25,6 +26,8 @@ import { DeskThread } from "./desk-thread";
 // 列表栏可拖宽；资料栏并排还是浮层，靠量详情区宽度决定（WIDE_DETAIL），不看视口断点：
 // 列表栏可拖、应用栏与侧边栏可折叠，同一个视口宽度下详情区可以差出几百像素。
 // 窄屏（< 1024）退回「收件箱全宽 + 详情抽屉」。
+// 没打开任何一条时详情区是概览；地址栏 ?queue=true 时换成当前应用的排队队列（desk-queue.tsx），
+// 从队列里点开一条、关掉之后回到队列。
 
 const PANEL_KEY = "aegis.desk.panel";
 const RAIL_KEY = "aegis.desk.rail";
@@ -109,6 +112,7 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
 
   const selectedId = state.id;
   const select = useCallback((id: number | null) => void setState({ id }), [setState]);
+  const showQueue = useCallback((open: boolean) => void setState({ queue: open, id: null }), [setState]);
   const selectApp = useCallback(
     (appid: number | null, own = false) => void setState({ app: appid, own: appid === null && own, category: null, id: null }),
     [setState]
@@ -182,8 +186,14 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
       onOpen={select}
       showAppPicker={!showRail}
       onSelectApp={selectApp}
+      queueActive={state.queue && !selectedId}
+      onToggleQueue={() => showQueue(!(state.queue && !selectedId))}
     />
   );
+
+  const queue = state.queue ? (
+    <DeskQueue appid={state.app} onOpen={select} onClose={() => showQueue(false)} onSelectApp={(appid) => selectApp(appid)} />
+  ) : null;
 
   const thread = selectedId ? (
     <motion.div
@@ -241,7 +251,15 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
       </DeskThread>
     </motion.div>
   ) : (
-    <DeskOverview stats={statsQuery.data} appid={state.app} own={state.own} onSelectApp={selectApp} />
+    queue ?? (
+      <DeskOverview
+        stats={statsQuery.data}
+        appid={state.app}
+        own={state.own}
+        onSelectApp={selectApp}
+        onShowQueue={() => showQueue(true)}
+      />
+    )
   );
 
   return (
@@ -280,10 +298,17 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
       ) : (
         <>
           <div className="min-w-0 flex-1">{inbox}</div>
-          <Sheet open={Boolean(selectedId)} onOpenChange={(open) => !open && select(null)}>
+          <Sheet
+            open={Boolean(selectedId) || state.queue}
+            onOpenChange={(open) => {
+              if (open) return;
+              if (selectedId) select(null);
+              else showQueue(false);
+            }}
+          >
             <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-2xl">
-              <SheetTitle className="sr-only">{desk.noun}详情</SheetTitle>
-              <div className="relative h-full overflow-hidden bg-background">{selectedId ? thread : null}</div>
+              <SheetTitle className="sr-only">{selectedId ? `${desk.noun}详情` : "排队队列"}</SheetTitle>
+              <div className="relative h-full overflow-hidden bg-background">{selectedId || state.queue ? thread : null}</div>
             </SheetContent>
           </Sheet>
         </>

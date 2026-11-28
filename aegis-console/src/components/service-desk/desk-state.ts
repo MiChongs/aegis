@@ -5,7 +5,7 @@ import type { TicketKind, TicketListParams } from "@/lib/api/tickets";
 
 // 服务台的页面状态全部放在地址栏里（nuqs）。
 //
-// 选中哪一条、看哪个应用、哪个视图、搜了什么、筛了什么，都是「这一屏在看什么」的一部分：
+// 选中哪一条、看哪个应用、哪个视图、搜了什么、筛了什么、详情区是概览还是队列，都是「这一屏在看什么」的一部分：
 // 放进 URL 之后刷新不丢、能发给同事、浏览器前进后退可用，站内信与飞书卡片的
 // `?id=123` 深链也和页面内点击走同一条路径，不需要 useEffect 把 query 同步进本地 state。
 // `app` 与统计分析页签共用：在工作台选了某个应用，切到统计看到的也是它。
@@ -15,14 +15,16 @@ import type { TicketKind, TicketListParams } from "@/lib/api/tickets";
 export const DESK_VIEWS = ["active", "open", "processing", "pending", "overdue", "resolved", "rejected", "closed", "all"] as const;
 export type DeskView = (typeof DESK_VIEWS)[number];
 
-export const DESK_SORTS = ["updated", "created", "priority", "due"] as const;
+// queue：排队顺序（在排的单按处理顺序在前，其余按更新时间；方向由后端固定）
+export const DESK_SORTS = ["updated", "created", "priority", "due", "queue"] as const;
 export type DeskSort = (typeof DESK_SORTS)[number];
 
 export const DESK_SORT_LABEL: Record<DeskSort, string> = {
   updated: "最近更新",
   created: "最新提交",
   priority: "优先级",
-  due: "最先到期"
+  due: "最先到期",
+  queue: "排队顺序"
 };
 
 export const ACTIVE_STATUSES = "open,processing,pending";
@@ -43,7 +45,9 @@ const parsers = {
   category: parseAsInteger,
   priority: parseAsStringLiteral(PRIORITIES),
   /** me 我受理的 / none 未指派 */
-  assignee: parseAsStringLiteral(ASSIGNEES)
+  assignee: parseAsStringLiteral(ASSIGNEES),
+  /** 详情区没打开任何一条时显示当前应用的排队队列（而不是概览） */
+  queue: parseAsBoolean.withDefault(false)
 };
 
 export function useDeskState() {

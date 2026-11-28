@@ -4,10 +4,11 @@ import { useMemo } from "react";
 import NumberFlow from "@number-flow/react";
 import { motion } from "motion/react";
 import { Bar, BarChart, XAxis, YAxis } from "recharts";
-import { AlarmClock, ArrowRight, Crown, LayoutGrid, UserCheck, UserX } from "lucide-react";
+import { AlarmClock, ArrowRight, Crown, LayoutGrid, ListOrdered, UserCheck, UserX } from "lucide-react";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { buildChartConfig } from "@/components/commerce/commerce-charts";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { TicketAppSummary, TicketPriority, TicketStats } from "@/lib/api/tickets";
 import { cn } from "@/lib/utils";
@@ -67,12 +68,15 @@ export function DeskOverview({
   stats,
   appid,
   own,
-  onSelectApp
+  onSelectApp,
+  onShowQueue
 }: {
   stats?: TicketStats;
   appid: number | null;
   own: boolean;
   onSelectApp: (appid: number | null, own?: boolean) => void;
+  /** 切到这个应用的排队队列 */
+  onShowQueue: () => void;
 }) {
   const { noun } = useDesk();
   const { apps, owned, query: appsQuery } = useDeskApps();
@@ -122,13 +126,19 @@ export function DeskOverview({
             </p>
           </div>
           {appid !== null ? (
-            <button
-              type="button"
-              onClick={() => onSelectApp(null, false)}
-              className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            >
-              查看全部应用
-            </button>
+            <div className="ml-auto flex shrink-0 items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onSelectApp(null, false)}
+                className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                查看全部应用
+              </button>
+              <Button size="sm" variant="outline" onClick={onShowQueue}>
+                <ListOrdered />
+                排队队列
+              </Button>
+            </div>
           ) : null}
         </div>
 

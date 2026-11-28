@@ -36,8 +36,9 @@ import {
 } from "@/components/tickets/ticket-shared";
 import { AppMark, DeskAppPicker } from "./desk-app-rail";
 import { useDesk } from "./desk-context";
-import { BulkBar, RefreshButton, SearchField, SortMenu } from "./desk-inbox-head";
+import { BulkBar, QueueButton, RefreshButton, SearchField, SortMenu } from "./desk-inbox-head";
 import { CategoryTag, flattenPreview } from "./desk-kit";
+import { QueuePositionTag } from "./desk-queue-kit";
 import { countDeskFilters, type DeskState, type DeskView, type SetDeskState } from "./desk-state";
 
 // 收件箱：服务台的列表栏。
@@ -65,6 +66,9 @@ type Props = {
   /** 应用栏不在时（窄屏 / 收起），列表顶部给应用切换器 */
   showAppPicker: boolean;
   onSelectApp: (appid: number | null, own?: boolean) => void;
+  /** 详情区正在显示排队队列 */
+  queueActive: boolean;
+  onToggleQueue: () => void;
 };
 
 export function deskViewCounts(stats?: TicketStats, overdue?: number): ViewCounts {
@@ -94,7 +98,20 @@ const VIEWS: { value: DeskView; label: string }[] = [
   { value: "all", label: "全部" }
 ];
 
-export function DeskInbox({ state, setState, counts, query, items, total, searchRef, onOpen, showAppPicker, onSelectApp }: Props) {
+export function DeskInbox({
+  state,
+  setState,
+  counts,
+  query,
+  items,
+  total,
+  searchRef,
+  onOpen,
+  showAppPicker,
+  onSelectApp,
+  queueActive,
+  onToggleQueue
+}: Props) {
   const { noun } = useDesk();
   const filterCount = countDeskFilters(state);
   const filtered = filterCount > 0 || Boolean(state.q.trim());
@@ -136,6 +153,7 @@ export function DeskInbox({ state, setState, counts, query, items, total, search
             <SearchField state={state} setState={setState} searchRef={searchRef} />
             <FilterMenu state={state} setState={setState} count={filterCount} />
             <SortMenu state={state} setState={setState} />
+            <QueueButton active={queueActive} onClick={onToggleQueue} />
           </>
         )}
       </div>
@@ -432,6 +450,7 @@ const InboxRow = memo(function InboxRow({
               <span className="truncate">{item.appName || "平台内部"}</span>
             </span>
           ) : null}
+          {item.queuePosition ? <QueuePositionTag position={item.queuePosition} /> : null}
           <span className="min-w-0 flex-1 truncate">{preview || " "}</span>
           {priorityText ? <span className={cn("shrink-0 font-medium", priorityText)}>{PRIORITY_LABEL[item.priority]}</span> : null}
           {due && dueTone ? (
