@@ -381,7 +381,13 @@ func (s *TicketService) TicketQueue(ctx context.Context, access *admindomain.Acc
 	if err != nil {
 		return nil, err
 	}
-	if !scope.All && !slices.Contains(scope.AppIDs, appID) && len(scope.GroupIDs) == 0 {
+	agents, err := s.pg.ListTicketQueueAgents(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	// 没有该应用的查看权限时，只有在该应用（或平台级）处理组里的人能看：别的应用的组员看不到这里的排队计数
+	if !scope.All && !slices.Contains(scope.AppIDs, appID) &&
+		!slices.ContainsFunc(agents, func(agent pgrepo.QueueAgentRow) bool { return agent.AdminID == access.AdminID }) {
 		return nil, apperrors.New(40311, http.StatusForbidden, "无权查看该应用的队列")
 	}
 	policy, err := s.pg.GetTicketQueuePolicy(ctx, appID)
@@ -413,10 +419,6 @@ func (s *TicketService) TicketQueue(ctx context.Context, access *admindomain.Acc
 	overview.AvgWaitMinutes24h = int(avg / 60)
 	overview.EstimatedMinutes = ticketdomain.QueueEstimate(overview.Length, served, ticketdomain.QueueThroughputWindow)
 	if overview.Items, err = s.pg.ListTicketQueue(ctx, appID, kind, scope, limit); err != nil {
-		return nil, err
-	}
-	agents, err := s.pg.ListTicketQueueAgents(ctx, appID)
-	if err != nil {
 		return nil, err
 	}
 	for _, agent := range agents {
