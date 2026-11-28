@@ -390,12 +390,29 @@ func (s *RemoteService) createAbuseTicket(ctx context.Context, app *appdomain.Ap
 			"route": session.Route, "path": session.Path, "kind": session.Kind,
 		}},
 	}
-	if caller.UserID > 0 && session.TargetOwnerUserID != nil && *session.TargetOwnerUserID == caller.UserID {
-		uid := caller.UserID
+	if owner := session.TargetOwnerUserID; owner != nil && *owner > 0 {
+		// 举报来自被控端（主人登录着，或只凭这台设备）：挂在主人名下，他能在「我的反馈」里跟进
+		uid := *owner
 		cmd.RequesterUserID = &uid
 		cmd.RequesterName = remoteDisplayName(users[uid])
 	} else {
-		cmd.RequesterName = "远控被控端 " + remote.FormatRemoteID(session.TargetRemoteID)
+		// 无主设备没有可挂的用户：以应用的管理员为提单人建一张内部工单（服务台的提单人必须可追溯）
+		admins, err := s.pg.ListAppAdminIDs(ctx, app.ID)
+		if err != nil {
+			return "", err
+		}
+		if len(admins) == 0 {
+			return "", fmt.Errorf("app %d has no admin to file the remote abuse ticket", app.ID)
+		}
+		first := admins[0]
+		for _, id := range admins[1:] {
+			if id < first {
+				first = id
+			}
+		}
+		cmd.Kind, cmd.RequesterType, cmd.RequesterAdminID = ticketdomain.KindTicket, ticketdomain.RequesterAdmin, &first
+		cmd.RequesterName = "系统代建：远控被控端 " + remote.FormatRemoteID(session.TargetRemoteID) + "（无主设备）"
+		cmd.Title = truncateRunes("［系统代建］"+cmd.Title, 100)
 	}
 	item, err := s.tickets.create(ctx, cmd)
 	if err != nil {

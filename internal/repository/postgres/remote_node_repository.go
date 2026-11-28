@@ -329,8 +329,8 @@ WHERE appid = $1 AND remote_id = $2 FOR UPDATE`, node.AppID, ev.RID).Scan(&id, &
 	online := *ev.Online
 	if online {
 		if _, err := tx.Exec(ctx, `UPDATE remote_devices SET presence_online = TRUE, presence_node = $2, presence_at = $3,
-last_seen_at = GREATEST(COALESCE(last_seen_at, $3), $3), last_ip = CASE WHEN $4 = '' THEN last_ip ELSE $4 END,
-nat_type = CASE WHEN $5 = '' THEN nat_type ELSE $5 END, updated_at = NOW() WHERE id = $1`,
+last_seen_at = GREATEST(COALESCE(last_seen_at, $3), $3), last_ip = CASE WHEN $4::text = '' THEN last_ip ELSE $4::text END,
+nat_type = CASE WHEN $5::text = '' THEN nat_type ELSE $5::text END, updated_at = NOW() WHERE id = $1`,
 			id, node.NodeID, at, truncate(ev.IP, 64), truncate(ev.NAT, 16)); err != nil {
 			return nil, false, err
 		}
@@ -367,7 +367,7 @@ func applyRemoteSessionEventTx(ctx context.Context, tx pgx.Tx, node remote.Node,
 	case remote.EventPunch:
 		start = ev.Result == "ok"
 		_, err = tx.Exec(ctx, `UPDATE remote_sessions SET punch_count = punch_count + 1, last_punch_result = $2,
-nat_controller = CASE WHEN $3 = '' THEN nat_controller ELSE $3 END, nat_target = CASE WHEN $4 = '' THEN nat_target ELSE $4 END,
+nat_controller = CASE WHEN $3::text = '' THEN nat_controller ELSE $3::text END, nat_target = CASE WHEN $4::text = '' THEN nat_target ELSE $4::text END,
 last_event_at = GREATEST(COALESCE(last_event_at, $5), $5) WHERE id = $1`,
 			s.ID, truncate(ev.Result, 32), truncate(ev.NATController, 16), truncate(ev.NATTarget, 16), at)
 	case remote.EventRelayOpen:

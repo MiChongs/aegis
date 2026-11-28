@@ -444,8 +444,8 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$17,$17) 
 			name = current.Name
 		}
 		if _, err := tx.Exec(ctx, `UPDATE remote_devices SET owner_user_id = $3, number_target = $4, name = $5, platform = $6, os = $7,
-os_version = $8, app_version = $9, engine_version = $10, pk = $11, pk_hash = $12,
-pk_changed_at = CASE WHEN pk_hash <> $12 THEN $17 ELSE pk_changed_at END,
+os_version = $8, app_version = $9, engine_version = $10, pk = $11, pk_hash = $12::text,
+pk_changed_at = CASE WHEN pk_hash <> $12::text THEN $17 ELSE pk_changed_at END,
 capabilities = $13, settings = $14, registered_ip = $15, last_register_at = $17, updated_at = $17,
 name_custom = CASE WHEN $16 THEN FALSE ELSE name_custom END
 WHERE appid = $1 AND id = $2`,
@@ -624,7 +624,7 @@ func (r *Repository) ListRemoteDevicesAdmin(ctx context.Context, q RemoteDeviceQ
 	if kw := strings.TrimSpace(q.Keyword); kw != "" {
 		// 数字形态（去掉空格与连字符）比设备码、主人的号码与对外 ID；原文比设备号与名称
 		args = append(args, strings.NewReplacer(" ", "", "-", "").Replace(kw), kw, "%"+escapeLike(kw)+"%")
-		digits, text, like := "$"+strconv.Itoa(len(args)-2), "$"+strconv.Itoa(len(args)-1), "$"+strconv.Itoa(len(args))
+		digits, text, like := "$"+strconv.Itoa(len(args)-2)+"::text", "$"+strconv.Itoa(len(args)-1)+"::text", "$"+strconv.Itoa(len(args))+"::text"
 		where = append(where, `(d.remote_id = `+digits+` OR d.device_id = `+text+` OR d.name ILIKE `+like+` OR d.owner_user_id IN (
 SELECT u.id FROM users u WHERE u.appid = d.appid AND (u.number::text = `+digits+` OR u.public_id::text = `+digits+`)))`)
 	}
