@@ -649,6 +649,9 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/tickets/groups"):                                                                      TicketGroupRequest{},                     // AdminSaveTicketGroup
 		routeKey("PUT", "/api/admin/tickets/groups/{id}"):                                                                  TicketGroupRequest{},                     // AdminSaveTicketGroup
 		routeKey("PUT", "/api/admin/tickets/groups/{id}/members"):                                                          TicketGroupMembersRequest{},              // AdminSetTicketGroupMembers
+		routeKey("PUT", "/api/admin/tickets/queue-policy"):                                                                 TicketQueuePolicyRequest{},               // AdminSaveTicketQueuePolicy
+		routeKey("POST", "/api/admin/tickets/queue/claim"):                                                                 TicketQueueClaimRequest{},                // AdminClaimQueuedTicket
+		routeKey("POST", "/api/admin/tickets/queue/dispatch"):                                                              TicketQueueDispatchRequest{},             // AdminDispatchTicketQueue
 		routeKey("POST", "/api/admin/tickets/quick-replies"):                                                               TicketQuickReplyRequest{},                // AdminSaveTicketQuickReply
 		routeKey("PUT", "/api/admin/tickets/quick-replies/{id}"):                                                           TicketQuickReplyRequest{},                // AdminSaveTicketQuickReply
 		routeKey("PUT", "/api/admin/tickets/reward-policy"):                                                                FeedbackRewardPolicyRequest{},            // AdminSaveFeedbackRewardPolicy
@@ -657,6 +660,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("PATCH", "/api/admin/tickets/{ticketId}"):                                                                 TicketUpdateRequest{},                    // AdminUpdateTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/assign"):                                                           TicketAssignRequest{},                    // AdminAssignTicket
 		routeKey("DELETE", "/api/admin/tickets/{ticketId}/messages/{messageId}"):                                           TicketMessageRetractRequest{},            // AdminRetractTicketMessage
+		routeKey("POST", "/api/admin/tickets/{ticketId}/queue/pin"):                                                        TicketQueuePinRequest{},                  // AdminPinQueuedTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/replies"):                                                          TicketReplyRequest{},                     // AdminReplyTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/reward"):                                                           FeedbackRewardGrantRequest{},             // AdminGrantFeedbackReward
 		routeKey("POST", "/api/admin/tickets/{ticketId}/reward/revoke"):                                                    FeedbackRewardRevokeRequest{},            // AdminRevokeFeedbackReward

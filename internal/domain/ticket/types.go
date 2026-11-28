@@ -234,6 +234,10 @@ type Ticket struct {
 
 	// Reward 反馈奖励区块（管理端详情、kind=feedback 时填充，见 reward.go）
 	Reward *RewardInfo `json:"reward,omitempty"`
+
+	// QueuePosition 在排队中的第几位（列表填充，只有在排的单有）；Queue 排队详情（详情填充，见 queue.go）
+	QueuePosition int64        `json:"queuePosition,omitempty"`
+	Queue         *QueueStatus `json:"queue,omitempty"`
 }
 
 // Message 工单会话消息。
@@ -503,7 +507,7 @@ type ListQuery struct {
 	CreatedFrom   *time.Time `json:"createdFrom,omitempty"`
 	CreatedTo     *time.Time `json:"createdTo,omitempty"`
 	Rated         *bool      `json:"rated,omitempty"`
-	SortBy        string     `json:"sortBy,omitempty"`  // updated / created / priority / due
+	SortBy        string     `json:"sortBy,omitempty"`  // updated / created / priority / due / queue
 	SortDir       string     `json:"sortDir,omitempty"` // asc / desc
 	Page          int        `json:"page"`
 	Limit         int        `json:"limit"`

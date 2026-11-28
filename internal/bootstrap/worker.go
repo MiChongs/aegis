@@ -362,6 +362,10 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 		SafeGo(w.Logger, w.CrashLog, "worker.ticket_sla", true, func() {
 			w.runTicketSLALoop(ctx)
 		})
+		// 工单排队：开启了自动派单的应用，按排队顺序把队首派给有空的处理人
+		SafeGo(w.Logger, w.CrashLog, "worker.ticket_queue", true, func() {
+			w.runTicketQueueLoop(ctx)
+		})
 	}
 
 	// 同步 IP 封禁到 Redis 并启动定时清理
@@ -589,6 +593,37 @@ func (w *WorkerApp) runTicketSLALoop(ctx context.Context) {
 			return
 		case <-tick.C:
 			runScan()
+		}
+	}
+}
+
+// runTicketQueueLoop 每 30 秒给开启了自动派单的应用派一轮单（处理人结单腾出空位后最迟半分钟接上）。
+// 建单时也会立刻派一轮，这里兜住「处理人结单后」与「新成员加入处理组后」两种情况。
+func (w *WorkerApp) runTicketQueueLoop(ctx context.Context) {
+	gate := w.workerGate(leaseTicketQueue)
+	run := func() {
+		if !gate() {
+			return
+		}
+		dispatched, err := w.Tickets.RunQueueDispatch(ctx)
+		if err != nil {
+			w.Logger.Warn("ticket queue dispatch failed", zap.Error(err))
+			return
+		}
+		if dispatched > 0 {
+			w.Logger.Info("ticket queue dispatched", zap.Int("count", dispatched))
+		}
+	}
+	run()
+
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			run()
 		}
 	}
 }
