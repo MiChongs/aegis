@@ -244,6 +244,7 @@ WHERE c.node_pk = $1 ORDER BY c.created_at DESC LIMIT $2`, nodePK, limit)
 
 // RemotePresenceChange 设备在线状态变了（推 remote.devices 给主人）。
 type RemotePresenceChange struct {
+	AppID       int64
 	OwnerUserID int64
 	DeviceID    string
 	Online      bool
@@ -345,7 +346,7 @@ last_seen_at = GREATEST(COALESCE(last_seen_at, $2), $2), updated_at = NOW() WHER
 	if wasOnline == online || owner == nil {
 		return nil, false, nil
 	}
-	return &RemotePresenceChange{OwnerUserID: *owner, DeviceID: deviceID, Online: online}, false, nil
+	return &RemotePresenceChange{AppID: node.AppID, OwnerUserID: *owner, DeviceID: deviceID, Online: online}, false, nil
 }
 
 func applyRemoteSessionEventTx(ctx context.Context, tx pgx.Tx, node remote.Node, ev remote.NodeEvent, at time.Time) (*remote.Session, bool, error) {
@@ -414,20 +415,21 @@ FROM (SELECT d2.id, n2.last_heartbeat_at AS beat FROM remote_devices d2
       LEFT JOIN remote_nodes n2 ON n2.node_id = d2.presence_node AND n2.enabled
       WHERE d2.presence_online AND (n2.id IS NULL OR n2.last_heartbeat_at IS NULL OR n2.last_heartbeat_at < $2)
       LIMIT $3) n
-WHERE d.id = n.id RETURNING d.owner_user_id, d.device_id`, now, now.Add(-remote.PresenceFreshFor), limit)
+WHERE d.id = n.id RETURNING d.appid, d.owner_user_id, d.device_id`, now, now.Add(-remote.PresenceFreshFor), limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []RemotePresenceChange
 	for rows.Next() {
+		var appID int64
 		var owner *int64
 		var deviceID string
-		if err := rows.Scan(&owner, &deviceID); err != nil {
+		if err := rows.Scan(&appID, &owner, &deviceID); err != nil {
 			return nil, err
 		}
 		if owner != nil {
-			out = append(out, RemotePresenceChange{OwnerUserID: *owner, DeviceID: deviceID, Online: false})
+			out = append(out, RemotePresenceChange{AppID: appID, OwnerUserID: *owner, DeviceID: deviceID, Online: false})
 		}
 	}
 	return out, rows.Err()

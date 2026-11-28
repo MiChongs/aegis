@@ -1035,22 +1035,40 @@ func (r *Repository) ListRemoteSessions(ctx context.Context, q RemoteSessionQuer
 	return out, total, rows.Err()
 }
 
-// ListOpenRemoteSessions 还没结束的会话（按创建时间升序，after 之后的一页）：后台推断与封禁断开用。
-// devicePK / userID 非 0 时只要涉及这台设备 / 这个人的。
-func (r *Repository) ListOpenRemoteSessions(ctx context.Context, appID, devicePK, userID int64, after time.Time, limit int) ([]remote.Session, error) {
+// RemoteOpenSessionFilter 还没结束的会话的筛选。
+type RemoteOpenSessionFilter struct {
+	// AppID 为 0 时全部应用（后台推断）。
+	AppID int64
+	// DeviceID 非空时只要这台设备参与的（作为被控端或控制端）。
+	DeviceID string
+	// UserID 非 0 时只要这个人参与的（控制者或被控端主人）。
+	UserID int64
+	// After 只要创建时间晚于它的（按创建时间升序翻页）。
+	After time.Time
+	Limit int
+}
+
+// ListOpenRemoteSessions 还没结束的会话（按创建时间升序）：后台推断、封禁与管理端断开用。
+func (r *Repository) ListOpenRemoteSessions(ctx context.Context, f RemoteOpenSessionFilter) ([]remote.Session, error) {
 	where := []string{"s.state <> 'ended'", "s.created_at > $1"}
-	args := []any{after}
-	if appID > 0 {
-		args = append(args, appID)
+	args := []any{f.After}
+	if f.AppID > 0 {
+		args = append(args, f.AppID)
 		where = append(where, "s.appid = $"+strconv.Itoa(len(args)))
 	}
-	if devicePK > 0 {
-		args = append(args, devicePK)
-		where = append(where, "s.target_device_pk = $"+strconv.Itoa(len(args)))
+	if f.DeviceID != "" {
+		args = append(args, f.DeviceID)
+		n := strconv.Itoa(len(args))
+		where = append(where, "(s.target_device_id = $"+n+" OR s.controller_device_id = $"+n+")")
 	}
-	if userID > 0 {
-		args = append(args, userID)
-		where = append(where, "(s.controller_user_id = $"+strconv.Itoa(len(args))+" OR s.target_owner_user_id = $"+strconv.Itoa(len(args))+")")
+	if f.UserID > 0 {
+		args = append(args, f.UserID)
+		n := strconv.Itoa(len(args))
+		where = append(where, "(s.controller_user_id = $"+n+" OR s.target_owner_user_id = $"+n+")")
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 500
 	}
 	args = append(args, limit)
 	rows, err := r.pool.Query(ctx, `SELECT `+remoteSessionColumns+` FROM remote_sessions s WHERE `+strings.Join(where, " AND ")+
@@ -1066,6 +1084,36 @@ func (r *Repository) ListOpenRemoteSessions(ctx context.Context, appID, devicePK
 			return nil, err
 		}
 		out = append(out, *s)
+	}
+	return out, rows.Err()
+}
+
+// RemoteSessionEvent 管理端会话详情里的一条节点事件。
+type RemoteSessionEvent struct {
+	Type       string          `json:"type"`
+	NodeID     string          `json:"nodeId"`
+	At         *time.Time      `json:"at,omitempty"`
+	Payload    json.RawMessage `json:"payload"`
+	ReceivedAt time.Time       `json:"receivedAt"`
+}
+
+// ListRemoteSessionEvents 一个会话的节点事件（只看这个应用的节点）。
+func (r *Repository) ListRemoteSessionEvents(ctx context.Context, appID int64, sid string, limit int) ([]RemoteSessionEvent, error) {
+	rows, err := r.pool.Query(ctx, `SELECT e.type, n.node_id, e.at, e.payload, e.received_at FROM remote_node_events e
+JOIN remote_nodes n ON n.id = e.node_pk WHERE n.appid = $1 AND e.sid = $2 ORDER BY e.id LIMIT $3`, appID, sid, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RemoteSessionEvent{}
+	for rows.Next() {
+		var e RemoteSessionEvent
+		var payload []byte
+		if err := rows.Scan(&e.Type, &e.NodeID, &e.At, &payload, &e.ReceivedAt); err != nil {
+			return nil, err
+		}
+		e.Payload = json.RawMessage(payload)
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

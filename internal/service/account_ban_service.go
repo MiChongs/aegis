@@ -32,6 +32,7 @@ type AccountBanService struct {
 	plugin           *PluginService
 	oauth2           *OAuth2ServerService
 	listenTogether   *ListenTogetherService
+	remote           *RemoteService
 	cron             *cron.Cron
 	cleanupBatchSize int
 	started          bool
@@ -334,11 +335,17 @@ func (s *AccountBanService) SetListenTogether(listen *ListenTogetherService) {
 	s.listenTogether = listen
 }
 
+// SetRemoteControl 注入远程控制：封禁时断开这个人参与的进行中的远控会话（docs/remote-control.md）。
+func (s *AccountBanService) SetRemoteControl(remote *RemoteService) {
+	s.remote = remote
+}
+
 // afterBanCreated 封禁落库后的副作用。仅登录的封禁不动已签发的会话 —— 这正是它和全部访问的区别。
 func (s *AccountBanService) afterBanCreated(ctx context.Context, appID int64, userID int64, ban *userdomain.AccountBan) {
 	if ban.Blocks(userdomain.AccountBanCheckpointSession) {
 		s.revokeUserSessions(ctx, appID, userID)
 		s.listenTogether.RevokeUser(appID, userID, "banned")
+		s.remote.TerminateUser(appID, userID, "banned")
 	}
 	s.emitUserBannedHook(appID, userID, ban)
 }
