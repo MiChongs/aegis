@@ -11,12 +11,17 @@ import {
   ChevronDown,
   Coins,
   ChevronUp,
+  Hand,
+  ListOrdered,
   Lock,
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
+  Pin,
+  PinOff,
   RotateCcw,
+  Send,
   Star,
   Tag,
   Undo2,
@@ -68,6 +73,7 @@ import { canGrantReward, rewardLimitHint, rewardPointsError } from "./desk-rewar
 import { newRewardRequestId } from "@/lib/api/feedback-rewards";
 import { AppMark } from "./desk-app-rail";
 import { useDesk } from "./desk-context";
+import { QUEUE_EVENT_LABEL } from "./desk-queue-kit";
 
 // 详情（工单与反馈共用）：页头 + 会话 + 回复框。
 //
@@ -612,7 +618,13 @@ const INLINE_EVENTS = new Set([
   "merged",
   // 反馈奖励发放 / 撤回：会话里留一行，处理人回看时知道这条发过积分
   "reward_granted",
-  "reward_revoked"
+  "reward_revoked",
+  // 排队：入队 / 通道调整、置顶、领取、自动派单
+  "queued",
+  "queue_pinned",
+  "queue_unpinned",
+  "queue_claimed",
+  "queue_dispatched"
 ]);
 
 const RETRACT_REASON_MAX = 200;
@@ -931,7 +943,12 @@ const EVENT_ICON: Record<string, typeof ArrowRightLeft> = {
   reopened: RotateCcw,
   tags_changed: Tag,
   reward_granted: Coins,
-  reward_revoked: Undo2
+  reward_revoked: Undo2,
+  queued: ListOrdered,
+  queue_pinned: Pin,
+  queue_unpinned: PinOff,
+  queue_claimed: Hand,
+  queue_dispatched: Send
 };
 
 function EventLine({ event }: { event: TicketEvent }) {
@@ -942,7 +959,7 @@ function EventLine({ event }: { event: TicketEvent }) {
         <Icon className="size-3.5" />
       </span>
       <span className="min-w-0 truncate">
-        <span className="font-medium text-foreground/80">{event.actorName || "系统"}</span> {event.summary || event.event}
+        <span className="font-medium text-foreground/80">{event.actorName || "系统"}</span> {event.summary || QUEUE_EVENT_LABEL[event.event] || event.event}
       </span>
       <time className="shrink-0" dateTime={event.createdAt} title={formatDateTime(event.createdAt)}>
         {clock(event.createdAt)}

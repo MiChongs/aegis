@@ -5,6 +5,7 @@ import {
   ArrowDownUp,
   CheckCircle2,
   Flag,
+  ListOrdered,
   Loader2,
   RefreshCw,
   Search,
@@ -115,6 +116,20 @@ export function SortMenu({ state, setState }: { state: DeskState; setState: SetD
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** 详情区切到「排队队列」；再点一次回到概览 */
+export function QueueButton({ active, onClick }: { active: boolean; onClick: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button size="icon-sm" variant={active ? "secondary" : "ghost"} aria-label="排队队列" aria-pressed={active} onClick={onClick}>
+          <ListOrdered />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{active ? "收起队列" : "排队队列"}</TooltipContent>
+    </Tooltip>
   );
 }
 

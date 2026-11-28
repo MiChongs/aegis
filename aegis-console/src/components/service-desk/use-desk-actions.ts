@@ -13,6 +13,7 @@ import {
 import type { TicketItem, TicketPriority, TicketStatus } from "@/lib/api/tickets";
 import type { FeedbackRewardGrantPayload, FeedbackRewardRevokePayload } from "@/lib/api/feedback-rewards";
 import { useGrantFeedbackRewardMutation, useRevokeFeedbackRewardMutation } from "@/lib/feedback-reward-hooks";
+import { usePinQueuedTicketMutation } from "@/lib/ticket-queue-hooks";
 import { PRIORITY_LABEL, STATUS_LABEL } from "@/components/tickets/ticket-shared";
 import { useDesk } from "./desk-context";
 
@@ -26,6 +27,25 @@ function message(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
 
+/**
+ * 队列置顶 / 取消置顶。队列视图的每一行和资料栏的排队块都调这一份（队列视图里手上没有完整详情，
+ * 所以单独成一个按 id 操作的钩子，useDeskActions 里的 setQueuePinned 也走它）。
+ */
+export function useQueuePin() {
+  const pinMut = usePinQueuedTicketMutation();
+  const pin = async (ticketId: number, pinned: boolean) => {
+    try {
+      await pinMut.mutateAsync({ ticketId, pinned });
+      notify.success(pinned ? "已在队列中置顶" : "已取消置顶");
+      return true;
+    } catch (error) {
+      notify.error(message(error, pinned ? "置顶失败" : "取消置顶失败"));
+      return false;
+    }
+  };
+  return { pin, pinning: pinMut.isPending, pendingId: pinMut.isPending ? pinMut.variables?.ticketId : undefined };
+}
+
 export function useDeskActions(ticket: TicketItem) {
   const desk = useDesk();
   const operatorId = useAuthStore((state) => Number(state.operator?.id) || 0);
@@ -36,6 +56,7 @@ export function useDeskActions(ticket: TicketItem) {
   const retractMut = useRetractTicketMessageMutation();
   const grantMut = useGrantFeedbackRewardMutation();
   const revokeMut = useRevokeFeedbackRewardMutation();
+  const queuePin = useQueuePin();
 
   /**
    * solution 随「已解决」提交；reason 随「不采纳」等提交，不采纳时后端会通知提单人 / 反馈人。
@@ -161,6 +182,9 @@ export function useDeskActions(ticket: TicketItem) {
       revokeMut.isPending,
     retractMessage,
     retracting: retractMut.isPending,
+    /** 队列置顶 / 取消置顶（要能指派这张单，后端判定） */
+    setQueuePinned: (pinned: boolean) => queuePin.pin(ticket.id, pinned),
+    queuePinning: queuePin.pinning,
     changeStatus,
     assign,
     assignGroup,

@@ -1,5 +1,6 @@
 import { apiRequest, buildQuery } from "./client";
 import type { FeedbackRewardGrantPayload, FeedbackRewardInfo } from "./feedback-rewards";
+import type { TicketQueueStatus } from "./ticket-queue";
 
 // 工单系统 API。所有端点位于 /api/admin/tickets/*
 //
@@ -188,6 +189,10 @@ export type TicketItem = {
   permissions?: TicketActionSet;
   /** 反馈奖励区块（kind=feedback 的详情才有） */
   reward?: FeedbackRewardInfo;
+  /** 在排队中的第几位（列表接口填，只有在排的单有），见 ticket-queue.ts */
+  queuePosition?: number;
+  /** 排队详情（详情接口填，所在应用开启了排队且入过队才有） */
+  queue?: TicketQueueStatus;
 };
 
 export type TicketScopeInfo = {
@@ -368,6 +373,7 @@ export type TicketListParams = {
   overdueOnly?: boolean;
   createdFrom?: string;
   createdTo?: string;
+  /** updated / created / priority / due / queue（排队顺序：在排的按处理顺序在前，方向固定） */
   sortBy?: string;
   sortDir?: string;
   includeClosed?: boolean;

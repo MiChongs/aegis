@@ -8,6 +8,8 @@ import {
   Copy,
   Hash,
   Laptop,
+  Pin,
+  PinOff,
   Plus,
   Smartphone,
   Sparkles,
@@ -50,6 +52,8 @@ import {
   getTicketClient
 } from "@/components/tickets/ticket-shared";
 import { TicketAttachmentList } from "@/components/tickets/ticket-attachments";
+import { QUEUE_EVENT_LABEL, QueueChannelBadge, QueuePinnedBadge, formatWait, isQueueEvent } from "./desk-queue-kit";
+import { useQueuePin } from "./use-desk-actions";
 
 // 详情右栏：人、端、归属、时效、附件、时间线。
 // 每个可改的字段都在原位直接改，改完立即生效，不设「保存」按钮。
@@ -69,7 +73,7 @@ export function TicketInspector({ ticket }: { ticket: TicketItem }) {
       <RequesterCard ticket={ticket} />
       <Accordion
         type="multiple"
-        defaultValue={["handling", "client", "sla", "tags", "watchers", "files", "timeline"]}
+        defaultValue={["queue", "handling", "client", "sla", "tags", "watchers", "files", "timeline"]}
         className="px-4"
       >
         {client ? (
@@ -91,6 +95,15 @@ export function TicketInspector({ ticket }: { ticket: TicketItem }) {
                   <p className="truncate text-xs text-muted-foreground">{client.device || "未上报设备型号"}</p>
                 </div>
               </div>
+            </AccordionContent>
+          </AccordionItem>
+        ) : null}
+
+        {ticket.queue?.state ? (
+          <AccordionItem value="queue">
+            <AccordionTrigger className="py-3 text-xs font-medium text-muted-foreground hover:no-underline">排队</AccordionTrigger>
+            <AccordionContent>
+              <QueueBlock ticket={ticket} />
             </AccordionContent>
           </AccordionItem>
         ) : null}
@@ -596,10 +609,16 @@ export function Timeline({ ticket }: { ticket: TicketItem }) {
             aria-hidden
             className={cn(
               "absolute -left-4 top-1.5 size-[7px] rounded-full ring-2 ring-background",
-              event.event === "sla_breached" ? "bg-destructive" : event.actorType === "user" ? "bg-sky-500" : "bg-muted-foreground/50"
+              event.event === "sla_breached"
+                ? "bg-destructive"
+                : isQueueEvent(event.event)
+                  ? "bg-amber-500"
+                  : event.actorType === "user"
+                    ? "bg-sky-500"
+                    : "bg-muted-foreground/50"
             )}
           />
-          <p className="text-xs leading-5 text-foreground">{event.summary || event.event}</p>
+          <p className="text-xs leading-5 text-foreground">{event.summary || QUEUE_EVENT_LABEL[event.event] || event.event}</p>
           <p className="text-xs text-muted-foreground">
             {event.actorName || "系统"}，{formatRelativeTime(event.createdAt)}
           </p>
@@ -609,3 +628,63 @@ export function Timeline({ ticket }: { ticket: TicketItem }) {
   );
 }
 
+/**
+ * 排队块：在排时是「第几位 / 前面几位 / 通道 / 已等 / 预计等待」，出队后是「一共等了多久、何时出队」。
+ * 置顶要能指派这张单（permissions.assign），写操作走 useQueuePin，与队列视图同一份实现。
+ */
+export function QueueBlock({ ticket }: { ticket: TicketItem }) {
+  const queue = ticket.queue;
+  const { pin, pinning } = useQueuePin();
+  if (!queue?.state) return null;
+  const queued = queue.state === "queued";
+  const canPin = queued && Boolean(ticket.permissions?.assign);
+
+  return (
+    <div className="space-y-3 rounded-xl border px-3 py-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant={queued ? "info" : "success"} size="sm">
+          {queued ? "排队中" : "已出队"}
+        </Badge>
+        <QueueChannelBadge label={queue.level} priority={queue.priority} />
+        {queue.pinned ? <QueuePinnedBadge /> : null}
+      </div>
+
+      {queued ? (
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <p className="text-xs text-muted-foreground">当前位置</p>
+            <p className="text-2xl font-semibold leading-tight tabular-nums text-foreground">
+              {queue.position ? `第 ${queue.position} 位` : "—"}
+            </p>
+          </div>
+          <p className="pb-1 text-right text-xs tabular-nums text-muted-foreground">
+            前面 {queue.ahead} 位 · 共 {queue.length} 位
+          </p>
+        </div>
+      ) : null}
+
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+        <Meta label={queued ? "已等" : "一共等了"} value={formatWait(queue.waitedMinutes)} />
+        {queued ? (
+          <Meta label="预计等待" value={queue.estimatedMinutes !== undefined ? formatWait(queue.estimatedMinutes) : "样本不足"} />
+        ) : (
+          <Meta label="出队" value={queue.leftAt ? formatDateTime(queue.leftAt) : "—"} />
+        )}
+        {queue.queuedAt ? <Meta label="入队" value={formatDateTime(queue.queuedAt)} /> : null}
+      </dl>
+
+      {canPin ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="w-full"
+          disabled={pinning}
+          onClick={() => void pin(ticket.id, !queue.pinned)}
+        >
+          {queue.pinned ? <PinOff /> : <Pin />}
+          {queue.pinned ? "取消置顶" : "在队列中置顶"}
+        </Button>
+      ) : null}
+    </div>
+  );
+}

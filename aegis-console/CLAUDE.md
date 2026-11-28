@@ -1532,12 +1532,14 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `service-desk/desk-context-panel.tsx` | 资料栏：「用户」资料卡与「详情」（受理人与处理组、时效、标签、关注人、附件、操作记录） |
 | `service-desk/desk-inspector.tsx` | 详情里的部件：`HandlingFields`（受理人 / 处理组 / 按组策略分派）、`SlaMeter`、`TagEditor`、`Watchers`、`Timeline` |
 | `service-desk/desk-overview.tsx` | 没选中时的概览（按应用卡片、关键数字、优先级与分类）、快捷键清单 |
+| `service-desk/desk-queue.tsx` | 排队队列视图（`?queue=true` 时代替概览）：指标、通道、处理人负载、按处理顺序的在排单、领取下一张 / 立即派单 / 置顶 |
+| `service-desk/desk-queue-kit.tsx` | 排队小部件：`formatWait`、通道徽标（会员 = 琥珀 + 皇冠）、置顶徽标、「排队第 N 位」、排队事件中文名 |
 | `service-desk/desk-action-menu.tsx` | 操作菜单（cmdk），页头「⋯」与快捷键 `.` 共用 |
 | `service-desk/use-desk-actions.ts` | 对一条的全部写操作，胶囊 / 菜单 / 快捷键三处入口共用 |
 | `service-desk/desk-create-dialog.tsx` | 新建（应用按「我创建的 → 其他 → 平台内部」分组，分类按 kind 过滤） |
 | `service-desk/desk-kit.tsx` | `PropertyMenu`（属性胶囊）、`Facts`/`Fact`、分类色点 |
 | `tickets/ticket-analytics.tsx` | 统计分析（两页共用，`kind` 必传；趋势与处理人绩效也按 kind 分开） |
-| `tickets/ticket-settings-panel.tsx` + `tickets/settings/` | 工单配置：配置范围（`?scope=`，我创建的应用在前）+ 分类 / 处理组 / SLA / 快捷回复（`?section=`） |
+| `tickets/ticket-settings-panel.tsx` + `tickets/settings/` | 工单配置：配置范围（`?scope=`，我创建的应用在前）+ 分类 / 处理组 / SLA / 快捷回复 / 反馈奖励 / 排队（`?section=`） |
 | `tickets/notify-center-panel.tsx` + `tickets/notify/` | 通知出口：投递健康 + 渠道 / 订阅矩阵 / 模板 / 投递记录（`?section=`） |
 | `tickets/ticket-shared.tsx` | 状态与优先级标记、时间 / 时长 / 到期格式化、`PersonAvatar`、`copyText` |
 | `tickets/ticket-attachments.tsx` | 附件：图片走 `ImageGrid`（查看器），其余为下载条 |
@@ -1549,7 +1551,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 
 九条硬约束：
 
-1. **页面状态全在地址栏**（`id` / `view` / `q` / `sort` / `app` / `own` / `category` / `priority` / `assignee` / `tab`）。
+1. **页面状态全在地址栏**（`id` / `view` / `q` / `sort` / `app` / `own` / `category` / `priority` / `assignee` / `queue` / `tab`）。
    不要再加本地 state 存筛选：刷新会丢，链接发给同事对不上，站内信与飞书卡片的 `?id=` 深链也会和页面内点击走成两条路径。
    默认值不写进地址栏（`clearOnDefault`），更新用 `replace`。`app` 与统计分析页签共用：工作台选了哪个应用，统计里看到的也是它。
 2. **「待处理」「已超时」视图显式传未结状态**（`open,processing,pending`）。后端不传 `status` 时只排除终态（不采纳 / 已关闭 / 已撤销），已解决的会混进来，列表条数就和页签计数对不上。
@@ -1579,6 +1581,13 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 撤回弹窗的「余额不足时扣到 0」对应 `allowPartial`；不勾时余额不够后端整笔拒绝（40009）。
 策略在「工单配置 → 反馈奖励」（`tickets/settings/reward-section.tsx`，`?section=reward`），只有应用范围有内容。
 写操作同样只走 `use-desk-actions.ts`（`grantReward` / `revokeReward`）。
+
+**排队**（后端 `docs/ticket-queue.md`，接口 `lib/api/ticket-queue.ts`、hooks `lib/ticket-queue-hooks.ts`）：按应用配置，默认关闭。
+策略在「工单配置 → 排队」（`tickets/settings/queue-section.tsx`，`?section=queue`），数据流照反馈奖励：以 `updatedAt` 为 key 播种表单，保存后用返回值写回缓存。
+会员通道的档位取该应用现有的会员档位（`useAdminVipTiersQuery`），列表顺序即档位高低，同档位不能重复；提前量只在 `weighted` 模式显示。
+工作台里收件箱头部的「排队队列」按钮（或应用概览里的同名按钮）把详情区切成队列视图（`?queue=true`，要选具体应用），从队列点开一条、关掉后回到队列；
+「领取下一张」成功即打开领到的单，40469 提示「队列里没有可领取的单」。收件箱行有 `queuePosition` 时出「排队第 N 位」，排序多一项「排队顺序」（`sortBy=queue`）；
+详情资料栏「详情」页签顶部有排队块（详情接口的 `queue`），置顶与队列视图同走 `use-desk-actions.ts` 的 `useQueuePin`。会话与操作记录认出 `queued` / `queue_pinned` / `queue_unpinned` / `queue_claimed` / `queue_dispatched`。
 
 快捷键：`J`/`K` 上下一条，`/` 搜索，`R` 回复，`N` 备注，`E` 解决，`A` 指派给我，`X` 勾选当前，`I` 资料栏，`.` 操作菜单，
 `Ctrl/⌘ + Enter` 发送，空回复框里敲 `/` 出快捷回复；列表里 `Shift/Ctrl + 点击` 多选，`Esc` 取消勾选。

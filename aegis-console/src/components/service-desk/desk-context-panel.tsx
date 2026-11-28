@@ -20,7 +20,7 @@ import {
   getTicketClient
 } from "@/components/tickets/ticket-shared";
 import { TicketAttachmentList } from "@/components/tickets/ticket-attachments";
-import { HandlingFields, SlaMeter, TagEditor, Timeline, Watchers } from "./desk-inspector";
+import { HandlingFields, QueueBlock, SlaMeter, TagEditor, Timeline, Watchers } from "./desk-inspector";
 import { Fact, Facts, PanelSection } from "./desk-kit";
 import { AppMark } from "./desk-app-rail";
 import { DeskRewardSection } from "./desk-reward";
@@ -30,7 +30,7 @@ import { deskLink, useDesk } from "./desk-context";
 //
 // 「用户」页签回答「对面是谁」：头像、账号资料、会员与账号状态、最近登录、这次提交用的设备，
 // 以及他以前提过什么。处理时最常做的事是去用户页查这个人，这里把那一趟省掉。
-// 「详情」页签放这一条自身的属性：受理人与处理组、时效、标签、关注人、附件、操作记录。
+// 「详情」页签放这一条自身的属性：排队（所在应用开启了排队且入过队才有）、受理人与处理组、时效、标签、关注人、附件、操作记录。
 
 export type ContextTab = "user" | "detail";
 
@@ -283,6 +283,12 @@ function DetailTab({ ticket }: { ticket: TicketItem }) {
           <p className="truncate font-mono text-[11px] text-muted-foreground">{ticket.ticketNo}</p>
         </div>
       </div>
+
+      {ticket.queue?.state ? (
+        <PanelSection title="排队">
+          <QueueBlock ticket={ticket} />
+        </PanelSection>
+      ) : null}
 
       <PanelSection title="处理">
         <div className="space-y-3">
