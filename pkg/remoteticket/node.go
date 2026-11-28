@@ -3,6 +3,7 @@ package remoteticket
 import (
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -122,8 +123,11 @@ func TURNSecret(nodeKey []byte) []byte {
 	return mac.Sum(nil)
 }
 
-// TURNUsername "<exp 秒>:<sid>:<kbps>"。
+// TURNUsername "<exp 秒>:<sid>:<kbps>"。sid 不能含冒号（会话号是 UUID，没有冒号）；含冒号时报错。
 func TURNUsername(expires time.Time, sid string, kbps int64) string {
+	if strings.Contains(sid, ":") {
+		panic("remoteticket: TURN username sid must not contain ':'")
+	}
 	return strconv.FormatInt(expires.Unix(), 10) + ":" + sid + ":" + strconv.FormatInt(kbps, 10)
 }
 
@@ -132,6 +136,13 @@ func TURNPassword(turnSecret []byte, username string) string {
 	mac := hmac.New(sha1.New, turnSecret)
 	mac.Write([]byte(username))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// TURNLongTermKey RFC 5389 长期凭据的消息完整性密钥：hex(MD5(username ":" realm ":" password))。
+// 这是中继节点 TURN 服务端内部用的，Aegis 不需要；放在这里只为测试向量逐字对照。
+func TURNLongTermKey(username, realm, password string) string {
+	sum := md5.Sum([]byte(username + ":" + realm + ":" + password))
+	return hex.EncodeToString(sum[:])
 }
 
 // TURNURL 下发给引擎 ICE 配置的地址：scheme://<username>:<password>@<host:port>?transport=<udp|tcp>，

@@ -54,8 +54,10 @@ type RelayPolicy struct {
 	DefaultKbps int64 `json:"defaultKbps"`
 	// Tiers 按优先级排列：用户持有的会员档位里，排在最前面的那一档生效。
 	Tiers []TierKbps `json:"tiers"`
-	// MaxPairsPerGrant 一张放行凭证最多配对几次。
+	// MaxPairsPerGrant 一张放行凭证最多配对几次（心跳回复带给中继节点）。
 	MaxPairsPerGrant int `json:"maxPairsPerGrant"`
+	// PairTimeoutSec 同一 uuid 的两条连接要在多少秒内到齐（心跳回复带给中继节点），5–300。
+	PairTimeoutSec int `json:"pairTimeoutSec"`
 }
 
 // AbusePolicy 举报处置。
@@ -74,6 +76,9 @@ const (
 	DefaultAuthFailures      = 20
 	DefaultKeyChangesPerDay  = 3
 	DefaultMaxPairsPerGrant  = 8
+	DefaultPairTimeoutSec    = 30
+	MinPairTimeoutSec        = 5
+	MaxPairTimeoutSec        = 300
 	DefaultAbuseBlockHours   = 168
 	MaxKbps                  = 10_000_000
 	MaxRelayTiers            = 32
@@ -93,7 +98,7 @@ func DefaultConfig() Config {
 		Permissions: append([]string(nil), KnownPermissions...),
 		RateLimit: RateLimit{PerMinute: DefaultPerMinute, DistinctTargetsPerHour: DefaultDistinctPerHour,
 			AuthFailuresPerHour: DefaultAuthFailures, AnonymousKeyChangesPerDay: DefaultKeyChangesPerDay},
-		Relay: RelayPolicy{Tiers: []TierKbps{}, MaxPairsPerGrant: DefaultMaxPairsPerGrant},
+		Relay: RelayPolicy{Tiers: []TierKbps{}, MaxPairsPerGrant: DefaultMaxPairsPerGrant, PairTimeoutSec: DefaultPairTimeoutSec},
 		Abuse: AbusePolicy{BlockHours: DefaultAbuseBlockHours},
 	}
 }
@@ -127,6 +132,9 @@ func (c *Config) FillDefaults() {
 	}
 	if c.Relay.MaxPairsPerGrant == 0 {
 		c.Relay.MaxPairsPerGrant = d.Relay.MaxPairsPerGrant
+	}
+	if c.Relay.PairTimeoutSec == 0 {
+		c.Relay.PairTimeoutSec = d.Relay.PairTimeoutSec
 	}
 	if c.Abuse.BlockHours == 0 {
 		c.Abuse.BlockHours = d.Abuse.BlockHours
@@ -187,6 +195,9 @@ func (c *Config) Validate() error {
 	if c.Relay.MaxPairsPerGrant < 1 || c.Relay.MaxPairsPerGrant > MaxPairsPerGrantCap {
 		return invalid("每张放行凭证的配对次数须在 1–%d 之间", MaxPairsPerGrantCap)
 	}
+	if c.Relay.PairTimeoutSec < MinPairTimeoutSec || c.Relay.PairTimeoutSec > MaxPairTimeoutSec {
+		return invalid("中继配对等待时间须在 %d–%d 秒之间", MinPairTimeoutSec, MaxPairTimeoutSec)
+	}
 	if c.Abuse.BlockHours < 1 || c.Abuse.BlockHours > MaxAbuseBlockHours {
 		return invalid("举报禁令时长须在 1–%d 小时之间", MaxAbuseBlockHours)
 	}
@@ -233,6 +244,7 @@ type RelayPolicyPatch struct {
 	DefaultKbps      *int64      `json:"defaultKbps"`
 	Tiers            *[]TierKbps `json:"tiers"`
 	MaxPairsPerGrant *int        `json:"maxPairsPerGrant"`
+	PairTimeoutSec   *int        `json:"pairTimeoutSec"`
 }
 
 // AbusePolicyPatch 举报处置的部分更新。
@@ -274,6 +286,7 @@ func (p ConfigPatch) Apply(base Config) Config {
 			base.Relay.Tiers = append([]TierKbps{}, (*r.Tiers)...)
 		}
 		i(&base.Relay.MaxPairsPerGrant, r.MaxPairsPerGrant)
+		i(&base.Relay.PairTimeoutSec, r.PairTimeoutSec)
 	}
 	if a := p.Abuse; a != nil {
 		i(&base.Abuse.BlockHours, a.BlockHours)

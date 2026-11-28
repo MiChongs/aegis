@@ -59,7 +59,7 @@ const (
 		"eyJpc3MiOiJhZWdpcyIsInN1YiI6IiIsImF1ZCI6WyJ2b3lhZ2UtcmVsYXkiXSwiaWF0IjoxNzY0MzU2ODAwLCJuYmYiOjE3NjQzNTY3NDAsImV4cCI6MTc2NDM1NzQwMCwianRpIjoiZ3JhbnQtMSIsImFwcCI6InZveWFnZSIsInR5cCI6InJlbGF5Iiwic2lkIjoiN2YwYzJhMmUtNmMxZC00YzFlLTlhNDMtMmE5ZTViMGMxZDEwIiwibm9kZSI6InJseS1oay0xIiwia2JwcyI6ODAwMCwiY2RldiI6ImRldi13aW4tMDIiLCJ0cmlkIjoiMTIzNDU2Nzg5IiwibWF4Ijo4fQ." +
 		"SDde3S3U5bPNJszglxBX_HsasD23gUM2P2EQMyijktZYs8UNOzDUSjtVTHTDzuQd4JT7p9tEacAzcooGgGJoAw"
 
-	wantConnectSignature = "-yHKkFvvgh944BuG2ei2ct2UCL1DyhzFji8kDrkDcul8KftuSbRdpj_uowO6NhG3fxGX4U2ZyVWj4YkIAs_LBw"
+	wantConnectSignature = "elCJ9LK8G5mG_B6TGh5yN7W4FIcs4xsme5iW4avlui1fpVqXjUk2nkgCpd9CiL-h-5YGwcirvlM20K34xlmiAw"
 
 	wantNodeKeyText   = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
 	wantTURNSecretHex = "51ffa296e0293a25925c84638e120bdb6093aa645df5b1d8c83f39e17076a643"
@@ -123,6 +123,7 @@ func vectorConnect(t *testing.T, signer *Signer, grant string) string {
 		Nickname:    "小明", Avatar: "https://example.com/a.png", Number: "88888", AccountAgeDays: 400,
 		Relay:         &RelayRef{Node: "rly-hk-1", Addr: "relay.example.com:21117", WS: "wss://relay.example.com/ws/relay", Grant: grant},
 		BandwidthKbps: 8000,
+		ICE:           []string{"stun:relay.example.com:3478", wantTURNURL},
 	}, vectorNow, DefaultConnectTTL)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +204,7 @@ func TestVectorsVerifyThroughPublishedJWKS(t *testing.T) {
 		}
 		if claims.Session != vectorSID || claims.TargetRemoteID != "123456789" || claims.Relay == nil ||
 			claims.Relay.Grant != wantRelayGrant || claims.Number != "88888" || claims.AccountAgeDays != 400 ||
-			len(claims.Permissions) != 3 || claims.Own || claims.Passwordless {
+			len(claims.Permissions) != 3 || claims.Own || claims.Passwordless || len(claims.ICE) != 2 || claims.ICE[1] != wantTURNURL {
 			t.Fatalf("connect claims %+v", claims)
 		}
 	}
@@ -415,6 +416,41 @@ func TestVectorsNodeSignature(t *testing.T) {
 	if _, err := ParseNodeKey("AQID"); err == nil {
 		t.Fatal("short node key must be rejected")
 	}
+}
+
+// 节点同事（remote/relay、remote/server）给的向量：节点密钥是 ASCII 串，签名、TURN 密钥与密码、realm 下的长期凭据。
+func TestVectorsFromNodeImplementations(t *testing.T) {
+	key := []byte("voyage-node-key-0123456789abcdef")
+	if len(key) != NodeKeySize {
+		t.Fatal("node key must be 32 bytes")
+	}
+	if got := SignRequest(key, "POST", "/api/remote/node/heartbeat", 1764356800, vectorNonce, []byte(`{"kind":"rendezvous"}`)); got != "2y2r4w4-S--e8-e20cljciLC2jVFpNmdgXwMRXUR8kA" {
+		t.Fatalf("node signature = %s", got)
+	}
+	secret := TURNSecret(key)
+	if got := hexString(secret); got != "c3e4e145fffaddf1c885bebc1fdb1f6369c7439b4ed456d62f265b33d8065cfb" {
+		t.Fatalf("turn secret = %s", got)
+	}
+	username := "1764400000:4f0a9c1e-3b2d-4a55-9f00-1234abcd5678:8000"
+	if got := TURNUsername(time.Unix(1764400000, 0), "4f0a9c1e-3b2d-4a55-9f00-1234abcd5678", 8000); got != username {
+		t.Fatalf("turn username = %s", got)
+	}
+	password := TURNPassword(secret, username)
+	if password != "yPrgnVJ/dXLljC+Zk4HNt1PEdLw=" {
+		t.Fatalf("turn password = %s", password)
+	}
+	if got := TURNLongTermKey(username, "voyage", password); got != "e764fb8de4779c159da2c024fc4362b3" {
+		t.Fatalf("long-term key = %s", got)
+	}
+}
+
+func TestTURNUsernameRejectsColonInSID(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a sid with a colon must be rejected")
+		}
+	}()
+	TURNUsername(vectorNow, "a:b", 0)
 }
 
 func TestVectorsDeviceProof(t *testing.T) {

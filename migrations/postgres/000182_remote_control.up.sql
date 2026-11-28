@@ -127,10 +127,10 @@ CREATE TABLE IF NOT EXISTS remote_sessions (
     relay_used_node      VARCHAR(64) NOT NULL DEFAULT '',
     relay_via            VARCHAR(8) NOT NULL DEFAULT '',
     relay_pairs_open     INT NOT NULL DEFAULT 0,
+    -- 中继流量：各条连接 / TURN 分配（按 uuid）的增量之和与关闭时的累计取大者，再求和；明细在 relay_pairs
     relay_bytes_up       BIGINT NOT NULL DEFAULT 0,
     relay_bytes_down     BIGINT NOT NULL DEFAULT 0,
-    relay_live_up        BIGINT NOT NULL DEFAULT 0,
-    relay_live_down      BIGINT NOT NULL DEFAULT 0,
+    relay_pairs          JSONB NOT NULL DEFAULT '{}'::jsonb,
     last_relay_at        TIMESTAMPTZ NULL,
     last_event_at        TIMESTAMPTZ NULL,
     controller_report    JSONB NULL,
@@ -179,6 +179,8 @@ CREATE TABLE IF NOT EXISTS remote_node_commands (
     delivered_at   TIMESTAMPTZ NULL,
     delivery_count INT NOT NULL DEFAULT 0,
     done_at        TIMESTAMPTZ NULL,
+    -- 节点回的执行结果：false = 不认识的命令或缺目标
+    done_ok        BOOLEAN NULL,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_remote_node_commands_node ON remote_node_commands (node_pk, created_at);

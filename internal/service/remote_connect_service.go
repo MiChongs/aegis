@@ -302,6 +302,8 @@ func (s *RemoteService) Connect(ctx context.Context, in RemoteConnectInput) (*Re
 		claims.BandwidthKbps = kbps
 		out.Relay = &RemoteRelayView{Node: relayNode.NodeID, Addr: relayNode.Public.TCP, WS: relayNode.Public.WS, Grant: grant, Kbps: kbps}
 		out.ICEServers = s.iceServers(*relayNode, cfg.TURN, sid, kbps, grantExpires)
+		// 会合服务把 ice 转给被控端（PunchHole.voyage_ice_servers），被控端的仅中继 WebRTC 应答用它；p2p 时不放
+		claims.ICE = append([]string(nil), out.ICEServers...)
 	} else if len(relays) > 0 {
 		out.ICEServers = s.iceServers(relays[0], false, sid, 0, now)
 	}

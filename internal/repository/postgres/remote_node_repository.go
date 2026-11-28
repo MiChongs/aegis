@@ -201,7 +201,7 @@ func (r *Repository) TakeRemoteCommands(ctx context.Context, nodePK int64, now t
 	rows, err := r.pool.Query(ctx, `UPDATE remote_node_commands c SET delivered_at = $2, delivery_count = c.delivery_count + 1
 WHERE c.id IN (SELECT id FROM remote_node_commands WHERE node_pk = $1 AND done_at IS NULL AND expires_at > $2
 ORDER BY created_at LIMIT $3)
-RETURNING c.id::text, c.node_pk, c.type, c.sid, c.remote_id, c.until_at, c.expires_at, c.delivered_at, c.delivery_count, c.done_at, c.created_at`,
+RETURNING c.id::text, c.node_pk, c.type, c.sid, c.remote_id, c.until_at, c.expires_at, c.delivered_at, c.delivery_count, c.done_at, c.done_ok, c.created_at`,
 		nodePK, now, limit)
 	if err != nil {
 		return nil, err
@@ -211,7 +211,7 @@ RETURNING c.id::text, c.node_pk, c.type, c.sid, c.remote_id, c.until_at, c.expir
 	for rows.Next() {
 		var c remote.Command
 		if err := rows.Scan(&c.ID, &c.NodePK, &c.Type, &c.SID, &c.RemoteID, &c.Until, &c.ExpiresAt, &c.DeliveredAt, &c.DeliveryCount,
-			&c.DoneAt, &c.CreatedAt); err != nil {
+			&c.DoneAt, &c.DoneOK, &c.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -222,7 +222,7 @@ RETURNING c.id::text, c.node_pk, c.type, c.sid, c.remote_id, c.until_at, c.expir
 // ListRemoteCommands 管理端：一个节点最近的命令。
 func (r *Repository) ListRemoteCommands(ctx context.Context, nodePK int64, limit int) ([]remote.Command, error) {
 	rows, err := r.pool.Query(ctx, `SELECT c.id::text, c.node_pk, n.node_id, c.type, c.sid, c.remote_id, c.until_at, c.expires_at, c.delivered_at,
-c.delivery_count, c.done_at, c.created_at FROM remote_node_commands c JOIN remote_nodes n ON n.id = c.node_pk
+c.delivery_count, c.done_at, c.done_ok, c.created_at FROM remote_node_commands c JOIN remote_nodes n ON n.id = c.node_pk
 WHERE c.node_pk = $1 ORDER BY c.created_at DESC LIMIT $2`, nodePK, limit)
 	if err != nil {
 		return nil, err
@@ -232,7 +232,7 @@ WHERE c.node_pk = $1 ORDER BY c.created_at DESC LIMIT $2`, nodePK, limit)
 	for rows.Next() {
 		var c remote.Command
 		if err := rows.Scan(&c.ID, &c.NodePK, &c.NodeID, &c.Type, &c.SID, &c.RemoteID, &c.Until, &c.ExpiresAt, &c.DeliveredAt,
-			&c.DeliveryCount, &c.DoneAt, &c.CreatedAt); err != nil {
+			&c.DeliveryCount, &c.DoneAt, &c.DoneOK, &c.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -295,7 +295,9 @@ ON CONFLICT (node_pk, event_key) DO NOTHING RETURNING id`, node.ID, ev.Key(), tr
 			break
 		}
 		var tag pgconn.CommandTag
-		tag, err = tx.Exec(ctx, `UPDATE remote_node_commands SET done_at = COALESCE(done_at, $3) WHERE id = $1 AND node_pk = $2`, ev.ID, node.ID, now)
+		ok := ev.OK == nil || *ev.OK
+		tag, err = tx.Exec(ctx, `UPDATE remote_node_commands SET done_at = COALESCE(done_at, $3), done_ok = COALESCE(done_ok, $4)
+WHERE id = $1 AND node_pk = $2`, ev.ID, node.ID, now, ok)
 		out.Ignored = err == nil && tag.RowsAffected() == 0
 	default:
 		out.Ignored = true
@@ -370,23 +372,19 @@ func applyRemoteSessionEventTx(ctx context.Context, tx pgx.Tx, node remote.Node,
 nat_controller = CASE WHEN $3::text = '' THEN nat_controller ELSE $3::text END, nat_target = CASE WHEN $4::text = '' THEN nat_target ELSE $4::text END,
 last_event_at = GREATEST(COALESCE(last_event_at, $5), $5) WHERE id = $1`,
 			s.ID, truncate(ev.Result, 32), truncate(ev.NATController, 16), truncate(ev.NATTarget, 16), at)
-	case remote.EventRelayOpen:
-		start = true
-		_, err = tx.Exec(ctx, `UPDATE remote_sessions SET relay_used_node = $2, relay_via = $3, relay_pairs_open = relay_pairs_open + 1,
-last_relay_at = GREATEST(COALESCE(last_relay_at, $4), $4), last_event_at = GREATEST(COALESCE(last_event_at, $4), $4) WHERE id = $1`,
-			s.ID, node.NodeID, truncate(ev.Via, 8), at)
-	case remote.EventRelayClose:
-		_, err = tx.Exec(ctx, `UPDATE remote_sessions SET relay_pairs_open = GREATEST(relay_pairs_open - 1, 0),
-relay_bytes_up = relay_bytes_up + GREATEST($2, 0), relay_bytes_down = relay_bytes_down + GREATEST($3, 0), relay_live_up = 0, relay_live_down = 0,
-relay_used_node = CASE WHEN relay_used_node = '' THEN $5 ELSE relay_used_node END,
-last_relay_at = GREATEST(COALESCE(last_relay_at, $4), $4), last_event_at = GREATEST(COALESCE(last_event_at, $4), $4) WHERE id = $1`,
-			s.ID, ev.BytesUp, ev.BytesDown, at, node.NodeID)
-	case remote.EventRelayUsage:
-		start = true
-		_, err = tx.Exec(ctx, `UPDATE remote_sessions SET relay_live_up = GREATEST($2, 0), relay_live_down = GREATEST($3, 0),
-relay_used_node = CASE WHEN relay_used_node = '' THEN $5 ELSE relay_used_node END,
-last_relay_at = GREATEST(COALESCE(last_relay_at, $4), $4), last_event_at = GREATEST(COALESCE(last_event_at, $4), $4) WHERE id = $1`,
-			s.ID, ev.BytesUp, ev.BytesDown, at, node.NodeID)
+	case remote.EventRelayOpen, remote.EventRelayUsage, remote.EventRelayClose:
+		start = ev.Type != remote.EventRelayClose
+		pairs := remote.ApplyRelayEvent(s.RelayPairs, ev, at)
+		up, down, open := remote.RelaySummary(pairs)
+		raw, marshalErr := json.Marshal(pairs)
+		if marshalErr != nil {
+			return nil, false, marshalErr
+		}
+		_, err = tx.Exec(ctx, `UPDATE remote_sessions SET relay_pairs = $2, relay_bytes_up = $3, relay_bytes_down = $4, relay_pairs_open = $5,
+relay_used_node = CASE WHEN relay_used_node = '' THEN $6 ELSE relay_used_node END,
+relay_via = CASE WHEN $7::text = '' THEN relay_via ELSE $7::text END,
+last_relay_at = GREATEST(COALESCE(last_relay_at, $8), $8), last_event_at = GREATEST(COALESCE(last_event_at, $8), $8) WHERE id = $1`,
+			s.ID, raw, up, down, open, node.NodeID, truncate(ev.Via, 8), at)
 	}
 	if err != nil {
 		return nil, false, err
@@ -498,7 +496,7 @@ COUNT(*) FILTER (WHERE d.presence_online AND n.last_heartbeat_at > $2), COUNT(*)
 	}
 	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE state <> 'ended'), COUNT(*) FILTER (WHERE created_at >= $2),
 COUNT(*) FILTER (WHERE created_at >= $2 AND relay_used_node <> ''),
-COALESCE(SUM(relay_bytes_up + relay_bytes_down + relay_live_up + relay_live_down) FILTER (WHERE created_at >= $2), 0)::bigint
+COALESCE(SUM(relay_bytes_up + relay_bytes_down) FILTER (WHERE created_at >= $2), 0)::bigint
 FROM remote_sessions WHERE appid = $1 AND (state <> 'ended' OR created_at >= $2)`, appID, dayStart).Scan(
 		&out.ActiveSessions, &out.TodaySessions, &out.TodayRelaySessions, &out.TodayRelayBytes); err != nil {
 		return nil, err

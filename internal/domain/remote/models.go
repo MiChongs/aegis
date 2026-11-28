@@ -179,15 +179,15 @@ type Session struct {
 	RelayPairsOpen     int        `json:"relayPairsOpen"`
 	RelayBytesUp       int64      `json:"relayBytesUp"`
 	RelayBytesDown     int64      `json:"relayBytesDown"`
-	RelayLiveUp        int64      `json:"-"`
-	RelayLiveDown      int64      `json:"-"`
-	LastRelayAt        *time.Time `json:"lastRelayAt,omitempty"`
-	LastEventAt        *time.Time `json:"lastEventAt,omitempty"`
-	ControllerReport   *Report    `json:"controllerReport,omitempty"`
-	TargetReport       *Report    `json:"targetReport,omitempty"`
-	AbuseTicketNo      string     `json:"abuseTicketNo,omitempty"`
-	AbuseReportedAt    *time.Time `json:"abuseReportedAt,omitempty"`
-	CreatedAt          time.Time  `json:"createdAt"`
+	// RelayPairs 每条中继连接 / TURN 分配（按 uuid）的状态与字节。
+	RelayPairs       map[string]RelayPair `json:"relayPairs"`
+	LastRelayAt      *time.Time           `json:"lastRelayAt,omitempty"`
+	LastEventAt      *time.Time           `json:"lastEventAt,omitempty"`
+	ControllerReport *Report              `json:"controllerReport,omitempty"`
+	TargetReport     *Report              `json:"targetReport,omitempty"`
+	AbuseTicketNo    string               `json:"abuseTicketNo,omitempty"`
+	AbuseReportedAt  *time.Time           `json:"abuseReportedAt,omitempty"`
+	CreatedAt        time.Time            `json:"createdAt"`
 }
 
 // Clock 推断收尾用的状态。
@@ -196,10 +196,77 @@ func (s Session) Clock() SessionClock {
 		LastEventAt: s.LastEventAt, LastRelayAt: s.LastRelayAt, RelayPairsOpen: s.RelayPairsOpen, LastPunchResult: s.LastPunchResult}
 }
 
-// RelayTotals 会话的中继流量：已关闭配对之和 + 进行中配对最近一次用量。
-func (s Session) RelayTotals() (up, down int64) {
-	return s.RelayBytesUp + s.RelayLiveUp, s.RelayBytesDown + s.RelayLiveDown
+// RelayPair 一条中继连接或 TURN 分配（节点事件按 uuid 区分）。
+//
+// 节点的口径：relay.usage 报这条连接自上次以来的增量，连接关闭前补一条剩余增量；relay.close 报这条连接的累计总量。
+// 两边本该相等，这里各记一份、取较大的那个，任何一条事件晚到或丢失都不会让流量算多或算少一截。
+type RelayPair struct {
+	Via       string     `json:"via"`
+	Open      bool       `json:"open"`
+	UsageUp   int64      `json:"usageUp"`
+	UsageDown int64      `json:"usageDown"`
+	TotalUp   int64      `json:"totalUp"`
+	TotalDown int64      `json:"totalDown"`
+	OpenedAt  *time.Time `json:"openedAt,omitempty"`
+	ClosedAt  *time.Time `json:"closedAt,omitempty"`
+	Reason    string     `json:"reason,omitempty"`
 }
+
+// Bytes 这条连接的上行（控制端 → 被控端）与下行字节。
+func (p RelayPair) Bytes() (int64, int64) {
+	return max(p.UsageUp, p.TotalUp), max(p.UsageDown, p.TotalDown)
+}
+
+// ApplyRelayEvent 把一条 relay.open / relay.usage / relay.close 记进连接表（uuid 为空时记在 "-" 名下）。
+func ApplyRelayEvent(pairs map[string]RelayPair, ev NodeEvent, at time.Time) map[string]RelayPair {
+	if pairs == nil {
+		pairs = map[string]RelayPair{}
+	}
+	key := ev.UUID
+	if key == "" {
+		key = "-"
+	}
+	pair := pairs[key]
+	if ev.Via != "" {
+		pair.Via = ev.Via
+	}
+	switch ev.Type {
+	case EventRelayOpen:
+		pair.Open = pair.ClosedAt == nil
+		if pair.OpenedAt == nil {
+			pair.OpenedAt = &at
+		}
+	case EventRelayUsage:
+		pair.UsageUp += max(ev.BytesUp, 0)
+		pair.UsageDown += max(ev.BytesDown, 0)
+		if pair.OpenedAt == nil {
+			pair.OpenedAt = &at
+			pair.Open = pair.ClosedAt == nil
+		}
+	case EventRelayClose:
+		pair.Open = false
+		pair.TotalUp, pair.TotalDown = max(pair.TotalUp, ev.BytesUp), max(pair.TotalDown, ev.BytesDown)
+		pair.ClosedAt = &at
+		pair.Reason = ev.Reason
+	}
+	pairs[key] = pair
+	return pairs
+}
+
+// RelaySummary 连接表的汇总：总字节与还开着的连接数。
+func RelaySummary(pairs map[string]RelayPair) (up, down int64, open int) {
+	for _, p := range pairs {
+		u, d := p.Bytes()
+		up, down = up+u, down+d
+		if p.Open {
+			open++
+		}
+	}
+	return up, down, open
+}
+
+// RelayTotals 会话的中继流量（各条连接之和）。
+func (s Session) RelayTotals() (up, down int64) { return s.RelayBytesUp, s.RelayBytesDown }
 
 // Duration 会话时长（没开始为 0，没结束算到 now）。
 func (s Session) Duration(now time.Time) time.Duration {
@@ -251,7 +318,9 @@ type Command struct {
 	DeliveredAt   *time.Time `json:"deliveredAt,omitempty"`
 	DeliveryCount int        `json:"deliveryCount"`
 	DoneAt        *time.Time `json:"doneAt,omitempty"`
-	CreatedAt     time.Time  `json:"createdAt"`
+	// DoneOK 节点执行的结果（false = 不认识的命令或缺目标）；没回结果时为空。
+	DoneOK    *bool     `json:"doneOk,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Wire 心跳回复里的形状。
@@ -299,7 +368,9 @@ type NodeEvent struct {
 	DurationMs    int64  `json:"durationMs"`
 	Reason        string `json:"reason"`
 	ID            string `json:"id"`
-	At            int64  `json:"at"`
+	// OK command.done 的执行结果。
+	OK *bool `json:"ok"`
+	At int64 `json:"at"`
 }
 
 // Key 去重键：协议约定按（类型、sid、uuid、at）去重；presence 没有 sid / uuid，再带上 rid，

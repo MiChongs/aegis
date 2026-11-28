@@ -259,3 +259,51 @@ func TestNodeEventKey(t *testing.T) {
 		t.Fatalf("command wire %v", wire)
 	}
 }
+
+func TestRelayPairsCountEachConnectionOnce(t *testing.T) {
+	at := time.Unix(1764356800, 0)
+	pairs := ApplyRelayEvent(nil, NodeEvent{Type: EventRelayOpen, UUID: "u1", Via: "tcp"}, at)
+	pairs = ApplyRelayEvent(pairs, NodeEvent{Type: EventRelayUsage, UUID: "u1", BytesUp: 1000, BytesDown: 10}, at)
+	pairs = ApplyRelayEvent(pairs, NodeEvent{Type: EventRelayUsage, UUID: "u1", BytesUp: 500, BytesDown: 5}, at)
+	if up, down, open := RelaySummary(pairs); up != 1500 || down != 15 || open != 1 {
+		t.Fatalf("increments add up: %d %d %d", up, down, open)
+	}
+	pairs = ApplyRelayEvent(pairs, NodeEvent{Type: EventRelayClose, UUID: "u1", BytesUp: 1500, BytesDown: 15, Reason: "closed"}, at)
+	if up, down, open := RelaySummary(pairs); up != 1500 || down != 15 || open != 0 {
+		t.Fatalf("the close total must not be added on top of the increments: %d %d %d", up, down, open)
+	}
+	// 增量丢了一条：关闭时的累计更大，取它
+	pairs = ApplyRelayEvent(pairs, NodeEvent{Type: EventRelayUsage, UUID: "t1", Via: "turn", BytesUp: 10}, at)
+	pairs = ApplyRelayEvent(pairs, NodeEvent{Type: EventRelayClose, UUID: "t1", BytesUp: 40, BytesDown: 4}, at)
+	if up, down, _ := RelaySummary(pairs); up != 1540 || down != 19 {
+		t.Fatalf("the larger of increments and total wins: %d %d", up, down)
+	}
+	if p := pairs["t1"]; p.Via != "turn" || p.Open || p.ClosedAt == nil {
+		t.Fatalf("pair %+v", p)
+	}
+	legacy := ApplyRelayEvent(nil, NodeEvent{Type: EventRelayUsage, BytesUp: 7}, at)
+	if _, ok := legacy["-"]; !ok {
+		t.Fatal("usage without uuid is kept under -")
+	}
+}
+
+func TestPairTimeoutValidation(t *testing.T) {
+	for _, v := range []int{4, 301} {
+		c := DefaultConfig()
+		c.Relay.PairTimeoutSec = v
+		if err := c.Validate(); !errors.Is(err, ErrInvalidConfig) {
+			t.Errorf("pairTimeoutSec %d must be rejected", v)
+		}
+	}
+	c := DefaultConfig()
+	five := 5
+	c = ConfigPatch{Relay: &RelayPolicyPatch{PairTimeoutSec: &five}}.Apply(c)
+	if err := c.Validate(); err != nil || c.Relay.PairTimeoutSec != 5 || c.Relay.MaxPairsPerGrant != 8 {
+		t.Fatalf("patched pair timeout %+v %v", c.Relay, err)
+	}
+	var stored Config
+	stored.FillDefaults()
+	if stored.Relay.PairTimeoutSec != DefaultPairTimeoutSec {
+		t.Fatal("old configs get the default pair timeout")
+	}
+}

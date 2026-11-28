@@ -411,7 +411,8 @@ func (h *Handler) remoteNode(c *gin.Context) (*remote.Node, []byte, bool) {
 	node, err := h.remote.AuthenticateNode(c.Request.Context(), service.RemoteNodeAuth{
 		NodeID: c.GetHeader(remoteticket.HeaderNode), Timestamp: c.GetHeader(remoteticket.HeaderTimestamp),
 		Nonce: c.GetHeader(remoteticket.HeaderNonce), Signature: c.GetHeader(remoteticket.HeaderSignature),
-		Method: c.Request.Method, Path: c.Request.URL.Path, Body: body,
+		// 签名串里的 PATH 是接口路径本身（/api/remote/node/heartbeat），不含部署前缀与查询串：取注册的路由模式
+		Method: c.Request.Method, Path: c.FullPath(), Body: body,
 	})
 	if err != nil {
 		h.writeError(c, err)

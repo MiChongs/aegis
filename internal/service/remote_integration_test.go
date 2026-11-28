@@ -183,7 +183,8 @@ VALUES ('remote-admin', 'x', '远控管理员', FALSE) RETURNING id`).Scan(&admi
 			TURNUDP: "relay.example.com:3478", TURNTCP: "relay.example.com:3478", TURNTLS: "relay.example.com:5349"},
 		StartedAt: clock.Add(-time.Hour).UnixMilli()}
 	reply := heartbeat(rdv.Node.NodeID, rdv.NodeKey, rdvBeat)
-	if !reply.OK || len(reply.JWKS.Keys) == 0 || reply.Config["maxPairsPerGrant"] != 8 {
+	if _, stale := reply.Config["registerRequiresTicket"]; !reply.OK || len(reply.JWKS.Keys) == 0 || reply.Config["maxPairsPerGrant"] != 8 ||
+		reply.Config["pairTimeoutSec"] != 30 || stale || reply.ServerTime != clock.UnixMilli() {
 		t.Fatalf("心跳回复 %+v", reply)
 	}
 	heartbeat(rly.Node.NodeID, rly.NodeKey, rlyBeat)
@@ -348,6 +349,9 @@ VALUES ('remote-admin', 'x', '远控管理员', FALSE) RETURNING id`).Scan(&admi
 	if len(conn.ICEServers) != 4 || conn.ICEServers[0] != "stun:relay.example.com:3478" {
 		t.Fatalf("ICE 配置 %v", conn.ICEServers)
 	}
+	if len(claims.ICE) != len(conn.ICEServers) || claims.ICE[1] != conn.ICEServers[1] {
+		t.Fatalf("连接票据的 ice 应与回复的 iceServers 相同：%v", claims.ICE)
+	}
 	turnURL, _ := url.Parse(conn.ICEServers[1])
 	turnPass, _ := turnURL.User.Password()
 	nodeKey, _ := remoteticket.ParseNodeKey(rly.NodeKey)
@@ -363,6 +367,9 @@ VALUES ('remote-admin', 'x', '远控管理员', FALSE) RETURNING id`).Scan(&admi
 	}
 	if !own.SameAccount || !own.Passwordless || own.Relay != nil || own.Route != remote.RouteP2P || own.Target.By != remote.TargetByDeviceID {
 		t.Fatalf("同账号 p2p 连接 %+v", own)
+	}
+	if ownClaims, err := remoteticket.VerifyConnect(own.Ticket, keys, remoteticket.AudienceRendezvous, verifyAt()); err != nil || ownClaims.ICE != nil || ownClaims.Relay != nil {
+		t.Fatalf("p2p 的票据不带 ice 与 rly：%+v %v", ownClaims, err)
 	}
 	_, err = svc.Connect(ctx, RemoteConnectInput{App: app, Session: session(bob, "bob-pc"), DeviceID: "bob-pc",
 		Target: RemoteConnectTarget{DeviceID: desktop.deviceID}})
@@ -407,22 +414,33 @@ VALUES ($1, $2, 'cooling', 'scheduled', NOW() + INTERVAL '7 days')`, appID, caro
 	wantRemoteCode(t, err, errCodeRemoteNumberNotFound, "注销中的账号")
 
 	// ── 节点事件推进会话 ──
+	// 节点口径：relay.usage 按 uuid 报增量，关闭前补一条剩余增量；relay.close 报这条连接的累计
 	sessionEvents := sendEvents(rly.Node.NodeID, rly.NodeKey,
 		map[string]any{"type": "relay.open", "sid": conn.SID, "uuid": "u1", "via": "tcp", "kbps": 0, "at": clock.UnixMilli()},
-		map[string]any{"type": "relay.usage", "sid": conn.SID, "bytesUp": 1000, "bytesDown": 2000, "at": clock.Add(time.Minute).UnixMilli()},
+		map[string]any{"type": "relay.open", "sid": conn.SID, "uuid": "t1", "via": "turn", "kbps": 0, "at": clock.UnixMilli() + 1},
+		map[string]any{"type": "relay.usage", "sid": conn.SID, "uuid": "u1", "bytesUp": 1000, "bytesDown": 2000, "at": clock.Add(time.Minute).UnixMilli()},
+		map[string]any{"type": "relay.usage", "sid": conn.SID, "uuid": "t1", "bytesUp": 100, "bytesDown": 200, "at": clock.Add(time.Minute).UnixMilli() + 1},
+		map[string]any{"type": "relay.usage", "sid": conn.SID, "uuid": "u1", "bytesUp": 500, "bytesDown": 500, "at": clock.Add(89 * time.Second).UnixMilli()},
 		map[string]any{"type": "relay.close", "sid": conn.SID, "uuid": "u1", "via": "tcp", "bytesUp": 1500, "bytesDown": 2500,
 			"durationMs": 90000, "reason": "closed", "at": clock.Add(90 * time.Second).UnixMilli()},
 	)
-	if sessionEvents.Accepted != 3 {
+	if sessionEvents.Accepted != 6 {
 		t.Fatalf("中继事件 %+v", sessionEvents)
 	}
 	stored, err := pg.GetRemoteSession(ctx, appID, conn.SID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.State != remote.SessionActive || stored.RelayPairsOpen != 0 || stored.RelayBytesUp != 1500 || stored.RelayLiveUp != 0 ||
-		stored.RelayUsedNode != rly.Node.NodeID || stored.StartedAt == nil {
+	if stored.State != remote.SessionActive || stored.RelayPairsOpen != 1 || stored.RelayBytesUp != 1600 || stored.RelayBytesDown != 2700 ||
+		len(stored.RelayPairs) != 2 || stored.RelayUsedNode != rly.Node.NodeID || stored.StartedAt == nil {
 		t.Fatalf("中继事件后的会话 %+v", stored)
+	}
+	// TURN 分配关闭时报的累计与增量之和相同：不重复计
+	sendEvents(rly.Node.NodeID, rly.NodeKey, map[string]any{"type": "relay.close", "sid": conn.SID, "uuid": "t1", "via": "turn",
+		"bytesUp": 100, "bytesDown": 200, "durationMs": 90000, "reason": "closed", "at": clock.Add(91 * time.Second).UnixMilli()})
+	stored, _ = pg.GetRemoteSession(ctx, appID, conn.SID)
+	if stored.RelayPairsOpen != 0 || stored.RelayBytesUp != 1600 || stored.RelayBytesDown != 2700 {
+		t.Fatalf("关闭后的中继流量 %+v", stored)
 	}
 	if events.count(remote.EventSession) == 0 {
 		t.Fatal("会话开始应推 remote.session")
@@ -500,7 +518,7 @@ VALUES ($1, $2, 'cooling', 'scheduled', NOW() + INTERVAL '7 days')`, appID, caro
 	if killID == "" {
 		t.Fatalf("心跳应带下 kill：%+v", hb.Commands)
 	}
-	sendEvents(rly.Node.NodeID, rly.NodeKey, map[string]any{"type": "command.done", "id": killID})
+	sendEvents(rly.Node.NodeID, rly.NodeKey, map[string]any{"type": "command.done", "id": killID, "ok": true})
 	for _, c := range heartbeat(rly.Node.NodeID, rly.NodeKey, rlyBeat).Commands {
 		if c["id"] == killID {
 			t.Fatal("执行完的命令不再下发")
@@ -605,7 +623,7 @@ VALUES ($1, $2, 'cooling', 'scheduled', NOW() + INTERVAL '7 days')`, appID, caro
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overview.Devices < 4 || overview.TodaySessions < 5 || overview.ActiveBlocks != 1 || overview.OnlineNodes != 2 || overview.TodayRelayBytes != 4000 {
+	if overview.Devices < 4 || overview.TodaySessions < 5 || overview.ActiveBlocks != 1 || overview.OnlineNodes != 2 || overview.TodayRelayBytes != 4300 {
 		t.Fatalf("总览 %+v", overview.RemoteOverview)
 	}
 
@@ -630,7 +648,7 @@ VALUES ($1, $2, 'cooling', 'scheduled', NOW() + INTERVAL '7 days')`, appID, caro
 		t.Fatalf("维护之后 %+v", overview.RemoteOverview)
 	}
 	detail, err := svc.AdminSession(ctx, appID, conn.SID)
-	if err != nil || len(detail.Events) != 3 || detail.Controller == nil || detail.Controller.UserID != bob {
+	if err != nil || len(detail.Events) != 7 || detail.Controller == nil || detail.Controller.UserID != bob {
 		t.Fatalf("会话详情 %+v %v", detail, err)
 	}
 	devices, devicesTotal, err := svc.AdminDevices(ctx, appID, RemoteAdminDeviceQuery{Keyword: numberOf(bob)})

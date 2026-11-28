@@ -287,11 +287,10 @@ func (s *RemoteService) AdminUnbanDevice(ctx context.Context, appID int64, remot
 // RemoteAdminSession 管理端的一条会话。
 type RemoteAdminSession struct {
 	remote.Session
-	Controller     *RemoteAdminUser `json:"controller"`
-	TargetOwner    *RemoteAdminUser `json:"targetOwner"`
-	DurationSec    int64            `json:"durationSec"`
-	RelayBytesSum  int64            `json:"relayBytes"`
-	RelayLiveBytes int64            `json:"relayLiveBytes"`
+	Controller    *RemoteAdminUser `json:"controller"`
+	TargetOwner   *RemoteAdminUser `json:"targetOwner"`
+	DurationSec   int64            `json:"durationSec"`
+	RelayBytesSum int64            `json:"relayBytes"`
 }
 
 // RemoteAdminSessionQuery 会话列表筛选。
@@ -321,7 +320,7 @@ func (s *RemoteService) adminSessions(ctx context.Context, appID int64, sessions
 		up, down := sess.RelayTotals()
 		out = append(out, RemoteAdminSession{Session: sess, Controller: adminUserRef(users, sess.ControllerUserID),
 			TargetOwner: adminUserRef(users, sess.TargetOwnerUserID), DurationSec: int64(sess.Duration(now) / time.Second),
-			RelayBytesSum: up + down, RelayLiveBytes: sess.RelayLiveUp + sess.RelayLiveDown})
+			RelayBytesSum: up + down})
 	}
 	return out, nil
 }

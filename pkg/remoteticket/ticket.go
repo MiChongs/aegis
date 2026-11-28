@@ -172,6 +172,9 @@ type ConnectClaims struct {
 	Relay *RelayRef `json:"rly,omitempty"`
 	// BandwidthKbps 本次中继限速（kbit/s，0 = 不限），只用于展示，真正执行的是放行凭证里的值。
 	BandwidthKbps int64 `json:"bw"`
+	// ICE 本次会话的 ICE 服务器（同 4.3 回复的 iceServers，含本会话的 TURN 临时凭据）；route=p2p 时没有。
+	// 会合服务把它转给被控端（PunchHole.voyage_ice_servers），被控端的仅中继 WebRTC 应答用它。
+	ICE []string `json:"ice,omitempty"`
 }
 
 // RelayClaims 中继放行凭证（中继节点配对用）。

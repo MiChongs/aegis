@@ -116,8 +116,8 @@ func (s *RemoteService) Heartbeat(ctx context.Context, node *remote.Node, hb rem
 	}
 	return &RemoteHeartbeatReply{
 		OK: true, ServerTime: now.UnixMilli(), JWKS: s.signer.JWKS(), Commands: wire,
-		Config: map[string]any{"registerRequiresTicket": true, "punchRequiresTicket": true,
-			"maxPairsPerGrant": cfg.Relay.MaxPairsPerGrant, "pairTimeoutSec": 30},
+		// 登记与打洞一律要票据，节点不接受从这里远程关掉（protocol.md 第 6 节），所以 config 里只有中继配对的两项
+		Config: map[string]any{"maxPairsPerGrant": cfg.Relay.MaxPairsPerGrant, "pairTimeoutSec": cfg.Relay.PairTimeoutSec},
 	}, nil
 }
 
@@ -139,13 +139,14 @@ func (s *RemoteService) reissueBans(ctx context.Context, node remote.Node, now t
 	}
 }
 
-// RemoteEventsReply 事件上报的回复。
+// RemoteEventsReply 事件上报的回复（带 serverTime，节点与心跳回复一样据此校时）。
 type RemoteEventsReply struct {
-	OK         bool `json:"ok"`
-	Accepted   int  `json:"accepted"`
-	Duplicates int  `json:"duplicates"`
-	Ignored    int  `json:"ignored"`
-	Invalid    int  `json:"invalid"`
+	OK         bool  `json:"ok"`
+	ServerTime int64 `json:"serverTime"`
+	Accepted   int   `json:"accepted"`
+	Duplicates int   `json:"duplicates"`
+	Ignored    int   `json:"ignored"`
+	Invalid    int   `json:"invalid"`
 }
 
 // Events 一批节点事件：每条按去重键只入库一次并更新设备 / 会话 / 命令；格式坏的单条跳过（不让整批反复重试）。
@@ -161,7 +162,7 @@ func (s *RemoteService) Events(ctx context.Context, node *remote.Node, body []by
 		return nil, remoteInvalid("一批事件至多 500 条")
 	}
 	now := s.clock()
-	out := &RemoteEventsReply{OK: true}
+	out := &RemoteEventsReply{OK: true, ServerTime: now.UnixMilli()}
 	var presence []pgrepo.RemotePresenceChange
 	var started []remote.Session
 	for _, raw := range batch.Events {

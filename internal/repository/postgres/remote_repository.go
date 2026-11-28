@@ -745,23 +745,25 @@ s.target_device_id, s.target_remote_id, s.target_owner_user_id, s.target_by, s.t
 s.permissions, s.relay_node, s.relay_kbps, s.controller_ip, s.controller_location, s.target_ip, s.target_location, s.state,
 s.ticket_expires_at, s.started_at, s.ended_at, s.ended_by, s.end_reason, s.path, s.auth_failures, s.punch_count, s.last_punch_result,
 s.nat_controller, s.nat_target, s.relay_used_node, s.relay_via, s.relay_pairs_open, s.relay_bytes_up, s.relay_bytes_down,
-s.relay_live_up, s.relay_live_down, s.last_relay_at, s.last_event_at, s.controller_report, s.target_report, s.abuse_ticket_no,
+s.relay_pairs, s.last_relay_at, s.last_event_at, s.controller_report, s.target_report, s.abuse_ticket_no,
 s.abuse_reported_at, s.created_at`
 
 func scanRemoteSession(row pgx.Row) (*remote.Session, error) {
 	var s remote.Session
-	var perms, controllerReport, targetReport []byte
+	var perms, pairs, controllerReport, targetReport []byte
 	if err := row.Scan(&s.ID, &s.AppID, &s.SID, &s.ControllerUserID, &s.ControllerDeviceID, &s.ControllerRemoteID, &s.TargetDevicePK,
 		&s.TargetDeviceID, &s.TargetRemoteID, &s.TargetOwnerUserID, &s.TargetBy, &s.TargetName, &s.SameAccount, &s.Passwordless, &s.Route,
 		&s.Kind, &perms, &s.RelayNode, &s.RelayKbps, &s.ControllerIP, &s.ControllerLocation, &s.TargetIP, &s.TargetLocation, &s.State,
 		&s.TicketExpiresAt, &s.StartedAt, &s.EndedAt, &s.EndedBy, &s.EndReason, &s.Path, &s.AuthFailures, &s.PunchCount,
 		&s.LastPunchResult, &s.NATController, &s.NATTarget, &s.RelayUsedNode, &s.RelayVia, &s.RelayPairsOpen, &s.RelayBytesUp,
-		&s.RelayBytesDown, &s.RelayLiveUp, &s.RelayLiveDown, &s.LastRelayAt, &s.LastEventAt, &controllerReport, &targetReport,
+		&s.RelayBytesDown, &pairs, &s.LastRelayAt, &s.LastEventAt, &controllerReport, &targetReport,
 		&s.AbuseTicketNo, &s.AbuseReportedAt, &s.CreatedAt); err != nil {
 		return nil, err
 	}
 	s.Permissions = []string{}
 	_ = json.Unmarshal(perms, &s.Permissions)
+	s.RelayPairs = map[string]remote.RelayPair{}
+	_ = json.Unmarshal(pairs, &s.RelayPairs)
 	if len(controllerReport) > 0 {
 		s.ControllerReport = &remote.Report{}
 		_ = json.Unmarshal(controllerReport, s.ControllerReport)
