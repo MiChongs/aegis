@@ -107,6 +107,8 @@ type FeedbackSummary struct {
 	UpdatedAt          time.Time           `json:"updatedAt"`
 	// Reward 这条反馈被采纳后获得的积分奖励（只有当前有效的一笔；没发或已撤回时不下发）
 	Reward *FeedbackRewardView `json:"reward,omitempty"`
+	// Queue 排队情况（应用开启了排队、这条在排或刚被安排处理时下发；见 docs/ticket-queue.md）
+	Queue *ticketdomain.QueueStatus `json:"queue,omitempty"`
 }
 
 // FeedbackClient 提交反馈时的客户端信息。
@@ -238,6 +240,17 @@ func (s *TicketService) ListFeedback(ctx context.Context, session *authdomain.Se
 	for i := range out {
 		out[i].Reward = rewards[out[i].ID]
 	}
+	// 排队：只给还在待受理的单查位置（列表里通常就一两条）
+	if policy := s.activeQueuePolicy(ctx, appID, ticketdomain.KindFeedback); policy != nil {
+		for i := range items {
+			if items[i].Status != ticketdomain.StatusOpen {
+				continue
+			}
+			if spot, err := s.pg.GetTicketQueueSpot(ctx, items[i].ID); err == nil && spot != nil {
+				out[i].Queue = s.buildQueueStatus(ctx, &items[i], policy, spot)
+			}
+		}
+	}
 	return &FeedbackList{Items: out, Page: query.Page, Limit: query.Limit, Total: total, TotalPages: totalPages(total, query.Limit)}, nil
 }
 
@@ -316,6 +329,7 @@ func (s *TicketService) buildFeedbackDetail(ctx context.Context, item *ticketdom
 		detail.Rating = &rating
 	}
 	detail.Reward = s.feedbackRewardViews(ctx, []int64{item.ID})[item.ID]
+	detail.Queue = s.queueStatus(ctx, item, true)
 	for i, message := range messages {
 		if i == 0 {
 			detail.Content = message.Content

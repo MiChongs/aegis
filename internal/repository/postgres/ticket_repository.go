@@ -235,6 +235,9 @@ func ticketOrderBy(query ticketdomain.ListQuery, adminID int64) string {
 		return prefix + `CASE t.priority WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'normal' THEN 2 ELSE 1 END ` + dir + `, t.updated_at DESC`
 	case "due":
 		return prefix + "COALESCE(t.first_response_due_at, t.resolve_due_at) " + dir + " NULLS LAST, t.id DESC"
+	case "queue":
+		// 排队顺序：在排的单按处理顺序在前，其余按更新时间（方向固定，忽略 SortDir）
+		return prefix + "(" + ticketQueueWaiting + ") DESC, " + ticketQueueOrder + ", t.updated_at DESC"
 	default:
 		return prefix + "t.updated_at " + dir + ", t.id " + dir
 	}

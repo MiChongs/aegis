@@ -684,6 +684,8 @@ GET	/api/admin/tickets/categories	AdminListTicketCategories
 GET	/api/admin/tickets/export	ExportAdminTickets
 GET	/api/admin/tickets/groups	AdminListTicketGroups
 GET	/api/admin/tickets/metadata	AdminTicketMetadata
+GET	/api/admin/tickets/queue	AdminTicketQueue
+GET	/api/admin/tickets/queue-policy	AdminGetTicketQueuePolicy
 GET	/api/admin/tickets/quick-replies	AdminListTicketQuickReplies
 GET	/api/admin/tickets/reward-policy	AdminGetFeedbackRewardPolicy
 GET	/api/admin/tickets/sla-policies	AdminListTicketSLAPolicies
@@ -823,7 +825,9 @@ GET	/api/v1/apps/:appkey/coupons/center	AppCouponCenter
 GET	/api/v1/apps/:appkey/features/time/:feature	AppFeatureTimeStatus
 GET	/api/v1/apps/:appkey/feedback	AppListFeedback
 GET	/api/v1/apps/:appkey/feedback/:feedbackId	AppGetFeedback
+GET	/api/v1/apps/:appkey/feedback/:feedbackId/queue	AppFeedbackQueueStatus
 GET	/api/v1/apps/:appkey/feedback/categories	AppFeedbackCategories
+GET	/api/v1/apps/:appkey/feedback/queue	AppFeedbackQueue
 GET	/api/v1/apps/:appkey/invite	AppInviteCenter
 GET	/api/v1/apps/:appkey/invite/invitees	AppInvitees
 GET	/api/v1/apps/:appkey/leaderboard/boards	AppLeaderboardBoards
@@ -1430,6 +1434,7 @@ POST	/api/admin/system/user-master/tags/remove	AdminRemoveTag
 POST	/api/admin/system/user-master/user-lists	AdminCreateUserListEntry
 POST	/api/admin/tickets	AdminCreateTicket
 POST	/api/admin/tickets/:ticketId/assign	AdminAssignTicket
+POST	/api/admin/tickets/:ticketId/queue/pin	AdminPinQueuedTicket
 POST	/api/admin/tickets/:ticketId/replies	AdminReplyTicket
 POST	/api/admin/tickets/:ticketId/reward	AdminGrantFeedbackReward
 POST	/api/admin/tickets/:ticketId/reward/revoke	AdminRevokeFeedbackReward
@@ -1439,6 +1444,8 @@ POST	/api/admin/tickets/attachments	AdminUploadTicketAttachment
 POST	/api/admin/tickets/bulk	AdminBulkTickets
 POST	/api/admin/tickets/categories	AdminSaveTicketCategory
 POST	/api/admin/tickets/groups	AdminSaveTicketGroup
+POST	/api/admin/tickets/queue/claim	AdminClaimQueuedTicket
+POST	/api/admin/tickets/queue/dispatch	AdminDispatchTicketQueue
 POST	/api/admin/tickets/quick-replies	AdminSaveTicketQuickReply
 POST	/api/admin/tickets/sla-policies	AdminSaveTicketSLAPolicy
 POST	/api/admin/user-settings/batch-initialize	AdminBatchInitializeUserSettings
@@ -1864,6 +1871,7 @@ PUT	/api/admin/tickets/:ticketId/watchers	AdminSetTicketWatchers
 PUT	/api/admin/tickets/categories/:id	AdminSaveTicketCategory
 PUT	/api/admin/tickets/groups/:id	AdminSaveTicketGroup
 PUT	/api/admin/tickets/groups/:id/members	AdminSetTicketGroupMembers
+PUT	/api/admin/tickets/queue-policy	AdminSaveTicketQueuePolicy
 PUT	/api/admin/tickets/quick-replies/:id	AdminSaveTicketQuickReply
 PUT	/api/admin/tickets/reward-policy	AdminSaveFeedbackRewardPolicy
 PUT	/api/admin/tickets/sla-policies/:id	AdminSaveTicketSLAPolicy

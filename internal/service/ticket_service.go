@@ -85,6 +85,11 @@ func (s *TicketService) List(ctx context.Context, access *admindomain.AccessCont
 	if err != nil {
 		return nil, err
 	}
+	if positions := s.queuePositions(ctx, items); len(positions) > 0 {
+		for i := range items {
+			items[i].QueuePosition = positions[items[i].ID]
+		}
+	}
 	return &ticketdomain.ListResponse{
 		Items:      items,
 		Page:       query.Page,
@@ -131,6 +136,7 @@ func (s *TicketService) Detail(ctx context.Context, access *admindomain.AccessCo
 	item.Attachments = attachments
 	item.Watchers = watchers
 	item.Permissions = actions
+	item.Queue = s.queueStatus(ctx, item, false)
 	if item.Kind == ticketdomain.KindFeedback {
 		// 奖励区块读不出来不影响看反馈本身
 		if info, err := s.feedbackRewardInfo(ctx, item); err != nil {
@@ -390,8 +396,18 @@ func (s *TicketService) create(ctx context.Context, cmd ticketdomain.CreateComma
 		cmd.GroupID = category.DefaultGroupID
 	}
 
+	// 开启了排队的类型：新单先进队列，由领取 / 自动派单按排队顺序落到人（见 ticket_queue_service.go）；
+	// 管理员建单时明确指了受理人的不排队。队列满了拒收。
+	queue := s.activeQueuePolicy(ctx, cmd.AppID, cmd.Kind)
+	if queue != nil && cmd.AssigneeAdminID != nil {
+		queue = nil
+	}
+	if err := s.checkQueueCapacity(ctx, queue, cmd.Kind); err != nil {
+		return nil, err
+	}
+
 	// 处理组配置了自动分派策略时直接落到人，减少"无人认领"
-	if cmd.AssigneeAdminID == nil && cmd.GroupID != nil {
+	if queue == nil && cmd.AssigneeAdminID == nil && cmd.GroupID != nil {
 		if picked, err := s.pg.PickTicketGroupAgent(ctx, *cmd.GroupID); err == nil && picked != nil {
 			cmd.AssigneeAdminID = picked
 		}
@@ -410,6 +426,12 @@ func (s *TicketService) create(ctx context.Context, cmd ticketdomain.CreateComma
 	item, err := s.pg.CreateTicket(ctx, cmd, ticketNo, firstDue, resolveDue, policyID)
 	if err != nil {
 		return nil, mapTicketAttachmentError(err)
+	}
+	if queue != nil {
+		s.enqueueTicket(ctx, item, queue)
+		if refreshed, err := s.pg.GetTicketByID(ctx, item.ID); err == nil && refreshed != nil {
+			item = refreshed
+		}
 	}
 	// 建单人本身不必收到"新工单"提醒——管理员代客提单时尤其明显
 	s.emitTicketEventAs(ctx, item, ticketEventCreated,

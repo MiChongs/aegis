@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from ..core import DELETE, DESTRUCTIVE, GET, PATCH, POST, PUT, READ, WRITE, IsoTime, Limit, Page, app_id_of, body, q
 
@@ -50,6 +50,12 @@ QUICK_REPLIES = GET("/api/admin/tickets/quick-replies")
 QUICK_REPLY_CREATE = POST("/api/admin/tickets/quick-replies")
 QUICK_REPLY_UPDATE = PUT("/api/admin/tickets/quick-replies/:id")
 QUICK_REPLY_DELETE = DELETE("/api/admin/tickets/quick-replies/:id")
+QUEUE_POLICY = GET("/api/admin/tickets/queue-policy")
+QUEUE_POLICY_SAVE = PUT("/api/admin/tickets/queue-policy")
+QUEUE = GET("/api/admin/tickets/queue")
+QUEUE_CLAIM = POST("/api/admin/tickets/queue/claim")
+QUEUE_DISPATCH = POST("/api/admin/tickets/queue/dispatch")
+QUEUE_PIN = POST("/api/admin/tickets/:ticketId/queue/pin")
 
 # 状态一律三个字：待受理 / 处理中 / 等待中 / 已解决 / 不采纳 / 已关闭 / 已撤销
 Status = Literal["open", "processing", "pending", "resolved", "rejected", "closed", "cancelled"]
@@ -385,3 +391,75 @@ async def delete_config(
     """删除工单分类、处理组、SLA 策略或快捷回复。"""
     route = {"category": CATEGORY_DELETE, "group": GROUP_DELETE, "sla_policy": SLA_DELETE, "quick_reply": QUICK_REPLY_DELETE}[section]
     return await route(id=config_id)
+
+
+# ── 排队（docs/ticket-queue.md） ──
+
+
+class QueueLevelInput(BaseModel):
+    tier_id: Annotated[int, Field(gt=0, description="会员档位 ID（vip_tiers 查本应用的档位）")]
+    label: Annotated[str, Field(max_length=24, description="通道名，如「领航者专属通道」；空则用档位名")] = ""
+    boost_minutes: Annotated[int, Field(ge=0, le=43200, description="提前量（分钟，仅 weighted 模式生效）：当作比实际早这么多分钟提交")] = 0
+
+
+@server.tool(**READ("tickets"))
+async def queue(
+    app: Annotated[str, Field(min_length=1, description="应用（appKey 或应用 ID）")],
+    kind: Kind = "feedback",
+    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    policy_only: Annotated[bool, Field(description="只看排队策略，不取队列")] = False,
+) -> Any:
+    """工单排队：策略（开关、通道、提前量、自动派单、上限）与队列现状（在排数、各通道数量、等得最久、近 24 小时出队与平均等待、
+    预计等待、按处理顺序的在排单、处理人负载）。"""
+    appid = await app_id_of(app)
+    if policy_only:
+        return await QUEUE_POLICY(query=q(appid=appid))
+    return await QUEUE(query=q(appid=appid, kind=kind, limit=limit))
+
+
+@server.tool(**WRITE("tickets"))
+async def save_queue_policy(
+    app: Annotated[str, Field(min_length=1, description="应用（appKey 或应用 ID）")],
+    enabled: bool,
+    kinds: Annotated[list[Kind], Field(description="哪些类型进队列，默认只排意见反馈")] = ["feedback"],
+    mode: Annotated[Literal["weighted", "strict"], Field(description="weighted 提前量（不会饿死普通用户）/ strict 严格分级（高档位永远在前）")] = "weighted",
+    levels: Annotated[list[QueueLevelInput], Field(description="会员通道，靠前的档位高；整体覆盖")] = [],
+    base_label: Annotated[str, Field(max_length=24, description="普通通道名")] = "普通通道",
+    priority_boost: Annotated[dict[Priority, int], Field(description="优先级提前量（分钟），如 {\"urgent\": 240, \"high\": 60}")] = {"urgent": 240, "high": 60},
+    auto_dispatch: Annotated[bool, Field(description="自动派单：处理组成员手上未结单少于上限时把队首派给负载最低的人")] = False,
+    agent_capacity: Annotated[int, Field(ge=1, le=500, description="每人同时处理上限")] = 5,
+    max_length: Annotated[int, Field(ge=0, description="队列上限，满了拒收新单；0 不限")] = 0,
+    show_position: bool = True,
+    show_estimate: bool = True,
+    notice: Annotated[str, Field(max_length=200, description="用户端排队卡片上的说明")] = "",
+) -> Any:
+    """修改应用的排队策略（整体覆盖，先用 tickets_queue policy_only=true 读出现值再改）。开启时已在待受理、无人认领的单会被补进队列，
+    改动后全部在排单按新规则重排；开了自动派单会立刻派一轮。需要该应用的 ticket:manage。"""
+    appid = await app_id_of(app)
+    return await QUEUE_POLICY_SAVE(query=q(appid=appid), body=body(
+        appid=appid, enabled=enabled, kinds=list(kinds), mode=mode,
+        levels=[{"tierId": level.tier_id, "label": level.label, "boostMinutes": level.boost_minutes} for level in levels],
+        baseLabel=base_label, priorityBoost=dict(priority_boost), autoDispatch=auto_dispatch,
+        agentCapacity=agent_capacity, maxLength=max_length, showPosition=show_position,
+        showEstimate=show_estimate, notice=notice,
+    ))
+
+
+@server.tool(**WRITE("tickets"))
+async def queue_action(
+    action: Annotated[Literal["claim", "dispatch", "pin", "unpin"], Field(description="claim 以当前身份领取下一张 / dispatch 立即派一轮 / pin、unpin 置顶或取消")],
+    app: Annotated[str, Field(description="claim / dispatch 必填：应用（appKey 或应用 ID）")] = "",
+    kind: Kind = "feedback",
+    ticket_id: Annotated[int | None, Field(gt=0, description="pin / unpin 必填：在排的工单 ID")] = None,
+) -> Any:
+    """排队操作：领取下一张（交给当前密钥代表的管理员）、立即派单、置顶 / 取消置顶。"""
+    if action in ("pin", "unpin"):
+        if ticket_id is None:
+            raise ToolError("置顶需要 ticket_id")
+        return await QUEUE_PIN(ticketId=ticket_id, body=body(pinned=action == "pin"))
+    if not app:
+        raise ToolError("claim / dispatch 需要 app")
+    appid = await app_id_of(app)
+    if action == "claim":
+        return await QUEUE_CLAIM(body=body(appid=appid, kind=kind))
+    return await QUEUE_DISPATCH(body=body(appid=appid))

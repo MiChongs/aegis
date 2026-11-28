@@ -1668,6 +1668,29 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
     fun feedback(feedbackId: String): JsonElement = client.call("GET", "/feedback/$feedbackId", requireAuth = true)
 
     /**
+     * 排队概况（`GET /feedback/queue`）：应用开没开排队、在排多少、我所在的通道、现在提交大约要等多久、
+     * 有哪些会员通道。提交页据此显示「当前排队 N 位，预计 X 分钟」与会员通道说明；`full` 为真时提交会被拒（42961）。
+     */
+    @Throws(IOException::class)
+    fun feedbackQueue(): AegisFeedbackQueueSnapshot =
+        client.decodeAs(client.call("GET", "/feedback/queue", requireAuth = true), AegisFeedbackQueueSnapshot.serializer())
+
+    /**
+     * 我的一条反馈的排队情况（`GET /feedback/:id/queue`，轮询用）。没在排队、应用没开排队时 `state` 为空串。
+     * 查询时服务端会按我此刻的会员档位重新定级（刚开通会员的立刻换到会员通道，入队时刻不变）。
+     */
+    @Throws(IOException::class)
+    fun feedbackQueueStatus(feedbackId: String): AegisFeedbackQueue =
+        client.decodeAs(client.call("GET", "/feedback/$feedbackId/queue", requireAuth = true), AegisFeedbackQueue.serializer())
+
+    /** 从反馈详情或列表项里取出排队情况（`queue` 字段）；没在排队时为 null。 */
+    fun feedbackQueueOf(feedback: JsonElement): AegisFeedbackQueue? {
+        val queue = (feedback as? JsonObject)?.get("queue") ?: return null
+        if (queue is JsonNull) return null
+        return client.decodeAs(queue, AegisFeedbackQueue.serializer())
+    }
+
+    /**
      * 从反馈详情或列表项里取出积分奖励（`reward` 字段），用来显示「已获得 N 积分」。
      * 只有当前有效的一笔；没发过或已被撤回时为 null。
      */
@@ -1714,6 +1737,57 @@ data class AegisFeedbackReward(
     val points: Long = 0,
     val reason: String = "",
     val grantedAt: String = "",
+)
+
+/**
+ * 一条反馈的排队情况（反馈详情 / 列表项的 `queue`，或 `GET /feedback/:id/queue`）。
+ *
+ * [state]：`queued` 排队中、`serving` 已安排专人处理、空串 = 没在排队。
+ * [position] 第几位（1 = 下一位就是你），应用不显示位置时为 0；[ahead] 前面还有几位。
+ * [estimatedMinutes] 预计还要等多久（样本不足或应用不显示时为 null）。[text] 是现成的一句话状态。
+ */
+@kotlinx.serialization.Serializable
+data class AegisFeedbackQueue(
+    val state: String = "",
+    val position: Long = 0,
+    val ahead: Long = 0,
+    val length: Long = 0,
+    val level: String = "",
+    val priority: Boolean = false,
+    val pinned: Boolean = false,
+    val estimatedMinutes: Int? = null,
+    val queuedAt: String? = null,
+    val leftAt: String? = null,
+    val waitedMinutes: Int = 0,
+    val notice: String = "",
+    val text: String = "",
+) {
+    val queued: Boolean get() = state == "queued"
+    val serving: Boolean get() = state == "serving"
+}
+
+/** 排队概况（`GET /feedback/queue`）。[channels] 是应用配置的会员通道，[AegisFeedbackQueueChannel.current] 标出我所在的那个。 */
+@kotlinx.serialization.Serializable
+data class AegisFeedbackQueueSnapshot(
+    val enabled: Boolean = false,
+    val length: Long = 0,
+    val level: String = "",
+    val priority: Boolean = false,
+    val estimatedMinutes: Int? = null,
+    val full: Boolean = false,
+    val notice: String = "",
+    val mode: String = "",
+    val channels: List<AegisFeedbackQueueChannel> = emptyList(),
+)
+
+/** 一个会员通道：哪个档位、通道名、提前量（提前量模式下才有）。 */
+@kotlinx.serialization.Serializable
+data class AegisFeedbackQueueChannel(
+    val tierId: Long = 0,
+    val label: String = "",
+    val tierName: String = "",
+    val boostMinutes: Int = 0,
+    val current: Boolean = false,
 )
 
 /** 钱包、会员、支付、存储。 */
