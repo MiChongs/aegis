@@ -83,6 +83,27 @@ func init() {
 		Write("POST /api/admin/apps/:appkey/listen-together/rooms/:roomId/close", "解散一起听房间", "一起听房间", SeverityMedium),
 		Write("POST /api/admin/apps/:appkey/listen-together/rooms/:roomId/kick", "移出一起听成员", "一起听房间", SeverityMedium),
 
+		// 远程控制（docs/remote-control.md）
+		View("GET /api/admin/apps/:appkey/remote/overview", "查看远程控制总览", ""),
+		View("GET /api/admin/apps/:appkey/remote/devices", "查看远控设备", ""),
+		View("GET /api/admin/apps/:appkey/remote/devices/:remoteId", "查看远控设备详情", "远控设备"),
+		Write("POST /api/admin/apps/:appkey/remote/devices/:remoteId/unbind", "解绑远控设备", "远控设备", SeverityMedium),
+		Write("POST /api/admin/apps/:appkey/remote/devices/:remoteId/ban", "封禁远控设备码", "远控设备", SeverityHigh),
+		Write("POST /api/admin/apps/:appkey/remote/devices/:remoteId/unban", "解除远控设备码封禁", "远控设备", SeverityMedium),
+		View("GET /api/admin/apps/:appkey/remote/sessions", "查看远控会话", ""),
+		View("GET /api/admin/apps/:appkey/remote/sessions/:sid", "查看远控会话详情", "远控会话"),
+		Write("POST /api/admin/apps/:appkey/remote/sessions/:sid/terminate", "强制断开远控会话", "远控会话", SeverityHigh),
+		View("GET /api/admin/apps/:appkey/remote/nodes", "查看远控节点", ""),
+		Write("POST /api/admin/apps/:appkey/remote/nodes", "登记远控节点", "远控节点", SeverityHigh),
+		View("GET /api/admin/apps/:appkey/remote/nodes/:nodeId", "查看远控节点详情", "远控节点"),
+		Write("PUT /api/admin/apps/:appkey/remote/nodes/:nodeId", "修改或停用远控节点", "远控节点", SeverityMedium),
+		Write("POST /api/admin/apps/:appkey/remote/nodes/:nodeId/reset-key", "重置远控节点密钥", "远控节点", SeverityCritical),
+		Write("DELETE /api/admin/apps/:appkey/remote/nodes/:nodeId", "删除远控节点", "远控节点", SeverityHigh),
+		View("GET /api/admin/apps/:appkey/remote/config", "查看远程控制配置", ""),
+		Write("PUT /api/admin/apps/:appkey/remote/config", "修改远程控制配置", "", SeverityHigh),
+		View("GET /api/admin/apps/:appkey/remote/blocks", "查看远控举报禁令", ""),
+		Write("DELETE /api/admin/apps/:appkey/remote/blocks/:blockId", "解除远控举报禁令", "远控禁令", SeverityMedium),
+
 		// 音乐个性化（独立微服务 music-rec，反向代理）
 		View("GET /api/admin/apps/:appkey/music/*path", "查看音乐推荐", ""),
 		Write("POST /api/admin/apps/:appkey/music/*path", "操作音乐推荐（训练、发布、清除听歌数据）", "音乐推荐", SeverityMedium),

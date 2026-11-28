@@ -495,6 +495,29 @@ var gatewayOperations = []authprotocol.Operation{
 	{Key: "cloudSyncAckHandoff", Method: "POST", Path: "/cloud/sync/handoffs/{handoffId}/ack", Auth: true,
 		Summary: "领取（打开或忽略）一次接力"},
 
+	// ── 远程控制（电脑版，docs/remote-control.md）──
+	//
+	// 被控端先 PUT /remote/device 登记本机（可不登录）拿设备码、设备票据、会合服务与 JWKS；
+	// 控制端 POST /remote/connect 按设备号 / 设备码 / 远航号码换一张连接票据。「当前设备」取会话设备号，其次 X-Device-Id。
+	// 实时事件 remote.devices / remote.session / remote.terminate 经 /api/ws 推送。
+	{Key: "remoteRegisterDevice", Method: "PUT", Path: "/remote/device",
+		Summary: "登记或刷新本机的被控能力（可不登录；登录时绑定到当前账号）：回设备码、主人、号码目标、设备票据、会合服务与 JWKS"},
+	{Key: "remoteDevices", Method: "GET", Path: "/remote/devices", Auth: true,
+		Summary: "我的远控设备与我的远航号码（在线状态、设置、号码目标、当前设备）"},
+	{Key: "remoteRenameDevice", Method: "PUT", Path: "/remote/devices/{deviceId}", Auth: true, Summary: "给我的一台远控设备改名"},
+	{Key: "remoteUnbindDevice", Method: "DELETE", Path: "/remote/devices/{deviceId}", Auth: true,
+		Summary: "解绑我的一台远控设备（之后仍可凭设备码 + 密码被连）"},
+	{Key: "remoteSetNumberTarget", Method: "PUT", Path: "/remote/devices/{deviceId}/number-target", Auth: true,
+		Summary: "把这台设为别人用我的远航号码连接时的目标（同账号其余设备置假）"},
+	{Key: "remoteConnect", Method: "POST", Path: "/remote/connect", Auth: true,
+		Summary: "发起远程控制：target 为 deviceId / remoteId / number 之一，回连接票据、会合服务、中继放行凭证与 ICE 配置"},
+	{Key: "remoteSessions", Method: "GET", Path: "/remote/sessions", Auth: true,
+		Summary: "我发起的与连入我设备的远控记录（role=controller|target 只看一侧）"},
+	{Key: "remoteReportSession", Method: "POST", Path: "/remote/sessions/{sid}/report",
+		Summary: "会话结束时上报一方的路径、时长、流量与密码错误次数（登录或仅设备；断网时下次启动补报）"},
+	{Key: "remoteReportAbuse", Method: "POST", Path: "/remote/sessions/{sid}/abuse",
+		Summary: "被控端举报这次连接：建服务台举报、临时禁止该控制者再连这台设备并断开会话（登录或仅设备）"},
+
 	// ── 意见反馈 ──
 	// 应用用户唯一的诉求入口。工单只对管理员开放（/api/admin/tickets），网关没有 /tickets。
 	// 反馈是 kind=feedback 的工单：图片（≤4，按魔数判定）与附件（≤2）分开传，
@@ -938,6 +961,37 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 		Recovery: authprotocol.RecoveryNone, Hint: "重新 PUT /cloud/sync/device 登记；设备被别处移除时先提示用户"},
 	{Code: 40435, Name: "CLOUD_SYNC_HANDOFF_NOT_FOUND", Message: "接力请求不存在或已过期",
 		Recovery: authprotocol.RecoveryNone},
+	// ── 远程控制（独立号段 42330–42349，docs/remote-control.md#错误码）──
+	{Code: errCodeRemoteDisabled, Name: "REMOTE_DISABLED", Message: "远程控制暂未开放",
+		Recovery: authprotocol.RecoveryNone, Hint: "管理员没有为这个应用开通远程控制，入口应当整个隐藏"},
+	{Code: errCodeRemoteDeviceNotFound, Name: "REMOTE_DEVICE_NOT_FOUND", Message: "设备不存在",
+		Recovery: authprotocol.RecoveryNone, Hint: "设备码输错了，或（按 deviceId 连接时）这台设备不在我的设备里"},
+	{Code: errCodeRemoteNumberNotFound, Name: "REMOTE_NUMBER_NOT_FOUND", Message: "这个远航号码不存在",
+		Recovery: authprotocol.RecoveryNone, Hint: "号码输错了、对方已换号（旧号立即失效）或账号注销中"},
+	{Code: errCodeRemoteNumberNoDevice, Name: "REMOTE_NUMBER_NO_DEVICE", Message: "对方没有可以用远航号码连接的设备",
+		Recovery: authprotocol.RecoveryNone, Hint: "对方没设号码连接的设备、且开启被远控的设备不止一台或一台都没有；改用设备码连接"},
+	{Code: errCodeRemoteDeviceDisabled, Name: "REMOTE_DEVICE_DISABLED", Message: "对方关闭了被远程控制", Recovery: authprotocol.RecoveryNone},
+	{Code: errCodeRemoteOtherAccountsDenied, Name: "REMOTE_OTHER_ACCOUNTS_DENIED", Message: "对方只允许自己的账号远程控制",
+		Recovery: authprotocol.RecoveryNone},
+	{Code: errCodeRemoteRelayDenied, Name: "REMOTE_RELAY_DENIED", Message: "对方不允许经中继连接",
+		Recovery: authprotocol.RecoveryNone, Hint: "route=relay 时出现；改用 auto 或 p2p"},
+	{Code: errCodeRemoteRateLimited, Name: "REMOTE_RATE_LIMITED", Message: "发起连接过于频繁，请稍后再试",
+		Recovery: authprotocol.RecoveryNone, Hint: "每人每分钟、每小时不同目标都有上限（设备码与号码共用，查不到也计数）"},
+	{Code: errCodeRemoteBlocked, Name: "REMOTE_BLOCKED", Message: "暂时无法发起这次远程控制",
+		Recovery: authprotocol.RecoveryNone, Hint: "风控拦截、被对方举报禁止、设备码被封禁，或一小时内对这台设备密码错误太多"},
+	{Code: errCodeRemoteNoNode, Name: "REMOTE_NO_NODE", Message: "远程控制服务暂不可用",
+		Recovery: authprotocol.RecoveryNone, Hint: "没有在线的会合服务（或 route=relay 时没有可用的中继），稍后重试"},
+	{Code: errCodeRemoteInvalidPK, Name: "REMOTE_INVALID_PK", Message: "设备公钥无效或已变化",
+		Recovery: authprotocol.RecoveryNone, Hint: "公钥须为 base64 的 32 字节；已有主人的设备换钥要主人登录，无主设备要在同一网络里重新登记"},
+	{Code: errCodeRemoteSessionNotFound, Name: "REMOTE_SESSION_NOT_FOUND", Message: "会话不存在", Recovery: authprotocol.RecoveryNone},
+	{Code: errCodeRemoteInvalidDevice, Name: "REMOTE_INVALID_DEVICE", Message: "设备号缺失或格式不对",
+		Recovery: authprotocol.RecoveryNone, Hint: "请求需带 X-Device-Id（或会话里带设备号）"},
+	{Code: errCodeRemoteInvalidRequest, Name: "REMOTE_INVALID_REQUEST", Message: "请求参数不合法",
+		Recovery: authprotocol.RecoveryNone, Hint: "target 只能给一种写法；route 为 auto|p2p|relay；kind、platform、报告字段见文档"},
+	{Code: errCodeRemoteProofRequired, Name: "REMOTE_DEVICE_PROOF_REQUIRED", Message: "需要设备验证",
+		Recovery: authprotocol.RecoveryNone, Hint: "改绑主人要带 proof（设备私钥签名），或在上次登记的同一网络里操作，或先在原账号里解绑"},
+	{Code: errCodeRemoteLoginRequired, Name: "REMOTE_LOGIN_REQUIRED", Message: "请先登录后再开启被远控",
+		Recovery: authprotocol.RecoveryNone, Hint: "应用不允许未登录登记被控设备"},
 	// ── 通用限频 ──
 	// 防火墙全局限流与崩溃报告（同一设备 / 同一 IP 每小时 20 份）共用这一个码。
 	{Code: errCodeCrashReportRateLimited, Name: "RATE_LIMITED", Message: "请求过于频繁，请稍后再试",

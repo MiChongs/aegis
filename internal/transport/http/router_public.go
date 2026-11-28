@@ -58,6 +58,11 @@ func registerPublicRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 	router.GET("/api/ws", h.WebSocket)
 	// 一起听票据公钥（JWKS）：一起听微服务据此离线验票，见 docs/listen-together.md
 	router.GET("/api/listen-together/jwks.json", h.ListenTogetherJWKS)
+	// 远程控制：票据公钥（会合服务、中继、被控端引擎离线验票）与节点接口（节点密钥签名，不带应用前缀），
+	// 见 docs/remote-control.md
+	router.GET("/api/remote/jwks.json", h.RemoteJWKS)
+	router.POST("/api/remote/node/heartbeat", h.RemoteNodeHeartbeat)
+	router.POST("/api/remote/node/events", h.RemoteNodeEvents)
 }
 
 // registerPublicCaptchaAndLegalRoutes 注册登录之前就要用的公开入口：
