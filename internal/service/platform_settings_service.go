@@ -524,6 +524,10 @@ func (s *PlatformSettingsService) buildFirewallView(record *systemdomain.Setting
 		CorazaExtraContentTypes:  stringsOrEmpty(current.CorazaExtraContentTypes),
 		TrustedCIDRs:             stringsOrEmpty(current.TrustedCIDRs),
 		BlockedSignatures:        stringsOrEmpty(current.BlockedSignatures),
+		CorazaMetadataArgs:       stringsOrEmpty(current.CorazaMetadataArgs),
+		CorazaEnumArgs:           stringsOrEmpty(current.CorazaEnumArgs),
+		CorazaCallbackPaths:      stringsOrEmpty(current.CorazaCallbackPaths),
+		BanExemptPaths:           stringsOrEmpty(current.BanExemptPaths),
 		Source:                   "environment",
 		ReloadVersion:            reloadVersion,
 		ReloadedAt:               reloadedAt,
@@ -716,6 +720,18 @@ func applyFirewallPatch(current config.FirewallConfig, patch systemdomain.Firewa
 	}
 	if patch.BlockedSignatures != nil {
 		current.BlockedSignatures = explicit(*patch.BlockedSignatures)
+	}
+	if patch.CorazaMetadataArgs != nil {
+		current.CorazaMetadataArgs = explicit(*patch.CorazaMetadataArgs)
+	}
+	if patch.CorazaEnumArgs != nil {
+		current.CorazaEnumArgs = explicit(*patch.CorazaEnumArgs)
+	}
+	if patch.CorazaCallbackPaths != nil {
+		current.CorazaCallbackPaths = explicit(*patch.CorazaCallbackPaths)
+	}
+	if patch.BanExemptPaths != nil {
+		current.BanExemptPaths = explicit(*patch.BanExemptPaths)
 	}
 	return current
 }

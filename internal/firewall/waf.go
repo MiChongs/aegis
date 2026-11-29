@@ -43,6 +43,9 @@ type Options struct {
 	BodyExemptPrefixes []string
 	SensitiveArgs      []string
 	RichTextArgs       []string
+	MetadataArgs       []string
+	EnumArgs           []string
+	CallbackPaths      []string
 	ExtraContentTypes  []string
 	Exclusions         []Exclusion
 }
@@ -104,6 +107,9 @@ func (o Options) normalized() directiveOptions {
 		BodyExemptPrefixes: o.BodyExemptPrefixes,
 		SensitiveArgs:      o.SensitiveArgs,
 		RichTextArgs:       o.RichTextArgs,
+		MetadataArgs:       o.MetadataArgs,
+		EnumArgs:           o.EnumArgs,
+		CallbackPaths:      o.CallbackPaths,
 		ExtraContentTypes:  o.ExtraContentTypes,
 		Exclusions:         o.Exclusions,
 		TempDir:            strings.ReplaceAll(os.TempDir(), "\\", "/"),

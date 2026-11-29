@@ -310,10 +310,26 @@ type FirewallConfig struct {
 	CorazaArgumentsLimit int
 	// CorazaExtraContentTypes 额外允许的请求 Content-Type（CRS 920420 白名单之外）。
 	CorazaExtraContentTypes []string
+
+	// ── 规则集 v3（2026-11-29，线上误报整改，docs/firewall.md「v3 调优」）────
+	// CorazaMetadataArgs 第三方内容元数据字段（歌名、专辑、歌手、封面地址……）：
+	// 免 SQLi / XSS / RCE / RFI / 注入类规则。它们原样来自曲库与内容源，「Once Upon A Time (House Mix)」
+	// 在 PL2 会被当成 SQL 函数调用，封面 CDN 地址会被当成远程文件包含。空 = 内置清单。
+	CorazaMetadataArgs []string
+	// CorazaEnumArgs 枚举 / 列表型查询参数（status、fields、ids…）：免 SQLi 规则。
+	// 逗号分隔的状态列表「open,processing,…」在 PL2 会命中 942200。空 = 内置清单。
+	CorazaEnumArgs []string
+	// CorazaCallbackPaths 第三方服务端回调（广告奖励、支付、邮件、OAuth）：带签名、由对方服务器发起，
+	// 免全部攻击类规则与受限请求头检查（对方 SDK 会带 Accept-Charset 等头）。支持 * 与 ** 通配。空 = 内置清单。
+	CorazaCallbackPaths []string
+	// BanExemptPaths 不受 IP / 地域封禁影响的路径（* 与 ** 通配）。默认只有接入网关的 /config：
+	// 被封的客户端拿不到配置会无限重试，一个 IP 两小时刷出几百条拦截事件，又没有任何安全收益。
+	// 其余入口检查（签名、限流、WAF）照常。空 = 内置清单，["none"] = 不豁免。
+	BanExemptPaths []string
 }
 
 // CurrentCorazaRulesetVersion 规则集版本。v1 = 2026-11-26 之前（JSON 请求体一律免攻击规则、阈值 40、全局移除 17 条）。
-const CurrentCorazaRulesetVersion = 2
+const CurrentCorazaRulesetVersion = 3
 
 // legacyCorazaRemovedRules v1 的默认移除清单，升级时识别「没人改过」的旧值。
 var legacyCorazaRemovedRules = []string{
@@ -356,6 +372,25 @@ var DefaultCorazaSensitiveArgs = []string{
 // DefaultCorazaRichTextArgs 富文本字段：反馈、工单、公告正文与 Markdown。
 var DefaultCorazaRichTextArgs = []string{"content", "html", "markdown", "richText", "reply", "body", "notes"}
 
+// DefaultCorazaMetadataArgs 第三方内容元数据字段（曲库、视频、小说等内容源原样带来的文字与地址）。
+var DefaultCorazaMetadataArgs = []string{
+	"title", "subtitle", "album", "albumName", "artist", "artists", "artistName", "singer", "singers", "author", "composer",
+	"cover", "coverUrl", "pic", "picUrl", "image", "imageUrl", "thumbnail", "avatarUrl", "url", "link", "src", "playUrl",
+	"lyric", "lyrics", "intro", "summary", "description", "tags", "genre", "source", "sourceName",
+}
+
+// DefaultCorazaEnumArgs 枚举 / 列表型查询参数。
+var DefaultCorazaEnumArgs = []string{"status", "statuses", "type", "types", "fields", "keys", "include", "expand", "ids", "sort", "order", "orderBy", "scope", "category", "categories", "state"}
+
+// DefaultCorazaCallbackPaths 第三方服务端回调。
+var DefaultCorazaCallbackPaths = []string{
+	"/api/apps/*/ads/*/callback", "/api/public/pay/callback/**", "/api/email/webhook/**",
+	"/api/v1/apps/*/auth/oauth/callback", "/api/auth/oauth2/callback",
+}
+
+// DefaultBanExemptPaths 不受 IP / 地域封禁影响的路径。
+var DefaultBanExemptPaths = []string{"/api/v1/apps/*/config"}
+
 // DefaultCorazaExtraContentTypes Aegis 实际接收、CRS 默认白名单里没有的类型。
 var DefaultCorazaExtraContentTypes = []string{"application/octet-stream", "text/plain", "application/gzip", "application/x-ndjson", "application/csp-report", "application/reports+json"}
 
@@ -374,8 +409,12 @@ func NormalizeFirewallConfig(cfg FirewallConfig) FirewallConfig {
 		if sameStringSet(cfg.CorazaRemovedRules, legacyCorazaRemovedRules) {
 			cfg.CorazaRemovedRules = nil
 		}
-		if cfg.CorazaAnomalyThreshold == 40 {
+		if cfg.CorazaAnomalyThreshold == 40 && cfg.CorazaRulesetVersion < 2 {
 			cfg.CorazaAnomalyThreshold = 5
+		}
+		// v2 → v3：音乐事件批量上报一次就有上千个 JSON 参数，1000 的上限会把正常上报拦成 400（200005）。
+		if cfg.CorazaArgumentsLimit == 1000 {
+			cfg.CorazaArgumentsLimit = 0 // 落到下面的新默认值
 		}
 		cfg.CorazaRulesetVersion = CurrentCorazaRulesetVersion
 	}
@@ -413,7 +452,7 @@ func NormalizeFirewallConfig(cfg FirewallConfig) FirewallConfig {
 		cfg.CorazaResponseBodyLimit = 8 * 1024 * 1024
 	}
 	if cfg.CorazaArgumentsLimit <= 0 {
-		cfg.CorazaArgumentsLimit = 1000
+		cfg.CorazaArgumentsLimit = 5000
 	}
 	if cfg.CorazaArgumentsLimit < 50 {
 		cfg.CorazaArgumentsLimit = 50
@@ -433,6 +472,10 @@ func NormalizeFirewallConfig(cfg FirewallConfig) FirewallConfig {
 	cfg.CorazaBodyExemptPrefixes = defaultedList(cfg.CorazaBodyExemptPrefixes, DefaultCorazaBodyExemptPrefixes)
 	cfg.CorazaSensitiveArgs = defaultedList(cfg.CorazaSensitiveArgs, DefaultCorazaSensitiveArgs)
 	cfg.CorazaRichTextArgs = defaultedList(cfg.CorazaRichTextArgs, DefaultCorazaRichTextArgs)
+	cfg.CorazaMetadataArgs = defaultedList(cfg.CorazaMetadataArgs, DefaultCorazaMetadataArgs)
+	cfg.CorazaEnumArgs = defaultedList(cfg.CorazaEnumArgs, DefaultCorazaEnumArgs)
+	cfg.CorazaCallbackPaths = defaultedList(cfg.CorazaCallbackPaths, DefaultCorazaCallbackPaths)
+	cfg.BanExemptPaths = defaultedList(cfg.BanExemptPaths, DefaultBanExemptPaths)
 	cfg.CorazaExtraContentTypes = defaultedList(cfg.CorazaExtraContentTypes, DefaultCorazaExtraContentTypes)
 	if cfg.RequestBodyLimit <= 0 {
 		cfg.RequestBodyLimit = 13 * 1024 * 1024

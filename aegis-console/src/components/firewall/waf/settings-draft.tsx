@@ -38,7 +38,11 @@ const LIST_KEYS = [
   "corazaRichTextArgs",
   "corazaExtraContentTypes",
   "trustedCIDRs",
-  "blockedSignatures"
+  "blockedSignatures",
+  "corazaMetadataArgs",
+  "corazaEnumArgs",
+  "corazaCallbackPaths",
+  "banExemptPaths"
 ] as const satisfies readonly SettingsKey[];
 
 const META_KEYS = ["source", "reloadVersion", "reloadedAt", "updatedBy", "updatedAt", "rulesetVersion"] as const;
@@ -249,6 +253,20 @@ export const FIREWALL_DEFAULTS = {
     "recoveryCode"
   ],
   corazaRichTextArgs: ["content", "html", "markdown", "richText", "reply", "body", "notes"],
+  corazaMetadataArgs: [
+    "title", "subtitle", "album", "albumName", "artist", "artists", "artistName", "singer", "singers", "author", "composer",
+    "cover", "coverUrl", "pic", "picUrl", "image", "imageUrl", "thumbnail", "avatarUrl", "url", "link", "src", "playUrl",
+    "lyric", "lyrics", "intro", "summary", "description", "tags", "genre", "source", "sourceName"
+  ],
+  corazaEnumArgs: ["status", "statuses", "type", "types", "fields", "keys", "include", "expand", "ids", "sort", "order", "orderBy", "scope", "category", "categories", "state"],
+  corazaCallbackPaths: [
+    "/api/apps/*/ads/*/callback",
+    "/api/public/pay/callback/**",
+    "/api/email/webhook/**",
+    "/api/v1/apps/*/auth/oauth/callback",
+    "/api/auth/oauth2/callback"
+  ],
+  banExemptPaths: ["/api/v1/apps/*/config"],
   corazaExtraContentTypes: [
     "application/octet-stream",
     "text/plain",

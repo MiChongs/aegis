@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,6 +88,8 @@ type firewallState struct {
 	blockedPathPrefix []string
 	blockedFragments  []string
 	bodyExempt        []string
+	// banExempt 不受 IP / 地域封禁影响的路径（默认只有接入网关的 /config）
+	banExempt *regexp.Regexp
 }
 
 // FirewallSnapshot 当前运行态（类型定义在引擎包，避免 service ↔ middleware 成环）。
@@ -129,6 +132,8 @@ type Firewall struct {
 	geoCache *expirable.LRU[string, GeoInfo]
 	// observed 观察类事件去重：同一来源同一条规则一分钟只记一次，观察模式不至于把表写爆。
 	observed *expirable.LRU[string, struct{}]
+	// bannedSeen 封禁命中事件去重：被封的客户端会无限重试，同一 IP、同一路径、同一种响应一分钟只记一条。
+	bannedSeen *expirable.LRU[string, struct{}]
 
 	inspected, edgeBlocked, wafBlocked, observedCount, decrypted, wafErrors atomic.Int64
 	wafNanos                                                                atomic.Int64
@@ -147,6 +152,7 @@ func NewFirewall(cfg config.FirewallConfig, log *zap.Logger, redisClient *redisl
 		banChecker:  banChecker,
 		geoCache:    expirable.NewLRU[string, GeoInfo](50000, nil, 30*time.Minute),
 		observed:    expirable.NewLRU[string, struct{}](20000, nil, time.Minute),
+		bannedSeen:  expirable.NewLRU[string, struct{}](50000, nil, time.Minute),
 		startedAt:   time.Now().UTC(),
 	}
 	if err := f.Reload(cfg); err != nil {
@@ -203,7 +209,7 @@ func (f *Firewall) Handler() gin.HandlerFunc {
 			f.block(c, http.StatusForbidden, 40391, "blocked_cidr", "当前请求已被安全策略拦截")
 			return
 		}
-		if f.banChecker != nil {
+		if f.banChecker != nil && (state.banExempt == nil || !state.banExempt.MatchString(path)) {
 			if ext, ok := f.banChecker.(ExtendedBanChecker); ok {
 				if dec, _ := ext.CheckBan(c.Request.Context(), ip); dec.Banned {
 					f.applyBanMode(c, ip, dec, state)
@@ -876,6 +882,9 @@ func firewallOptions(cfg config.FirewallConfig, exclusions []fw.Exclusion) fw.Op
 		BodyExemptPrefixes: cfg.CorazaBodyExemptPrefixes,
 		SensitiveArgs:      cfg.CorazaSensitiveArgs,
 		RichTextArgs:       cfg.CorazaRichTextArgs,
+		MetadataArgs:       cfg.CorazaMetadataArgs,
+		EnumArgs:           cfg.CorazaEnumArgs,
+		CallbackPaths:      cfg.CorazaCallbackPaths,
 		ExtraContentTypes:  cfg.CorazaExtraContentTypes,
 		Exclusions:         exclusions,
 	}
@@ -890,6 +899,13 @@ func (f *Firewall) buildState(cfg config.FirewallConfig, rules []fw.CustomRule, 
 		blockedFragments:  normalizeEntries(cfg.BlockedSignatures),
 		bodyExempt:        cfg.CorazaBodyExemptPrefixes,
 		exclusions:        len(exclusions),
+	}
+	if rx := fw.GlobRegex(cfg.BanExemptPaths); rx != "" {
+		compiled, err := regexp.Compile(rx)
+		if err != nil {
+			return nil, fmt.Errorf("封禁豁免路径无效: %w", err)
+		}
+		state.banExempt = compiled
 	}
 	var err error
 	if state.allowed, err = fw.ParseIPSet(cfg.AllowedCIDRs); err != nil {
@@ -1053,6 +1069,13 @@ func (f *Firewall) emitBlockEvent(c *gin.Context, reason string, httpStatus int,
 func (f *Firewall) emitEvent(c *gin.Context, reason string, httpStatus int, responseCode int, detail firewalldomain.EventDetail, wafRuleID *int, wafAction string, wafData string) {
 	if f.publisher == nil {
 		return
+	}
+	if strings.HasPrefix(reason, "banned_") || (reason == "custom_rule" && detail.Stage == firewalldomain.StageEdge && wafAction != "") {
+		key := sanitizeIP(c.ClientIP()) + "|" + reason + "|" + wafAction + "|" + c.Request.URL.Path
+		if _, seen := f.bannedSeen.Get(key); seen {
+			return
+		}
+		f.bannedSeen.Add(key, struct{}{})
 	}
 	headers := make(map[string]string)
 	for _, key := range []string{"Referer", "Origin", "Accept-Language", "Content-Type", "X-Forwarded-For", gwHeaderProtocol, appEncryptionHeaderEnabled, "X-App-Version", "X-Device-Platform"} {

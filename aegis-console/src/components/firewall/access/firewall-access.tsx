@@ -21,7 +21,7 @@ import { ChipInput, FieldError, NumberField, Panel, SettingRow, TabStack } from 
 import { useIPBanModesQuery } from "@/lib/admin-hooks";
 import { cn } from "@/lib/utils";
 import { FIREWALL_DEFAULTS, Hint, ReadOnlyNotice, SaveBar, SettingsMeta, invalidIndexes, useSettingsDraft, type SettingsForm, type SettingsKey, type SettingsSetter } from "../waf/settings-draft";
-import { TuningField } from "../waf/waf-tuning";
+import { TuningField, isPathGlob } from "../waf/waf-tuning";
 import {
   RATE_UNITS,
   describeRate,
@@ -54,6 +54,7 @@ const ACCESS_KEYS = [
   "blockedUserAgents",
   "blockedPathPrefix",
   "blockedSignatures",
+  "banExemptPaths",
   "defaultBanMode",
   "tarpitDelayMs",
   "banRedirectUrl"
@@ -67,6 +68,7 @@ function accessValidation(form: SettingsForm): string | null {
   if (form.maxPathLength <= 0 || form.maxQueryLength <= 0) return "长度上限必须大于 0";
   if (form.tarpitDelayMs < 0 || form.tarpitDelayMs > 30000) return "拖延时长应在 0–30000 毫秒之间";
   if (!isRedirectURL(form.banRedirectUrl)) return "重定向地址应为站内路径或 http(s) 地址";
+  if (form.banExemptPaths.some((value) => !isPathGlob(value))) return "封禁豁免路径必须以 / 开头，且不能含空白与引号";
   return null;
 }
 
@@ -447,6 +449,24 @@ function SignaturePanel({ form, set }: { form: SettingsForm; set: SettingsSetter
                 入口段
               </span>
             }
+          />
+        </div>
+        <div className="@4xl:col-span-2">
+          <TuningField
+            title="封禁豁免路径"
+            hint={
+              <>
+                这些路径不受 IP 封禁与地域封禁影响（签名、限流、WAF 照常）。默认只有接入网关的 /config：被封的客户端拿不到配置会无限重试，
+                刷出大量拦截事件，却没有任何安全收益。* 匹配一段，** 匹配多段。
+              </>
+            }
+            values={form.banExemptPaths}
+            defaults={FIREWALL_DEFAULTS.banExemptPaths}
+            onChange={(next) => set("banExemptPaths", next)}
+            valid={isPathGlob}
+            error="路径必须以 / 开头，且不能含空白与引号"
+            placeholder="/api/v1/apps/*/config"
+            normalize={(raw) => raw.trim()}
           />
         </div>
       </div>

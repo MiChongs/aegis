@@ -93,6 +93,10 @@ type FirewallSettingsView struct {
 	CorazaExtraContentTypes  []string   `json:"corazaExtraContentTypes"`
 	TrustedCIDRs             []string   `json:"trustedCIDRs"`
 	BlockedSignatures        []string   `json:"blockedSignatures"`
+	CorazaMetadataArgs       []string   `json:"corazaMetadataArgs"`
+	CorazaEnumArgs           []string   `json:"corazaEnumArgs"`
+	CorazaCallbackPaths      []string   `json:"corazaCallbackPaths"`
+	BanExemptPaths           []string   `json:"banExemptPaths"`
 	Source                   string     `json:"source"`
 	ReloadVersion            uint64     `json:"reloadVersion"`
 	ReloadedAt               time.Time  `json:"reloadedAt"`
@@ -212,6 +216,10 @@ type FirewallSettingsPatch struct {
 	CorazaExtraContentTypes  *[]string `json:"corazaExtraContentTypes,omitempty"`
 	TrustedCIDRs             *[]string `json:"trustedCIDRs,omitempty"`
 	BlockedSignatures        *[]string `json:"blockedSignatures,omitempty"`
+	CorazaMetadataArgs       *[]string `json:"corazaMetadataArgs,omitempty"`
+	CorazaEnumArgs           *[]string `json:"corazaEnumArgs,omitempty"`
+	CorazaCallbackPaths      *[]string `json:"corazaCallbackPaths,omitempty"`
+	BanExemptPaths           *[]string `json:"banExemptPaths,omitempty"`
 }
 
 type SecuritySettingsPatch struct {

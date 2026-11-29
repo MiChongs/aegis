@@ -403,6 +403,9 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		postgres.Close()
 		return nil, err
 	}
+	// 默认封禁响应模式以防火墙当前生效的设置为准（控制台改的存在库里），不是环境变量：
+	// 否则「IP 查询」显示 403、实际却按控制台设置的方式响应。
+	ipBanService.SetDefaultModeReader(func() string { return firewall.CurrentConfig().DefaultBanMode })
 	// 自定义规则里引用 country / asn 等变量时按需查归属地（防火墙自带 30 分钟缓存）
 	firewall.SetGeoResolver(func(ctx context.Context, ip string) middleware.GeoInfo {
 		loc := locationService.Resolve(ctx, ip)

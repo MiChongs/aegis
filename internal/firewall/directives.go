@@ -124,6 +124,9 @@ type directiveOptions struct {
 	BodyExemptPrefixes []string
 	SensitiveArgs      []string
 	RichTextArgs       []string
+	MetadataArgs       []string
+	EnumArgs           []string
+	CallbackPaths      []string
 	ExtraContentTypes  []string
 	Exclusions         []Exclusion
 	TempDir            string
@@ -174,14 +177,69 @@ func groupOf(file string) string {
 	return parts[1]
 }
 
-// attackTagsForSensitive 敏感字段要免掉的攻击类标签（口令、密钥：从不进 SQL / shell / 页面）。
-var attackTagsForSensitive = []string{
-	"attack-sqli", "attack-xss", "attack-rce", "attack-lfi", "attack-rfi",
-	"attack-injection-php", "attack-injection-generic", "attack-injection-java", "attack-generic", "attack-ssti",
+// 字段级排除按 CRS 规则编号段，不按标签：CRS 把 Java / Log4Shell（944xxx）也标成 attack-rce，
+// 按 attack-rce 排除会连 Log4Shell 一起放过；编号段则清清楚楚是哪一类文件。
+//
+//	930 LFI · 931 RFI · 932 RCE（Unix / Windows 命令）· 933 PHP · 934 通用（SSRF、原型链、Node）
+//	941 XSS · 942 SQLi · 943 会话固定 · 944 Java（含 Log4Shell）
+
+// rangesForSensitive 口令、密钥：从不进 SQL / shell / 页面，全部攻击类规则都不看（Aegis 专属规则照常）。
+var rangesForSensitive = []string{"930000-944999"}
+
+// rangesForRichText 富文本：免命令执行、PHP、XSS、SQLi 与 934 里的代码注入类（Node / Perl / Ruby / 原型链 / 模板）；
+// 保留 LFI、RFI、SSRF（934110 / 934120）、Java。用户贴进反馈的代码片段（console.log、require(...)）就落在这些规则上。
+var rangesForRichText = []string{"932000-933999", "934100-934109", "934130-934199", "941000-942999"}
+
+// rangesForMetadata 第三方内容元数据（歌名、封面地址……）：再加上 RFI——封面、播放地址本来就是站外链接。
+// 保留 LFI、SSRF（含 Aegis 的云元数据规则）与 Java（Log4Shell）。
+var rangesForMetadata = []string{"931000-933999", "934100-934109", "934130-934199", "941000-942999"}
+
+// rangesForEnum 枚举 / 列表型参数：只免 SQLi。
+var rangesForEnum = []string{"942000-942999"}
+
+func fieldExclusion(ranges []string, rx string) string {
+	actions := make([]string, 0, len(ranges))
+	for _, r := range ranges {
+		actions = append(actions, "ctl:ruleRemoveTargetById="+r+";ARGS:"+rx)
+	}
+	return strings.Join(actions, ",")
 }
 
-// attackTagsForRichText 富文本字段要免掉的标签：保留 LFI / RFI / SSRF / Java（Log4Shell）这类与「写了什么文字」无关的检测。
-var attackTagsForRichText = []string{"attack-sqli", "attack-xss", "attack-rce", "attack-injection-php", "attack-injection-generic"}
+// attackTagsForCallback 第三方服务端回调：带签名、对方服务器发起，参数格式由对方定（多重编码的 JSON、受限请求头）。
+// 只留扫描器识别与方法限制。
+var attackTagsForCallback = []string{
+	"attack-sqli", "attack-xss", "attack-rce", "attack-rfi", "attack-lfi", "attack-injection-php",
+	"attack-injection-generic", "attack-injection-java", "attack-protocol", "attack-ssti", "attack-fixation",
+}
+
+// GlobRegex 把路径通配清单拼成一个正则：* 匹配一段（不含 /），** 匹配任意多段。非法条目跳过。
+func GlobRegex(patterns []string) string {
+	parts := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		p = strings.TrimSpace(p)
+		if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\"'\\\r\n ") {
+			continue
+		}
+		var b strings.Builder
+		for i := 0; i < len(p); i++ {
+			if p[i] == '*' {
+				if i+1 < len(p) && p[i+1] == '*' {
+					b.WriteString(".*")
+					i++
+				} else {
+					b.WriteString("[^/]*")
+				}
+				continue
+			}
+			b.WriteString(regexp.QuoteMeta(string(p[i])))
+		}
+		parts = append(parts, b.String())
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "^(?:" + strings.Join(parts, "|") + ")$"
+}
 
 // argNameRegex 把字段名清单变成匹配 ARGS 键的正则：既认表单字段 password，也认 JSON 的 json.password、json.user.password。
 func argNameRegex(names []string) string {
@@ -292,18 +350,23 @@ func buildDirectives(opts directiveOptions) string {
 	// 存储对象路径就是用户的文件名（backup.db、crash.log），920440 的「受限扩展名」在这里没有意义。
 	line(`SecRule REQUEST_FILENAME "@rx ^/api/(?:v1/apps/[^/]+/)?storage/" "id:1100200,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920440,tag:'aegis/profile-storage'"`)
 	if rx := argNameRegex(opts.SensitiveArgs); rx != "" {
-		var actions []string
-		for _, tag := range attackTagsForSensitive {
-			actions = append(actions, "ctl:ruleRemoveTargetByTag="+tag+";ARGS:"+rx)
-		}
-		line(`SecAction "id:1100300,phase:1,pass,nolog,t:none,%s,tag:'aegis/profile-sensitive-args'"`, strings.Join(actions, ","))
+		line(`SecAction "id:1100300,phase:1,pass,nolog,t:none,%s,tag:'aegis/profile-sensitive-args'"`, fieldExclusion(rangesForSensitive, rx))
 	}
 	if rx := argNameRegex(opts.RichTextArgs); rx != "" {
+		line(`SecAction "id:1100310,phase:1,pass,nolog,t:none,%s,tag:'aegis/profile-rich-text'"`, fieldExclusion(rangesForRichText, rx))
+	}
+	if rx := argNameRegex(opts.MetadataArgs); rx != "" {
+		line(`SecAction "id:1100320,phase:1,pass,nolog,t:none,%s,tag:'aegis/profile-metadata'"`, fieldExclusion(rangesForMetadata, rx))
+	}
+	if rx := argNameRegex(opts.EnumArgs); rx != "" {
+		line(`SecAction "id:1100330,phase:1,pass,nolog,t:none,%s,tag:'aegis/profile-enum-args'"`, fieldExclusion(rangesForEnum, rx))
+	}
+	if rx := GlobRegex(opts.CallbackPaths); rx != "" {
 		var actions []string
-		for _, tag := range attackTagsForRichText {
-			actions = append(actions, "ctl:ruleRemoveTargetByTag="+tag+";ARGS:"+rx)
+		for _, tag := range attackTagsForCallback {
+			actions = append(actions, "ctl:ruleRemoveByTag="+tag)
 		}
-		line(`SecAction "id:1100310,phase:1,pass,nolog,t:none,%s,tag:'aegis/profile-rich-text'"`, strings.Join(actions, ","))
+		line(`SecRule REQUEST_FILENAME "@rx %s" "id:1100400,phase:1,pass,nolog,t:none,%s,tag:'aegis/profile-callback'"`, rx, strings.Join(actions, ","))
 	}
 
 	// ── 管理员维护的 WAF 例外 ──

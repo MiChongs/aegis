@@ -223,6 +223,14 @@ export interface FirewallSettings {
   corazaExtraContentTypes: string[];
   trustedCIDRs: string[];
   blockedSignatures: string[];
+  /** 规则集 v3：第三方内容元数据字段（歌名、专辑、封面地址……），免 SQLi / XSS / 命令 / RFI / 代码注入 */
+  corazaMetadataArgs: string[];
+  /** 规则集 v3：枚举 / 列表型参数（status、fields、ids……），免 SQLi */
+  corazaEnumArgs: string[];
+  /** 规则集 v3：第三方服务端回调路径（* 一段、** 多段），免全部攻击类规则与受限请求头检查 */
+  corazaCallbackPaths: string[];
+  /** 规则集 v3：不受 IP / 地域封禁影响的路径（* 一段、** 多段），默认接入网关的 /config */
+  banExemptPaths: string[];
   /** environment：还没在控制台保存过；database：以数据库为准 */
   source: "environment" | "database" | "unavailable" | string;
   reloadVersion: number;
