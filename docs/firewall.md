@@ -89,6 +89,25 @@ gin 的 `ShouldBindJSON` 不看 `Content-Type`。声明成 text/plain、octet-st
 Coraza 的 `t:normalizePath` 用 `filepath.Clean` 实现，Windows 上会把 `/etc/passwd` 变成 `\etc\passwd`，
 依赖它的规则（930120 等）在 Windows 上永远匹配不上。线上与 CI 都是 Linux；测试里这类用例标了 `posixOnly`。
 
+### 规则集 v3（2026-11-29，线上误报整改）
+
+上线三天后在 PL2（控制台把拦截偏执等级调到了 2）下看到的真实误报，全部改成精确排除：
+
+| 现象 | 规则 | 处理 |
+|---|---|---|
+| 歌名「Once Upon A Time (House Mix)」被当成 SQL 函数 | 942150 / 942410 | **内容元数据字段**（title、album、artist、cover……）1100320 |
+| 网易云 / QQ 音乐封面地址被当成远程文件包含 | 931130 / 942120 | 同上（元数据字段免 RFI） |
+| 音乐事件批量上报超过 1000 个参数，直接 400 | 200005 | 参数上限 1000 → 5000（v2 配置里的 1000 自动迁移） |
+| 反馈列表 `status=open,processing,…` 被当成 SQL 注入 | 942200 | **枚举 / 列表参数**（status、fields、ids……）只免 SQLi，1100330 |
+| 广告奖励回调：对方 SDK 带 `Accept-Charset`、`extrainfo` 二次编码 JSON | 920451 / 920230 / 942340 / 942430 | **第三方回调路径**整类免攻击规则与受限头检查，1100400 |
+| 被风控封禁的客户端拿不到 `/config`，无限重试刷出几百条事件 | 封禁 | **封禁豁免路径**（默认网关 `/config`）+ 封禁命中事件按 IP + 原因 + 路径一分钟去重 |
+
+字段级排除从 v3 起按 CRS **规则编号段**（`ctl:ruleRemoveTargetById=941000-942999;ARGS:/…/`），不再按标签：
+CRS 把 944xxx Java / Log4Shell 也标成 `attack-rce`，v2 的富文本档按 `attack-rce` 排除时连 Log4Shell 一起放过了。
+`internal/firewall/waf_v3_test.go` 用上面这些真实请求在 PL2、阈值 5 下钉住：误报全部放行，SQLi / Log4Shell / 云元数据 SSRF 照拦。
+
+另外修了「IP 查询」显示的默认封禁响应方式：以前读环境变量，现在读防火墙当前生效的设置（控制台改的那份）。
+
 ## 4. Aegis 专属规则（1101000-1101999）
 
 `internal/firewall/rules/aegis-protection.conf`，放在 901 之后（要用它初始化的计分变量），全部计分不直接拦：

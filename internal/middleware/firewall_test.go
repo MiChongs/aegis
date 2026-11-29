@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"aegis/internal/config"
+	firewalldomain "aegis/internal/domain/firewall"
 	fw "aegis/internal/firewall"
 
 	miniredis "github.com/alicebob/miniredis/v2"
@@ -300,5 +301,52 @@ func TestValidatePolicyRejectsBrokenExclusion(t *testing.T) {
 	}
 	if err := f.ValidatePolicy([]fw.CustomRule{{ID: 1, Action: fw.ActionBlock, Expression: "ip =="}}, nil); err == nil {
 		t.Fatal("broken expression must fail validation")
+	}
+}
+
+// v2 → v3：参数上限 1000 迁到 5000；手工调过的阈值（线上是 80）保留；新清单补默认值。
+func TestNormalizeFirewallConfigMigratesRulesetV2(t *testing.T) {
+	cfg := config.NormalizeFirewallConfig(config.FirewallConfig{CorazaRulesetVersion: 2, CorazaArgumentsLimit: 1000, CorazaAnomalyThreshold: 80, CorazaParanoia: 2})
+	if cfg.CorazaArgumentsLimit != 5000 || cfg.CorazaAnomalyThreshold != 80 || cfg.CorazaRulesetVersion != 3 {
+		t.Fatalf("v3 迁移不对：%+v", cfg)
+	}
+	if len(cfg.CorazaMetadataArgs) == 0 || len(cfg.BanExemptPaths) == 0 || len(cfg.CorazaCallbackPaths) == 0 || len(cfg.CorazaEnumArgs) == 0 {
+		t.Fatal("v3 新清单应补默认值")
+	}
+	again := config.NormalizeFirewallConfig(config.FirewallConfig{CorazaRulesetVersion: 3, CorazaArgumentsLimit: 1000, BanExemptPaths: []string{}})
+	if again.CorazaArgumentsLimit != 1000 || len(again.BanExemptPaths) != 0 {
+		t.Fatalf("v3 配置不应再迁移、显式清空要保留：%+v", again)
+	}
+}
+
+// 被封的 IP 仍能拿到接入网关的 /config（客户端拿不到配置会无限重试），其余路径照常按封禁处理。
+func TestBanExemptPathsBypassBans(t *testing.T) {
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mr.Close)
+	rc := redislib.NewClient(&redislib.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rc.Close() })
+	checker := &stubExtChecker{dec: firewalldomain.BanDecision{Banned: true, Mode: firewalldomain.BanModeForbidden, Reason: "banned_ip"}}
+	f, err := NewFirewall(config.FirewallConfig{Enabled: true, CorazaEnabled: true}, zap.NewNop(), rc, "aegis_test", nil, checker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.Use(RequestID(), f.Handler(), f.WAFHandler())
+	r.GET("/api/v1/apps/:appkey/config", func(c *gin.Context) { c.String(http.StatusOK, "cfg") })
+	r.GET("/api/v1/apps/:appkey/me", func(c *gin.Context) { c.String(http.StatusOK, "me") })
+	for path, want := range map[string]int{
+		"/api/v1/apps/b7784e2f/config": http.StatusOK,
+		"/api/v1/apps/b7784e2f/me":     http.StatusForbidden,
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("User-Agent", "Voyage/1.0")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s: got %d, want %d", path, rec.Code, want)
+		}
 	}
 }

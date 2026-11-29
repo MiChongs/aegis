@@ -26,6 +26,9 @@ func defaultOptions() Options {
 		BodyExemptPrefixes: cfg.CorazaBodyExemptPrefixes,
 		SensitiveArgs:      cfg.CorazaSensitiveArgs,
 		RichTextArgs:       cfg.CorazaRichTextArgs,
+		MetadataArgs:       cfg.CorazaMetadataArgs,
+		EnumArgs:           cfg.CorazaEnumArgs,
+		CallbackPaths:      cfg.CorazaCallbackPaths,
 		ExtraContentTypes:  cfg.CorazaExtraContentTypes,
 	}
 }
@@ -244,7 +247,7 @@ func TestExclusionsCompileAndApply(t *testing.T) {
 		t.Fatalf("exclusion not applied: %s", describe(res))
 	}
 	res = inspect(t, w, corpusCase{name: "same path other field", method: "POST", uri: "/api/v1/apps/voyage_main/cms/pages", contentType: "application/json",
-		body: `{"title":"<script>alert(document.cookie)</script>"}`})
+		body: `{"nickname":"<script>alert(document.cookie)</script>"}`})
 	if !res.WouldBlock {
 		t.Fatalf("exclusion must be target-scoped: %s", describe(res))
 	}
