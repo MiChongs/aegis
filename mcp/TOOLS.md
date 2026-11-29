@@ -483,15 +483,15 @@
 | `numbers_history` | 读 | 换号记录（新的在前）：旧号、新号、等级、来源（change 改号卡 / ticket 靓号券 / draw 摇号 / frozen 换回旧号 / admin 管理员指定 / grant 物品发放 / rollback 回滚）、用掉的权益。 |
 | `numbers_holds` | 读 | 号码占用列表：保留号、冻结中的旧号（带原主人）、摇号锁定的候选号，含备注与到期时间。 |
 | `numbers_inspect` | 读 | 查一个号码：等级、命中的规律、谁在用、是否被保留 / 冻结 / 锁定为候选。 |
-| `numbers_ledger` | 读 | 号码权益流水（新的在前）：每笔发放与使用的变动量、变动后余额、来源（item_grant / level / card_key / points_store / lottery / invite / leaderboard / promo / rewarded_ad / admin / change / draw / refund）与单号。 |
+| `numbers_ledger` | 读 | 号码权益流水（新的在前）：每笔发放与使用的变动量、变动后余额、来源（item_grant / level / card_key / points_store / lottery / invite / leaderboard / promo / rewarded_ad / admin / change / draw / boost 用加速卡 / refund）与单号。 |
 | `numbers_overview` | 读 | 号码总览：用户数、各级号码数、今日与近 7 天换号、今日摇号、打开的摇号单、各类占用数（保留 / 冻结 / 候选）、未用的权益合计。 |
 | `numbers_preview_odds` | 写 | 试算摇号各级出现概率：以当前设置为底、套上给出的改动（不保存），算某个号运下 0–4 级各自的概率。只算不写。 |
 | `numbers_release` | 危险 | 删掉一条号码占用：保留号放出（之后任何人可自选或摇到）、冻结的旧号提前解除（原主人失去免费换回的机会）、锁定的候选号释放。 |
 | `numbers_reserve` | 写 | 把一批号码设为保留号：用户自选与摇号都拿不到，只能管理员 force 指定。已有人在用或格式不对的跳过，结果里分 reserved / skipped。 |
 | `numbers_rollback` | 危险 | 把用户的号码回到某次换号之前的那个号（强制，不扣权益、不看冷却）。 |
 | `numbers_save_settings` | 写 | 修改号码设置：只传要改的字段，工具先读当前设置、合并后整份保存。 |
-| `numbers_settings` | 读 | 应用的号码设置：开关、可换位数范围、默认位数、是否允许自选、换号冷却、旧号冻结、摇号候选数与锁定时长、各级权重、号运、规律等级覆盖。 |
-| `numbers_user` | 读 | 一个用户的号码页：当前号码与等级、权益余额（改号卡 / 各级靓号券 / 摇号次数）、打开的摇号单、冻结中的旧号、最近换号与今日号运。 |
+| `numbers_settings` | 读 | 应用的号码设置：开关、可换位数范围、默认位数、是否允许自选、换号冷却与冷却加速卡每张缩短的小时数、旧号冻结、摇号候选数与锁定时长、各级权重、号运、规律等级覆盖。 |
+| `numbers_user` | 读 | 一个用户的号码页：当前号码与等级、权益余额（改号卡 / 各级靓号券 / 摇号次数 / 冷却加速卡）、打开的摇号单、冻结中的旧号、最近换号与今日号运。 |
 
 ## payment（17）
 
