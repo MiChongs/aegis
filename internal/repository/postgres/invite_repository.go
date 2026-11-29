@@ -941,6 +941,13 @@ func (r *Repository) grantInviteRewardsTx(ctx context.Context, tx pgx.Tx, grant 
 			}
 			result.Detail += note
 
+		case pointstore.RewardNumberBoost:
+			_, note, err := grantNumberRewardTx(ctx, tx, appID, userID, reward.Type, reward.Amount, 0, usernumber.OriginInvite, ref, grant.Title)
+			if err != nil {
+				return nil, err
+			}
+			result.Detail += note
+
 		case pointstore.RewardCosmetic:
 			// 不挂在邀请关系上的发放是推广活动（RelationID 为 0）
 			source := cosmetic.SourceInvite

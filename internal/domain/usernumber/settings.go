@@ -29,6 +29,8 @@ type Settings struct {
 	SelfPick bool `json:"selfPick"`
 	// CooldownDays 两次换号之间至少隔几天（0 不限）；管理员指定不受限
 	CooldownDays int `json:"cooldownDays"`
+	// BoostHours 一张冷却加速卡缩短几小时冷却：0 表示一张直接结束冷却
+	BoostHours int `json:"boostHours"`
 	// FreezeDays 换下来的旧号冻结几天才放出（0 立即放出）；冻结期内原主人可以免费换回
 	FreezeDays int `json:"freezeDays"`
 	// DrawCandidates 一次摇几个候选号（1–12）
@@ -114,6 +116,9 @@ func (s *Settings) Validate() error {
 	if s.CooldownDays < 0 || s.CooldownDays > 365 {
 		return errors.New("换号冷却须在 0–365 天之间")
 	}
+	if s.BoostHours < 0 || s.BoostHours > MaxBoostHours {
+		return fmt.Errorf("每张冷却加速卡缩短的时长须在 0–%d 小时之间（0 为直接结束冷却）", MaxBoostHours)
+	}
 	if s.FreezeDays < 0 || s.FreezeDays > 3650 {
 		return errors.New("旧号冻结须在 0–3650 天之间")
 	}
@@ -151,6 +156,57 @@ func (s *Settings) patternTier(key string, fallback int) int {
 
 func (s *Settings) lengthAllowed(length int) bool {
 	return length >= s.MinLength && length <= s.MaxLength
+}
+
+// ── 冷却 ──
+
+// MaxBoostHours 一张冷却加速卡最多缩短的小时数（与冷却上限 365 天同量级）。
+const MaxBoostHours = 365 * 24
+
+// CooldownEnd 冷却结束的时间：上次自己换号 + 冷却天数 − 已加速的秒数。
+// 从没自己换过号或冷却为 0 时为 nil。换号、摇号、查号与联想的冷却判定，以及 nextChangeAt，都只认这一处。
+func (s *Settings) CooldownEnd(changedAt *time.Time, boostSeconds int64) *time.Time {
+	if s.CooldownDays <= 0 || changedAt == nil {
+		return nil
+	}
+	if boostSeconds < 0 {
+		boostSeconds = 0
+	}
+	end := changedAt.Add(time.Duration(s.CooldownDays)*24*time.Hour - time.Duration(boostSeconds)*time.Second)
+	return &end
+}
+
+// NextChangeAt 冷却中时返回冷却结束的时间，不在冷却中时为 nil。
+func (s *Settings) NextChangeAt(changedAt *time.Time, boostSeconds int64, now time.Time) *time.Time {
+	end := s.CooldownEnd(changedAt, boostSeconds)
+	if end == nil || !now.Before(*end) {
+		return nil
+	}
+	return end
+}
+
+// BoostStep 冷却还剩 remaining 时，一张加速卡减掉的秒数：BoostHours 为 0 时是全部剩余（向上取整到秒，
+// 用完就不在冷却中），否则是 BoostHours 小时，但不超过剩余。remaining ≤ 0 时为 0。
+func (s *Settings) BoostStep(remaining time.Duration) int64 {
+	if remaining <= 0 {
+		return 0
+	}
+	left := int64((remaining + time.Second - 1) / time.Second)
+	if s.BoostHours <= 0 {
+		return left
+	}
+	return min(int64(s.BoostHours)*3600, left)
+}
+
+// BoostTitle 用卡那条流水的说明：结束了冷却写「冷却已结束」，否则写缩短了多少。
+func BoostTitle(stepSeconds int64, ended bool) string {
+	if ended {
+		return "冷却已结束"
+	}
+	if stepSeconds%3600 == 0 {
+		return "冷却缩短 " + strconv.FormatInt(stepSeconds/3600, 10) + " 小时"
+	}
+	return "冷却缩短 " + strconv.FormatInt((stepSeconds+59)/60, 10) + " 分钟"
 }
 
 // 号码不合法的几种情况。

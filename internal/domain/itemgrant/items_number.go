@@ -2,7 +2,7 @@ package itemgrant
 
 import "aegis/internal/domain/usernumber"
 
-// MaxNumberRights 号码权益单笔上限（改号卡、靓号券、摇号次数）。
+// MaxNumberRights 号码权益单笔上限（改号卡、靓号券、摇号次数、冷却加速卡）。
 const MaxNumberRights = 1000
 
 // validNumberText 指定号码：5–12 位、不以 0 开头的纯数字（应用的位数范围在发放时再判）。

@@ -158,7 +158,7 @@ declare type AegisGrantItemType =
   | "points" | "experience" | "vip_days" | "vip_plan" | "vip_lifetime"
   | "feature" | "feature_time" | "ad_free" | "lottery_draws" | "ai_credit"
   | "balance" | "license_days" | "device_slots"
-  | "number_change" | "number_ticket" | "number_draw" | "number_assign" | "cosmetic";
+  | "number_change" | "number_ticket" | "number_draw" | "number_boost" | "number_assign" | "cosmetic";
 
 declare interface AegisGrantItem {
   type: AegisGrantItemType;

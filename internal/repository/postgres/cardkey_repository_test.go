@@ -39,6 +39,7 @@ func TestRewardCatalogHasGrantBranch(t *testing.T) {
 		cardkeydomain.RewardNumberChange: "RewardNumberChange",
 		cardkeydomain.RewardNumberTicket: "RewardNumberTicket",
 		cardkeydomain.RewardNumberDraw:   "RewardNumberDraw",
+		cardkeydomain.RewardNumberBoost:  "RewardNumberBoost",
 		cardkeydomain.RewardCosmetic:     "RewardCosmetic",
 		cardkeydomain.RewardCoupon:       "RewardCoupon",
 	}

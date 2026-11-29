@@ -34,6 +34,7 @@ func TestLeaderboardCatalogHasGrantBranch(t *testing.T) {
 		pointstore.RewardNumberChange: "pointstore.RewardNumberChange",
 		pointstore.RewardNumberTicket: "pointstore.RewardNumberTicket",
 		pointstore.RewardNumberDraw:   "pointstore.RewardNumberDraw",
+		pointstore.RewardNumberBoost:  "pointstore.RewardNumberBoost",
 		pointstore.RewardCosmetic:     "pointstore.RewardCosmetic",
 		pointstore.RewardCoupon:       "pointstore.RewardCoupon",
 	}

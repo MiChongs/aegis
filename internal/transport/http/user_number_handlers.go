@@ -24,6 +24,12 @@ type UserNumberChangeRequest struct {
 	UseLevel int    `json:"useLevel"`
 }
 
+// UserNumberBoostRequest 用一张冷却加速卡。
+type UserNumberBoostRequest struct {
+	// RequestID 客户端生成（8–64 位，建议 UUID），网络重试时带同一个值不会多扣
+	RequestID string `json:"requestId"`
+}
+
 // UserNumberPage 分页结果。
 type UserNumberPage[T any] struct {
 	Items []T   `json:"items"`
@@ -162,6 +168,33 @@ func (h *Handler) AppChangeUserNumber(c *gin.Context) {
 		return
 	}
 	response.Success(c, http.StatusOK, "号码已更换", result)
+}
+
+// AppBoostUserNumberCooldown 用一张冷却加速卡缩短换号冷却：返回新的 nextChangeAt 与剩余张数。
+func (h *Handler) AppBoostUserNumberCooldown(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		return
+	}
+	if !h.userNumberReady(c) {
+		return
+	}
+	var req UserNumberBoostRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	result, err := h.userNumber.Boost(c.Request.Context(), session.AppID, session.UserID, req.RequestID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	message := "冷却已缩短"
+	if result.NextChangeAt == nil {
+		message = "冷却已结束"
+	}
+	response.Success(c, http.StatusOK, message, result)
 }
 
 // AppUserNumberHistory 我的换号记录。

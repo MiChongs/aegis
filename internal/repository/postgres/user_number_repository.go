@@ -35,6 +35,8 @@ var (
 	ErrUserNumberHistoryMissing = errors.New("user number: history not found")
 	ErrUserNumberBalance        = errors.New("user number: balance would go negative")
 	ErrUserNumberSelfPickOff    = errors.New("user number: self pick disabled")
+	ErrUserNumberNotCooling     = errors.New("user number: not in cooldown")
+	ErrUserNumberNoBoost        = errors.New("user number: no cooldown boost card left")
 )
 
 // UserNumberCooldownError 冷却中，Until 之后才能再换。
@@ -104,13 +106,16 @@ type UserNumberRecord struct {
 	Number    int64
 	Tier      int
 	ChangedAt *time.Time
+	// BoostSeconds 本轮冷却已被加速卡减掉的秒数（下一次自己换号时清零）
+	BoostSeconds int64
 }
 
 // GetUserNumber 用户当前的号码；用户不存在时 ErrUserNumberUserNotFound。
 func (r *Repository) GetUserNumber(ctx context.Context, appID, userID int64) (*UserNumberRecord, error) {
 	rec := &UserNumberRecord{UserID: userID}
-	err := r.pool.QueryRow(ctx, `SELECT number, number_tier, number_changed_at FROM users WHERE appid = $1 AND id = $2`,
-		appID, userID).Scan(&rec.Number, &rec.Tier, &rec.ChangedAt)
+	err := r.pool.QueryRow(ctx, `SELECT number, number_tier, number_changed_at, number_cooldown_boost_seconds
+FROM users WHERE appid = $1 AND id = $2`,
+		appID, userID).Scan(&rec.Number, &rec.Tier, &rec.ChangedAt, &rec.BoostSeconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUserNumberUserNotFound
 	}
@@ -148,7 +153,7 @@ func (r *Repository) FindUserIDByNumber(ctx context.Context, appID, number int64
 	return id, err
 }
 
-// ListUserNumberRights 一个人的全部权益：改号卡、四级靓号券（由低到高，没有的余额为 0）、摇号次数。
+// ListUserNumberRights 一个人的全部权益：改号卡、四级靓号券（由低到高，没有的余额为 0）、摇号次数、冷却加速卡。
 func (r *Repository) ListUserNumberRights(ctx context.Context, appID, userID int64) (usernumber.Rights, error) {
 	return listUserNumberRights(ctx, r.pool, appID, userID)
 }
@@ -193,6 +198,9 @@ func listUserNumberRights(ctx context.Context, q numberQuerier, appID, userID in
 	draw := get(usernumber.RightDraw, 0)
 	out.Draw = draw.Balance
 	out.Items = append(out.Items, draw)
+	boost := get(usernumber.RightBoost, 0)
+	out.Boost = boost.Balance
+	out.Items = append(out.Items, boost)
 	return out, nil
 }
 
@@ -272,9 +280,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 	return err
 }
 
-// consumeUserNumberRightTx 扣一份权益，扣不到报 noRight。
+// consumeUserNumberRightTx 扣一份权益，扣不到报 noRight。title 写进流水（可空）。
 func consumeUserNumberRightTx(ctx context.Context, tx pgx.Tx, appID, userID int64, kind string, level int,
-	origin, ref string, noRight error) error {
+	origin, ref, title string, noRight error) error {
 	var balance int64
 	err := tx.QueryRow(ctx, `UPDATE user_number_rights SET balance = balance - 1, used = used + 1, updated_at = NOW()
 WHERE appid = $1 AND user_id = $2 AND kind = $3 AND level = $4 AND balance > 0
@@ -285,7 +293,7 @@ RETURNING balance`, appID, userID, kind, level).Scan(&balance)
 	if err != nil {
 		return err
 	}
-	return insertUserNumberLedgerTx(ctx, tx, appID, userID, kind, level, -1, balance, origin, ref, "", "")
+	return insertUserNumberLedgerTx(ctx, tx, appID, userID, kind, level, -1, balance, origin, ref, title, "")
 }
 
 // ── 占用与可用性 ──
@@ -385,25 +393,24 @@ type lockedUserNumber struct {
 	number    int64
 	tier      int
 	changedAt *time.Time
+	boost     int64
 }
 
 func lockUserNumberTx(ctx context.Context, tx pgx.Tx, appID, userID int64) (lockedUserNumber, error) {
 	var cur lockedUserNumber
-	err := tx.QueryRow(ctx, `SELECT number, number_tier, number_changed_at FROM users WHERE appid = $1 AND id = $2 FOR UPDATE`,
-		appID, userID).Scan(&cur.number, &cur.tier, &cur.changedAt)
+	err := tx.QueryRow(ctx, `SELECT number, number_tier, number_changed_at, number_cooldown_boost_seconds
+FROM users WHERE appid = $1 AND id = $2 FOR UPDATE`,
+		appID, userID).Scan(&cur.number, &cur.tier, &cur.changedAt, &cur.boost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cur, ErrUserNumberUserNotFound
 	}
 	return cur, err
 }
 
-func cooldownErr(settings usernumber.Settings, changedAt *time.Time, now time.Time) error {
-	if settings.CooldownDays <= 0 || changedAt == nil {
-		return nil
-	}
-	until := changedAt.Add(time.Duration(settings.CooldownDays) * 24 * time.Hour)
-	if now.Before(until) {
-		return &UserNumberCooldownError{Until: until}
+// cooldownErr 冷却中报 UserNumberCooldownError（结束时间已扣掉加速卡减掉的部分）。
+func cooldownErr(settings usernumber.Settings, cur lockedUserNumber, now time.Time) error {
+	if until := settings.NextChangeAt(cur.changedAt, cur.boost, now); until != nil {
+		return &UserNumberCooldownError{Until: *until}
 	}
 	return nil
 }
@@ -424,14 +431,17 @@ type numberSwitch struct {
 
 // applyUserNumberSwitchTx 换上新号：写 users（唯一索引兜底并发抢号）、清掉新号的占用、冻结旧号、记历史。
 func applyUserNumberSwitchTx(ctx context.Context, tx pgx.Tx, sw numberSwitch) (*usernumber.History, error) {
-	// 冷却只算用户自己换的（改号卡、靓号券、摇号、换回冻结号）：管理员指定、物品发放、回滚不占用户的换号额度
+	// 冷却只算用户自己换的（改号卡、靓号券、摇号、换回冻结号）：管理员指定、物品发放、回滚不占用户的换号额度。
+	// 自己换号开始新一轮冷却，上一轮用加速卡减掉的秒数随之清零
 	changedAt := any(nil)
 	switch sw.source {
 	case usernumber.SourceChange, usernumber.SourceTicket, usernumber.SourceDraw, usernumber.SourceFrozen:
 		changedAt = sw.now
 	}
 	if _, err := tx.Exec(ctx, `UPDATE users SET number = $3, number_tier = $4,
-    number_changed_at = COALESCE($5::timestamptz, number_changed_at), updated_at = NOW()
+    number_changed_at = COALESCE($5::timestamptz, number_changed_at),
+    number_cooldown_boost_seconds = CASE WHEN $5::timestamptz IS NULL THEN number_cooldown_boost_seconds ELSE 0 END,
+    updated_at = NOW()
 WHERE appid = $1 AND id = $2`, sw.appID, sw.userID, sw.newNumber, sw.tier, changedAt); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -491,7 +501,7 @@ func (r *Repository) ChangeUserNumber(ctx context.Context, req usernumber.Change
 		if cur.number == req.Number {
 			return ErrUserNumberSame
 		}
-		if err := cooldownErr(settings, cur.changedAt, now); err != nil {
+		if err := cooldownErr(settings, cur, now); err != nil {
 			return err
 		}
 		avail, err := checkUserNumber(ctx, tx, req.AppID, req.Number)
@@ -532,7 +542,7 @@ func (r *Repository) ChangeUserNumber(ctx context.Context, req usernumber.Change
 				}
 			}
 			if err := consumeUserNumberRightTx(ctx, tx, req.AppID, req.UserID, kind, level, usernumber.OriginChange,
-				strconv.FormatInt(req.Number, 10), ErrUserNumberNoRight); err != nil {
+				strconv.FormatInt(req.Number, 10), "", ErrUserNumberNoRight); err != nil {
 				return err
 			}
 			sw.rightKind, sw.rightLevel = kind, level
@@ -550,14 +560,63 @@ func (r *Repository) ChangeUserNumber(ctx context.Context, req usernumber.Change
 			return err
 		}
 		old := cur.number
-		result = &usernumber.ChangeResult{Number: req.Number, Tier: tier, OldNumber: &old, Source: sw.source, Used: used, Rights: rights}
-		if settings.CooldownDays > 0 {
-			next := now.Add(time.Duration(settings.CooldownDays) * 24 * time.Hour)
-			result.NextChangeAt = &next
-		}
+		result = &usernumber.ChangeResult{Number: req.Number, Tier: tier, OldNumber: &old, Source: sw.source, Used: used, Rights: rights,
+			NextChangeAt: settings.NextChangeAt(&now, 0, now)}
 		return nil
 	})
 	return result, err
+}
+
+// BoostUserNumberCooldown 用一张冷却加速卡：锁用户行 → 同一个 requestId 用过就返回现状（不再扣卡）→
+// 判在不在冷却中 → 扣一张卡（流水 origin=boost、ref=requestId）→ 累加 number_cooldown_boost_seconds。
+// 不在冷却中报 ErrUserNumberNotCooling（不扣卡），没卡报 ErrUserNumberNoBoost。
+func (r *Repository) BoostUserNumberCooldown(ctx context.Context, appID, userID int64, requestID string,
+	settings usernumber.Settings, now time.Time) (*usernumber.BoostResult, error) {
+	result := &usernumber.BoostResult{}
+	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		cur, err := lockUserNumberTx(ctx, tx, appID, userID)
+		if err != nil {
+			return err
+		}
+		var seen int
+		err = tx.QueryRow(ctx, `SELECT 1 FROM user_number_ledger
+WHERE appid = $1 AND user_id = $2 AND origin = 'boost' AND ref = $3 LIMIT 1`, appID, userID, requestID).Scan(&seen)
+		switch {
+		case err == nil:
+			// 用户行锁住之后才查：同一个 requestId 的并发重试排在后面，看得到前一笔的流水
+			result.Replayed = true
+		case errors.Is(err, pgx.ErrNoRows):
+			next := settings.NextChangeAt(cur.changedAt, cur.boost, now)
+			if next == nil {
+				return ErrUserNumberNotCooling
+			}
+			step := settings.BoostStep(next.Sub(now))
+			ended := settings.NextChangeAt(cur.changedAt, cur.boost+step, now) == nil
+			if err := consumeUserNumberRightTx(ctx, tx, appID, userID, usernumber.RightBoost, 0, usernumber.OriginBoost,
+				requestID, usernumber.BoostTitle(step, ended), ErrUserNumberNoBoost); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE users SET number_cooldown_boost_seconds = number_cooldown_boost_seconds + $3,
+    updated_at = NOW() WHERE appid = $1 AND id = $2`, appID, userID, step); err != nil {
+				return err
+			}
+			cur.boost += step
+			result.BoostedSeconds = step
+		default:
+			return err
+		}
+		rights, err := listUserNumberRights(ctx, tx, appID, userID)
+		if err != nil {
+			return err
+		}
+		result.NextChangeAt = settings.NextChangeAt(cur.changedAt, cur.boost, now)
+		result.Remaining, result.Rights = rights.Boost, rights
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func pickFromDrawTx(ctx context.Context, tx pgx.Tx, appID, userID, drawID, number int64, now time.Time) error {
@@ -655,7 +714,7 @@ func (r *Repository) CreateUserNumberDraw(ctx context.Context, appID, userID int
 		if err != nil {
 			return err
 		}
-		if err := cooldownErr(settings, cur.changedAt, now); err != nil {
+		if err := cooldownErr(settings, cur, now); err != nil {
 			return err
 		}
 		if err := closeOpenDrawsTx(ctx, tx, appID, userID, usernumber.DrawDiscarded, now); err != nil {
@@ -691,7 +750,7 @@ WHERE user_number_holds.expires_at IS NOT NULL AND user_number_holds.expires_at 
 			return ErrUserNumberNoCandidates
 		}
 		if err := consumeUserNumberRightTx(ctx, tx, appID, userID, usernumber.RightDraw, 0, usernumber.OriginDraw,
-			strconv.FormatInt(draw.ID, 10), ErrUserNumberNoDrawRight); err != nil {
+			strconv.FormatInt(draw.ID, 10), "", ErrUserNumberNoDrawRight); err != nil {
 			return err
 		}
 		raw, _ := json.Marshal(draw.Candidates)
@@ -1008,6 +1067,7 @@ const (
 	RewardNumberChange = "number_change"
 	RewardNumberTicket = "number_ticket"
 	RewardNumberDraw   = "number_draw"
+	RewardNumberBoost  = "number_boost"
 )
 
 // numberRewardRight 奖励类型 → 权益种类与等级（靓号券的等级在 refId 里，1–4）。
@@ -1017,6 +1077,8 @@ func numberRewardRight(rewardType string, refID int64) (string, int, error) {
 		return usernumber.RightChange, 0, nil
 	case RewardNumberDraw:
 		return usernumber.RightDraw, 0, nil
+	case RewardNumberBoost:
+		return usernumber.RightBoost, 0, nil
 	case RewardNumberTicket:
 		if refID < 1 || refID > 4 {
 			return "", 0, fmt.Errorf("靓号券等级须为 1–4，实际 %d", refID)

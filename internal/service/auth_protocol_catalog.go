@@ -262,8 +262,10 @@ var gatewayOperations = []authprotocol.Operation{
 		Summary: "放弃打开的摇号单（次数不退），候选号释放"},
 	{Key: "numberChange", Method: "POST", Path: "/numbers/change", Auth: true,
 		Summary: "换号：{number, drawId?, useKind?, useLevel?}；不指定权益时自动用最便宜的够用的一份"},
+	{Key: "numberBoost", Method: "POST", Path: "/numbers/boost", Auth: true,
+		Summary: "用一张冷却加速卡缩短换号冷却（rules.boostHours 为 0 时直接结束）：{requestId} 幂等；返回 nextChangeAt 与剩余张数 remaining；不在冷却中不扣卡"},
 	{Key: "numberHistory", Method: "GET", Path: "/numbers/history", Auth: true, Summary: "我的换号记录"},
-	{Key: "numberLedger", Method: "GET", Path: "/numbers/ledger", Auth: true, Summary: "我的号码权益流水（改号卡、靓号券、摇号次数的获得与使用）"},
+	{Key: "numberLedger", Method: "GET", Path: "/numbers/ledger", Auth: true, Summary: "我的号码权益流水（改号卡、靓号券、摇号次数、冷却加速卡的获得与使用）"},
 	// 抽奖：抽中什么只由服务端决定并在同一个事务里到账，客户端只说用哪一种次数抽一次。
 	// 次数三种来源：每日免费（free）、抽奖次数余额（bonus，看激励广告 / 卡密 / 积分商城等发放）、积分（points）。
 	// 扣除顺序只有一条：今日免费 → 赠送的次数 → 兑换的次数 → 积分；source 只是「最多用到这一档」，免费永远先扣。
@@ -769,6 +771,10 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 	{Code: errCodeUserNumberSame, Name: "NUMBER_SAME", Message: "与当前号码相同", Recovery: authprotocol.RecoveryNone},
 	{Code: errCodeUserNumberNoCandidates, Name: "NUMBER_POOL_BUSY", Message: "没有摇到空闲的候选号", Recovery: authprotocol.RecoveryNone,
 		Hint: "次数未扣，稍后重试"},
+	{Code: errCodeUserNumberNotCooling, Name: "NUMBER_NOT_COOLING", Message: "当前不在换号冷却中", Recovery: authprotocol.RecoveryNone,
+		Hint: "加速卡未扣；/numbers/me 的 nextChangeAt 为空时隐藏加速入口"},
+	{Code: errCodeUserNumberNoBoost, Name: "NUMBER_NO_BOOST", Message: "冷却加速卡不足", Recovery: authprotocol.RecoveryNone,
+		Hint: "rights.boost 为 0；加速卡来自积分商城、物品发放、卡密、抽奖等渠道"},
 	// ── 积分商城 ──
 	// 与 /points/store 里每件商品的 availability.reason 一一对应：列表上灰着的原因与点了之后的报错是同一句话。
 	{Code: errCodePointsStoreDisabled, Name: "POINTS_STORE_DISABLED", Message: "积分商城暂未开放",

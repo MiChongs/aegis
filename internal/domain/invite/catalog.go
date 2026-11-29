@@ -30,6 +30,7 @@ var rewardTypes = []string{
 	pointstore.RewardNumberChange,
 	pointstore.RewardNumberTicket,
 	pointstore.RewardNumberDraw,
+	pointstore.RewardNumberBoost,
 	pointstore.RewardCosmetic,
 	pointstore.RewardCoupon,
 }

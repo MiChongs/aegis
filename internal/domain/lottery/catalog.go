@@ -22,10 +22,11 @@ const (
 	KindExperience   = pointstore.RewardExperience
 	KindLotteryDraws = pointstore.RewardLotteryDraws
 	KindManual       = pointstore.RewardManual
-	// 用户号码的权益（docs/user-number.md）：改号卡、靓号券（refId 为等级 1–4）、摇号次数
+	// 用户号码的权益（docs/user-number.md）：改号卡、靓号券（refId 为等级 1–4）、摇号次数、冷却加速卡
 	KindNumberChange = pointstore.RewardNumberChange
 	KindNumberTicket = pointstore.RewardNumberTicket
 	KindNumberDraw   = pointstore.RewardNumberDraw
+	KindNumberBoost  = pointstore.RewardNumberBoost
 	// KindCosmetic 个性装扮（docs/cosmetics.md）：refId 装扮编号，amount 天数（0 为永久）
 	KindCosmetic = pointstore.RewardCosmetic
 	// KindCoupon 优惠券（docs/coupons.md）：refId 券编号，amount 张数
@@ -71,6 +72,7 @@ var kinds = []string{
 	KindNumberChange,
 	KindNumberTicket,
 	KindNumberDraw,
+	KindNumberBoost,
 	KindCosmetic,
 	KindCoupon,
 	KindManual,

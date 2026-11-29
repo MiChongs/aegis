@@ -87,6 +87,7 @@ var allowedRewardTypes = []string{
 	cardkeydomain.RewardNumberChange,
 	cardkeydomain.RewardNumberTicket,
 	cardkeydomain.RewardNumberDraw,
+	cardkeydomain.RewardNumberBoost,
 	RewardFeatureMinutes,
 	RewardAICredit,
 }

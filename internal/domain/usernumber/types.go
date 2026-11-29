@@ -19,6 +19,8 @@
 //	靓号券（ticket）    带等级 1–4：自选不高于该级的号（也能用来换普通号）
 //	摇号次数（draw）    摇一次给 N 个候选号、锁定若干分钟，任选其一直接换上（不再扣别的权益）；
 //	                    各级出现的概率按应用的权重算，非普通级的权重乘以今日号运（每日运气 × 至尊加成）
+//	冷却加速卡（boost） 缩短当前剩余的换号冷却：应用设置 boostHours 为 0 时一张直接结束冷却，
+//	                    大于 0 时一张减这么多小时；不在冷却中时不能用
 //
 // 权益是计数账户（user_number_rights）+ 流水（user_number_ledger），由全站各发放渠道
 // （物品发放、等级、卡密、积分商城、抽奖、邀请、排行榜、推广、激励广告）在各自事务里发放。
@@ -87,12 +89,13 @@ const (
 	RightChange = "change"
 	RightTicket = "ticket"
 	RightDraw   = "draw"
+	RightBoost  = "boost"
 )
 
-// ValidRight 种类与等级是否成对：改号卡与摇号次数的 level 恒为 0，靓号券 1–4。
+// ValidRight 种类与等级是否成对：改号卡、摇号次数与冷却加速卡的 level 恒为 0，靓号券 1–4。
 func ValidRight(kind string, level int) bool {
 	switch kind {
-	case RightChange, RightDraw:
+	case RightChange, RightDraw, RightBoost:
 		return level == 0
 	case RightTicket:
 		return level >= TierFine && level <= TierSupreme
@@ -107,6 +110,8 @@ func RightName(kind string, level int) string {
 		return "改号卡"
 	case RightDraw:
 		return "摇号次数"
+	case RightBoost:
+		return "冷却加速卡"
 	case RightTicket:
 		return TierOf(level).Name + "靓号券"
 	}
@@ -128,6 +133,8 @@ const (
 	// OriginChange 换号用掉 / 摇号用掉
 	OriginChange = "change"
 	OriginDraw   = "draw"
+	// OriginBoost 用冷却加速卡缩短换号冷却（ref 为客户端的 requestId，幂等靠它）
+	OriginBoost = "boost"
 	// OriginRefund 换号失败退回（事务回滚之外的情形，例如摇号单过期前主动放弃不退，这里留作人工退回）
 	OriginRefund = "refund"
 )
@@ -145,6 +152,7 @@ var originLabels = map[string]string{
 	OriginAdmin:       "管理员调整",
 	OriginChange:      "更换号码",
 	OriginDraw:        "摇号",
+	OriginBoost:       "冷却加速",
 	OriginRefund:      "退回",
 }
 
@@ -200,10 +208,11 @@ type Right struct {
 	Used    int64  `json:"used"`
 }
 
-// Rights 一个人的全部权益，按 改号卡、靓号券（由低到高）、摇号次数 排。没有的种类余额为 0。
+// Rights 一个人的全部权益，按 改号卡、靓号券（由低到高）、摇号次数、冷却加速卡 排。没有的种类余额为 0。
 type Rights struct {
 	Change  int64   `json:"change"`
 	Draw    int64   `json:"draw"`
+	Boost   int64   `json:"boost"`
 	Tickets []Right `json:"tickets"`
 	Items   []Right `json:"items"`
 }
@@ -215,6 +224,8 @@ func (r Rights) Balance(kind string, level int) int64 {
 		return r.Change
 	case RightDraw:
 		return r.Draw
+	case RightBoost:
+		return r.Boost
 	case RightTicket:
 		for _, t := range r.Tickets {
 			if t.Level == level {
@@ -337,6 +348,19 @@ type ChangeResult struct {
 	Patterns  []string `json:"patterns,omitempty"`
 	// NextChangeAt 下一次可以换号的时间（没有冷却时为空）
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty"`
+}
+
+// BoostResult 用一张冷却加速卡的结果。
+type BoostResult struct {
+	// NextChangeAt 加速后的下一次可换号时间；冷却已结束时为空
+	NextChangeAt *time.Time `json:"nextChangeAt,omitempty"`
+	// BoostedSeconds 这一张减掉的冷却秒数（重放时为第一次的值）
+	BoostedSeconds int64 `json:"boostedSeconds"`
+	// Remaining 剩余的冷却加速卡张数
+	Remaining int64  `json:"remaining"`
+	Rights    Rights `json:"rights"`
+	// Replayed 同一个 requestId 已经用过卡：这次没有再扣，返回的是现在的状态
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 // AssignRequest 管理员或物品发放直接指定号码。

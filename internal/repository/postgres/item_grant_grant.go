@@ -230,6 +230,13 @@ func (r *Repository) grantItemTx(ctx context.Context, tx pgx.Tx, grant itemGrant
 		}
 		result.Detail += note
 
+	case itemgrant.ItemNumberBoost:
+		_, note, err := grantNumberRewardTx(ctx, tx, appID, userID, item.Type, item.Amount, 0, usernumber.OriginItemGrant, grant.RecordNo, grant.Title)
+		if err != nil {
+			return result, err
+		}
+		result.Detail += note
+
 	case itemgrant.ItemNumberAssign:
 		note, err := assignNumberRewardTx(ctx, tx, appID, userID, item.Text, grant.Title)
 		if err != nil {

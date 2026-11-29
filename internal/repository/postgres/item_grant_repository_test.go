@@ -33,6 +33,7 @@ func TestItemCatalogHasGrantBranch(t *testing.T) {
 		itemgrant.ItemNumberChange: "itemgrant.ItemNumberChange",
 		itemgrant.ItemNumberTicket: "itemgrant.ItemNumberTicket",
 		itemgrant.ItemNumberDraw:   "itemgrant.ItemNumberDraw",
+		itemgrant.ItemNumberBoost:  "itemgrant.ItemNumberBoost",
 		itemgrant.ItemNumberAssign: "itemgrant.ItemNumberAssign",
 		itemgrant.ItemCosmetic:     "itemgrant.ItemCosmetic",
 		itemgrant.ItemCoupon:       "itemgrant.ItemCoupon",

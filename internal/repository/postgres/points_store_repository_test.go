@@ -29,6 +29,7 @@ func TestPointsStoreCatalogHasGrantBranch(t *testing.T) {
 		pointstore.RewardNumberChange: "RewardNumberChange",
 		pointstore.RewardNumberTicket: "RewardNumberTicket",
 		pointstore.RewardNumberDraw:   "RewardNumberDraw",
+		pointstore.RewardNumberBoost:  "RewardNumberBoost",
 		pointstore.RewardCosmetic:     "RewardCosmetic",
 		pointstore.RewardCoupon:       "RewardCoupon",
 	}

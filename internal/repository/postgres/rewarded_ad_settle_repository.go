@@ -492,6 +492,13 @@ func (r *Repository) grantAdRewardsTx(ctx context.Context, tx pgx.Tx, view *rewa
 			}
 			result.Detail = cardkeydomain.DescribeReward(reward) + note
 
+		case cardkeydomain.RewardNumberBoost:
+			_, note, err := grantNumberRewardTx(ctx, tx, view.AppID, view.UserID, reward.Type, reward.Amount, 0, usernumber.OriginRewardedAd, view.TransID, source)
+			if err != nil {
+				return nil, err
+			}
+			result.Detail = cardkeydomain.DescribeReward(reward) + note
+
 		default:
 			// 目录里有、这里没有 —— 由测试挡在合并之前；运行期走到这里说明配置绕过了校验。
 			return nil, errors.New("rewarded ad: unsupported reward type " + reward.Type)

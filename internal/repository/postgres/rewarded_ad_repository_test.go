@@ -32,6 +32,7 @@ func TestRewardedAdCatalogHasGrantBranch(t *testing.T) {
 		cardkeydomain.RewardNumberChange: "cardkeydomain.RewardNumberChange",
 		cardkeydomain.RewardNumberTicket: "cardkeydomain.RewardNumberTicket",
 		cardkeydomain.RewardNumberDraw:   "cardkeydomain.RewardNumberDraw",
+		cardkeydomain.RewardNumberBoost:  "cardkeydomain.RewardNumberBoost",
 	}
 	offered := map[string]bool{}
 	for _, spec := range rewardedad.RewardCatalog() {
