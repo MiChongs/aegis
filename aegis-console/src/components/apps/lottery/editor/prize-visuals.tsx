@@ -1,6 +1,6 @@
 "use client";
 
-import { Award, BadgeCheck, Clock, Coins, Crown, Dices, Gem, Gift, Hash, KeyRound, type LucideIcon, Package, ShieldOff, Shirt, Smile, Sparkles, Ticket, TicketPercent, Wallet } from "lucide-react";
+import { Award, BadgeCheck, Clock, Coins, Crown, Dices, FastForward, Gem, Gift, Hash, KeyRound, type LucideIcon, Package, ShieldOff, Shirt, Smile, Sparkles, Ticket, TicketPercent, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -126,6 +126,13 @@ const KIND_VISUALS: Record<string, KindVisual> = {
     fill: "bg-cyan-400",
     ring: "ring-cyan-500/60",
     stroke: "stroke-cyan-400"
+  },
+  number_boost: {
+    icon: FastForward,
+    tone: "bg-blue-500/12 text-blue-600 dark:text-blue-400",
+    fill: "bg-blue-400",
+    ring: "ring-blue-500/60",
+    stroke: "stroke-blue-400"
   },
   cosmetic: {
     icon: Shirt,

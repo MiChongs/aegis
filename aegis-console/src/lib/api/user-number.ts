@@ -57,6 +57,8 @@ export function numberRightName(kind: string, level = 0) {
       return "改号卡";
     case "draw":
       return "摇号次数";
+    case "boost":
+      return "冷却加速卡";
     case "ticket":
       return numberTicketName(level);
   }
@@ -65,7 +67,7 @@ export function numberRightName(kind: string, level = 0) {
 
 // ── 目录 ──
 
-export type NumberRightKind = "change" | "ticket" | "draw";
+export type NumberRightKind = "change" | "ticket" | "draw" | "boost";
 
 export type NumberPattern = {
   key: string;
@@ -88,6 +90,8 @@ export type NumberRight = {
 export type NumberRights = {
   change: number;
   draw: number;
+  /** 冷却加速卡余额（老后端没有这个字段） */
+  boost?: number;
   tickets: NumberRight[] | null;
   items: NumberRight[] | null;
 };
@@ -109,6 +113,8 @@ export type NumberSettings = {
   defaultLength: number;
   selfPick: boolean;
   cooldownDays: number;
+  /** 一张冷却加速卡缩短几小时冷却；0 为一张直接结束冷却 */
+  boostHours?: number;
   freezeDays: number;
   drawCandidates: number;
   drawHoldMinutes: number;
@@ -130,6 +136,7 @@ export function defaultNumberSettings(): NumberSettings {
     defaultLength: 9,
     selfPick: true,
     cooldownDays: 7,
+    boostHours: 0,
     freezeDays: 90,
     drawCandidates: 6,
     drawHoldMinutes: 15,

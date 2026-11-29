@@ -42,6 +42,7 @@ export function validateNumberSettings(s: NumberSettings, limits?: NumberCatalog
   if (s.minLength < hardMin || s.maxLength > hardMax || s.minLength > s.maxLength) return `位数范围须在 ${hardMin}–${hardMax} 之间且最短不大于最长`;
   if (s.defaultLength < minDefault || s.defaultLength > hardMax) return `默认位数须在 ${minDefault}–${hardMax} 之间`;
   if (s.cooldownDays < 0 || s.cooldownDays > 365) return "换号冷却须在 0–365 天之间";
+  if ((s.boostHours ?? 0) < 0 || (s.boostHours ?? 0) > 8760) return "冷却加速卡每张缩短的时长须在 0–8760 小时之间";
   if (s.freezeDays < 0 || s.freezeDays > 3650) return "旧号冻结须在 0–3650 天之间";
   if (s.drawCandidates < 1 || s.drawCandidates > 12) return "候选数须在 1–12 之间";
   if (s.drawHoldMinutes < 1 || s.drawHoldMinutes > 120) return "锁定时间须在 1–120 分钟之间";
@@ -158,7 +159,7 @@ export function NumberSettingsPanel({
       </div>
 
       <SectionCard icon={<Clock className="size-4" />} title="换号规则">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           <NumberField
             label="换号冷却"
             unit="天"
@@ -167,6 +168,16 @@ export function NumberSettingsPanel({
             value={String(settings.cooldownDays)}
             onChange={(v) => patch("cooldownDays", toInt(v))}
             hint="0 不限"
+            disabled={readOnly}
+          />
+          <NumberField
+            label="冷却加速卡每张缩短"
+            unit="小时"
+            min={0}
+            max={8760}
+            value={String(settings.boostHours ?? 0)}
+            onChange={(v) => patch("boostHours", toInt(v))}
+            hint="0 为一张直接结束冷却"
             disabled={readOnly}
           />
           <NumberField

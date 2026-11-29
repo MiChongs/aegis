@@ -532,7 +532,8 @@ const WHEEL_FILL: Record<string, string> = {
   manual: "fill-orange-400",
   number_change: "fill-indigo-400",
   number_ticket: "fill-yellow-400",
-  number_draw: "fill-cyan-400"
+  number_draw: "fill-cyan-400",
+  number_boost: "fill-blue-400"
 };
 
 function WheelRow({

@@ -32,7 +32,8 @@ type RecordKind = (typeof KINDS)[number]["key"];
 const RIGHT_KIND_OPTIONS = [
   { value: "change", label: "改号卡" },
   { value: "ticket", label: "靓号券" },
-  { value: "draw", label: "摇号次数" }
+  { value: "draw", label: "摇号次数" },
+  { value: "boost", label: "冷却加速卡" }
 ];
 
 function TimeCell({ value }: { value: string }) {
