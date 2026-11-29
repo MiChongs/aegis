@@ -897,6 +897,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/v1/apps/{appkey}/notifications/read-all"):                                                   NotificationReadAllRequest{},             // ReadAllNotifications
 		routeKey("POST", "/api/v1/apps/{appkey}/notifications/read-batch"):                                                 NotificationReadBatchRequest{},           // ReadNotificationsBatch
 		routeKey("POST", "/api/v1/apps/{appkey}/notifications/unread"):                                                     NotificationReadRequest{},                // UnreadNotification
+		routeKey("POST", "/api/v1/apps/{appkey}/numbers/boost"):                                                            UserNumberBoostRequest{},                 // AppBoostUserNumberCooldown
 		routeKey("POST", "/api/v1/apps/{appkey}/numbers/change"):                                                           UserNumberChangeRequest{},                // AppChangeUserNumber
 		routeKey("GET", "/api/v1/apps/{appkey}/pay/methods"):                                                               PaymentMethodsQuery{},                    // UserPaymentMethods
 		routeKey("GET", "/api/v1/apps/{appkey}/pay/orders"):                                                                UserPaymentOrdersQuery{},                 // PaymentOrders

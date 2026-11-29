@@ -409,3 +409,179 @@ func TestUserNumberLoginIntegration(t *testing.T) {
 		t.Fatalf("number login disabled: %v", got)
 	}
 }
+
+// 冷却加速卡：不在冷却中不能用（不扣卡）→ 换号进冷却 → 一张直接结束冷却（默认 boostHours=0），
+// 上次换号时间不变 → 同一个 requestId 重放不再扣 → 再换号时加速清零 → boostHours=24 时一张减一天、
+// 换号与摇号的冷却判定一起提前 → 卡用完报 42956 → 流水 origin=boost、余额与流水对平。
+//
+// AEGIS_TEST_PG_DSN=postgres://postgres@127.0.0.1:55465/postgres go test ./internal/service -run TestUserNumberBoostIntegration
+func TestUserNumberBoostIntegration(t *testing.T) {
+	ctx, pool := openTestDatabase(t)
+	pg := pgrepo.New(pool)
+	numbers := NewUserNumberService(zap.NewNop(), pg, nil)
+	clock := time.Now().Truncate(time.Second)
+	numbers.now = func() time.Time { return clock }
+
+	const appID = int64(33010)
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (id, name) VALUES ($1, 'user-number-boost') ON CONFLICT DO NOTHING`, appID); err != nil {
+		t.Fatal(err)
+	}
+	erin := insertTestUser(t, ctx, pool, appID, "unb-erin", "0")
+	code := func(err error) int {
+		t.Helper()
+		var appErr *apperrors.AppError
+		if errors.As(err, &appErr) {
+			return appErr.Code
+		}
+		t.Fatalf("not an app error: %v", err)
+		return 0
+	}
+	near := func(got *time.Time, want time.Time) bool {
+		return got != nil && got.Sub(want).Abs() < time.Second
+	}
+
+	// 没换过号：不在冷却中，没卡也先报不在冷却中
+	if _, err := numbers.Boost(ctx, appID, erin, "boost-req-0000"); code(err) != errCodeUserNumberNotCooling {
+		t.Fatalf("boost without cooldown: %v", err)
+	}
+	// requestId 太短
+	if _, err := numbers.Boost(ctx, appID, erin, "short"); code(err) != 40000 {
+		t.Fatalf("short requestId: %v", err)
+	}
+
+	// 发卡：改号卡 3、加速卡 2（数据库约束要放行 boost）；管理端调整也认 boost
+	for _, g := range []usernumber.Grant{
+		{AppID: appID, UserID: erin, Kind: usernumber.RightChange, Amount: 3, Origin: usernumber.OriginItemGrant},
+		{AppID: appID, UserID: erin, Kind: usernumber.RightBoost, Amount: 2, Origin: usernumber.OriginPointsStore, Ref: "R1"},
+	} {
+		if _, err := pg.GrantUserNumberRight(ctx, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rights, err := numbers.AdjustRight(ctx, appID, erin, usernumber.RightBoost, 0, 1, "补偿", "admin")
+	if err != nil || rights.Boost != 3 {
+		t.Fatalf("adjust boost: %+v %v", rights, err)
+	}
+	if _, err := pg.GrantUserNumberRight(ctx, usernumber.Grant{AppID: appID, UserID: erin, Kind: usernumber.RightBoost, Level: 1,
+		Amount: 1, Origin: usernumber.OriginAdmin}); err == nil {
+		t.Fatal("boost with level 1 must be rejected")
+	}
+	me, err := numbers.Me(ctx, appID, erin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if me.Rights.Boost != 3 || me.Rights.Items[len(me.Rights.Items)-1].Kind != usernumber.RightBoost || me.Rules.BoostHours != 0 {
+		t.Fatalf("me rights: %+v rules %+v", me.Rights, me.Rules)
+	}
+
+	// 换号进冷却
+	changedAt := clock
+	if _, err := numbers.Change(ctx, appID, erin, "530729164", 0, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Hour)
+	if _, err := numbers.Change(ctx, appID, erin, "530729178", 0, "", 0); code(err) != errCodeUserNumberCooldown {
+		t.Fatalf("cooldown: %v", err)
+	}
+	check, err := numbers.Check(ctx, appID, erin, "530729178")
+	if err != nil || check.Block != numberBlockCooldown {
+		t.Fatalf("check while cooling: %+v %v", check, err)
+	}
+
+	// 默认 boostHours=0：一张直接结束冷却，上次换号时间不变
+	boosted, err := numbers.Boost(ctx, appID, erin, "boost-req-0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boosted.NextChangeAt != nil || boosted.Remaining != 2 || boosted.Replayed || boosted.BoostedSeconds != int64((167*time.Hour)/time.Second) {
+		t.Fatalf("boost ends cooldown: %+v", boosted)
+	}
+	if me, err = numbers.Me(ctx, appID, erin); err != nil || me.NextChangeAt != nil || !near(me.ChangedAt, changedAt) {
+		t.Fatalf("me after boost: next %v changed %v (want %v) %v", me.NextChangeAt, me.ChangedAt, changedAt, err)
+	}
+	if check, err = numbers.Check(ctx, appID, erin, "530729178"); err != nil || !check.CanChange {
+		t.Fatalf("check after boost: %+v %v", check, err)
+	}
+	// 同一个 requestId 重放：不再扣
+	replay, err := numbers.Boost(ctx, appID, erin, "boost-req-0001")
+	if err != nil || !replay.Replayed || replay.Remaining != 2 || replay.NextChangeAt != nil {
+		t.Fatalf("replay: %+v %v", replay, err)
+	}
+	// 冷却已结束：新的 requestId 也不扣
+	if _, err := numbers.Boost(ctx, appID, erin, "boost-req-0002"); code(err) != errCodeUserNumberNotCooling {
+		t.Fatalf("boost after cooldown ended: %v", err)
+	}
+
+	// 再换号：新一轮冷却完整 7 天（上一轮的加速清零）
+	changedAt = clock
+	result, err := numbers.Change(ctx, appID, erin, "530729178", 0, "", 0)
+	if err != nil || !near(result.NextChangeAt, changedAt.Add(7*24*time.Hour)) {
+		t.Fatalf("second change: %+v %v", result, err)
+	}
+	if me, err = numbers.Me(ctx, appID, erin); err != nil || !near(me.NextChangeAt, changedAt.Add(7*24*time.Hour)) {
+		t.Fatalf("boost must reset on the next own change: %v %v", me.NextChangeAt, err)
+	}
+
+	// boostHours=24：一张减一天，换号的冷却报错与 nextChangeAt 一起提前
+	settings := usernumber.DefaultSettings()
+	settings.BoostHours = 24
+	if _, err := numbers.SaveSettings(ctx, appID, settings, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if boosted, err = numbers.Boost(ctx, appID, erin, "boost-req-0003"); err != nil ||
+		!near(boosted.NextChangeAt, changedAt.Add(6*24*time.Hour)) || boosted.Remaining != 1 || boosted.BoostedSeconds != 24*3600 {
+		t.Fatalf("24h boost: %+v %v", boosted, err)
+	}
+	if boosted, err = numbers.Boost(ctx, appID, erin, "boost-req-0004"); err != nil ||
+		!near(boosted.NextChangeAt, changedAt.Add(5*24*time.Hour)) || boosted.Remaining != 0 {
+		t.Fatalf("second 24h boost: %+v %v", boosted, err)
+	}
+	if me, err = numbers.Me(ctx, appID, erin); err != nil || !near(me.NextChangeAt, changedAt.Add(5*24*time.Hour)) {
+		t.Fatalf("me after 24h boosts: %v %v", me.NextChangeAt, err)
+	}
+	// 卡用完
+	if _, err := numbers.Boost(ctx, appID, erin, "boost-req-0005"); code(err) != errCodeUserNumberNoBoost {
+		t.Fatalf("no boost card: %v", err)
+	}
+	// 4 天后（原本还要冷却 3 天）还在冷却，5 天后可以换：换号判定用的是加速后的时间
+	clock = changedAt.Add(4 * 24 * time.Hour)
+	if _, err := numbers.Change(ctx, appID, erin, "530729192", 0, "", 0); code(err) != errCodeUserNumberCooldown {
+		t.Fatalf("still cooling after 4 days: %v", err)
+	}
+	clock = changedAt.Add(5*24*time.Hour + time.Second)
+	if _, err := numbers.Change(ctx, appID, erin, "530729192", 0, "", 0); err != nil {
+		t.Fatalf("boosted cooldown should have ended after 5 days: %v", err)
+	}
+
+	// 流水：三条 boost（重放和失败的不记），说明写着缩短了多少；余额与流水对平
+	ledger, _, err := numbers.Ledger(ctx, appID, erin, 1, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boosts []usernumber.LedgerEntry
+	sum := map[string]int64{}
+	for _, e := range ledger {
+		sum[e.Kind] += e.Delta
+		if e.Origin == usernumber.OriginBoost {
+			boosts = append(boosts, e)
+		}
+	}
+	if len(boosts) != 3 || boosts[2].Title != "冷却已结束" || boosts[0].Title != "冷却缩短 24 小时" ||
+		boosts[0].Name != "冷却加速卡" || boosts[0].OriginLabel != "冷却加速" || boosts[0].Delta != -1 {
+		t.Fatalf("boost ledger: %+v", boosts)
+	}
+	if !slices.ContainsFunc(boosts, func(e usernumber.LedgerEntry) bool { return e.Ref == "boost-req-0001" }) {
+		t.Fatalf("boost ledger must keep the requestId: %+v", boosts)
+	}
+	final, err := pg.ListUserNumberRights(ctx, appID, erin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum[usernumber.RightBoost] != final.Boost || final.Boost != 0 {
+		t.Fatalf("boost ledger mismatch: %d vs %d", sum[usernumber.RightBoost], final.Boost)
+	}
+	catalog, err := numbers.Catalog(ctx, appID)
+	if err != nil || !slices.ContainsFunc(catalog.Rights, func(r usernumber.Right) bool { return r.Kind == usernumber.RightBoost }) {
+		t.Fatalf("catalog must list the boost right: %+v %v", catalog, err)
+	}
+}

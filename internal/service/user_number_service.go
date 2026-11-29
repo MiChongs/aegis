@@ -37,6 +37,8 @@ const (
 	errCodeUserNumberHistory      = 42952 // 404 换号记录不存在
 	errCodeUserNumberBalance      = 42953 // 400 扣减会让余额变负
 	errCodeUserNumberUser         = 42954 // 404 用户不存在
+	errCodeUserNumberNotCooling   = 42955 // 409 不在换号冷却中，加速卡不扣
+	errCodeUserNumberNoBoost      = 42956 // 403 冷却加速卡不足
 )
 
 // numberLuckActivity 号运在每日运气哈希里的「活动号」：与任何抽奖活动错开，号运与抽奖运气各是一份。
@@ -75,14 +77,16 @@ func newNumberRand() *rand.Rand {
 
 // UserNumberRules 用户端看到的规则。
 type UserNumberRules struct {
-	MinLength       int  `json:"minLength"`
-	MaxLength       int  `json:"maxLength"`
-	DefaultLength   int  `json:"defaultLength"`
-	SelfPick        bool `json:"selfPick"`
-	CooldownDays    int  `json:"cooldownDays"`
-	FreezeDays      int  `json:"freezeDays"`
-	DrawCandidates  int  `json:"drawCandidates"`
-	DrawHoldMinutes int  `json:"drawHoldMinutes"`
+	MinLength     int  `json:"minLength"`
+	MaxLength     int  `json:"maxLength"`
+	DefaultLength int  `json:"defaultLength"`
+	SelfPick      bool `json:"selfPick"`
+	CooldownDays  int  `json:"cooldownDays"`
+	// BoostHours 一张冷却加速卡缩短几小时（0 为一张直接结束冷却）
+	BoostHours      int `json:"boostHours"`
+	FreezeDays      int `json:"freezeDays"`
+	DrawCandidates  int `json:"drawCandidates"`
+	DrawHoldMinutes int `json:"drawHoldMinutes"`
 }
 
 // UserNumberPatternView 一条生效的规律。
@@ -171,7 +175,7 @@ func (s *UserNumberService) gate(ctx context.Context, appID, userID int64, st *u
 	if err != nil {
 		return g, s.mapErr(err)
 	}
-	g.cooling = nextChangeAt(*st, rec.ChangedAt, s.now()) != nil
+	g.cooling = st.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, s.now()) != nil
 	if g.rights, err = s.pg.ListUserNumberRights(ctx, appID, userID); err != nil {
 		return g, err
 	}
@@ -222,7 +226,7 @@ func (s *UserNumberService) settings(ctx context.Context, appID int64) (usernumb
 
 func rulesOf(st usernumber.Settings) UserNumberRules {
 	return UserNumberRules{MinLength: st.MinLength, MaxLength: st.MaxLength, DefaultLength: st.DefaultLength, SelfPick: st.SelfPick,
-		CooldownDays: st.CooldownDays, FreezeDays: st.FreezeDays, DrawCandidates: st.DrawCandidates, DrawHoldMinutes: st.DrawHoldMinutes}
+		CooldownDays: st.CooldownDays, BoostHours: st.BoostHours, FreezeDays: st.FreezeDays, DrawCandidates: st.DrawCandidates, DrawHoldMinutes: st.DrawHoldMinutes}
 }
 
 func patternNames(keys []string) []string {
@@ -280,17 +284,6 @@ func (s *UserNumberService) luckFactor(l UserNumberLuck) float64 {
 	return l.Factor
 }
 
-func nextChangeAt(st usernumber.Settings, changedAt *time.Time, now time.Time) *time.Time {
-	if st.CooldownDays <= 0 || changedAt == nil {
-		return nil
-	}
-	until := changedAt.Add(time.Duration(st.CooldownDays) * 24 * time.Hour)
-	if !now.Before(until) {
-		return nil
-	}
-	return &until
-}
-
 // Me 我的号码页：号码与等级、冷却、权益、打开的摇号单、今日号运、冻结中的旧号与规则。
 func (s *UserNumberService) Me(ctx context.Context, appID, userID int64) (*UserNumberView, error) {
 	st, err := s.settings(ctx, appID)
@@ -314,7 +307,7 @@ func (s *UserNumberService) Me(ctx context.Context, appID, userID int64) (*UserN
 	view := &UserNumberView{
 		Enabled: st.Enabled, Number: rec.Number, Tier: cls.Tier, TierName: cls.TierName,
 		Patterns: cls.Patterns, PatternNames: patternNames(cls.Patterns),
-		ChangedAt: rec.ChangedAt, NextChangeAt: nextChangeAt(st, rec.ChangedAt, now),
+		ChangedAt: rec.ChangedAt, NextChangeAt: st.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, now),
 		Rights: rights, Draw: draw, Luck: s.luck(ctx, appID, userID, &st),
 		Frozen: []usernumber.Hold{}, Rules: rulesOf(st), Tiers: usernumber.Tiers(), Catalog: catalogOf(&st),
 	}
@@ -554,6 +547,27 @@ func (s *UserNumberService) Change(ctx context.Context, appID, userID int64, raw
 	return result, nil
 }
 
+// Boost 用一张冷却加速卡缩短当前的换号冷却。requestId 由客户端生成（8–64 位，建议 UUID），
+// 网络重试带同一个值不会多扣（replayed=true，返回现状）。不在冷却中报 42955 且不扣卡，没卡报 42956。
+func (s *UserNumberService) Boost(ctx context.Context, appID, userID int64, requestID string) (*usernumber.BoostResult, error) {
+	requestID = strings.TrimSpace(requestID)
+	if len(requestID) < 8 || len(requestID) > 64 {
+		return nil, apperrors.New(40000, http.StatusBadRequest, "requestId 须为 8–64 位")
+	}
+	st, err := s.settings(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Enabled {
+		return nil, apperrors.New(errCodeUserNumberDisabled, http.StatusForbidden, "号码更换暂未开放")
+	}
+	result, err := s.pg.BoostUserNumberCooldown(ctx, appID, userID, requestID, st, s.now())
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
+	return result, nil
+}
+
 func (s *UserNumberService) parseValid(raw string, st *usernumber.Settings) (int64, error) {
 	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
 	if err != nil {
@@ -655,6 +669,10 @@ func (s *UserNumberService) mapErr(err error) error {
 		return apperrors.New(errCodeUserNumberHistory, http.StatusNotFound, "换号记录不存在")
 	case errors.Is(err, pgrepo.ErrUserNumberBalance):
 		return apperrors.New(errCodeUserNumberBalance, http.StatusBadRequest, "余额不足，不能扣到负数")
+	case errors.Is(err, pgrepo.ErrUserNumberNotCooling):
+		return apperrors.New(errCodeUserNumberNotCooling, http.StatusConflict, "当前不在换号冷却中，无需加速")
+	case errors.Is(err, pgrepo.ErrUserNumberNoBoost):
+		return apperrors.New(errCodeUserNumberNoBoost, http.StatusForbidden, "冷却加速卡不足")
 	}
 	return err
 }
@@ -697,9 +715,10 @@ func (s *UserNumberService) Catalog(ctx context.Context, appID int64) (*UserNumb
 		out.Rights = append(out.Rights, usernumber.Right{Kind: usernumber.RightTicket, Level: level, Name: usernumber.RightName(usernumber.RightTicket, level)})
 	}
 	out.Rights = append(out.Rights, usernumber.Right{Kind: usernumber.RightDraw, Name: usernumber.RightName(usernumber.RightDraw, 0)})
+	out.Rights = append(out.Rights, usernumber.Right{Kind: usernumber.RightBoost, Name: usernumber.RightName(usernumber.RightBoost, 0)})
 	for _, key := range []string{usernumber.OriginItemGrant, usernumber.OriginLevel, usernumber.OriginCardKey, usernumber.OriginPointsStore,
 		usernumber.OriginLottery, usernumber.OriginInvite, usernumber.OriginLeaderboard, usernumber.OriginPromo, usernumber.OriginRewardedAd,
-		usernumber.OriginAdmin, usernumber.OriginChange, usernumber.OriginDraw} {
+		usernumber.OriginAdmin, usernumber.OriginChange, usernumber.OriginDraw, usernumber.OriginBoost} {
 		out.Origins = append(out.Origins, UserNumberOriginView{Key: key, Label: usernumber.OriginLabel(key)})
 	}
 	return out, nil
@@ -803,7 +822,7 @@ func (s *UserNumberService) AdminUser(ctx context.Context, appID, userID int64) 
 	cls := usernumber.Classify(rec.Number, &st)
 	out := &UserNumberAdminUser{UserID: userID, Number: rec.Number, Tier: cls.Tier, TierName: cls.TierName,
 		Patterns: cls.Patterns, PatternNames: patternNames(cls.Patterns), ChangedAt: rec.ChangedAt,
-		NextChangeAt: nextChangeAt(st, rec.ChangedAt, now), Rights: rights, Draw: draw, History: history,
+		NextChangeAt: st.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, now), Rights: rights, Draw: draw, History: history,
 		Frozen: []usernumber.Hold{}, Luck: s.luck(ctx, appID, userID, &st)}
 	if frozen, err := s.ownFrozen(ctx, appID, userID); err == nil {
 		out.Frozen = frozen

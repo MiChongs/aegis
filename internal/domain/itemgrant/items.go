@@ -37,6 +37,7 @@ const (
 	ItemNumberChange = "number_change"
 	ItemNumberTicket = "number_ticket"
 	ItemNumberDraw   = "number_draw"
+	ItemNumberBoost  = "number_boost"
 	ItemNumberAssign = "number_assign"
 	// ItemCosmetic 个性装扮（docs/cosmetics.md）
 	ItemCosmetic = "cosmetic"
@@ -141,6 +142,8 @@ var itemSpecs = []ItemSpec{
 		Hint: "按等级自选靓号：1 精品、2 稀有、3 传说、4 至尊；能换不高于其等级的号码"},
 	{Type: ItemNumberDraw, Label: "摇号次数", Group: GroupBenefit, Value: ValueAmount, Unit: "次", Min: 1, Max: MaxNumberRights, Scalable: true,
 		Hint: "摇一次给若干候选号，任选其一换上；概率受今日号运影响"},
+	{Type: ItemNumberBoost, Label: "冷却加速卡", Group: GroupBenefit, Value: ValueAmount, Unit: "张", Min: 1, Max: MaxNumberRights, Scalable: true,
+		Hint: "缩短当前剩余的换号冷却；按应用设置一张直接结束冷却或减若干小时，不在冷却中时不能用"},
 	{Type: ItemNumberAssign, Label: "指定号码", Group: GroupBenefit, Value: ValueText,
 		Hint: "直接把这个号码换给领取人（不扣权益、不看冷却）；号码已被使用、保留或冻结时这一笔失败"},
 	{Type: ItemCosmetic, Label: "个性装扮", Group: GroupBenefit, Value: ValueCosmetic, Unit: "天", Min: 0, Max: MaxFeatureDays,

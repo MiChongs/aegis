@@ -26,6 +26,7 @@ const (
 	RewardNumberChange = "number_change"
 	RewardNumberTicket = "number_ticket"
 	RewardNumberDraw   = "number_draw"
+	RewardNumberBoost  = "number_boost"
 	// RewardCosmetic 个性装扮（docs/cosmetics.md），与卡密、物品发放同名同形
 	RewardCosmetic = "cosmetic"
 	// RewardCoupon 优惠券（docs/coupons.md）：RefID 券（模板）编号，Amount 张数；与卡密、物品发放同名同形
@@ -153,6 +154,15 @@ var rewardSpecs = []RewardSpec{
 		Hint:  "摇一次给若干候选号，任选其一换上；概率受今日号运影响",
 		Value: ValueAmount,
 		Unit:  "次",
+		Min:   1,
+		Max:   1000,
+	},
+	{
+		Type:  RewardNumberBoost,
+		Label: "冷却加速卡",
+		Hint:  "缩短当前剩余的换号冷却；按应用设置一张直接结束冷却或减若干小时，不在冷却中时不能用；与卡密、抽奖等渠道发的是同一个账户",
+		Value: ValueAmount,
+		Unit:  "张",
 		Min:   1,
 		Max:   1000,
 	},
@@ -429,6 +439,7 @@ var detailNoun = map[string]string{
 	RewardLotteryDraws: "抽奖",
 	RewardNumberChange: "改号卡",
 	RewardNumberDraw:   "摇号",
+	RewardNumberBoost:  "冷却加速卡",
 }
 
 // termLabel 时长的展示口径：永久 / 1 年 / 3 个月 / 7 天。

@@ -1085,6 +1085,16 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
             mapOf("number" to number, "drawId" to drawId, "useKind" to useKind, "useLevel" to useLevel), requireAuth = true,
         )
 
+    /**
+     * 用一张冷却加速卡缩短换号冷却：`rules.boostHours` 为 0 时一张直接结束冷却，大于 0 时一张减这么多小时。
+     * 返回新的 `nextChangeAt`（冷却结束时为空）、这一张减掉的 `boostedSeconds`、剩余张数 `remaining` 与 `rights`。
+     * [requestId] 由调用方生成（8–64 位，建议 UUID），网络重试时带同一个值不会多扣（`replayed = true`）。
+     * 失败码：42955 不在冷却中（不扣卡）/ 42956 加速卡不足 / 42980 未开放。
+     */
+    @Throws(IOException::class)
+    fun boostUserNumberCooldown(requestId: String): JsonElement =
+        client.call("POST", "/numbers/boost", mapOf("requestId" to requestId), requireAuth = true)
+
     /** 我的换号记录。 */
     @Throws(IOException::class)
     @JvmOverloads

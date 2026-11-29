@@ -1663,6 +1663,7 @@ POST	/api/v1/apps/:appkey/notifications/read	ReadNotification
 POST	/api/v1/apps/:appkey/notifications/read-all	ReadAllNotifications
 POST	/api/v1/apps/:appkey/notifications/read-batch	ReadNotificationsBatch
 POST	/api/v1/apps/:appkey/notifications/unread	UnreadNotification
+POST	/api/v1/apps/:appkey/numbers/boost	AppBoostUserNumberCooldown
 POST	/api/v1/apps/:appkey/numbers/change	AppChangeUserNumber
 POST	/api/v1/apps/:appkey/numbers/draw	AppDrawUserNumbers
 POST	/api/v1/apps/:appkey/numbers/draws/:drawId/discard	AppDiscardUserNumberDraw

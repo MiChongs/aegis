@@ -26,6 +26,7 @@ const (
 	RewardNumberChange = "number_change"
 	RewardNumberTicket = "number_ticket"
 	RewardNumberDraw   = "number_draw"
+	RewardNumberBoost  = "number_boost"
 	// RewardCosmetic 个性装扮（docs/cosmetics.md）
 	RewardCosmetic = "cosmetic"
 	// RewardCoupon 优惠券（docs/coupons.md）：RefID 券编号，Amount 张数
@@ -195,6 +196,15 @@ var rewardSpecs = []RewardSpec{
 		Hint:  "摇一次给若干候选号，任选其一换上；概率受今日号运影响",
 		Value: ValueAmount,
 		Unit:  "次",
+		Min:   1,
+		Max:   1000,
+	},
+	{
+		Type:  RewardNumberBoost,
+		Label: "冷却加速卡",
+		Hint:  "缩短当前剩余的换号冷却；按应用设置一张直接结束冷却或减若干小时，不在冷却中时不能用；与积分商城、抽奖等渠道发的是同一个账户",
+		Value: ValueAmount,
+		Unit:  "张",
 		Min:   1,
 		Max:   1000,
 	},

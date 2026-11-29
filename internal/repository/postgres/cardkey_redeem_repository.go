@@ -594,6 +594,13 @@ func (r *Repository) grantCardRewardsTx(ctx context.Context, tx pgx.Tx, appID in
 			}
 			result.Detail = strconv.FormatInt(reward.Amount, 10) + " 次" + note
 
+		case cardkeydomain.RewardNumberBoost:
+			_, note, err := grantNumberRewardTx(ctx, tx, appID, userID, reward.Type, reward.Amount, 0, usernumber.OriginCardKey, card.Code, source)
+			if err != nil {
+				return nil, err
+			}
+			result.Detail = strconv.FormatInt(reward.Amount, 10) + " 张" + note
+
 		case cardkeydomain.RewardCosmetic:
 			granted, err := grantCosmeticTx(ctx, tx, cosmetic.GrantInput{
 				AppID: appID, UserID: userID, CosmeticID: reward.RefID, Days: int(reward.Amount),

@@ -812,6 +812,13 @@ func (r *Repository) grantPointsStoreRewardsTx(ctx context.Context, tx pgx.Tx, r
 			}
 			result.Detail += note
 
+		case pointstore.RewardNumberBoost:
+			_, note, err := grantNumberRewardTx(ctx, tx, appID, userID, reward.Type, reward.Amount, 0, usernumber.OriginPointsStore, redemption.RedemptionNo, source)
+			if err != nil {
+				return nil, err
+			}
+			result.Detail += note
+
 		case pointstore.RewardCosmetic:
 			granted, err := grantCosmeticTx(ctx, tx, cosmetic.GrantInput{
 				AppID: appID, UserID: userID, CosmeticID: reward.RefID, Days: int(reward.Amount),

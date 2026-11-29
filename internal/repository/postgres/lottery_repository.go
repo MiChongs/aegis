@@ -869,6 +869,13 @@ func (r *Repository) grantLotteryPrizeTx(ctx context.Context, tx pgx.Tx, grant l
 		}
 		result.Detail += note
 
+	case lotterydomain.KindNumberBoost:
+		_, note, err := grantNumberRewardTx(ctx, tx, appID, userID, reward.Type, reward.Amount, 0, usernumber.OriginLottery, grant.DrawNo, grant.Source)
+		if err != nil {
+			return nil, err
+		}
+		result.Detail += note
+
 	case lotterydomain.KindCosmetic:
 		granted, err := grantCosmeticTx(ctx, tx, cosmetic.GrantInput{
 			AppID: appID, UserID: userID, CosmeticID: reward.RefID, Days: int(reward.Amount),

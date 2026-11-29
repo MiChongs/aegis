@@ -31,6 +31,7 @@ func TestLotteryCatalogHasGrantBranch(t *testing.T) {
 		lotterydomain.KindNumberChange: "lotterydomain.KindNumberChange",
 		lotterydomain.KindNumberTicket: "lotterydomain.KindNumberTicket",
 		lotterydomain.KindNumberDraw:   "lotterydomain.KindNumberDraw",
+		lotterydomain.KindNumberBoost:  "lotterydomain.KindNumberBoost",
 		lotterydomain.KindCosmetic:     "lotterydomain.KindCosmetic",
 		lotterydomain.KindCoupon:       "lotterydomain.KindCoupon",
 	}
