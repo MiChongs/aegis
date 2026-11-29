@@ -39,7 +39,7 @@ RELEASE = DELETE(f"{B}/holds/:number")
 NUMBER_PATTERN = r"^[1-9][0-9]{4,11}$"
 Number = Annotated[str, Field(pattern=NUMBER_PATTERN, description="号码：5–12 位纯数字字符串，不以 0 开头（用字符串传，避免大数丢精度）")]
 OptionalUser = Annotated[int | None, Field(gt=0, description="只看这个用户（管理端用户 ID），留空为全部")]
-RightKind = Literal["change", "ticket", "draw"]
+RightKind = Literal["change", "ticket", "draw", "boost"]
 HoldKind = Literal["reserved", "frozen", "candidate"]
 
 TIERS_HELP = "等级：0 普通 / 1 精品 / 2 稀有 / 3 传说 / 4 至尊"
@@ -51,7 +51,7 @@ PATTERN_KEYS = (
 # 工具参数名 → 后端 Settings 字段名
 _SETTING_FIELDS = {
     "enabled": "enabled", "min_length": "minLength", "max_length": "maxLength", "default_length": "defaultLength",
-    "self_pick": "selfPick", "cooldown_days": "cooldownDays", "freeze_days": "freezeDays",
+    "self_pick": "selfPick", "cooldown_days": "cooldownDays", "boost_hours": "boostHours", "freeze_days": "freezeDays",
     "draw_candidates": "drawCandidates", "draw_hold_minutes": "drawHoldMinutes", "draw_weights": "drawWeights",
     "luck_spread": "luckSpread", "luck_supreme": "luckSupreme",
 }
@@ -109,7 +109,7 @@ async def overview(app: AppRef) -> Any:
 
 @server.tool(**READ("numbers"))
 async def settings(app: AppRef) -> Any:
-    """应用的号码设置：开关、可换位数范围、默认位数、是否允许自选、换号冷却、旧号冻结、摇号候选数与锁定时长、各级权重、号运、规律等级覆盖。"""
+    """应用的号码设置：开关、可换位数范围、默认位数、是否允许自选、换号冷却与冷却加速卡每张缩短的小时数、旧号冻结、摇号候选数与锁定时长、各级权重、号运、规律等级覆盖。"""
     return await SETTINGS(appkey=app)
 
 
@@ -122,6 +122,7 @@ async def save_settings(
     default_length: Annotated[int | None, Field(ge=8, le=12, description="新用户默认发的普通号位数（8–12，只影响之后建的号）")] = None,
     self_pick: Annotated[bool | None, Field(description="允许用改号卡 / 靓号券自选；关闭时只能摇号")] = None,
     cooldown_days: Annotated[int | None, Field(ge=0, le=365, description="两次换号之间至少隔几天（0 不限；管理员指定不受限）")] = None,
+    boost_hours: Annotated[int | None, Field(ge=0, le=8760, description="一张冷却加速卡缩短几小时冷却（0 为一张直接结束冷却，默认 0）")] = None,
     freeze_days: Annotated[int | None, Field(ge=0, le=3650, description="换下来的旧号冻结几天（0 立即放出；冻结期内原主人可免费换回）")] = None,
     draw_candidates: Annotated[int | None, Field(ge=1, le=12, description="一次摇几个候选号（1–12）")] = None,
     draw_hold_minutes: Annotated[int | None, Field(ge=1, le=120, description="候选号锁定几分钟（1–120），过期作废、次数不退")] = None,
@@ -136,7 +137,7 @@ async def save_settings(
     """
     values = {
         "enabled": enabled, "min_length": min_length, "max_length": max_length, "default_length": default_length,
-        "self_pick": self_pick, "cooldown_days": cooldown_days, "freeze_days": freeze_days,
+        "self_pick": self_pick, "cooldown_days": cooldown_days, "boost_hours": boost_hours, "freeze_days": freeze_days,
         "draw_candidates": draw_candidates, "draw_hold_minutes": draw_hold_minutes, "draw_weights": draw_weights,
         "luck_spread": luck_spread, "luck_supreme": luck_supreme,
     }
@@ -170,7 +171,7 @@ async def inspect(app: AppRef, number: Number) -> Any:
 
 @server.tool(name="user", **READ("numbers"))
 async def user_numbers(app: AppRef, user_id: UserID) -> Any:
-    """一个用户的号码页：当前号码与等级、权益余额（改号卡 / 各级靓号券 / 摇号次数）、打开的摇号单、冻结中的旧号、最近换号与今日号运。"""
+    """一个用户的号码页：当前号码与等级、权益余额（改号卡 / 各级靓号券 / 摇号次数 / 冷却加速卡）、打开的摇号单、冻结中的旧号、最近换号与今日号运。"""
     return await USER(appkey=app, userId=user_id)
 
 
@@ -187,11 +188,11 @@ async def history(app: AppRef, user_id: OptionalUser = None, page: Page = 1, lim
 async def ledger(
     app: AppRef,
     user_id: OptionalUser = None,
-    kind: Annotated[Literal["", "change", "ticket", "draw"], Field(description="权益种类：change 改号卡 / ticket 靓号券 / draw 摇号次数，留空为全部")] = "",
+    kind: Annotated[Literal["", "change", "ticket", "draw", "boost"], Field(description="权益种类：change 改号卡 / ticket 靓号券 / draw 摇号次数 / boost 冷却加速卡，留空为全部")] = "",
     page: Page = 1,
     limit: Limit = 20,
 ) -> Any:
-    """号码权益流水（新的在前）：每笔发放与使用的变动量、变动后余额、来源（item_grant / level / card_key / points_store / lottery / invite / leaderboard / promo / rewarded_ad / admin / change / draw / refund）与单号。"""
+    """号码权益流水（新的在前）：每笔发放与使用的变动量、变动后余额、来源（item_grant / level / card_key / points_store / lottery / invite / leaderboard / promo / rewarded_ad / admin / change / draw / boost 用加速卡 / refund）与单号。"""
     return await LEDGER(appkey=app, query=q(userId=user_id, kind=kind, page=page, limit=limit))
 
 
@@ -246,9 +247,9 @@ async def rollback(
 async def adjust_rights(
     app: AppRef,
     user_id: UserID,
-    kind: Annotated[RightKind, Field(description="change 改号卡 / ticket 靓号券 / draw 摇号次数")],
+    kind: Annotated[RightKind, Field(description="change 改号卡 / ticket 靓号券 / draw 摇号次数 / boost 冷却加速卡")],
     delta: Annotated[int, Field(ge=-100000, le=100000, description="正数为发放、负数为扣减（扣到负数会报 42953），不能为 0")],
-    level: Annotated[int, Field(ge=0, le=4, description="靓号券等级 1 精品 / 2 稀有 / 3 传说 / 4 至尊；change 与 draw 填 0")] = 0,
+    level: Annotated[int, Field(ge=0, le=4, description="靓号券等级 1 精品 / 2 稀有 / 3 传说 / 4 至尊；change、draw 与 boost 填 0")] = 0,
     note: Annotated[str, Field(max_length=200, description="原因（记入权益流水）")] = "",
 ) -> Any:
     """调整一个用户的号码权益余额，返回调整后的全部权益。

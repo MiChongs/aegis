@@ -6,7 +6,7 @@ BASE = "/api/admin/apps/demo/numbers"
 
 CURRENT = {
     "enabled": True, "minLength": 5, "maxLength": 12, "defaultLength": 9, "selfPick": True, "cooldownDays": 7,
-    "freezeDays": 90, "drawCandidates": 6, "drawHoldMinutes": 15, "drawWeights": [70, 20, 7, 2.5, 0.5],
+    "boostHours": 12, "freezeDays": 90, "drawCandidates": 6, "drawHoldMinutes": 15, "drawWeights": [70, 20, 7, 2.5, 0.5],
     "luckSpread": 0.3, "luckSupreme": True, "patternTiers": {"mirror": 1, "aabb": -1},
     "updatedBy": "admin", "updatedAt": "2026-11-20T00:00:00Z",
 }
@@ -46,6 +46,7 @@ async def test_save_settings_merges_current(backend, call, call_error):
     req = backend.find("PUT", f"{BASE}/settings")
     assert req.json["cooldownDays"] == 0 and req.json["selfPick"] is False
     assert req.json["freezeDays"] == 90 and req.json["drawWeights"] == [70, 20, 7, 2.5, 0.5]
+    assert req.json["boostHours"] == 12, "整份保存时不能丢掉冷却加速卡的设置"
     assert req.json["patternTiers"] == {"len7": 4, "aabb": 1}
     assert "updatedBy" not in req.json and "updatedAt" not in req.json
 
@@ -55,6 +56,10 @@ async def test_save_settings_merges_current(backend, call, call_error):
 
     await call("numbers_save_settings", {"app": "demo", "pattern_tiers": {"mirror": None, "aabb": None}})
     assert "patternTiers" not in backend.last().json
+
+    await call("numbers_save_settings", {"app": "demo", "boost_hours": 0})
+    assert backend.last().json["boostHours"] == 0 and backend.last().json["cooldownDays"] == 7
+    await call_error("numbers_save_settings", {"app": "demo", "boost_hours": 9000})
 
     await call_error("numbers_save_settings", {"app": "demo"})
     await call_error("numbers_save_settings", {"app": "demo", "pattern_tiers": {"mirror": 7}})
@@ -91,6 +96,8 @@ async def test_adjust_rights(backend, call, call_error):
     assert (req.path, req.json) == (f"{BASE}/users/7/rights", {"kind": "ticket", "level": 3, "delta": 2, "note": "补发"})
     await call("numbers_adjust_rights", {"app": "demo", "user_id": 7, "kind": "draw", "delta": -1})
     assert backend.last().json == {"kind": "draw", "level": 0, "delta": -1}
+    await call("numbers_adjust_rights", {"app": "demo", "user_id": 7, "kind": "boost", "delta": 2})
+    assert backend.last().json == {"kind": "boost", "level": 0, "delta": 2}
     await call_error("numbers_adjust_rights", {"app": "demo", "user_id": 7, "kind": "change", "delta": 0})
     await call_error("numbers_adjust_rights", {"app": "demo", "user_id": 7, "kind": "ticket", "delta": 1})
     await call_error("numbers_adjust_rights", {"app": "demo", "user_id": 7, "kind": "change", "level": 2, "delta": 1})
@@ -126,5 +133,5 @@ async def test_reward_types_include_number_rights(mcp):
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     for name in ("cardkey_generate", "store_create_item", "invite_update_settings"):
         schema = json.dumps(tools[name].input_schema, ensure_ascii=False)
-        for kind in ("number_change", "number_ticket", "number_draw"):
+        for kind in ("number_change", "number_ticket", "number_draw", "number_boost"):
             assert kind in schema, f"{name} 缺少 {kind}"
