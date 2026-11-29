@@ -164,7 +164,9 @@ syncId(key) = key                       当 key 匹配 ^[\x21-\x7e]{1,120}$
 | `novel.bookshelf` | `书名 + "\n" + 作者` | `name`、`author`、`bookUrl`、`origin`（书源地址）、`originName`、`cover`、`kind`、`durChapterIndex`、`durChapterTitle`、`durChapterPos`、`durChapterTime`、`totalChapterNum`、`latestChapterTitle`、`group` |
 | `novel.history` | 同上 | 同上（不在书架上的阅读记录） |
 | `audiobook.shelf` / `audiobook.history` | `AudioBook.key`（`source:id`） | `book{…}`（原样的书 JSON）、`lastChapterId`、`lastChapterTitle`、`lastChapterIndex`、`lastPositionMs`、`lastDurationMs`、`chapterCount`、`speed`、`favoritedAt`、`lastPlayedAt` |
-| `app.favorites` | 工具 ID | `addedAt` |
+| `notes.items` | 便签 ID（客户端生成的 UUID） | `title`、`subtitle`（正文开头一行）、`folder`（文件夹 ID，空 = 未归档）、`color`、`pinned`、`archived`、`trashedAt`（毫秒，0 = 不在回收站）、`createdAt`、`modifiedAt`、`body`（正文；超过 12 KiB 时为空，见 `notes.chunks`）、`chunks`（分段数，0 = 正文就在 `body`）、`checklist`（`[{text,checked}]`，清单便签）、`images`（`[{fileId,name,width,height}]`，`fileId` 是云存储条目 ID） |
+| `notes.folders` | 文件夹 ID（UUID） | `title`、`order`、`color`、`createdAt` |
+| `notes.chunks` | `便签ID#序号`（序号从 0 起） | `note`（便签 ID）、`index`、`text`（≤ 12 KiB 的一段正文）；`title` 填便签标题。正文变短时多出来的分段发墓碑 |
 
 影视与番剧共用一份本地库，按源规则的 `anime` 标记分到 `video.*` 或 `anime.*`。
 小说的跨设备身份是「书名 + 作者」（换源后 bookUrl 会变），与 Legado 的进度同步一致。

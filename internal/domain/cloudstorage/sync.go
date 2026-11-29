@@ -83,6 +83,7 @@ var SyncDomains = []SyncDomain{
 	{Key: "novel", Name: "小说"},
 	{Key: "audiobook", Name: "听书"},
 	{Key: "comic", Name: "漫画"},
+	{Key: "notes", Name: "便签"},
 	{Key: "app", Name: "应用"},
 }
 
@@ -104,6 +105,9 @@ var SyncCollections = []CollectionInfo{
 	{Key: "audiobook.shelf", Name: "听书书架", Domain: "audiobook", Kind: CollectionKindLibrary},
 	{Key: "comic.history", Name: "漫画阅读记录", Domain: "comic", Kind: CollectionKindHistory},
 	{Key: "comic.shelf", Name: "漫画书架", Domain: "comic", Kind: CollectionKindLibrary},
+	{Key: "notes.items", Name: "便签", Domain: "notes", Kind: CollectionKindLibrary},
+	{Key: "notes.folders", Name: "便签文件夹", Domain: "notes", Kind: CollectionKindLibrary},
+	{Key: "notes.chunks", Name: "便签长文分段", Domain: "notes", Kind: CollectionKindLibrary},
 	{Key: "app.favorites", Name: "收藏的工具", Domain: "app", Kind: CollectionKindLibrary},
 	{Key: "app.settings", Name: "偏好设置", Domain: "app", Kind: CollectionKindState},
 }
