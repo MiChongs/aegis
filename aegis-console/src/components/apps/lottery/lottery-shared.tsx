@@ -223,6 +223,8 @@ export function defaultPrizeName(
       return `改号卡 ${reward.amount ?? 0} 张`;
     case "number_draw":
       return `摇号 ${reward.amount ?? 0} 次`;
+    case "number_boost":
+      return `冷却加速卡 ${reward.amount ?? 0} 张`;
   }
   return Array.from(describeLotteryReward(reward, kinds, plans, features)).slice(0, 16).join("");
 }

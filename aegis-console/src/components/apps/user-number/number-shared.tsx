@@ -150,7 +150,7 @@ export function RightLabel({ kind, level, name }: { kind: string; level: number;
   );
 }
 
-/** 权益余额摊平成「种类 + 等级 + 余额」，按 改号卡、靓号券由低到高、摇号次数 排；余额为 0 的靓号券也列出 */
+/** 权益余额摊平成「种类 + 等级 + 余额」，按 改号卡、靓号券由低到高、摇号次数、冷却加速卡 排；余额为 0 的靓号券也列出 */
 export function flattenRights(rights?: NumberRights | null): NumberRight[] {
   if (rights?.items?.length) return rights.items;
   const tickets = NUMBER_TIERS.filter((tier) => tier.level > 0).map((tier) => {
@@ -160,7 +160,8 @@ export function flattenRights(rights?: NumberRights | null): NumberRight[] {
   return [
     { kind: "change", level: 0, name: "改号卡", balance: rights?.change ?? 0, earned: 0, used: 0 },
     ...tickets,
-    { kind: "draw", level: 0, name: "摇号次数", balance: rights?.draw ?? 0, earned: 0, used: 0 }
+    { kind: "draw", level: 0, name: "摇号次数", balance: rights?.draw ?? 0, earned: 0, used: 0 },
+    { kind: "boost", level: 0, name: "冷却加速卡", balance: rights?.boost ?? 0, earned: 0, used: 0 }
   ];
 }
 

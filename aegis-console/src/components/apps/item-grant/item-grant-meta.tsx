@@ -7,6 +7,7 @@ import {
   Coins,
   Crown,
   Dices,
+  FastForward,
   Filter,
   Gauge,
   Gift,
@@ -135,6 +136,7 @@ export const ITEM_ICON: Record<string, LucideIcon> = {
   number_change: Hash,
   number_ticket: BadgeCheck,
   number_draw: Dices,
+  number_boost: FastForward,
   number_assign: Hash,
   cosmetic: Shirt,
   coupon: TicketPercent

@@ -129,7 +129,7 @@ export function defaultItem(type: string, catalog?: ItemGrantCatalog): ItemGrant
     case "":
       return { type };
     default: {
-      const presets: Record<string, number> = { points: 100, experience: 100, vip_days: 7, ad_free: 3, lottery_draws: 3, ai_credit: 10, number_change: 1, number_draw: 1 };
+      const presets: Record<string, number> = { points: 100, experience: 100, vip_days: 7, ad_free: 3, lottery_draws: 3, ai_credit: 10, number_change: 1, number_draw: 1, number_boost: 1 };
       return { type, amount: presets[type] ?? spec?.min ?? 1 };
     }
   }

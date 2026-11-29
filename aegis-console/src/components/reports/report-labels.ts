@@ -148,6 +148,7 @@ export const PRIZE_KIND: Record<string, string> = {
   number_change: "改号卡",
   number_ticket: "靓号券",
   number_draw: "摇号次数",
+  number_boost: "冷却加速卡",
   number_assign: "指定号码"
 };
 

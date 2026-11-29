@@ -1,7 +1,7 @@
 "use client";
 
 import type { ComponentType } from "react";
-import { BadgeCheck, CalendarPlus, Crown, Dices, Gift, HandHelping, Hash, KeyRound, Shirt, Sparkles, Ticket, TicketPercent, Wallet } from "lucide-react";
+import { BadgeCheck, CalendarPlus, Crown, Dices, FastForward, Gift, HandHelping, Hash, KeyRound, Shirt, Sparkles, Ticket, TicketPercent, Wallet } from "lucide-react";
 import { useCosmeticRewardNames } from "@/components/apps/cosmetics/cosmetic-reward";
 import { cosmeticRewardText } from "@/lib/cosmetic-names";
 import { useCouponRewardNames } from "@/components/apps/coupons/coupon-shared";
@@ -259,6 +259,7 @@ const REWARD_VISUAL: Record<string, { icon: ComponentType<{ className?: string }
   number_change: { icon: Hash, tone: "info" },
   number_ticket: { icon: BadgeCheck, tone: "warning" },
   number_draw: { icon: Dices, tone: "violet" },
+  number_boost: { icon: FastForward, tone: "info" },
   cosmetic: { icon: Shirt, tone: "violet" },
   coupon: { icon: TicketPercent, tone: "danger" }
 };

@@ -214,6 +214,7 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
                 value: data.nextChangeAt ? `${formatDateTime(data.nextChangeAt)} 后可换` : "可以换号",
                 tone: data.nextChangeAt ? "warning" : "success"
               },
+              { label: "冷却加速卡", value: `${data.rights.boost ?? 0} 张` },
               {
                 label: "今日号运",
                 value:
@@ -423,7 +424,8 @@ function AssignDialog({
 const KIND_OPTIONS: Array<{ value: NumberRightKind; label: string }> = [
   { value: "change", label: "改号卡" },
   { value: "ticket", label: "靓号券" },
-  { value: "draw", label: "摇号次数" }
+  { value: "draw", label: "摇号次数" },
+  { value: "boost", label: "冷却加速卡" }
 ];
 
 const AMOUNT_PRESETS = [1, 3, 5];
