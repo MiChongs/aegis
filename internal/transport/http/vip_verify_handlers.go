@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -48,18 +49,8 @@ type AdminVipFeatureRequest struct {
 // 与远程函数调用同一把钥匙 —— 再造一套"会员校验专用密钥"只会让接入方
 // 在服务器上配两份凭据，而它们的信任级别完全一样。
 func (h *Handler) VerifyVipMembership(c *gin.Context) {
-	appID, ok := resolveAppID(c, h.app)
+	appID, ok := h.authenticateAppServerKey(c)
 	if !ok {
-		return
-	}
-	secret := strings.TrimSpace(c.GetHeader("X-Aegis-Function-Key"))
-	if secret == "" {
-		response.Error(c, http.StatusUnauthorized, 40100,
-			"缺少应用服务端密钥，请在 X-Aegis-Function-Key 头里带上")
-		return
-	}
-	if _, err := h.appFunction.AuthenticateKey(c.Request.Context(), appID, secret); err != nil {
-		h.writeError(c, err)
 		return
 	}
 
@@ -81,6 +72,60 @@ func (h *Handler) VerifyVipMembership(c *gin.Context) {
 		return
 	}
 	response.Success(c, 200, "校验完成", result)
+}
+
+// VipLifetimeStatusRequest 机器人查询永久会员的请求。
+type VipLifetimeStatusRequest struct {
+	// User 用户号码或 16 位对外 ID，字符串与数字两种 JSON 写法都接受
+	User json.Number `json:"user" binding:"required"`
+}
+
+// VipLifetimeStatusResponse 机器人查询永久会员的应答：只有一个布尔。
+type VipLifetimeStatusResponse struct {
+	// Status 当前是否为本应用的永久会员；查无此人同样为 false
+	Status bool `json:"status"`
+}
+
+// VipLifetimeStatus POST /api/apps/:appkey/vip/lifetime
+//
+// 给接入方的机器人用：凭应用服务端密钥（X-Aegis-Function-Key）按号码或对外 ID 查询，
+// 成功时响应体只有 `{"status": true|false}`，不套统一的 code / message / data 包装。
+// 凭据缺失、密钥无效、标识格式不对仍按统一错误格式返回，便于机器人区分配置错误与查询结论。
+func (h *Handler) VipLifetimeStatus(c *gin.Context) {
+	appID, ok := h.authenticateAppServerKey(c)
+	if !ok {
+		return
+	}
+	var req VipLifetimeStatusRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	lifetime, err := h.vip.IsLifetimeMember(c.Request.Context(), appID, req.User.String())
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, VipLifetimeStatusResponse{Status: lifetime})
+}
+
+// authenticateAppServerKey 解析应用并校验 X-Aegis-Function-Key 服务端密钥；失败时已写好响应。
+func (h *Handler) authenticateAppServerKey(c *gin.Context) (int64, bool) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok {
+		return 0, false
+	}
+	secret := strings.TrimSpace(c.GetHeader("X-Aegis-Function-Key"))
+	if secret == "" {
+		response.Error(c, http.StatusUnauthorized, 40100,
+			"缺少应用服务端密钥，请在 X-Aegis-Function-Key 头里带上")
+		return 0, false
+	}
+	if _, err := h.appFunction.AuthenticateKey(c.Request.Context(), appID, secret); err != nil {
+		h.writeError(c, err)
+		return 0, false
+	}
+	return appID, true
 }
 
 // ── 管理端：会员功能标识目录 ──

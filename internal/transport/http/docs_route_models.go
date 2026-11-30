@@ -715,6 +715,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/app/workflow/update"):                                                                       WorkflowSaveRequest{},                    // WorkflowUpdate
 		routeKey("POST", "/api/app/workflow/validate"):                                                                     WorkflowValidateRequest{},                // WorkflowValidate
 		routeKey("POST", "/api/apps/{appkey}/functions/{functionName}/invoke"):                                             invokeAppFunctionRequest{},               // InvokeAppFunction
+		routeKey("POST", "/api/apps/{appkey}/vip/lifetime"):                                                                VipLifetimeStatusRequest{},               // VipLifetimeStatus
 		routeKey("POST", "/api/apps/{appkey}/vip/verify"):                                                                  VipVerifyRequest{},                       // VerifyVipMembership
 		routeKey("POST", "/api/auth/2fa/verify"):                                                                           SecondFactorVerifyRequest{},              // VerifySecondFactor
 		routeKey("POST", "/api/auth/login/password"):                                                                       PasswordLoginRequest{},                   // PasswordLogin
