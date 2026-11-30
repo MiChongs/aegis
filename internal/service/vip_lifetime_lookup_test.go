@@ -21,6 +21,11 @@ func TestParseLifetimeLookupKey(t *testing.T) {
 		{name: "负数", raw: "-5", ok: false},
 		{name: "含字母", raw: "12ab", ok: false},
 		{name: "小数", raw: "1.5", ok: false},
+		{name: "邮箱", raw: "Alice@Example.com", want: lifetimeLookupKey{Email: "Alice@Example.com"}, ok: true},
+		{name: "邮箱前后空白", raw: " bob@example.com ", want: lifetimeLookupKey{Email: "bob@example.com"}, ok: true},
+		{name: "带显示名的邮箱", raw: "Bob <bob@example.com>", ok: false},
+		{name: "缺域名", raw: "bob@", ok: false},
+		{name: "只有 @", raw: "@", ok: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

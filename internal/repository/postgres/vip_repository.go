@@ -580,16 +580,49 @@ RETURNING id, created_at`,
 	return &txn, nil
 }
 
-// UserHasVipLifetime 用户当前是否为永久会员（users.vip_lifetime_at 非空）；用户不存在返回 false。
-func (r *Repository) UserHasVipLifetime(ctx context.Context, appID, userID int64) (bool, error) {
-	var lifetime bool
-	err := r.pool.QueryRow(ctx,
-		`SELECT vip_lifetime_at IS NOT NULL FROM users WHERE id = $1 AND appid = $2`,
-		userID, appID).Scan(&lifetime)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+// VipLifetimeLookup 机器人查询永久会员的一次结果
+type VipLifetimeLookup struct {
+	// Found 候选里至少有一个属于本应用的用户
+	Found bool
+	// Lifetime 选中的用户当前是否为永久会员（users.vip_lifetime_at 非空）
+	Lifetime bool
+	// QueryCount 选中的用户累计被查询的次数，含本次
+	QueryCount int64
+}
+
+// RecordVipLifetimeLookup 在候选用户里选一个、判断是否永久会员，并给他的查询次数加一（单条语句）。
+//
+// 候选有多个时（一个邮箱挂在多个账号上）优先选永久会员，再按主键取最早的账号。
+// 候选都不属于本应用时 Found 为 false，计数不变。
+func (r *Repository) RecordVipLifetimeLookup(ctx context.Context, appID int64, userIDs []int64) (VipLifetimeLookup, error) {
+	if len(userIDs) == 0 {
+		return VipLifetimeLookup{}, nil
 	}
-	return lifetime, err
+	var out VipLifetimeLookup
+	err := r.pool.QueryRow(ctx, `
+WITH picked AS (
+    SELECT id, vip_lifetime_at IS NOT NULL AS lifetime
+    FROM users
+    WHERE appid = $1 AND id = ANY($2::bigint[])
+    ORDER BY (vip_lifetime_at IS NOT NULL) DESC, id
+    LIMIT 1
+), bumped AS (
+    INSERT INTO vip_lifetime_lookups (user_id, appid, lookup_count)
+    SELECT id, $1, 1 FROM picked
+    ON CONFLICT (user_id) DO UPDATE
+        SET lookup_count = vip_lifetime_lookups.lookup_count + 1, last_lookup_at = NOW()
+    RETURNING user_id, lookup_count
+)
+SELECT p.lifetime, b.lookup_count FROM picked p JOIN bumped b ON b.user_id = p.id`,
+		appID, userIDs).Scan(&out.Lifetime, &out.QueryCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return VipLifetimeLookup{}, nil
+	}
+	if err != nil {
+		return VipLifetimeLookup{}, err
+	}
+	out.Found = true
+	return out, nil
 }
 
 // ErrVipLifetimeNotActive 取消永久会员时该用户不是永久会员

@@ -59,7 +59,7 @@ func registerUserRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 	appServer := router.Group("/api/apps/:appkey")
 	{
 		appServer.POST("/vip/verify", h.VerifyVipMembership)
-		// 机器人按号码或对外 ID 查询永久会员，成功只回 {"status": bool}
+		// 机器人按号码、对外 ID 或邮箱查询永久会员，成功回 {"status": bool, "queryCount": n}
 		appServer.POST("/vip/lifetime", h.VipLifetimeStatus)
 		// 广告平台的服务端回调：由平台服务器 GET 调用，凭 sha256(securityKey:transId) 验签，
 		// 既没有用户令牌也没有应用密钥 —— 所以它在这个命名空间而不在网关里。
