@@ -338,6 +338,31 @@ Content-Type: application/json
 官方 Kotlin SDK：`AegisServerClient.verifyMembership(userId = 42, feature = "export")`，
 详见 [sdk/kotlin/README.md](../sdk/kotlin/README.md#服务端校验会员aegisserverclient)。
 
+### 机器人查询永久会员
+
+群机器人、客服机器人手里没有用户令牌，只有用户报给它的号码。这条接口按号码或对外 ID
+回答「当前是不是本应用的永久会员」，凭据同样是应用服务端密钥：
+
+```http
+POST /api/apps/{appKey}/vip/lifetime
+X-Aegis-Function-Key: afk_xxxxxxxx
+Content-Type: application/json
+
+{ "user": "123456789" }
+```
+
+`user` 填用户号码（资料页展示的 5–12 位号码）或 16 位对外 ID（`/me` 的 `id`），
+写成字符串或数字都可以。成功时响应体只有一个字段，不套 `code / message / data`：
+
+```json
+{ "status": true }
+```
+
+- 查无此人与不是永久会员同样返回 `{"status": false}`。
+- 缺少密钥、密钥无效、应用不存在、`user` 不是号码或对外 ID 时按统一错误格式返回（40100、40404、40000 等），
+  机器人据此区分「配置有误」与「查询结论」。
+- 号码由用户自己报出。机器人要据此发放群身份或其他权益时，先自行确认对方确实持有这个号码。
+
 ### 免登录内容
 
 | 方法 | 路径 | 说明 |

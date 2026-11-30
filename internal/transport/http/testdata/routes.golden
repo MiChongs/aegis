@@ -1482,6 +1482,7 @@ POST	/api/app/workflow/validate	WorkflowValidate
 POST	/api/apps/:appkey/ai/v1/chat/completions	AppAIChatCompletions
 POST	/api/apps/:appkey/ai/v1/messages	AppAIMessages
 POST	/api/apps/:appkey/functions/:functionName/invoke	InvokeAppFunction
+POST	/api/apps/:appkey/vip/lifetime	VipLifetimeStatus
 POST	/api/apps/:appkey/vip/verify	VerifyVipMembership
 POST	/api/auth/2fa/verify	VerifySecondFactor
 POST	/api/auth/login/password	PasswordLogin

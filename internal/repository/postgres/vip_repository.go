@@ -580,6 +580,18 @@ RETURNING id, created_at`,
 	return &txn, nil
 }
 
+// UserHasVipLifetime 用户当前是否为永久会员（users.vip_lifetime_at 非空）；用户不存在返回 false。
+func (r *Repository) UserHasVipLifetime(ctx context.Context, appID, userID int64) (bool, error) {
+	var lifetime bool
+	err := r.pool.QueryRow(ctx,
+		`SELECT vip_lifetime_at IS NOT NULL FROM users WHERE id = $1 AND appid = $2`,
+		userID, appID).Scan(&lifetime)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return lifetime, err
+}
+
 // ErrVipLifetimeNotActive 取消永久会员时该用户不是永久会员
 var ErrVipLifetimeNotActive = errors.New("postgres: vip lifetime not active")
 
