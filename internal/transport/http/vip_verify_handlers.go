@@ -2,6 +2,7 @@ package httptransport
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -76,20 +77,41 @@ func (h *Handler) VerifyVipMembership(c *gin.Context) {
 
 // VipLifetimeStatusRequest 机器人查询永久会员的请求。
 type VipLifetimeStatusRequest struct {
-	// User 用户号码或 16 位对外 ID，字符串与数字两种 JSON 写法都接受
-	User json.Number `json:"user" binding:"required"`
+	// User 用户号码、16 位对外 ID 或邮箱
+	User LifetimeLookupUser `json:"user" binding:"required"`
 }
 
-// VipLifetimeStatusResponse 机器人查询永久会员的应答：只有一个布尔。
+// LifetimeLookupUser 机器人传来的用户标识：JSON 字符串原样取用，JSON 数字取它的十进制写法，
+// 号码与对外 ID 因此两种写法都可以。
+type LifetimeLookupUser string
+
+// UnmarshalJSON 接受 JSON 字符串或 JSON 数字。
+func (u *LifetimeLookupUser) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err == nil {
+		*u = LifetimeLookupUser(text)
+		return nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(data, &number); err != nil {
+		return errors.New("user 须为字符串或数字")
+	}
+	*u = LifetimeLookupUser(number.String())
+	return nil
+}
+
+// VipLifetimeStatusResponse 机器人查询永久会员的应答。
 type VipLifetimeStatusResponse struct {
 	// Status 当前是否为本应用的永久会员；查无此人同样为 false
 	Status bool `json:"status"`
+	// QueryCount 这个用户累计被查询的次数，含本次；查无此人为 0
+	QueryCount int64 `json:"queryCount"`
 }
 
 // VipLifetimeStatus POST /api/apps/:appkey/vip/lifetime
 //
-// 给接入方的机器人用：凭应用服务端密钥（X-Aegis-Function-Key）按号码或对外 ID 查询，
-// 成功时响应体只有 `{"status": true|false}`，不套统一的 code / message / data 包装。
+// 给接入方的机器人用：凭应用服务端密钥（X-Aegis-Function-Key）按号码、对外 ID 或邮箱查询，
+// 成功时响应体只有 `{"status": true|false, "queryCount": n}`，不套统一的 code / message / data 包装。
 // 凭据缺失、密钥无效、标识格式不对仍按统一错误格式返回，便于机器人区分配置错误与查询结论。
 func (h *Handler) VipLifetimeStatus(c *gin.Context) {
 	appID, ok := h.authenticateAppServerKey(c)
@@ -101,12 +123,12 @@ func (h *Handler) VipLifetimeStatus(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	lifetime, err := h.vip.IsLifetimeMember(c.Request.Context(), appID, req.User.String())
+	result, err := h.vip.LookupLifetimeMember(c.Request.Context(), appID, string(req.User))
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, VipLifetimeStatusResponse{Status: lifetime})
+	c.JSON(http.StatusOK, VipLifetimeStatusResponse{Status: result.Lifetime, QueryCount: result.QueryCount})
 }
 
 // authenticateAppServerKey 解析应用并校验 X-Aegis-Function-Key 服务端密钥；失败时已写好响应。
