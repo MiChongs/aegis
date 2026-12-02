@@ -1040,12 +1040,17 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
 
     // ── 用户号码（docs/user-number.md）──
     //
-    // 号码是 5–12 位、按应用唯一、可以更换的展示号；`id` 仍是终生不变的对外 ID，本地数据继续用它做键。
-    // 号码在请求里用字符串传。
+    // 号码是 1–12 位、按应用唯一、可以更换的展示号（1–4 位是短号，要应用开放并由号码规则授权）；
+    // `id` 仍是终生不变的对外 ID，本地数据继续用它做键。号码在请求里用字符串传。
+    // 号码规则按会员档位决定谁能自选 / 摇到哪些号、花什么：查号与联想的 `rule` / `ruleName` / `cost` / `costLabel`
+    // 说明归哪条规则、花什么，`block` 新增 `rule`（只开放给 `needAudiences` 里的人）、`admin_only`、`draw_only`、
+    // `quota`（短号发完了）、`no_points`；换号失败码新增 42957 需要会员档位 / 42958 只能摇号获得 / 42959 短号已发完 / 42940 积分不足。
 
     /**
      * 我的号码页：`number` / `tier` / `patterns`、冷却（`nextChangeAt`）、权益余额（`rights`）、打开的摇号单（`draw`）、
-     * 今日号运与各级概率（`luck.odds`）、冻结中的旧号（`frozen`）、规则（`rules`）与规律目录（`catalog`）。
+     * 今日号运与各级概率（`luck.odds`）、冻结中的旧号（`frozen`）、规则（`rules`，含 `shortLengths`、按会员档位覆盖后的
+     * `cooldownDays`）与规律目录（`catalog`）；按号码规则取得的号带 `rule` 与收回时间 `lapseAt`（失去会员资格后宽限期到了会被换成普通号），
+     * `access` 是我的会员档位现在能用的号码规则（能自选 / 能摇到、花费 `costLabel`）。
      */
     @Throws(IOException::class)
     fun userNumber(): JsonElement = client.call("GET", "/numbers/me", requireAuth = true)
@@ -1055,13 +1060,22 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
     fun checkUserNumber(number: String): JsonElement =
         client.call("GET", "/numbers/check", query = mapOf("number" to number), requireAuth = true)
 
-    /** 自选联想：含 [query] 的空闲号码；[query] 为空时按 [tier] 给一组这一级的空闲号码。 */
+    /**
+     * 自选联想：含 [query] 的空闲号码；[query] 为空时按 [rule]（`/numbers/me` 的 `access[].rule`）或 [tier]
+     * 给一组空闲号码。规则拦下的号也会给出（`block = rule`），可用来展示「开通某某会员可选」。
+     */
     @Throws(IOException::class)
     @JvmOverloads
-    fun suggestUserNumbers(query: String = "", tier: Int = -1, count: Int = 12): JsonElement =
+    fun suggestUserNumbers(query: String = "", tier: Int = -1, count: Int = 12, rule: String = ""): JsonElement =
         client.call(
             "GET", "/numbers/suggest",
-            query = mapOf("q" to query, "tier" to tier.toString(), "count" to count.toString()), requireAuth = true,
+            query = buildMap {
+                put("q", query)
+                put("tier", tier.toString())
+                put("count", count.toString())
+                if (rule.isNotEmpty()) put("rule", rule)
+            },
+            requireAuth = true,
         )
 
     /** 摇一次号（扣一次摇号次数）：返回 `draw.candidates`（锁定到 `draw.expiresAt`）、今日号运与剩余权益。 */
@@ -1075,7 +1089,8 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
 
     /**
      * 换号：[drawId] 大于 0 时从那张摇号单里选；否则换回自己冻结中的旧号，或用改号卡 / 靓号券自选
-     * （[useKind] 为空时自动用最便宜的够用的一份）。
+     * （[useKind] 为空时自动用最便宜的够用的一份）。号码归某条号码规则时按规则写明的花费扣（免费 / 指定权益 × 数量 / 积分），
+     * 结果里 `charged` 是实际花费、`rule` 是所属规则。
      */
     @Throws(IOException::class)
     @JvmOverloads

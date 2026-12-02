@@ -1,14 +1,17 @@
 # 用户号码（可自定义外部 ID、靓号、摇号）
 
-> 代码：`internal/domain/usernumber`（纯函数：等级、规律、造号、设置、权益选择）、
-> `internal/repository/postgres/user_number_repository.go`、`internal/service/user_number_service.go`、
-> `internal/transport/http/user_number_handlers.go`；迁移 `000165_user_number`、`000184_user_number_boost`（冷却加速卡）。
+> 代码：`internal/domain/usernumber`（纯函数：等级、规律、造号、设置、权益选择；`rules.go` 号码规则的判定、造号、发号排除与体检，
+> `rules_view.go` 摇号来源、规则说明与设置改动摘要）、
+> `internal/repository/postgres/user_number_repository.go` 与 `user_number_rules_repository.go`、
+> `internal/service/user_number_service.go` 与 `user_number_rules_service.go`（预览、统计、库存、巡检收回）、
+> `internal/transport/http/user_number_handlers.go`；迁移 `000165_user_number`、`000184_user_number_boost`（冷却加速卡）、
+> `000186_user_number_rules`（1–12 位、号码规则、设置改动日志）。
 
 ## 两层身份
 
 | | 对外 ID（`users.public_id`，[user-public-id.md](user-public-id.md)） | 号码（`users.number`） |
 |---|---|---|
-| 形状 | 16 位随机数字 | 5–12 位纯数字（不以 0 开头） |
+| 形状 | 16 位随机数字 | 1–12 位纯数字（不以 0 开头）；1–4 位是短号 |
 | 唯一范围 | 全站 | **按应用**（不同应用可以有同一个号） |
 | 能不能改 | 终生不变 | 可以更换：改号卡、靓号券、摇号、管理员指定、物品发放「指定号码」 |
 | 用途 | OAuth2 `sub`、头像与广告令牌、一起听、客户端本地数据的键（`/me` 的 `id`、登录结果的 `userId`） | **展示与查找**：资料页、会员卡、客服报号、管理端搜索 |
@@ -16,15 +19,109 @@
 任何令牌、签名、第三方关联都不挂在号码上，换号不会让任何东西失效。客户端仍然用 `id` 做本地数据的键，展示改用 `number`。
 
 `/me` 增加 `number`、`numberTier`；登录结果增加 `number`；号码可以用来密码登录（见下文「登录」）；管理端用户视图增加 `number`、`numberTier`；
-管理端用户搜索的关键字会匹配号码（5–12 位纯数字不走 Bleve 索引）。
+管理端用户搜索的关键字会匹配号码（1–12 位纯数字不走 Bleve 索引）。
 
 ## 发号
 
-* 建号：`BEFORE INSERT` 触发器按应用的默认位数（设置 `defaultLength`，8–12，缺省 9）随机发一个**普通号**。
+* 建号：`BEFORE INSERT` 触发器按应用的默认位数（设置 `defaultLength`，8–12，缺省 9）随机发一个**普通号**（并避开号码规则推出的 `plainDeny`，见「发号排除」）。
   数据库函数 `aegis_user_number_is_plain` 是 Go 侧规律目录在默认位数下的超集过滤，放行的号在 Go 侧一定判普通
   （`TestPlainFilterIsSuperset` 钉住）：靓号不会被白送。
 * 存量用户：迁移逐行回填，同样是默认位数的普通号。
 * 删号（注销、管理员删除）：号码按应用的冻结天数冻结、不挂原主人，冻结期内谁都拿不到。
+
+## 位数：普通号与短号
+
+* **普通号**（5–12 位）：用户能换到的位数由 `minLength` / `maxLength`（5–12）决定。
+* **短号**（1–4 位）：设置 `short` 管，默认全部关闭，老应用升级后行为不变。
+
+| 字段 | 说明 |
+|---|---|
+| `short.enabled` | 用户能通过号码规则拿到短号；关闭时只有管理员能指定 |
+| `short.lengths` | 开放哪几种位数（1–4） |
+| `short.grant` | 物品发放「指定号码」可以发短号（关闭时那笔发放失败，`42941`） |
+| `short.quotas` | 1–4 位各自最多发给用户几个（0 不限）。在用的号 + 别人摇号锁定中的候选都占名额；换号与摇号在事务里按「应用 + 位数」加咨询锁再数，并发抢最后一个名额不会都过；管理员指定不受限 |
+
+开放了某个位数也**不等于谁都能拿**：位数在普通范围之外的号（短号也算）只有所属号码规则的匹配器**明确列出**这个位数才放行。
+这样一条「尾号 88 给所有人」的规则不会顺手把 2 位的 88 放出去。获得途径：
+
+| 途径 | 条件 |
+|---|---|
+| 管理员指定 | 任何时候都可以（`force` 可拿保留号） |
+| 物品发放「指定号码」 | `short.grant` 开启，占配额 |
+| 会员档位自选 / 摇号 | `short.enabled` 且位数开放 + 号码规则的对照允许这类人自选或摇到，占配额 |
+
+按位数批量保留：`POST /holds/bulk {lengths:[1–4], rule?, note, expiresAt}` 一次把这些位数（可再按规则筛）的空闲号全部设为保留号。
+
+## 号码规则（会员档位的号码尾数档位）
+
+设置 `rules` 是一张**有序**列表，**排在前面的优先级高**。一条规则：
+
+| 字段 | 说明 |
+|---|---|
+| `id` / `name` / `enabled` / `note` | ID 留空时后端生成（`r` + 10 位十六进制） |
+| `match` | 匹配器，见下表；`lengths` 对任何种类都是附加条件 |
+| `tier` | 可选，命中的号算几级（0–4，可以提也可以降），对所有人一样；取第一条命中且写了等级的启用规则 |
+| `exclusive` | 独占：命中的号只有对照里的人能拿；不独占时对照之外的人按后面的规则或默认规则走 |
+| `access[]` | 对照：`audience`（`all` 所有人 / `nonmember` 非会员 / `member` 任意会员 / `lifetime` 永久会员 / `tier` 某个会员档位 + `tierId`）、`pick` 能自选、`draw` 能摇到、`drawWeight` 摇号权重、`cost` 自选花费 |
+| `retention` | 失去资格后的处理：`inherit` 跟随应用默认 / `keep` 照常持有 / `reclaim` + `graceDays` 宽限期后收回 |
+
+| 匹配方式 `match.kind` | 参数 | 例 |
+|---|---|---|
+| `length` | `lengths` | 6、7 位号 |
+| `pattern` | `patterns`（内置规律键） | 豹子号、顺子号、AABB |
+| `tail` / `prefix` / `contains` | `values`（数字串，最多 50 个） | 尾号 888、开头 520 |
+| `template` | `template` + `anchor`（`tail` / `head` / `full` / `any`） | `AABB`、`ABCABC`、`xx88`：A–Z 同字母同数字、不同字母不同数字，`x` 任意数字 |
+| `birthday` | `format`（`mmdd` / `yymmdd` / `yyyymmdd`） | 尾号是合法日期 |
+| `regex` | `regex` | 只许数字、`\d`、`[]`、`()`、`(?:)`、`|`、`^$`、`.`、量词：这个子集在 Go 与 Postgres 里语义相同 |
+
+花费 `cost.kind`：`default` 按等级自动选权益（与没有规则时一样）、`free` 免费、`right` 指定权益（`right` = change / ticket / draw，`level`，`amount` 1–100）、
+`points` 积分（`amount`，走积分账本，分类 `user_number`，不计入周期排行榜）。
+
+**判定**（`Settings.Judge`，查号、联想、摇号、换号、预览共用）对一个号码、一个人只有一个结论：
+
+1. 1–4 位而短号没开放这个位数 → 拿不到（`reason=short_closed`）。
+2. 按顺序找第一条**命中且对这个人有对照**的启用规则，它就是所属规则：能不能自选、能不能摇到、花什么、取得后受哪种保留策略约束都看它。
+3. 顺序上先遇到一条命中、独占、但对这个人没有对照的规则 → 拦下（`block=rule`，`needAudiences` 列出能拿的人；对照为空时 `block=admin_only`）。
+4. 一条都不命中 → 默认规则（改号卡 / 靓号券按等级），与没有规则时一样。
+5. 位数在普通范围之外的号只有所属规则明确列出这个位数才放行（否则 `invalid_length`）。
+
+摇号的来源：各级（按规律造号，权重 `drawWeights`）加上对这个人 `draw=true` 且 `drawWeight > 0` 的规则（按规则造号），权重都乘今日号运。
+造出来的号逐个判定，规则不让他摇到的剔掉；候选号带 `rule`。从摇号单里选中仍不扣别的权益。
+
+自己冻结中的旧号换回仍免费，但同样先过规则：失去资格后被收回的号，恢复资格之前换不回去。
+
+**体检**（`Settings.Inspect`，保存与预览都跑；有 error 不能保存）：规则自身的错误；规则抽样造出的号全被前面的独占规则拦下或接走（不起作用）；
+两条规则都给等级且重叠；列出的短号位数没开放；对照指向已删除的会员档位；正则造不出号；规则把默认位数的号几乎全部排除（新用户发不出号，error）。
+
+## 档位方案
+
+设置 `profiles[]`：`{audience, tierId?, cooldownDays}`，一个人命中多条取**最短**的冷却，没命中用应用的 `cooldownDays`。
+`/numbers/me` 的 `rules.cooldownDays`、`nextChangeAt`，换号、摇号与冷却加速卡的冷却判定都用覆盖后的天数。
+
+## 保留策略（会员到期、降档）
+
+* 按规则取得号码（自选或摇号）时，`users.number_rule` 记下所属规则；管理员指定、物品发放、回滚、收回都清空它（这些号永久持有）。
+* 后台巡检（API 进程，每 10 分钟；管理端可 `POST /retention/sweep` 立即跑一轮）逐个看按规则持有号码的人：
+  * 规则删了、停了、或生效的策略是 `keep`：不动号码，清掉已记的收回时间。
+  * 仍在规则的对照里（任何一条，不论能否自选 / 摇号）：清掉收回时间。
+  * 不在且策略是 `reclaim`：记下收回时间 `users.number_lapse_at` = 现在 + 宽限天数，发站内信（类型 `user_number`，分类「会员与订单」）；
+    宽限期内恢复资格即取消；到点后收回：换成一个默认位数的普通号（与建号同一个发号函数），旧号冻结给本人
+    （冻结天数取 `freezeDays`，为 0 时至少 1 天），换号记录 `source=reclaim`，再发一条站内信。
+* `/numbers/me` 与管理端用户号码页给出 `rule`（所属规则）与 `lapseAt`（收回时间）。
+* 管理员可以「改为永久持有」（`POST /users/:userId/retention/exempt`）让当前号码脱离规则。
+
+## 发号排除
+
+新用户的默认号由数据库触发器发放。规则可能让一些默认位数的号「不能白送」（独占，或把等级提到普通之上），
+所以保存设置时 Go 侧把这些规则编成 Postgres 正则（超集：模板用反向引用、不表达「字母互不相同」），存进设置的 `plainDeny`；
+`aegis_new_user_number` 用 `aegis_user_number_is_plain(n, plainDeny)` 同时判内置规律与这些正则。
+内置规律那一侧仍由 `TestPlainFilterIsSuperset` 核对，规则那一侧由 `TestPlainDenyIsSuperset`（不含反向引用的种类）
+与集成测试（真实 Postgres 上逐个核对模板）核对。
+
+## 设置改动日志
+
+每次保存设置在同一事务里写一条 `user_number_settings_log`：操作人、改了哪些项（`DiffSettings`：字段改动、规则的新增 / 修改 / 删除 / 顺序）、改动前后的整份设置。
+管理端请求本身另由审计中间件留痕。
 
 ## 等级与规律
 
@@ -33,6 +130,7 @@
 | 规律键 | 名称 | 默认等级 |
 |---|---|---|
 | `all_same` | 全同号 | 至尊 |
+| `len1`–`len4` | 一位号 – 四位号（短号） | 至尊 |
 | `len5` | 五位号 | 至尊 |
 | `len6` / `len7` | 六位号 / 七位号 | 传说 |
 | `leopard5` | 豹子号（五连及以上） | 传说 |
@@ -72,9 +170,10 @@
 | `number_ticket` 靓号券 | `number_ticket`：`amount`（张）+ `refId`（等级 1–4） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `number_draw` 摇号次数 | `amount`（次） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `number_boost` 冷却加速卡 | `amount`（张） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `number_assign` 指定号码 | `text`（号码） | ✓ | | | | | |
+| `number_assign` 指定号码 | `text`（号码，1–12 位） | ✓ | | | | | |
 
-`number_assign` 不扣权益、不看冷却，但不能拿保留号、别人的冻结号或正在用的号（那一笔发放失败、可重试）。
+`number_assign` 不扣权益、不看冷却，但不能拿保留号、别人的冻结号或正在用的号（那一笔发放失败、可重试）；
+短号要 `short.grant` 开启并占配额。
 
 ## 换号规则
 
@@ -110,6 +209,9 @@
 只在**本应用**里按 `(appid, number)` 找人，别的应用里同一个号是另一个人。号码与纯数字老账号、11 位手机号撞上时
 几类候选合在一起由密码决定（[account-setup.md](account-setup.md#多标识登录)）。换号后旧号立即不能登录。
 
+1–4 位短号走同一条路径（`isUserNumberText` 认 1–12 位）：自助设的用户名不许纯数字，不会与短号相撞；
+老系统导入的纯数字账号名（如 `8888`）与短号撞上时，两个候选合在一起由密码决定；短号到不了 11 位，与手机号不冲突。
+
 ## 多应用隔离
 
 号码、占用（保留 / 冻结 / 候选）、设置、权益、流水、摇号单、换号记录全部以 `appid` 为界：
@@ -120,12 +222,12 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/numbers/me` | 我的号码页：`number`、`tier`、`tierName`、`patterns`、`patternNames`、`changedAt`、`nextChangeAt`、`rights`、`draw`（打开的摇号单）、`luck`（今日号运 + 各级概率 `odds` / `baseOdds`）、`frozen`（自己冻结中的旧号）、`rules`、`tiers`、`catalog`（生效的规律） |
-| GET | `/numbers/check?number=` | 查号：`valid`、`available`、`reason`（`available` / `invalid_format` / `invalid_length` / `self` / `taken` / `reserved` / `frozen` / `locked`）、`message`、`tier`、`patterns`、`ownFrozen`、`needKind` / `needLevel` / `needName`、`canChange`、`block`（空闲但换不了的原因：`disabled` / `cooldown` / `self_pick_off` / `no_right`）、`useKind` / `useLevel` / `useName`（现在换会扣的那份） |
-| GET | `/numbers/suggest?q=&tier=&count=` | 自选联想：含 `q` 的空闲号码；`q` 为空时给一组 `tier` 级的空闲号码（`items` 同查号结构，`canChange` / `block` / `use*` 与查号同一套判断） |
+| GET | `/numbers/me` | 我的号码页：`number`、`tier`、`tierName`、`patterns`、`patternNames`、`changedAt`、`nextChangeAt`、`rights`、`draw`（打开的摇号单）、`luck`（今日号运 + 各级概率 `odds` / `baseOdds`）、`frozen`（自己冻结中的旧号）、`rules`（含 `shortLengths`、档位方案覆盖后的 `cooldownDays`）、`tiers`、`catalog`（生效的规律）、`rule`（号码按哪条规则取得）、`lapseAt`（收回时间）、`access`（我的会员档位能用的号码规则：`rule` / `name` / `match` / `pick` / `draw` / `cost` / `costLabel` / `audience`） |
+| GET | `/numbers/check?number=` | 查号：`valid`、`available`、`reason`（`available` / `invalid_format` / `invalid_length` / `short_closed` / `self` / `taken` / `reserved` / `frozen` / `locked`）、`message`、`tier`、`patterns`、`short`、`ownFrozen`、`needKind` / `needLevel` / `needName`、`canChange`、`block`（空闲但换不了的原因：`disabled` / `cooldown` / `rule` / `admin_only` / `self_pick_off` / `draw_only` / `quota` / `no_right` / `no_points`）、`needAudiences`（`block=rule` 时能拿的人）、`rule` / `ruleName`（所属号码规则）、`cost` / `costLabel`（按规则的花费）、`useKind` / `useLevel` / `useName`（现在换会扣的那份） |
+| GET | `/numbers/suggest?q=&tier=&count=&rule=` | 自选联想：含 `q` 的空闲号码；`q` 为空时按 `rule` 或 `tier` 给一组空闲号码（`items` 同查号结构；规则拦下的也给出，便于展示「开通某某会员可选」） |
 | POST | `/numbers/draw` | 摇号：`draw`（`id`、`candidates[{number,tier,patterns}]`、`luck`、`expiresAt`）、`luck`、`rights` |
 | POST | `/numbers/draws/:drawId/discard` | 放弃打开的摇号单（次数不退） |
-| POST | `/numbers/change` | 换号：`{number: "字符串", drawId?, useKind?, useLevel?}` → `number`、`tier`、`oldNumber`、`source`、`used`、`rights`、`nextChangeAt` |
+| POST | `/numbers/change` | 换号：`{number: "字符串", drawId?, useKind?, useLevel?}` → `number`、`tier`、`oldNumber`、`source`（新增 `rule`：按规则免费 / 积分 / 摇号次数自选）、`used`、`charged`（按规则的实际花费）、`rule`、`rights`、`nextChangeAt` |
 | POST | `/numbers/boost` | 用一张冷却加速卡：`{requestId}` → `nextChangeAt`（冷却结束时为空）、`boostedSeconds`（这一张减掉的秒数，重放时为 0）、`remaining`（剩余张数）、`rights`、`replayed` |
 | GET | `/numbers/history?page=&limit=` | 我的换号记录 |
 | GET | `/numbers/ledger?page=&limit=` | 我的号码权益流水 |
@@ -135,7 +237,8 @@
 错误码：`42980` 未开放、`42981` 格式或位数不对、`42982` 已被使用、`42983` 保留 / 冻结 / 锁定中、`42984` 冷却中（429）、
 `42985` 没有够用的权益、`42986` 只能摇号、`42987` 摇号次数不足、`42988` 摇号单不存在或已过期、`42989` 不在这张摇号单里、
 `42950` 与当前号码相同、`42951` 没摇到空闲候选（次数不扣）、`42952` 换号记录不存在、`42953` 扣减会变负、`42954` 用户不存在、
-`42955` 不在冷却中（加速卡不扣）、`42956` 冷却加速卡不足。
+`42955` 不在冷却中（加速卡不扣）、`42956` 冷却加速卡不足、`42957` 号码规则只开放给某些会员档位（403）、`42958` 只能摇号获得（403）、
+`42959` 这个位数的短号已经发完（409）、`42940` 积分不足（403）、`42941` 应用没有允许物品发放短号（403）。
 
 `/numbers/me` 的 `rights` 里 `boost` 是加速卡余额（`items` 末尾也有一项 `kind=boost`）。
 
@@ -158,5 +261,28 @@
 | GET | `/holds?kind=&page=&limit=` | 占用（`reserved` / `frozen` / `candidate`） |
 | POST | `/holds` | `{numbers: ["..."], note, expiresAt?}` 保留一批号码（≤ 500，有人在用的跳过） |
 | DELETE | `/holds/:number` | 删掉一条占用（保留号放出、冻结提前解除、候选释放） |
+| POST | `/holds/bulk` | `{lengths: [1–4], rule?, note, expiresAt?}` 按位数（可再按规则筛）批量保留短号 |
+| POST | `/settings/preview` | `{settings?, number?, userId?}` 只算不写：`issues`（体检）、`plainDeny`、`columns`（非会员 / 会员 / 永久会员 / 各会员档位）、`number`（等级、命中的规则 `matched`、每类人的结论 `matrix`、指定用户的结论 `user`、`plainDefault`、当前占用） |
+| GET | `/settings/log?page=&limit=` | 设置改动日志 |
+| GET | `/rules/stats` | 按规则统计：`holders`、`lapsing`、`taken7d`、`takenTotal` |
+| GET | `/inventory` | 1–12 位各位数：`inUse`、`reserved`、`frozen`、`candidate`、`space`、`open`、`quota`、`remaining`（-1 不限） |
+| POST | `/retention/sweep` | 立即跑一轮本应用的保留巡检 → `checked` / `lapsing` / `restored` / `reclaimed` |
+| POST | `/users/:userId/reclaim` | `{note}` 收回号码（换成默认普通号，旧号冻结给本人） |
+| POST | `/users/:userId/cooldown/reset` | 结束当前换号冷却 |
+| POST | `/users/:userId/retention/exempt` | 当前号码脱离规则，永久持有 |
 
-权限：读 `app:number:read`，改设置 / 保留号 `app:number:write`，指定 / 回滚 / 调权益 `app:number:grant`。
+`/catalog` 新增 `rules`（匹配方式、锚定、生日格式、受众含会员档位、花费、保留策略）与 `limits.regularMinLength` / `shortMaxLength`；
+`/users/:userId` 新增 `membership`、`tiers`（名下档位）、`cooldownDays`、`rule`、`retention`、`qualified`、`lapseAt`、`access`、`points`；
+换号记录新增 `ruleId`。
+
+权限：读与 `settings/preview` 要 `app:number:read`，改设置 / 保留号 / 立即巡检 `app:number:write`，
+指定 / 收回 / 回滚 / 结束冷却 / 豁免 / 调权益 `app:number:grant`。
+
+## 控制台
+
+应用配置页的号码区块：设置（位数、短号、默认保留策略、档位方案）、规则（列表排序启停、编辑器、尾数规则与会员档位对照表、预览、体检、改动日志）、
+概览（库存、按规则统计、立即巡检）、占用（按位数批量保留）。用户详情的号码页签：会员事实、冷却、所属规则与保留状态、能用的规则、收回 / 结束冷却 / 改为永久持有。
+
+MCP：`numbers_rules`、`numbers_upsert_rule`、`numbers_delete_rule`、`numbers_move_rule`、`numbers_set_rule_enabled`、`numbers_save_rule_settings`、
+`numbers_preview_rules`、`numbers_settings_log`、`numbers_rule_stats`、`numbers_inventory`、`numbers_reserve_bulk`、`numbers_sweep_retention`、
+`numbers_reclaim`、`numbers_reset_cooldown`、`numbers_exempt_retention`。
