@@ -35,8 +35,14 @@ async def test_lists(backend, call):
 
 async def test_inspect_rejects_bad_number(call_error):
     await call_error("numbers_inspect", {"app": "demo", "number": "01234"})
-    await call_error("numbers_inspect", {"app": "demo", "number": "1234"})
+    await call_error("numbers_inspect", {"app": "demo", "number": "0"})
     await call_error("numbers_inspect", {"app": "demo", "number": "1234567890123"})
+
+
+async def test_inspect_accepts_short_numbers(backend, call):
+    for number in ("8", "66", "520", "1314"):
+        await call("numbers_inspect", {"app": "demo", "number": number})
+        assert backend.last().query == {"number": number}
 
 
 async def test_save_settings_merges_current(backend, call, call_error):
@@ -135,3 +141,74 @@ async def test_reward_types_include_number_rights(mcp):
         schema = json.dumps(tools[name].input_schema, ensure_ascii=False)
         for kind in ("number_change", "number_ticket", "number_draw", "number_boost"):
             assert kind in schema, f"{name} 缺少 {kind}"
+
+
+RULES = [
+    {"id": "svip4", "name": "SVIP 四位", "enabled": True, "exclusive": True,
+     "match": {"kind": "template", "template": "AABB", "anchor": "full", "lengths": [4]},
+     "access": [{"audience": "tier", "tierId": 12, "pick": True, "draw": False, "cost": {"kind": "free"}}],
+     "retention": {"mode": "reclaim", "graceDays": 3}},
+    {"id": "tail88", "name": "尾号 88", "enabled": True, "exclusive": False,
+     "match": {"kind": "tail", "values": ["88"]}, "access": [], "retention": {"mode": "inherit"}},
+]
+WITH_RULES = {**CURRENT, "rules": RULES, "short": {"enabled": True, "lengths": [4], "grant": False, "quotas": [0, 0, 0, 0]},
+              "profiles": [], "retention": {"mode": "keep"}}
+
+
+async def test_save_settings_keeps_rules(backend, call):
+    backend.reply("GET", f"{BASE}/settings", WITH_RULES)
+    await call("numbers_save_settings", {"app": "demo", "cooldown_days": 3})
+    req = backend.find("PUT", f"{BASE}/settings")
+    assert req.json["rules"] == RULES and req.json["short"]["lengths"] == [4], "整份保存时不能丢掉号码规则与短号设置"
+
+
+async def test_rule_crud(backend, call, call_error):
+    backend.reply("GET", f"{BASE}/settings", WITH_RULES)
+    await call("numbers_upsert_rule", {"app": "demo", "rule": {"name": "生日号", "enabled": True,
+                                       "match": {"kind": "birthday", "format": "mmdd"}, "access": []}, "position": 1})
+    rules = backend.last().json["rules"]
+    assert [r.get("id") for r in rules] == [None, "svip4", "tail88"] and rules[0]["name"] == "生日号"
+
+    await call("numbers_upsert_rule", {"app": "demo", "rule": {"id": "tail88", "name": "尾号 88 改"}})
+    rules = backend.last().json["rules"]
+    assert [r["id"] for r in rules] == ["svip4", "tail88"] and rules[1]["name"] == "尾号 88 改" and rules[1]["match"]["values"] == ["88"]
+
+    await call("numbers_move_rule", {"app": "demo", "rule_id": "tail88", "position": 1})
+    assert [r["id"] for r in backend.last().json["rules"]] == ["tail88", "svip4"]
+    await call("numbers_set_rule_enabled", {"app": "demo", "rule_id": "svip4", "enabled": False})
+    assert backend.last().json["rules"][0]["enabled"] is False
+    await call("numbers_delete_rule", {"app": "demo", "rule_id": "svip4"})
+    assert [r["id"] for r in backend.last().json["rules"]] == ["tail88"]
+    await call_error("numbers_delete_rule", {"app": "demo", "rule_id": "missing"})
+
+    await call("numbers_save_rule_settings", {"app": "demo", "short_lengths": [3, 4], "short_quotas": [0, 0, 10, 100],
+                                              "retention_mode": "reclaim", "retention_grace_days": 7})
+    req = backend.last()
+    assert req.json["short"] == {"enabled": True, "lengths": [3, 4], "grant": False, "quotas": [0, 0, 10, 100]}
+    assert req.json["retention"] == {"mode": "reclaim", "graceDays": 7} and req.json["rules"] == RULES
+    await call_error("numbers_save_rule_settings", {"app": "demo"})
+
+
+async def test_rule_reads_and_admin_actions(backend, call):
+    backend.reply("GET", f"{BASE}/settings", WITH_RULES)
+    result = await call("numbers_rules", {"app": "demo"})
+    assert result is not None
+    await call("numbers_preview_rules", {"app": "demo", "number": "8899", "user_id": 7})
+    assert (backend.last().path, backend.last().json) == (f"{BASE}/settings/preview", {"number": "8899", "userId": 7})
+    await call("numbers_preview_rules", {"app": "demo", "rules": []})
+    assert backend.last().json["settings"]["rules"] == [] and backend.last().json["settings"]["cooldownDays"] == 7
+    for tool, path in (("numbers_rule_stats", "/rules/stats"), ("numbers_inventory", "/inventory")):
+        await call(tool, {"app": "demo"})
+        assert (backend.last().method, backend.last().path) == ("GET", BASE + path)
+    await call("numbers_settings_log", {"app": "demo", "page": 2})
+    assert backend.last().query == {"page": "2", "limit": "20"}
+    await call("numbers_reserve_bulk", {"app": "demo", "lengths": [3], "note": "预留"})
+    assert (backend.last().path, backend.last().json) == (f"{BASE}/holds/bulk", {"lengths": [3], "note": "预留"})
+    await call("numbers_sweep_retention", {"app": "demo"})
+    assert backend.last().path == f"{BASE}/retention/sweep"
+    await call("numbers_reclaim", {"app": "demo", "user_id": 7, "note": "违规"})
+    assert (backend.last().path, backend.last().json) == (f"{BASE}/users/7/reclaim", {"note": "违规"})
+    await call("numbers_reset_cooldown", {"app": "demo", "user_id": 7})
+    assert backend.last().path == f"{BASE}/users/7/cooldown/reset"
+    await call("numbers_exempt_retention", {"app": "demo", "user_id": 7})
+    assert backend.last().path == f"{BASE}/users/7/retention/exempt"

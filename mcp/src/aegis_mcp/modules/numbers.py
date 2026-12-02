@@ -1,8 +1,11 @@
-"""用户号码：总览、目录、设置（只改给的字段）与概率试算、查号、用户号码页、指定号码、回滚、权益调整、换号记录、权益流水、摇号单、占用与保留号。
+"""用户号码：总览、目录、设置（只改给的字段）与概率试算、号码规则（会员档位的号码尾数档位）的增删改排与预览、
+短号与档位方案、库存与按规则统计、设置改动日志、查号、用户号码页、指定 / 收回 / 回滚号码、结束冷却、豁免保留策略、
+权益调整、换号记录、权益流水、摇号单、占用与保留号（含按位数批量保留短号）。
 
-号码是按应用唯一的 5–12 位纯数字（展示与查找用），与终生不变的对外 ID 是两层身份，契约见 docs/user-number.md。
-权限：读需要 app:number:read；改设置、试算概率、保留号需要 app:number:write；放出占用需要 app:number:delete；
-指定号码、回滚、调整权益需要 app:number:grant。
+号码是按应用唯一的 1–12 位纯数字（1–4 位是短号，要应用开放并由号码规则授权），展示与查找用，与终生不变的对外 ID
+是两层身份，契约见 docs/user-number.md。
+权限：读与规则预览需要 app:number:read；改设置与规则、试算概率、保留号、立即巡检需要 app:number:write；放出占用需要
+app:number:delete；指定、收回、回滚号码、结束冷却、豁免、调整权益需要 app:number:grant。
 """
 
 from __future__ import annotations
@@ -35,9 +38,18 @@ DRAWS = GET(f"{B}/draws")
 HOLDS = GET(f"{B}/holds")
 RESERVE = POST(f"{B}/holds")
 RELEASE = DELETE(f"{B}/holds/:number")
+RESERVE_BULK = POST(f"{B}/holds/bulk")
+PREVIEW = POST(f"{B}/settings/preview")
+SETTINGS_LOG = GET(f"{B}/settings/log")
+RULE_STATS = GET(f"{B}/rules/stats")
+INVENTORY = GET(f"{B}/inventory")
+SWEEP = POST(f"{B}/retention/sweep")
+RECLAIM = POST(f"{B}/users/:userId/reclaim")
+COOLDOWN_RESET = POST(f"{B}/users/:userId/cooldown/reset")
+RETENTION_EXEMPT = POST(f"{B}/users/:userId/retention/exempt")
 
-NUMBER_PATTERN = r"^[1-9][0-9]{4,11}$"
-Number = Annotated[str, Field(pattern=NUMBER_PATTERN, description="号码：5–12 位纯数字字符串，不以 0 开头（用字符串传，避免大数丢精度）")]
+NUMBER_PATTERN = r"^[1-9][0-9]{0,11}$"
+Number = Annotated[str, Field(pattern=NUMBER_PATTERN, description="号码：1–12 位纯数字字符串，不以 0 开头（1–4 位是短号；用字符串传，避免大数丢精度）")]
 OptionalUser = Annotated[int | None, Field(gt=0, description="只看这个用户（管理端用户 ID），留空为全部")]
 RightKind = Literal["change", "ticket", "draw", "boost"]
 HoldKind = Literal["reserved", "frozen", "candidate"]
@@ -55,7 +67,8 @@ _SETTING_FIELDS = {
     "draw_candidates": "drawCandidates", "draw_hold_minutes": "drawHoldMinutes", "draw_weights": "drawWeights",
     "luck_spread": "luckSpread", "luck_supreme": "luckSupreme",
 }
-_SETTING_KEYS = (*_SETTING_FIELDS.values(), "patternTiers")
+# 规则、短号、档位方案、默认保留策略都是整份设置的一部分：整份保存时必须原样带上，否则会被清掉
+_SETTING_KEYS = (*_SETTING_FIELDS.values(), "patternTiers", "short", "rules", "profiles", "retention")
 
 Weights = Annotated[
     list[Annotated[float, Field(ge=0)]] | None,
@@ -283,3 +296,232 @@ async def release(app: AppRef, number: Number) -> Any:
     不可撤回：放出后号码可能马上被别人换走。执行前向用户复述号码与占用种类并确认，可先用 numbers_inspect 查看。
     """
     return await RELEASE(appkey=app, number=number)
+
+
+# ── 号码规则（会员档位的号码尾数档位） ──
+
+RULE_HELP = (
+    "规则对象（与后端 usernumber.Rule 同构，camelCase）：id（留空则新建并由后端生成）、name、enabled、"
+    "match{kind: length|pattern|tail|prefix|contains|template|birthday|regex, lengths?: [1–12], patterns?: [规律键], "
+    "values?: [数字串], template?: 'AABB'（A–Z 同字母同数字、不同字母不同数字，x 任意数字）, anchor?: tail|head|full|any, "
+    "format?: mmdd|yymmdd|yyyymmdd, regex?}、tier?（0–4 覆盖等级，省略为不覆盖）、exclusive（独占：命中的号只有对照里的人能拿）、"
+    "access[{audience: all|nonmember|member|lifetime|tier, tierId?, pick, draw, drawWeight?, "
+    "cost{kind: default|free|right|points, right?: change|ticket|draw, level?, amount?}}]、"
+    "retention{mode: inherit|keep|reclaim, graceDays?}、note。"
+    "列表顺序就是优先级：对一个人，第一条命中且对他有对照的规则说了算；先遇到命中、独占但对他没有对照的规则则拿不到。"
+    "1–4 位短号与普通范围之外的位数，只有所属规则的 match.lengths 明确列出才放行。"
+)
+
+RuleBody = Annotated[dict[str, Any], Field(description=RULE_HELP)]
+RuleID = Annotated[str, Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$", description="规则 ID（numbers_rules 结果里的 id）")]
+
+
+async def _save_rules(app: str, mutate) -> Any:
+    current = await SETTINGS(appkey=app)
+    body = _settings_body(current)
+    rules = list(body.get("rules") or [])
+    body["rules"] = mutate(rules)
+    return await SETTINGS_SAVE(appkey=app, body=body)
+
+
+def _rule_index(rules: list[dict[str, Any]], rule_id: str) -> int:
+    for index, rule in enumerate(rules):
+        if rule.get("id") == rule_id:
+            return index
+    raise ToolError(f"规则 {rule_id} 不存在，先用 numbers_rules 查看")
+
+
+@server.tool(**READ("numbers"))
+async def rules(app: AppRef) -> Any:
+    """号码规则（按优先级排列）连同编辑用的目录：匹配方式、锚定、生日格式、受众（含本应用的会员档位 id 与名称）、花费、保留策略；
+    另附短号设置、档位方案（各类人的换号冷却）、默认保留策略。改规则前先看它。"""
+    current = await SETTINGS(appkey=app)
+    catalog = await CATALOG(appkey=app)
+    current = current or {}
+    return {
+        "rules": current.get("rules") or [],
+        "short": current.get("short"),
+        "profiles": current.get("profiles") or [],
+        "retention": current.get("retention"),
+        "catalog": (catalog or {}).get("rules"),
+        "patterns": (catalog or {}).get("patterns"),
+    }
+
+
+@server.tool(**WRITE("numbers"))
+async def upsert_rule(
+    app: AppRef,
+    rule: RuleBody,
+    position: Annotated[int | None, Field(ge=1, le=100, description="放在第几位（1 为最高优先级）；新建时留空放到最后，修改时留空不动位置")] = None,
+) -> Any:
+    """新建或修改一条号码规则（按 id 匹配；没有 id 或 id 不存在就新建），返回保存后的整份设置。
+
+    后端保存前会体检：规则写错、或把默认位数的号几乎全部排除（新用户发不出号）会被拒绝。改动会影响用户能自选 / 摇到哪些号、
+    花什么，并可能让已持有的号进入收回流程，建议先用 numbers_preview_rules 预览；执行前向用户复述改动。
+    """
+    def mutate(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        rule_id = rule.get("id")
+        index = next((i for i, r in enumerate(rules) if rule_id and r.get("id") == rule_id), None)
+        if index is None:
+            target = len(rules) if position is None else min(position - 1, len(rules))
+            rules.insert(target, rule)
+            return rules
+        merged = {**rules[index], **rule}
+        rules.pop(index)
+        target = index if position is None else min(position - 1, len(rules))
+        rules.insert(target, merged)
+        return rules
+
+    return await _save_rules(app, mutate)
+
+
+@server.tool(**DESTRUCTIVE("numbers"))
+async def delete_rule(app: AppRef, rule_id: RuleID) -> Any:
+    """删除一条号码规则，返回保存后的整份设置。
+
+    已按这条规则取得的号码不受影响（不再受它的保留策略约束），之后命中它的号改按后面的规则或默认规则判。执行前向用户复述规则名并确认。
+    """
+    def mutate(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        rules.pop(_rule_index(rules, rule_id))
+        return rules
+
+    return await _save_rules(app, mutate)
+
+
+@server.tool(**WRITE("numbers", idempotent=True))
+async def move_rule(
+    app: AppRef,
+    rule_id: RuleID,
+    position: Annotated[int, Field(ge=1, le=100, description="移到第几位（1 为最高优先级）")],
+) -> Any:
+    """调整一条号码规则的优先级（列表顺序），返回保存后的整份设置。"""
+    def mutate(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        item = rules.pop(_rule_index(rules, rule_id))
+        rules.insert(min(position - 1, len(rules)), item)
+        return rules
+
+    return await _save_rules(app, mutate)
+
+
+@server.tool(**WRITE("numbers", idempotent=True))
+async def set_rule_enabled(app: AppRef, rule_id: RuleID, enabled: Annotated[bool, Field(description="启用或停用")]) -> Any:
+    """启用或停用一条号码规则（停用后它既不判定也不约束保留），返回保存后的整份设置。"""
+    def mutate(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        rules[_rule_index(rules, rule_id)]["enabled"] = enabled
+        return rules
+
+    return await _save_rules(app, mutate)
+
+
+@server.tool(**WRITE("numbers", idempotent=True))
+async def save_rule_settings(
+    app: AppRef,
+    short_enabled: Annotated[bool | None, Field(description="短号（1–4 位）对用户开放；关闭时只有管理员能指定")] = None,
+    short_lengths: Annotated[list[Annotated[int, Field(ge=1, le=4)]] | None, Field(description="开放的短号位数（1–4）")] = None,
+    short_grant: Annotated[bool | None, Field(description="物品发放「指定号码」可以发短号")] = None,
+    short_quotas: Annotated[list[Annotated[int, Field(ge=0, le=100000)]] | None, Field(min_length=4, max_length=4, description="1–4 位各自最多发给用户几个（0 不限），按位数 1、2、3、4 依次给 4 个数")] = None,
+    profiles: Annotated[list[dict[str, Any]] | None, Field(description="档位方案（整份替换）：[{audience: all|nonmember|member|lifetime|tier, tierId?, cooldownDays: 0–365}]，一个人命中多条取最短的冷却")] = None,
+    retention_mode: Annotated[Literal["keep", "reclaim"] | None, Field(description="默认保留策略：keep 失去资格后照常持有 / reclaim 宽限期后收回成普通号（规则上写 inherit 的跟随它）")] = None,
+    retention_grace_days: Annotated[int | None, Field(ge=0, le=3650, description="默认宽限天数（reclaim 时有效）")] = None,
+) -> Any:
+    """修改短号设置、档位方案与默认保留策略（只改给出的项），返回保存后的整份设置。执行前向用户复述改动。"""
+    current = await SETTINGS(appkey=app)
+    body = _settings_body(current)
+    short = dict(body.get("short") or {})
+    for key, value in (("enabled", short_enabled), ("lengths", short_lengths), ("grant", short_grant), ("quotas", short_quotas)):
+        if value is not None:
+            short[key] = value
+    changed = short != (body.get("short") or {})
+    body["short"] = short
+    if profiles is not None:
+        body["profiles"], changed = profiles, True
+    retention = dict(body.get("retention") or {})
+    if retention_mode is not None:
+        retention["mode"], changed = retention_mode, True
+    if retention_grace_days is not None:
+        retention["graceDays"], changed = retention_grace_days, True
+    body["retention"] = retention
+    if not changed:
+        raise ToolError("至少给一个要修改的项")
+    return await SETTINGS_SAVE(appkey=app, body=body)
+
+
+@server.tool(**READ("numbers"))
+async def preview_rules(
+    app: AppRef,
+    number: Annotated[str, Field(pattern=r"^([1-9][0-9]{0,11})?$", description="要看的号码（留空只体检规则）")] = "",
+    user_id: Annotated[int | None, Field(gt=0, description="再按这个用户此刻的会员事实判一次（管理端用户 ID）")] = None,
+    rules: Annotated[list[dict[str, Any]] | None, Field(description="试算用的规则列表（整份替换当前规则，不保存）；留空用已保存的")] = None,
+) -> Any:
+    """预览号码规则（只算不写）：体检结论（错误 / 提醒 / 说明，含规则遮挡与等级冲突）、发号排除条件；给了号码时还有它的等级、
+    命中的规则（按优先级）、每类人（非会员 / 会员 / 永久会员 / 各会员档位）能不能自选或摇到、花什么、冷却与保留策略，以及指定用户的结论。"""
+    payload: dict[str, Any] = {}
+    if number:
+        payload["number"] = number
+    if user_id:
+        payload["userId"] = user_id
+    if rules is not None:
+        current = await SETTINGS(appkey=app)
+        draft = _settings_body(current)
+        draft["rules"] = rules
+        payload["settings"] = draft
+    return await PREVIEW(appkey=app, body=payload)
+
+
+@server.tool(**READ("numbers"))
+async def settings_log(app: AppRef, page: Page = 1, limit: Limit = 20) -> Any:
+    """号码设置的改动日志（新的在前）：操作人、时间、改了哪些项（含规则的新增 / 修改 / 删除 / 顺序），以及改动前后的整份设置。"""
+    return await SETTINGS_LOG(appkey=app, query=q(page=page, limit=limit))
+
+
+@server.tool(**READ("numbers"))
+async def rule_stats(app: AppRef) -> Any:
+    """按号码规则统计：当前按这条规则持有号码的人数、已失去资格等待收回的人数、近 7 天与累计按它换上的次数（已删除的规则也列出）。"""
+    return await RULE_STATS(appkey=app)
+
+
+@server.tool(**READ("numbers"))
+async def inventory(app: AppRef) -> Any:
+    """号码库存：1–12 位每个位数在用、保留、冻结、摇号候选各多少、号码空间多大，短号是否开放、配额与剩余（-1 为不限）。"""
+    return await INVENTORY(appkey=app)
+
+
+@server.tool(**WRITE("numbers", idempotent=True))
+async def reserve_bulk(
+    app: AppRef,
+    lengths: Annotated[list[Annotated[int, Field(ge=1, le=4)]], Field(min_length=1, max_length=4, description="要保留的短号位数（1–4）")],
+    rule_id: Annotated[str, Field(max_length=32, description="只保留命中这条规则的号（留空为这些位数的全部空闲号）")] = "",
+    note: Annotated[str, Field(max_length=200, description="备注")] = "",
+    expires_at: Annotated[IsoTime, Field(description="到期自动放出（ISO 8601），留空长期保留")] = "",
+) -> Any:
+    """按位数一次保留一批短号（4 位最多 9000 个）：用户自选与摇号都拿不到，只能管理员指定；有人在用的跳过。执行前向用户复述位数与范围。"""
+    return await RESERVE_BULK(appkey=app, body=body(lengths=lengths, rule=rule_id or None, note=note or None, expiresAt=expires_at or None))
+
+
+@server.tool(**WRITE("numbers"))
+async def sweep_retention(app: AppRef) -> Any:
+    """立即对本应用跑一轮号码保留巡检（平时每十分钟一轮）：按规则取得号码、已失去资格的人记下收回时间并发站内信，宽限期到了的收回成普通号。
+    返回检查人数、新进入收回流程、恢复资格、已收回的数量。会真的收回号码，执行前向用户确认。"""
+    return await SWEEP(appkey=app)
+
+
+@server.tool(**DESTRUCTIVE("numbers"))
+async def reclaim(
+    app: AppRef,
+    user_id: UserID,
+    note: Annotated[str, Field(max_length=200, description="原因（记入换号记录）")] = "",
+) -> Any:
+    """收回用户的号码：换成一个默认位数的普通号，原号冻结给本人（冻结期内恢复资格可免费换回）。不可直接撤销（可用 numbers_assign 指定回去）。执行前复述用户与原因并确认。"""
+    return await RECLAIM(appkey=app, userId=user_id, body=body(note=note or None))
+
+
+@server.tool(**WRITE("numbers", idempotent=True))
+async def reset_cooldown(app: AppRef, user_id: UserID) -> Any:
+    """结束用户当前的换号冷却（上次换号时间不变，下一次自己换号重新计冷却）。"""
+    return await COOLDOWN_RESET(appkey=app, userId=user_id)
+
+
+@server.tool(**WRITE("numbers", idempotent=True))
+async def exempt_retention(app: AppRef, user_id: UserID) -> Any:
+    """让用户当前的号码脱离号码规则：不再受保留策略约束、会员到期也不会被收回（清掉已记的收回时间）。执行前向用户确认。"""
+    return await RETENTION_EXEMPT(appkey=app, userId=user_id)
