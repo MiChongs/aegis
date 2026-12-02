@@ -8,9 +8,10 @@ import (
 	"time"
 )
 
-// 位数的硬边界：最短 5 位，最长 12 位（远小于 2^53，客户端按 Long / JS number 解析都不丢精度）。
+// 位数的硬边界：最短 1 位，最长 12 位（远小于 2^53，客户端按 Long / JS number 解析都不丢精度）。
+// 1–4 位是短号（ShortPolicy 管），5–12 位是普通区（minLength / maxLength 管）。
 const (
-	HardMinLength = 5
+	HardMinLength = 1
 	HardMaxLength = 12
 	// 默认号的位数至少 8 位：更短的号本身就是传说 / 至尊级，不能当默认号白送
 	MinDefaultLength = 8
@@ -20,7 +21,7 @@ const (
 type Settings struct {
 	// Enabled 关闭时用户端看不到号码页、不能换号与摇号；号码照常发、照常展示
 	Enabled bool `json:"enabled"`
-	// MinLength / MaxLength 用户能换到的号码位数范围（5–12）
+	// MinLength / MaxLength 用户能换到的普通号位数范围（5–12）；范围之外的位数（含短号）只有规则明确列出才放行
 	MinLength int `json:"minLength"`
 	MaxLength int `json:"maxLength"`
 	// DefaultLength 新用户与回填拿到的普通号的位数（8–12）
@@ -45,6 +46,16 @@ type Settings struct {
 	LuckSupreme bool `json:"luckSupreme"`
 	// PatternTiers 规律落在哪一级的覆盖（-1 停用）；不写的用默认
 	PatternTiers map[string]int `json:"patternTiers,omitempty"`
+	// Short 短号（1–4 位）的开放、配额与发放
+	Short ShortPolicy `json:"short"`
+	// Rules 号码规则（会员档位的号码尾数档位），列表顺序即优先级，见 rules.go
+	Rules []Rule `json:"rules"`
+	// Profiles 档位方案：按受众覆盖换号冷却
+	Profiles []Profile `json:"profiles"`
+	// Retention 失去规则资格后已持有号码的默认处理（规则上写 inherit 的跟随它）
+	Retention Retention `json:"retention"`
+	// PlainDeny 由规则推出的发号排除正则（Postgres 语法），Normalize 时重算；只读，发号的数据库函数读它
+	PlainDeny []string `json:"plainDeny,omitempty"`
 
 	UpdatedBy string     `json:"updatedBy,omitempty"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
@@ -54,7 +65,7 @@ type Settings struct {
 func DefaultSettings() Settings {
 	return Settings{
 		Enabled:         true,
-		MinLength:       HardMinLength,
+		MinLength:       RegularMinLength,
 		MaxLength:       HardMaxLength,
 		DefaultLength:   9,
 		SelfPick:        true,
@@ -65,6 +76,9 @@ func DefaultSettings() Settings {
 		DrawWeights:     [TierCount]float64{70, 20, 7, 2.5, 0.5},
 		LuckSpread:      0.3,
 		LuckSupreme:     true,
+		Rules:           []Rule{},
+		Profiles:        []Profile{},
+		Retention:       Retention{Mode: RetentionKeep},
 	}
 }
 
@@ -72,7 +86,7 @@ func DefaultSettings() Settings {
 func (s *Settings) Normalize() {
 	d := DefaultSettings()
 	if s.MinLength == 0 {
-		s.MinLength = d.MinLength
+		s.MinLength = RegularMinLength
 	}
 	if s.MaxLength == 0 {
 		s.MaxLength = d.MaxLength
@@ -103,12 +117,43 @@ func (s *Settings) Normalize() {
 	if len(s.PatternTiers) == 0 {
 		s.PatternTiers = nil
 	}
+	lengths := []int{}
+	for _, l := range uniqueSortedInts(s.Short.Lengths) {
+		if l >= HardMinLength && l <= ShortMaxLength {
+			lengths = append(lengths, l)
+		}
+	}
+	s.Short.Lengths = lengths
+	for i, q := range s.Short.Quotas {
+		s.Short.Quotas[i] = max(q, 0)
+	}
+	if s.Rules == nil {
+		s.Rules = []Rule{}
+	}
+	for i := range s.Rules {
+		s.Rules[i].normalize()
+	}
+	if s.Profiles == nil {
+		s.Profiles = []Profile{}
+	}
+	for i := range s.Profiles {
+		if s.Profiles[i].Audience != AudienceTier {
+			s.Profiles[i].TierID = 0
+		}
+	}
+	if s.Retention.Mode == "" || s.Retention.Mode == RetentionInherit {
+		s.Retention.Mode = RetentionKeep
+	}
+	if s.Retention.Mode != RetentionReclaim {
+		s.Retention.GraceDays = 0
+	}
+	s.PlainDeny = s.plainDeny()
 }
 
 // Validate 校验（先 Normalize）。
 func (s *Settings) Validate() error {
-	if s.MinLength < HardMinLength || s.MaxLength > HardMaxLength || s.MinLength > s.MaxLength {
-		return fmt.Errorf("号码位数范围须在 %d–%d 之间且最短不大于最长", HardMinLength, HardMaxLength)
+	if s.MinLength < RegularMinLength || s.MaxLength > HardMaxLength || s.MinLength > s.MaxLength {
+		return fmt.Errorf("普通号位数范围须在 %d–%d 之间且最短不大于最长（1–4 位短号在短号设置里开放）", RegularMinLength, HardMaxLength)
 	}
 	if s.DefaultLength < MinDefaultLength || s.DefaultLength > HardMaxLength {
 		return fmt.Errorf("默认号码位数须在 %d–%d 之间", MinDefaultLength, HardMaxLength)
@@ -141,7 +186,44 @@ func (s *Settings) Validate() error {
 	if s.LuckSpread < 0 || s.LuckSpread > 1 {
 		return errors.New("号运差异须在 0–1 之间")
 	}
-	return nil
+	for _, q := range s.Short.Quotas {
+		if q > 100000 {
+			return errors.New("短号配额每个位数不超过 100000")
+		}
+	}
+	if len(s.Profiles) > MaxRuleAccess {
+		return fmt.Errorf("档位方案最多 %d 条", MaxRuleAccess)
+	}
+	seen := map[string]bool{}
+	for _, p := range s.Profiles {
+		switch p.Audience {
+		case AudienceAll, AudienceNonMember, AudienceMember, AudienceLifetime:
+		case AudienceTier:
+			if p.TierID <= 0 {
+				return errors.New("档位方案「会员档位」要选一个档位")
+			}
+		default:
+			return fmt.Errorf("档位方案里不认识的受众：%s", p.Audience)
+		}
+		if p.CooldownDays < 0 || p.CooldownDays > 365 {
+			return errors.New("档位方案的换号冷却须在 0–365 天之间")
+		}
+		key := AudienceKey(p.Audience, p.TierID)
+		if seen[key] {
+			return fmt.Errorf("档位方案里同一类人只能有一条（%s 重复）", key)
+		}
+		seen[key] = true
+	}
+	switch s.Retention.Mode {
+	case RetentionKeep:
+	case RetentionReclaim:
+		if s.Retention.GraceDays < 0 || s.Retention.GraceDays > 3650 {
+			return errors.New("默认宽限期须在 0–3650 天之间")
+		}
+	default:
+		return fmt.Errorf("默认保留策略只能是 keep 或 reclaim")
+	}
+	return FirstError(s.Inspect(nil))
 }
 
 func (s *Settings) patternTier(key string, fallback int) int {
@@ -215,7 +297,7 @@ var (
 	ErrNumberLength = errors.New("号码位数不在允许范围内")
 )
 
-// ValidNumber 号码是否合法（位数在范围内、不以 0 开头）。
+// ValidNumber 号码是否落在普通区的位数范围内（造号用；用户能不能拿看 Judge，它还会放行规则明确列出的位数）。
 func (s *Settings) ValidNumber(n int64) error {
 	if n <= 0 {
 		return ErrNumberFormat

@@ -121,6 +121,8 @@ var integralCategories = []CategoryRule{
 	{Category: "vip_convert", Label: "会员权益折算", Rule: CategoryExcluded},
 	// 物品发放：运营按规则赠送，不是挣来的
 	{Category: "item_grant", Label: "物品发放", Rule: CategoryExcluded},
+	// 用户号码：按号码规则用积分自选号码是扣减（docs/user-number.md「号码规则」）
+	{Category: "user_number", Label: "号码自选（扣减）", Rule: CategoryExcluded},
 	// 有效反馈奖励：管理员按反馈发放，可撤回；发放与撤回都不计入（docs/feedback-rewards.md）
 	{Category: "feedback_reward", Label: "反馈奖励", Rule: CategoryExcluded},
 	{Category: "feedback_reward_revoke", Label: "反馈奖励撤回（扣减）", Rule: CategoryExcluded},

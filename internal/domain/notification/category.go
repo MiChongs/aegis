@@ -87,6 +87,7 @@ var typeCategories = map[string]string{
 	"wallet":           CategoryMembership,
 	"refund":           CategoryMembership,
 	"account_deletion": CategoryMembership,
+	"user_number":      CategoryMembership, // 号码规则：失去资格后的收回提醒与收回结果
 
 	"signin":          CategoryReward,
 	"auto_sign":       CategoryReward,

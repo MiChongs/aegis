@@ -174,6 +174,8 @@ const (
 	SourceAdmin    = "admin"    // 管理员指定
 	SourceGrant    = "grant"    // 物品发放「指定号码」
 	SourceRollback = "rollback" // 管理员回滚到某次之前的号
+	SourceRule     = "rule"     // 按号码规则自选：免费、花积分或花摇号次数（花改号卡 / 靓号券的仍记 change / ticket）
+	SourceReclaim  = "reclaim"  // 失去规则资格后收回（巡检或管理员），换成默认位数的普通号
 )
 
 // 占用种类。
@@ -241,6 +243,8 @@ type Candidate struct {
 	Number   int64    `json:"number"`
 	Tier     int      `json:"tier"`
 	Patterns []string `json:"patterns,omitempty"`
+	// Rule 这个候选号归哪条号码规则（默认规则为空）
+	Rule string `json:"rule,omitempty"`
 }
 
 // Draw 一张摇号单。
@@ -260,16 +264,18 @@ type Draw struct {
 
 // History 一次换号。
 type History struct {
-	ID        int64     `json:"id"`
-	AppID     int64     `json:"appid"`
-	UserID    int64     `json:"userId"`
-	OldNumber *int64    `json:"oldNumber,omitempty"`
-	NewNumber int64     `json:"newNumber"`
-	Tier      int       `json:"tier"`
-	Source    string    `json:"source"`
-	RightKind string    `json:"rightKind,omitempty"`
-	RightLvl  int       `json:"rightLevel"`
-	DrawID    *int64    `json:"drawId,omitempty"`
+	ID        int64  `json:"id"`
+	AppID     int64  `json:"appid"`
+	UserID    int64  `json:"userId"`
+	OldNumber *int64 `json:"oldNumber,omitempty"`
+	NewNumber int64  `json:"newNumber"`
+	Tier      int    `json:"tier"`
+	Source    string `json:"source"`
+	RightKind string `json:"rightKind,omitempty"`
+	RightLvl  int    `json:"rightLevel"`
+	DrawID    *int64 `json:"drawId,omitempty"`
+	// RuleID 按哪条号码规则取得（默认规则、管理员指定、发放、回滚为空）
+	RuleID    string    `json:"ruleId,omitempty"`
 	Operator  string    `json:"operator,omitempty"`
 	Note      string    `json:"note,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -335,17 +341,27 @@ type ChangeRequest struct {
 	// UseKind / UseLevel 指定用哪一种权益；留空时自动选能用的里最便宜的（普通号先用改号卡）
 	UseKind  string
 	UseLevel int
+	// 以下由服务层按号码规则判好（Settings.Judge）
+	// RuleID 所属规则；Pickable 规则允许自选；Cost 自选的花费；Quota 短号配额（0 不限）
+	RuleID   string
+	Pickable bool
+	Cost     Cost
+	Quota    int
 }
 
 // ChangeResult 换号结果。
 type ChangeResult struct {
-	Number    int64    `json:"number"`
-	Tier      int      `json:"tier"`
-	OldNumber *int64   `json:"oldNumber,omitempty"`
-	Source    string   `json:"source"`
-	Used      *Right   `json:"used,omitempty"`
-	Rights    Rights   `json:"rights"`
-	Patterns  []string `json:"patterns,omitempty"`
+	Number    int64  `json:"number"`
+	Tier      int    `json:"tier"`
+	OldNumber *int64 `json:"oldNumber,omitempty"`
+	Source    string `json:"source"`
+	Used      *Right `json:"used,omitempty"`
+	// Charged 按号码规则自选时实际的花费（免费 / 积分 / 指定权益 × 数量）；走默认权益时为空，看 used
+	Charged *Cost `json:"charged,omitempty"`
+	// Rule 所属号码规则
+	Rule     string   `json:"rule,omitempty"`
+	Rights   Rights   `json:"rights"`
+	Patterns []string `json:"patterns,omitempty"`
 	// NextChangeAt 下一次可以换号的时间（没有冷却时为空）
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty"`
 }
@@ -369,7 +385,9 @@ type AssignRequest struct {
 	UserID int64
 	Number int64
 	// Force 管理员：可以拿保留号与别人的冻结号、不看冷却（仍不能抢别人正在用的号）
-	Force    bool
+	Force bool
+	// Quota 短号配额（0 不限；管理员指定不受限，物品发放受限）
+	Quota    int
 	Source   string
 	Operator string
 	Note     string

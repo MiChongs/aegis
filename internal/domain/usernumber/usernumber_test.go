@@ -186,6 +186,10 @@ func TestContainingNumbers(t *testing.T) {
 		t.Fatal("no suggestions")
 	}
 	for _, n := range got {
+		// 输入本身（3 位）原样排第一，能不能拿由服务层按短号设置与规则判
+		if n == 520 {
+			continue
+		}
 		if !strings.Contains(strconv.FormatInt(n, 10), "520") || s.ValidNumber(n) != nil {
 			t.Fatalf("bad suggestion %d", n)
 		}

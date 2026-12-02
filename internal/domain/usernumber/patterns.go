@@ -31,6 +31,10 @@ type Pattern struct {
 // 规律键。
 const (
 	PatternAllSame    = "all_same"
+	PatternLen1       = "len1"
+	PatternLen2       = "len2"
+	PatternLen3       = "len3"
+	PatternLen4       = "len4"
 	PatternLen5       = "len5"
 	PatternLen6       = "len6"
 	PatternLen7       = "len7"
@@ -53,6 +57,20 @@ var patterns = []Pattern{
 	{Key: PatternAllSame, Name: "全同号", Example: "88888888", DefaultTier: TierSupreme,
 		match: func(d string) bool { return runLength(d) == len(d) },
 		build: func(n int, r Rand) string { return repeat(byte('1'+r.IntN(9)), n) }},
+	// 1–4 位短号：本身就是至尊级。默认位数（8–12）用不上，发号的数据库过滤不用管它们；
+	// 用户能不能拿到由短号设置与规则决定（rules.go）
+	{Key: PatternLen1, Name: "一位号", Example: "8", DefaultTier: TierSupreme, lengths: []int{1},
+		match: func(d string) bool { return len(d) == 1 },
+		build: func(_ int, r Rand) string { return randomDigits(1, r) }},
+	{Key: PatternLen2, Name: "两位号", Example: "66", DefaultTier: TierSupreme, lengths: []int{2},
+		match: func(d string) bool { return len(d) == 2 },
+		build: func(_ int, r Rand) string { return randomDigits(2, r) }},
+	{Key: PatternLen3, Name: "三位号", Example: "520", DefaultTier: TierSupreme, lengths: []int{3},
+		match: func(d string) bool { return len(d) == 3 },
+		build: func(_ int, r Rand) string { return randomDigits(3, r) }},
+	{Key: PatternLen4, Name: "四位号", Example: "1314", DefaultTier: TierSupreme, lengths: []int{4},
+		match: func(d string) bool { return len(d) == 4 },
+		build: func(_ int, r Rand) string { return randomDigits(4, r) }},
 	{Key: PatternLen5, Name: "五位号", Example: "36521", DefaultTier: TierSupreme, lengths: []int{5},
 		match: func(d string) bool { return len(d) == 5 },
 		build: func(_ int, r Rand) string { return randomDigits(5, r) }},
@@ -130,6 +148,8 @@ type Classification struct {
 	Tier     int      `json:"tier"`
 	TierName string   `json:"tierName"`
 	Patterns []string `json:"patterns"`
+	// TierRule 等级被哪条号码规则覆盖（空表示按规律判）
+	TierRule string `json:"tierRule,omitempty"`
 }
 
 // Classify 判一个号码的等级。号码本身合法与否不在这里判（见 Settings.ValidNumber）。
@@ -145,7 +165,7 @@ func Classify(number int64, settings *Settings) Classification {
 		if settings != nil {
 			tier = settings.patternTier(p.Key, p.DefaultTier)
 		}
-		if tier == PatternDisabled || !p.match(digits) {
+		if tier == PatternDisabled || !patternApplies(p, digits) {
 			continue
 		}
 		hits = append(hits, hit{p.Key, tier})
@@ -157,6 +177,9 @@ func Classify(number int64, settings *Settings) Classification {
 	}
 	if len(hits) > 0 {
 		out.Tier = hits[0].tier
+	}
+	if tier, rule, ok := settings.tierOverride(digits); ok {
+		out.Tier, out.TierRule = tier, rule.ID
 	}
 	out.TierName = TierOf(out.Tier).Name
 	return out
@@ -387,8 +410,10 @@ func ContainingNumbers(part string, count int, settings *Settings, r Rand) []int
 			out = append(out, n)
 		}
 	}
-	if n, err := strconv.ParseInt(part, 10, 64); err == nil && part != "" && part[0] != '0' {
-		add(n)
+	// 输入本身就是一个号码时排第一个（短号、普通区之外的位数也给出来，能不能拿由调用方按规则判）
+	if n, err := strconv.ParseInt(part, 10, 64); err == nil && part != "" && part[0] != '0' && len(part) <= HardMaxLength && !seen[n] {
+		seen[n] = true
+		out = append(out, n)
 	}
 	length := max(settings.DefaultLength, len(part))
 	for i := 0; len(out) < count && i < count*20; i++ {
