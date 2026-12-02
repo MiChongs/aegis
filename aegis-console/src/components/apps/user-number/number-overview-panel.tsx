@@ -9,19 +9,22 @@ import { formatInt } from "@/components/users/detail/kit/amount";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { NUMBER_TIERS, type NumberHoldKind, type NumberTierSpec } from "@/lib/api/user-number";
 import { useNumberOverviewQuery } from "@/lib/user-number-hooks";
+import { NumberInventorySection } from "./number-inventory-panel";
 import { HOLD_KIND_META, RightLabel, rightUnit, tierSpec } from "./number-shared";
 
 /**
  * 总览：发了多少号、各级多少个、换号与摇号的热度、占着的号与还没用掉的权益。
- * 各级颜色用目录下发的建议主色，与客户端徽章一致。
+ * 各级颜色用目录下发的建议主色，与客户端徽章一致。下面是各位数的库存与按规则的统计（带「立即巡检」）。
  */
 export function NumberOverviewPanel({
   appKey,
   tiers,
+  canWrite,
   onOpenHolds
 }: {
   appKey: string;
   tiers?: NumberTierSpec[] | null;
+  canWrite: boolean;
   onOpenHolds: (kind: NumberHoldKind) => void;
 }) {
   const query = useNumberOverviewQuery(appKey);
@@ -142,6 +145,8 @@ export function NumberOverviewPanel({
           </Section>
         </div>
       </div>
+
+      <NumberInventorySection appKey={appKey} canWrite={canWrite} />
     </div>
   );
 }

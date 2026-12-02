@@ -4,8 +4,12 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   adjustNumberRight,
   assignNumber,
+  bulkReserveNumbers,
+  exemptNumberRetention,
   getNumberCatalog,
+  getNumberInventory,
   getNumberOverview,
+  getNumberRuleStats,
   getNumberSettings,
   getNumberUser,
   inspectNumber,
@@ -13,12 +17,20 @@ import {
   listNumberHistory,
   listNumberHolds,
   listNumberLedger,
+  listNumberSettingsLog,
+  NUMBER_PATTERN,
   previewNumberOdds,
+  previewNumberRules,
+  reclaimNumber,
   releaseNumberHold,
   reserveNumbers,
+  resetNumberCooldown,
   rollbackNumber,
   saveNumberSettings,
+  sweepNumberRetention,
+  type NumberBulkReserveRequest,
   type NumberListParams,
+  type NumberPreviewRequest,
   type NumberRightKind,
   type NumberSettings
 } from "@/lib/api/user-number";
@@ -41,7 +53,11 @@ const KEY = {
   history: "admin-number-history",
   ledger: "admin-number-ledger",
   draws: "admin-number-draws",
-  holds: "admin-number-holds"
+  holds: "admin-number-holds",
+  preview: "admin-number-preview",
+  log: "admin-number-settings-log",
+  ruleStats: "admin-number-rule-stats",
+  inventory: "admin-number-inventory"
 } as const;
 
 const ALL_KEYS = Object.values(KEY);
@@ -92,7 +108,7 @@ export function useNumberInspectQuery(appKey: string | null | undefined, number:
   return useQuery({
     queryKey: [KEY.inspect, token, appKey, number],
     queryFn: () => inspectNumber(token as string, appKey as string, number),
-    enabled: Boolean(token && appKey && /^[1-9]\d{4,11}$/.test(number)),
+    enabled: Boolean(token && appKey && NUMBER_PATTERN.test(number)),
     retry: false
   });
 }
@@ -147,6 +163,50 @@ export function useNumberHoldsQuery(appKey: string | null | undefined, params: N
   });
 }
 
+/**
+ * 规则预览与体检：请求体（草稿设置 + 号码 + 用户）整个进查询键，调用方先防抖再传进来。
+ * 换键期间保留上一次的结果，体检结论不会闪成空。
+ */
+export function useNumberRulePreviewQuery(appKey: string | null | undefined, request: NumberPreviewRequest | null) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: [KEY.preview, token, appKey, JSON.stringify(request)],
+    queryFn: () => previewNumberRules(token as string, appKey as string, request as NumberPreviewRequest),
+    enabled: Boolean(token && appKey && request),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false
+  });
+}
+
+export function useNumberSettingsLogQuery(appKey: string | null | undefined, params: { page: number; limit: number }) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: [KEY.log, token, appKey, params.page, params.limit],
+    queryFn: () => listNumberSettingsLog(token as string, appKey as string, params),
+    enabled: Boolean(token && appKey),
+    placeholderData: keepPreviousData
+  });
+}
+
+export function useNumberRuleStatsQuery(appKey: string | null | undefined) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: [KEY.ruleStats, token, appKey],
+    queryFn: () => getNumberRuleStats(token as string, appKey as string),
+    enabled: Boolean(token && appKey)
+  });
+}
+
+export function useNumberInventoryQuery(appKey: string | null | undefined) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: [KEY.inventory, token, appKey],
+    queryFn: () => getNumberInventory(token as string, appKey as string),
+    enabled: Boolean(token && appKey)
+  });
+}
+
 function useInvalidateNumbers() {
   const queryClient = useQueryClient();
   return async () => {
@@ -164,9 +224,11 @@ export function useSaveNumberSettingsMutation(appKey: string) {
   return useMutation({
     mutationFn: (settings: NumberSettings) => saveNumberSettings(token as string, appKey, settings),
     onSuccess: async () => {
-      // 规律等级改了，目录里的 tier 与查号结果都跟着变
+      // 规律等级改了，目录里的 tier 与查号结果都跟着变；规则改了，预览、统计、库存（短号开放与配额）、改动日志都跟着变
       await Promise.all(
-        [KEY.settings, KEY.catalog, KEY.inspect, KEY.user].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))
+        [KEY.settings, KEY.catalog, KEY.inspect, KEY.user, KEY.preview, KEY.log, KEY.ruleStats, KEY.inventory, KEY.overview].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] })
+        )
       );
     }
   });
@@ -214,6 +276,51 @@ export function useReleaseNumberHoldMutation(appKey: string) {
   const invalidate = useInvalidateNumbers();
   return useMutation({
     mutationFn: (number: number | string) => releaseNumberHold(token as string, appKey, number),
+    onSuccess: invalidate
+  });
+}
+
+export function useBulkReserveNumbersMutation(appKey: string) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: (payload: NumberBulkReserveRequest) => bulkReserveNumbers(token as string, appKey, payload),
+    onSuccess: invalidate
+  });
+}
+
+export function useSweepNumberRetentionMutation(appKey: string) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: () => sweepNumberRetention(token as string, appKey),
+    onSuccess: invalidate
+  });
+}
+
+export function useReclaimNumberMutation(appKey: string, userId: number) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: (payload: { note?: string }) => reclaimNumber(token as string, appKey, userId, payload),
+    onSuccess: invalidate
+  });
+}
+
+export function useResetNumberCooldownMutation(appKey: string, userId: number) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: () => resetNumberCooldown(token as string, appKey, userId),
+    onSuccess: invalidate
+  });
+}
+
+export function useExemptNumberRetentionMutation(appKey: string, userId: number) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: () => exemptNumberRetention(token as string, appKey, userId),
     onSuccess: invalidate
   });
 }

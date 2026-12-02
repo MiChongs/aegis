@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Lock, LockOpen, Plus, Search, ShieldCheck } from "lucide-react";
+import { Layers, Lock, LockOpen, Plus, Search, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "@/components/users/detail/records/records-shared";
 import {
@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api-client";
-import type { NumberHold, NumberHoldKind, NumberTierSpec } from "@/lib/api/user-number";
+import { NUMBER_PATTERN, type NumberHold, type NumberHoldKind, type NumberRule, type NumberTierSpec } from "@/lib/api/user-number";
 import { formatDateTime, fromLocalInputValue } from "@/lib/datetime";
 import {
   useNumberHoldsQuery,
@@ -29,9 +29,10 @@ import {
   useReleaseNumberHoldMutation,
   useReserveNumbersMutation
 } from "@/lib/user-number-hooks";
+import { BulkReserveDialog } from "./number-bulk-reserve";
 import { HOLD_KIND_META, HOLD_KIND_OPTIONS, HoldKindBadge, NumberText, NumberTierBadge, NumberUserCell, PatternList } from "./number-shared";
 
-const NUMBER_RE = /^[1-9]\d{4,11}$/;
+const NUMBER_RE = NUMBER_PATTERN;
 const MAX_RESERVE = 500;
 
 /** 多行粘贴拆成号码：空白、逗号、顿号、分号都算分隔 */
@@ -88,12 +89,12 @@ export function NumberInspectPanel({ appKey, tiers, canWrite }: { appKey: string
               value={raw}
               inputMode="numeric"
               maxLength={12}
-              placeholder="输入 5–12 位号码"
+              placeholder="输入 1–12 位号码"
               onChange={(event) => setRaw(event.target.value.replace(/\D/g, ""))}
               className="h-8 pl-8 font-mono text-sm tabular-nums"
             />
           </div>
-          {number && !valid ? <span className="text-xs text-muted-foreground">号码须为 5–12 位且不以 0 开头</span> : null}
+          {number && !valid ? <span className="text-xs text-muted-foreground">号码须为 1–12 位且不以 0 开头</span> : null}
         </FilterBar>
       }
     >
@@ -108,7 +109,7 @@ export function NumberInspectPanel({ appKey, tiers, canWrite }: { appKey: string
           <div className="flex flex-wrap items-center gap-3">
             <NumberText number={data.number} size="lg" />
             <NumberTierBadge tier={data.tier} tiers={tiers} className="text-xs" />
-            {!data.valid ? <span className="text-xs text-amber-600 dark:text-amber-400">位数不在本应用允许范围内</span> : null}
+            {!data.valid ? <span className="text-xs text-amber-600 dark:text-amber-400">不在普通号位数范围内</span> : null}
           </div>
           <InfoGrid
             columns={3}
@@ -166,13 +167,18 @@ export function NumberHoldsPanel({
   tiers,
   canWrite,
   kind,
-  onKindChange
+  onKindChange,
+  rules,
+  shortMax
 }: {
   appKey: string;
   tiers?: NumberTierSpec[] | null;
   canWrite: boolean;
   kind: NumberHoldKind | "";
   onKindChange: (kind: NumberHoldKind | "") => void;
+  /** 已保存的号码规则（批量保留可按规则筛） */
+  rules?: NumberRule[] | null;
+  shortMax?: number;
 }) {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
@@ -180,6 +186,7 @@ export function NumberHoldsPanel({
   const release = useReleaseNumberHoldMutation(appKey);
   const [target, setTarget] = useState<NumberHold | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [addKey, setAddKey] = useState(0);
 
   const doRelease = async () => {
@@ -259,16 +266,29 @@ export function NumberHoldsPanel({
         flush
         actions={
           canWrite ? (
-            <Button
-              size="sm"
-              onClick={() => {
-                setAddKey((key) => key + 1);
-                setAddOpen(true);
-              }}
-            >
-              <Plus className="size-3.5" />
-              添加保留号
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setAddKey((key) => key + 1);
+                  setBulkOpen(true);
+                }}
+              >
+                <Layers className="size-3.5" />
+                按位数保留短号
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setAddKey((key) => key + 1);
+                  setAddOpen(true);
+                }}
+              >
+                <Plus className="size-3.5" />
+                添加保留号
+              </Button>
+            </>
           ) : null
         }
         toolbar={
@@ -313,6 +333,9 @@ export function NumberHoldsPanel({
       </Section>
 
       {addOpen ? <ReserveDialog key={addKey} appKey={appKey} open={addOpen} onOpenChange={setAddOpen} /> : null}
+      {bulkOpen ? (
+        <BulkReserveDialog key={`bulk-${addKey}`} appKey={appKey} rules={rules} shortMax={shortMax} open={bulkOpen} onOpenChange={setBulkOpen} />
+      ) : null}
 
       <ConfirmActionDialog
         open={Boolean(target)}

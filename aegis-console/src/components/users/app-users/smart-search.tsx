@@ -92,8 +92,8 @@ export function detectIntents(raw: string): SearchIntent[] {
       icon: Globe2
     });
   }
-  // 5–12 位、不以 0 开头的纯数字多半是用户报来的号码（docs/user-number.md）：关键字搜索会精确匹配号码，排在最前
-  const numberLike = /^[1-9]\d{4,11}$/.test(value);
+  // 1–12 位、不以 0 开头的纯数字可能是用户报来的号码（1–4 位是短号，docs/user-number.md）：关键字搜索会精确匹配号码，排在最前
+  const numberLike = /^[1-9]\d{0,11}$/.test(value);
   if (numberLike) {
     intents.push({
       key: "keyword",

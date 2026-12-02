@@ -106,7 +106,9 @@ export const SOURCE_LABEL: Record<string, string> = {
   frozen: "换回旧号",
   admin: "管理员指定",
   grant: "物品发放",
-  rollback: "回滚"
+  rollback: "回滚",
+  rule: "按规则自选",
+  reclaim: "收回"
 };
 
 export const HOLD_KIND_META: Record<NumberHoldKind, { label: string; variant: "info" | "warning" | "secondary" }> = {

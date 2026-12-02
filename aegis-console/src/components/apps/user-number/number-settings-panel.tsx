@@ -2,23 +2,22 @@
 
 import { useMemo } from "react";
 import { Bar, BarChart, XAxis, YAxis } from "recharts";
-import { Clock, Dices, Hash, ListChecks, Loader2, Power, RotateCcw, Save, Sparkles, UserPen } from "lucide-react";
-import { toast } from "sonner";
+import { Clock, Dices, Hash, ListChecks, Power, Sparkles, UserPen } from "lucide-react";
 import { FieldGroup, NumberField, SectionCard, SliderField, SwitchRow } from "@/components/apps/app-config-primitives";
 import { buildChartConfig } from "@/components/commerce/commerce-charts";
 import { useDebouncedValue } from "@/components/users/detail/kit";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError } from "@/lib/api-client";
-import { NUMBER_TIERS, type NumberCatalog, type NumberSettings, type NumberTierSpec } from "@/lib/api/user-number";
-import { formatDateTimeMinute } from "@/lib/datetime";
-import { useNumberOddsQuery, useSaveNumberSettingsMutation } from "@/lib/user-number-hooks";
+import { NUMBER_LIMITS, NUMBER_TIERS, type NumberCatalog, type NumberIssue, type NumberSettings, type NumberTierSpec } from "@/lib/api/user-number";
+import { useNumberOddsQuery } from "@/lib/user-number-hooks";
 import { cn } from "@/lib/utils";
+import { audiencesOf } from "./number-rule-shared";
+import { NumberSaveBar } from "./number-save-bar";
+import { ProfilesCard, RetentionCard, ShortPolicyCard, validatePolicy } from "./number-settings-policy";
 import { NumberTierBadge, tierSpec } from "./number-shared";
 
 const LUCK_SAMPLES = [0.5, 1, 2] as const;
@@ -36,10 +35,12 @@ const toFloat = (value: string) => {
 
 /** 与 usernumber.Settings.Validate 同一套边界；只做保存前的提示，最终以后端为准 */
 export function validateNumberSettings(s: NumberSettings, limits?: NumberCatalog["limits"]): string | null {
-  const hardMin = limits?.hardMinLength ?? 5;
-  const hardMax = limits?.hardMaxLength ?? 12;
-  const minDefault = limits?.minDefaultLength ?? 8;
-  if (s.minLength < hardMin || s.maxLength > hardMax || s.minLength > s.maxLength) return `位数范围须在 ${hardMin}–${hardMax} 之间且最短不大于最长`;
+  const regularMin = limits?.regularMinLength ?? NUMBER_LIMITS.regularMinLength;
+  const hardMax = limits?.hardMaxLength ?? NUMBER_LIMITS.hardMaxLength;
+  const minDefault = limits?.minDefaultLength ?? NUMBER_LIMITS.minDefaultLength;
+  if (s.minLength < regularMin || s.maxLength > hardMax || s.minLength > s.maxLength) {
+    return `普通号位数范围须在 ${regularMin}–${hardMax} 之间且最短不大于最长`;
+  }
   if (s.defaultLength < minDefault || s.defaultLength > hardMax) return `默认位数须在 ${minDefault}–${hardMax} 之间`;
   if (s.cooldownDays < 0 || s.cooldownDays > 365) return "换号冷却须在 0–365 天之间";
   if ((s.boostHours ?? 0) < 0 || (s.boostHours ?? 0) > 8760) return "冷却加速卡每张缩短的时长须在 0–8760 小时之间";
@@ -49,12 +50,13 @@ export function validateNumberSettings(s: NumberSettings, limits?: NumberCatalog
   if (s.drawWeights.some((w) => w < 0 || !Number.isFinite(w))) return "摇号权重不能为负";
   if (s.drawWeights.reduce((sum, w) => sum + w, 0) <= 0) return "摇号权重至少要有一级大于 0";
   if (s.luckSpread < 0 || s.luckSpread > 1) return "号运差异须在 0–1 之间";
-  return null;
+  return validatePolicy(s);
 }
 
 /**
- * 设置。草稿放在区块骨架那一层：切到别的视图再回来不丢改动。
+ * 设置。草稿放在区块骨架那一层：切到别的视图再回来不丢改动，「规则」视图改的也是这一份。
  * 概率试算拿草稿（防抖后）请求 `/settings/odds`，与保存后用户端看到的公示同一个函数。
+ * 体检结论（issues）由骨架统一请求后传进来，保存条据此禁用。
  */
 export function NumberSettingsPanel({
   appKey,
@@ -64,9 +66,12 @@ export function NumberSettingsPanel({
   loading,
   dirty,
   canWrite,
+  issues,
+  checking,
   onChange,
   onReset,
-  onSaved
+  onSaved,
+  onOpenRules
 }: {
   appKey: string;
   settings: NumberSettings;
@@ -75,15 +80,18 @@ export function NumberSettingsPanel({
   loading: boolean;
   dirty: boolean;
   canWrite: boolean;
+  issues: NumberIssue[];
+  checking: boolean;
   onChange: (next: NumberSettings) => void;
   onReset: () => void;
   onSaved: () => void;
+  onOpenRules: () => void;
 }) {
-  const save = useSaveNumberSettingsMutation(appKey);
   const tiers = catalog?.tiers?.length ? catalog.tiers : NUMBER_TIERS;
-  const hardMin = catalog?.limits.hardMinLength ?? 5;
-  const hardMax = catalog?.limits.hardMaxLength ?? 12;
-  const minDefault = catalog?.limits.minDefaultLength ?? 8;
+  const regularMin = catalog?.limits.regularMinLength ?? NUMBER_LIMITS.regularMinLength;
+  const hardMax = catalog?.limits.hardMaxLength ?? NUMBER_LIMITS.hardMaxLength;
+  const minDefault = catalog?.limits.minDefaultLength ?? NUMBER_LIMITS.minDefaultLength;
+  const shortMax = catalog?.limits.shortMaxLength ?? NUMBER_LIMITS.shortMaxLength;
   const error = validateNumberSettings(settings, catalog?.limits);
   const patch = <K extends keyof NumberSettings>(key: K, value: NumberSettings[K]) => onChange({ ...settings, [key]: value });
   const readOnly = !canWrite;
@@ -102,20 +110,6 @@ export function NumberSettingsPanel({
     if (tier === defaultTier) delete next[key];
     else next[key] = tier;
     patch("patternTiers", Object.keys(next).length ? next : null);
-  };
-
-  const submit = async () => {
-    if (error) {
-      toast.error(error);
-      return;
-    }
-    try {
-      await save.mutateAsync(settings);
-      toast.success("已保存");
-      onSaved();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "保存失败");
-    }
   };
 
   if (loading) {
@@ -149,10 +143,10 @@ export function NumberSettingsPanel({
           </div>
         </SectionCard>
 
-        <SectionCard icon={<Hash className="size-4" />} title="位数">
+        <SectionCard icon={<Hash className="size-4" />} title={`普通号位数（${regularMin}–${hardMax}）`}>
           <div className="grid grid-cols-3 gap-3">
-            <LengthSelect label="最短" value={settings.minLength} options={lengths(hardMin, hardMax)} disabled={readOnly} onChange={(v) => patch("minLength", v)} />
-            <LengthSelect label="最长" value={settings.maxLength} options={lengths(hardMin, hardMax)} disabled={readOnly} onChange={(v) => patch("maxLength", v)} />
+            <LengthSelect label="最短" value={settings.minLength} options={lengths(regularMin, hardMax)} disabled={readOnly} onChange={(v) => patch("minLength", v)} />
+            <LengthSelect label="最长" value={settings.maxLength} options={lengths(regularMin, hardMax)} disabled={readOnly} onChange={(v) => patch("maxLength", v)} />
             <LengthSelect label="新用户默认" value={settings.defaultLength} options={lengths(minDefault, hardMax)} disabled={readOnly} onChange={(v) => patch("defaultLength", v)} />
           </div>
         </SectionCard>
@@ -192,6 +186,19 @@ export function NumberSettingsPanel({
           />
         </div>
       </SectionCard>
+
+      <ShortPolicyCard value={settings.short} shortMax={shortMax} disabled={readOnly} onChange={(value) => patch("short", value)} />
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <RetentionCard value={settings.retention} disabled={readOnly} onChange={(value) => patch("retention", value)} />
+        <ProfilesCard
+          value={settings.profiles}
+          audiences={audiencesOf(catalog?.rules)}
+          fallbackDays={settings.cooldownDays}
+          disabled={readOnly}
+          onChange={(value) => patch("profiles", value)}
+        />
+      </div>
 
       <SectionCard icon={<Dices className="size-4" />} title="摇号">
         <div className="space-y-5">
@@ -278,28 +285,19 @@ export function NumberSettingsPanel({
         />
       </SectionCard>
 
-      <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3">
-        <span className={cn("text-xs", error ? "text-red-600 dark:text-red-400" : "text-muted-foreground")}>
-          {error ??
-            (saved?.updatedAt
-              ? `${saved.updatedBy ? `${saved.updatedBy} ` : ""}保存于 ${formatDateTimeMinute(saved.updatedAt)}`
-              : "使用默认设置")}
-        </span>
-        {canWrite ? (
-          <div className="flex items-center gap-2">
-            {dirty ? (
-              <Button variant="outline" size="sm" className="h-8 gap-1.5" disabled={save.isPending} onClick={onReset}>
-                <RotateCcw className="size-3.5" />
-                放弃修改
-              </Button>
-            ) : null}
-            <Button size="sm" className="h-8 gap-1.5" disabled={!dirty || save.isPending || Boolean(error)} onClick={submit}>
-              {save.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-              保存
-            </Button>
-          </div>
-        ) : null}
-      </div>
+      <NumberSaveBar
+        appKey={appKey}
+        settings={settings}
+        saved={saved}
+        dirty={dirty}
+        canWrite={canWrite}
+        localError={error}
+        issues={issues}
+        checking={checking}
+        onReset={onReset}
+        onSaved={onSaved}
+        onOpenIssues={onOpenRules}
+      />
     </div>
   );
 }

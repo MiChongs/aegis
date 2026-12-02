@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Dices, Hash, History, LockOpen, PencilLine, Snowflake, Ticket, Undo2 } from "lucide-react";
+import { ArrowRight, Dices, Hash, History, Infinity as InfinityIcon, ListOrdered, LockOpen, PencilLine, RotateCcw, Snowflake, Ticket, TimerReset, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { DrawCandidates, historySourceText } from "@/components/apps/user-number/number-records-panel";
+import { retentionLabel } from "@/components/apps/user-number/number-rule-shared";
 import {
   NumberText,
   NumberTierBadge,
@@ -16,6 +17,7 @@ import {
 } from "@/components/apps/user-number/number-shared";
 import { ConfirmActionDialog } from "@/components/users/detail/records/records-shared";
 import { InfoGrid, RecordTable, Section, StateBlock, errorMessage, formatInt, type Column } from "@/components/users/detail/kit";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -26,9 +28,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ApiError } from "@/lib/api-client";
 import {
   NUMBER_GRANT,
+  NUMBER_PATTERN,
   NUMBER_READ,
   NUMBER_TICKET_LEVELS,
   NUMBER_WRITE,
+  type NumberAccessView,
+  type NumberAdminUser,
   type NumberHistory,
   type NumberHold,
   type NumberRight,
@@ -40,18 +45,26 @@ import { usePermissionsLoading } from "@/lib/permissions";
 import {
   useAdjustNumberRightMutation,
   useAssignNumberMutation,
+  useExemptNumberRetentionMutation,
   useNumberCatalogQuery,
   useNumberInspectQuery,
+  useNumberSettingsQuery,
   useNumberUserQuery,
+  useReclaimNumberMutation,
   useReleaseNumberHoldMutation,
+  useResetNumberCooldownMutation,
   useRollbackNumberMutation
 } from "@/lib/user-number-hooks";
 
 /**
  * 用户详情「号码」页签（docs/user-number.md）：当前号码与等级、冷却、权益、打开的摇号单、冻结中的旧号、最近换号。
  *
- * 指定号码、回滚、调整权益要 `app:number:grant`；提前解除旧号冻结属于占用管理，要 `app:number:write`。
+ * 指定号码、回滚、调整权益、收回号码、结束冷却、改为永久持有要 `app:number:grant`；
+ * 提前解除旧号冻结属于占用管理，要 `app:number:write`。
  * 号码等级在换号那一刻判定，这里显示的是按当前规则实时再判的结果（后端 AdminUser 已算好）。
+ *
+ * 号码规则带来的几项（会员事实、冷却天数、所属规则与保留策略、资格、收回时间、能用的规则）都由后端算好，
+ * 这里只展示。换号记录里的 ruleId 用已保存设置里的规则名解析，找不到即已删除。
  */
 export function UserNumberTab({ appKey, userId }: { appKey: string; userId: number }) {
   const can = useAppKeyPermissionChecker(appKey);
@@ -67,8 +80,15 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
   const [dialogKey, setDialogKey] = useState(0);
   const [rollbackTarget, setRollbackTarget] = useState<NumberHistory | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<NumberHold | null>(null);
+  const [pending, setPending] = useState<"reclaim" | "cooldown" | "exempt" | null>(null);
+  const [reclaimNote, setReclaimNote] = useState("");
   const rollback = useRollbackNumberMutation(appKey, userId);
   const release = useReleaseNumberHoldMutation(appKey);
+  const reclaim = useReclaimNumberMutation(appKey, userId);
+  const resetCooldown = useResetNumberCooldownMutation(appKey, userId);
+  const exempt = useExemptNumberRetentionMutation(appKey, userId);
+  const settingsQuery = useNumberSettingsQuery(canRead ? appKey : null);
+  const ruleNames = new Map((settingsQuery.data?.rules ?? []).map((rule) => [rule.id, rule.name]));
 
   if (permissionsLoading) return <Skeleton className="h-48 w-full rounded-xl" />;
   if (!canRead) return <StateBlock title="缺少「用户号码：查看」权限" />;
@@ -104,6 +124,36 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
     }
   };
 
+  const doReclaim = async () => {
+    try {
+      const result = await reclaim.mutateAsync({ note: reclaimNote.trim() || undefined });
+      toast.success(`已收回，换成 ${result.newNumber}`);
+      setPending(null);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "收回失败");
+    }
+  };
+
+  const doResetCooldown = async () => {
+    try {
+      await resetCooldown.mutateAsync();
+      toast.success("冷却已结束");
+      setPending(null);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "操作失败");
+    }
+  };
+
+  const doExempt = async () => {
+    try {
+      await exempt.mutateAsync();
+      toast.success("已改为永久持有");
+      setPending(null);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "操作失败");
+    }
+  };
+
   const doRelease = async () => {
     if (!releaseTarget) return;
     try {
@@ -133,6 +183,35 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
     { id: "used", header: "已使用", align: "right", width: "88px", cell: (row) => <span className="text-xs tabular-nums text-muted-foreground">{formatInt(row.used)}</span> }
   ];
 
+  const accessColumns: Array<Column<NumberAccessView>> = [
+    {
+      id: "name",
+      header: "规则",
+      cell: (row) => (
+        <div className="min-w-0 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-medium">{row.name}</span>
+            {row.tier !== undefined && row.tier !== null ? <NumberTierBadge tier={row.tier} tiers={tiers} /> : null}
+          </div>
+          <div className="truncate text-[11px] text-muted-foreground">{row.match}</div>
+        </div>
+      )
+    },
+    { id: "audience", header: "按", width: "120px", cell: (row) => <span className="text-xs">{row.audience}</span> },
+    {
+      id: "mode",
+      header: "取得方式",
+      width: "130px",
+      cell: (row) => (
+        <span className="flex flex-wrap gap-1">
+          {row.pick ? <Badge variant="success" size="sm">自选</Badge> : null}
+          {row.draw ? <Badge variant="info" size="sm">摇号</Badge> : null}
+        </span>
+      )
+    },
+    { id: "cost", header: "花费", width: "170px", cell: (row) => <span className="text-xs text-muted-foreground">{row.pick ? row.costLabel : "—"}</span> }
+  ];
+
   const historyColumns: Array<Column<NumberHistory>> = [
     { id: "time", header: "时间", width: "150px", cell: (row) => <span className="text-[11px] tabular-nums text-muted-foreground">{formatDateTime(row.createdAt)}</span> },
     {
@@ -146,7 +225,21 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
         </span>
       )
     },
-    { id: "source", header: "方式", width: "100px", cell: (row) => <span className="text-xs">{historySourceText(row)}</span> },
+    {
+      id: "source",
+      header: "方式",
+      width: "140px",
+      cell: (row) => (
+        <div className="min-w-0 text-xs">
+          <div>{historySourceText(row)}</div>
+          {row.ruleId ? (
+            <div className="truncate text-[11px] text-muted-foreground" title={row.ruleId}>
+              {ruleNames.get(row.ruleId) ?? "已删除的规则"}
+            </div>
+          ) : null}
+        </div>
+      )
+    },
     {
       id: "operator",
       header: "操作人与备注",
@@ -187,6 +280,29 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
         actions={
           canGrant ? (
             <>
+              {data.nextChangeAt ? (
+                <Button size="sm" variant="outline" onClick={() => setPending("cooldown")}>
+                  <TimerReset className="size-3.5" />
+                  结束冷却
+                </Button>
+              ) : null}
+              {data.rule ? (
+                <Button size="sm" variant="outline" onClick={() => setPending("exempt")}>
+                  <InfinityIcon className="size-3.5" />
+                  改为永久持有
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setReclaimNote("");
+                  setPending("reclaim");
+                }}
+              >
+                <RotateCcw className="size-3.5" />
+                收回号码
+              </Button>
               <Button size="sm" variant="outline" onClick={() => openDialog("adjust")}>
                 <Ticket className="size-3.5" />
                 调整权益
@@ -214,6 +330,28 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
                 value: data.nextChangeAt ? `${formatDateTime(data.nextChangeAt)} 后可换` : "可以换号",
                 tone: data.nextChangeAt ? "warning" : "success"
               },
+              {
+                label: "换号冷却",
+                value: data.cooldownDays === undefined ? undefined : data.cooldownDays > 0 ? `${data.cooldownDays} 天` : "不限"
+              },
+              { label: "会员", value: <MembershipValue data={data} /> },
+              { label: "积分", value: data.points === undefined ? undefined : formatInt(data.points) },
+              { label: "所属规则", value: <RuleValue data={data} /> },
+              ...(data.rule
+                ? [
+                    { label: "失去资格后", value: data.retention ? retentionLabel(data.retention) : "照常持有" },
+                    {
+                      label: "规则资格",
+                      value: data.qualified ? "仍满足" : "已不满足",
+                      tone: data.qualified ? ("success" as const) : ("warning" as const)
+                    },
+                    {
+                      label: "收回时间",
+                      value: data.lapseAt ? formatDateTime(data.lapseAt) : "—",
+                      tone: data.lapseAt ? ("danger" as const) : undefined
+                    }
+                  ]
+                : []),
               { label: "冷却加速卡", value: `${data.rights.boost ?? 0} 张` },
               {
                 label: "今日号运",
@@ -273,6 +411,16 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
         </div>
       </div>
 
+      <Section title="能用的号码规则" icon={ListOrdered} tone="primary" flush>
+        <RecordTable
+          columns={accessColumns}
+          rows={data.access ?? []}
+          rowKey={(row) => row.rule}
+          minWidth={640}
+          empty={<StateBlock compact icon={ListOrdered} title="暂无可用规则" />}
+        />
+      </Section>
+
       <Section
         title="最近换号"
         icon={History}
@@ -310,6 +458,35 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
         onConfirm={doRollback}
       />
       <ConfirmActionDialog
+        open={pending === "reclaim"}
+        onOpenChange={(open) => !open && setPending(null)}
+        title="收回号码"
+        description={`${data.number} 换成一个默认位数的普通号，旧号冻结给本人。`}
+        confirmLabel="收回"
+        destructive
+        pending={reclaim.isPending}
+        note={{ value: reclaimNote, onChange: setReclaimNote, placeholder: "备注（选填）", max: 200 }}
+        onConfirm={doReclaim}
+      />
+      <ConfirmActionDialog
+        open={pending === "cooldown"}
+        onOpenChange={(open) => !open && setPending(null)}
+        title="结束冷却"
+        description="立即可以再次换号。"
+        confirmLabel="结束冷却"
+        pending={resetCooldown.isPending}
+        onConfirm={doResetCooldown}
+      />
+      <ConfirmActionDialog
+        open={pending === "exempt"}
+        onOpenChange={(open) => !open && setPending(null)}
+        title="改为永久持有"
+        description={`${data.number} 脱离规则「${data.rule?.name ?? ""}」，不再因失去资格被收回。`}
+        confirmLabel="改为永久持有"
+        pending={exempt.isPending}
+        onConfirm={doExempt}
+      />
+      <ConfirmActionDialog
         open={Boolean(releaseTarget)}
         onOpenChange={(open) => !open && setReleaseTarget(null)}
         title={releaseTarget ? `解除 ${releaseTarget.number} 的冻结` : "解除冻结"}
@@ -323,7 +500,49 @@ export function UserNumberTab({ appKey, userId }: { appKey: string; userId: numb
   );
 }
 
-const NUMBER_RE = /^[1-9]\d{4,11}$/;
+const NUMBER_RE = NUMBER_PATTERN;
+
+/** 会员事实：是否会员 / 永久 / 名下档位 */
+function MembershipValue({ data }: { data: NumberAdminUser }) {
+  const m = data.membership;
+  if (!m) return <span className="text-muted-foreground">—</span>;
+  if (!m.member) return <span className="text-muted-foreground">非会员</span>;
+  const tiers = data.tiers ?? [];
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <Badge variant={m.lifetime ? "warning" : "success"} size="sm">
+        {m.lifetime ? "永久会员" : "会员"}
+      </Badge>
+      {tiers.map((tier) => (
+        <Badge key={tier.key} variant="outline" size="sm">
+          {tier.label}
+        </Badge>
+      ))}
+    </span>
+  );
+}
+
+/** 当前号码所属规则：默认规则、已删除、已停用三种情况分开说 */
+function RuleValue({ data }: { data: NumberAdminUser }) {
+  const rule = data.rule;
+  if (!rule) return <span className="text-muted-foreground">默认规则</span>;
+  if (!rule.exists) {
+    return (
+      <span className="text-muted-foreground" title={rule.id}>
+        已删除的规则
+      </span>
+    );
+  }
+  return (
+    <span className="min-w-0">
+      <span className="flex items-center gap-1.5">
+        <span className="font-medium">{rule.name}</span>
+        {!rule.enabled ? <Badge variant="secondary" size="sm">已停用</Badge> : null}
+      </span>
+      {rule.match ? <span className="block truncate text-[11px] text-muted-foreground">{rule.match}</span> : null}
+    </span>
+  );
+}
 
 function AssignDialog({
   appKey,
@@ -376,13 +595,13 @@ function AssignDialog({
             value={number}
             inputMode="numeric"
             maxLength={12}
-            placeholder="5–12 位，不以 0 开头"
+            placeholder="1–12 位，不以 0 开头"
             onChange={(event) => setNumber(event.target.value.replace(/\D/g, ""))}
             className="font-mono tabular-nums"
           />
           <div className="min-h-5 text-[11px]">
             {!number ? null : !valid ? (
-              <span className="text-muted-foreground">号码须为 5–12 位且不以 0 开头</span>
+              <span className="text-muted-foreground">号码须为 1–12 位且不以 0 开头</span>
             ) : same ? (
               <span className="text-amber-600 dark:text-amber-400">与当前号码相同</span>
             ) : inspect.isLoading ? (
@@ -403,7 +622,7 @@ function AssignDialog({
                 ) : (
                   <span className="text-emerald-600 dark:text-emerald-400">可以指定</span>
                 )}
-                {!info.valid ? <span className="text-amber-600 dark:text-amber-400">位数超出用户可选范围</span> : null}
+                {!info.valid ? <span className="text-amber-600 dark:text-amber-400">不在普通号位数范围</span> : null}
               </span>
             ) : null}
           </div>

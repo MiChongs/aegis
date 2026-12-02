@@ -6,7 +6,10 @@ import { apiRequest, buildQuery } from "@/lib/api/client";
  * 类型与后端 internal/domain/usernumber/*.go、internal/service/user_number_service.go 逐字段对应。
  * 号码在请求里一律用字符串传（避免长号在 JS 里被当成数字处理），响应里是整数（≤ 12 位，number 精确）。
  *
- * 权限：读 `app:number:read`，改设置与保留号 `app:number:write`，指定 / 回滚 / 调权益 `app:number:grant`。
+ * 权限：读 `app:number:read`，改设置、保留号与巡检 `app:number:write`，
+ * 指定 / 回滚 / 调权益 / 收回 / 结束冷却 / 改为永久持有 `app:number:grant`。
+ *
+ * 号码 1–12 位：1–4 位是短号（短号设置管开放与配额），5–12 位是普通区（minLength / maxLength 管）。
  */
 
 const base = (appKey: string) => `/api/admin/apps/${encodeURIComponent(appKey)}/numbers`;
@@ -96,12 +99,154 @@ export type NumberRights = {
   items: NumberRight[] | null;
 };
 
+export type NumberKeyLabel = { key: string; label: string };
+
+/** 一类人（对照表的一列）：key 为 all / nonmember / member / lifetime / tier:12 */
+export type NumberAudience = {
+  key: string;
+  audience: NumberAudienceKind;
+  tierId?: number;
+  label: string;
+};
+
+/** 号码规则编辑器的目录（UserNumberRuleCatalog） */
+export type NumberRuleCatalog = {
+  matcherKinds: NumberKeyLabel[];
+  anchors: NumberKeyLabel[];
+  birthdays: NumberKeyLabel[];
+  /** 所有人、非会员、任意会员、永久会员，再加本应用的每个会员档位 */
+  audiences: NumberAudience[];
+  costKinds: NumberKeyLabel[];
+  retentions: NumberKeyLabel[];
+  maxRules: number;
+};
+
+export type NumberLimits = {
+  hardMinLength: number;
+  hardMaxLength: number;
+  minDefaultLength: number;
+  /** 普通号最短位数（minLength 的下限，5）；老后端没有 */
+  regularMinLength?: number;
+  /** 短号最长位数（4）；老后端没有 */
+  shortMaxLength?: number;
+};
+
 export type NumberCatalog = {
   tiers: NumberTierSpec[];
   patterns: NumberPattern[];
   rights: NumberRight[];
   origins: Array<{ key: string; label: string }>;
-  limits: { hardMinLength: number; hardMaxLength: number; minDefaultLength: number };
+  limits: NumberLimits;
+  /** 老后端没有 */
+  rules?: NumberRuleCatalog;
+};
+
+/** 号码的硬边界与分区，目录回来前用这一份（与 usernumber 的常量一致） */
+export const NUMBER_LIMITS = {
+  hardMinLength: 1,
+  hardMaxLength: 12,
+  minDefaultLength: 8,
+  regularMinLength: 5,
+  shortMaxLength: 4
+} as const;
+
+/** 号码格式：1–12 位纯数字、不以 0 开头 */
+export const NUMBER_PATTERN = /^[1-9]\d{0,11}$/;
+
+// ── 号码规则（internal/domain/usernumber/rules.go） ──
+
+export type NumberMatcherKind = "length" | "pattern" | "tail" | "prefix" | "contains" | "template" | "birthday" | "regex";
+export type NumberAnchor = "tail" | "head" | "full" | "any";
+export type NumberBirthdayFormat = "mmdd" | "yymmdd" | "yyyymmdd";
+export type NumberAudienceKind = "all" | "nonmember" | "member" | "lifetime" | "tier";
+export type NumberCostKind = "default" | "free" | "right" | "points";
+export type NumberRetentionMode = "inherit" | "keep" | "reclaim";
+export type NumberIssueLevel = "error" | "warning" | "info";
+
+/** 一条规则覆盖哪些号码；lengths 对任何种类都是附加条件（空表示不限位数） */
+export type NumberMatcher = {
+  kind: NumberMatcherKind | string;
+  lengths?: number[] | null;
+  patterns?: string[] | null;
+  values?: string[] | null;
+  template?: string;
+  anchor?: NumberAnchor | string;
+  format?: NumberBirthdayFormat | string;
+  regex?: string;
+};
+
+/** 取得一个号码要花什么 */
+export type NumberCost = {
+  kind: NumberCostKind | string;
+  /** kind=right 时：change / ticket / draw */
+  right?: string;
+  /** kind=right 且 right=ticket 时 1–4 */
+  level?: number;
+  /** 权益张数或积分数 */
+  amount?: number;
+};
+
+/** 规则对一类人的对照：能不能自选、能不能摇到、自选花什么 */
+export type NumberAccess = {
+  audience: NumberAudienceKind | string;
+  tierId?: number;
+  pick: boolean;
+  draw: boolean;
+  /** 大于 0 时摇号会按这个权重专门造这条规则的号（与等级权重同一量纲、乘号运） */
+  drawWeight?: number;
+  cost: NumberCost;
+};
+
+export type NumberRetention = {
+  mode: NumberRetentionMode | string;
+  /** 收回前的宽限天数（0 为下一轮巡检即收回） */
+  graceDays?: number;
+};
+
+export type NumberRule = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  match: NumberMatcher;
+  /** 命中这条规则的号码算几级；不写表示按规律判 */
+  tier?: number | null;
+  /** 独占：命中的号码只有对照里的人能拿 */
+  exclusive: boolean;
+  access: NumberAccess[] | null;
+  retention: NumberRetention;
+  note?: string;
+};
+
+/** 档位方案：一类人的换号冷却（一个人命中多条时取最短的） */
+export type NumberProfile = {
+  audience: NumberAudienceKind | string;
+  tierId?: number;
+  cooldownDays: number;
+};
+
+/** 短号（1–4 位） */
+export type NumberShortPolicy = {
+  enabled: boolean;
+  /** 开放哪几种位数（1–4） */
+  lengths?: number[] | null;
+  /** 物品发放「指定号码」可以发短号 */
+  grant: boolean;
+  /** 各位数配额：下标 0 是 1 位，依此类推；0 不限 */
+  quotas: number[];
+};
+
+/** 判定号码规则用的会员事实 */
+export type NumberMembership = {
+  member: boolean;
+  lifetime: boolean;
+  tiers?: number[] | null;
+};
+
+/** 一条体检结论 */
+export type NumberIssue = {
+  level: NumberIssueLevel;
+  ruleId?: string;
+  message: string;
 };
 
 // ── 设置 ──
@@ -124,6 +269,16 @@ export type NumberSettings = {
   luckSupreme: boolean;
   /** 规律落在哪一级的覆盖（-1 停用）；不写的用默认 */
   patternTiers?: Record<string, number> | null;
+  /** 短号（1–4 位）的开放、配额与发放；老后端没有 */
+  short?: NumberShortPolicy;
+  /** 号码规则，列表顺序即优先级 */
+  rules?: NumberRule[] | null;
+  /** 档位方案：按受众覆盖换号冷却 */
+  profiles?: NumberProfile[] | null;
+  /** 失去规则资格后已持有号码的默认处理（keep / reclaim） */
+  retention?: NumberRetention;
+  /** 由规则推出的发号排除正则（Postgres 语法），只读：保存时后端重算 */
+  readonly plainDeny?: string[] | null;
   updatedBy?: string;
   updatedAt?: string | null;
 };
@@ -143,8 +298,16 @@ export function defaultNumberSettings(): NumberSettings {
     drawWeights: [70, 20, 7, 2.5, 0.5],
     luckSpread: 0.3,
     luckSupreme: true,
-    patternTiers: null
+    patternTiers: null,
+    short: defaultShortPolicy(),
+    rules: [],
+    profiles: [],
+    retention: { mode: "keep" }
   };
+}
+
+export function defaultShortPolicy(): NumberShortPolicy {
+  return { enabled: false, lengths: [], grant: false, quotas: [0, 0, 0, 0] };
 }
 
 // ── 总览 ──
@@ -165,7 +328,13 @@ export type NumberOverview = {
 
 // ── 记录 ──
 
-export type NumberCandidate = { number: number; tier: number; patterns?: string[] | null };
+export type NumberCandidate = {
+  number: number;
+  tier: number;
+  patterns?: string[] | null;
+  /** 这个候选号归哪条号码规则（默认规则为空） */
+  rule?: string;
+};
 
 export type NumberDrawStatus = "open" | "picked" | "discarded" | "expired";
 
@@ -182,7 +351,17 @@ export type NumberDraw = {
   closedAt?: string | null;
 };
 
-export type NumberHistorySource = "initial" | "change" | "ticket" | "draw" | "frozen" | "admin" | "grant" | "rollback";
+export type NumberHistorySource =
+  | "initial"
+  | "change"
+  | "ticket"
+  | "draw"
+  | "frozen"
+  | "admin"
+  | "grant"
+  | "rollback"
+  | "rule"
+  | "reclaim";
 
 export type NumberHistory = {
   id: number;
@@ -195,6 +374,8 @@ export type NumberHistory = {
   rightKind?: string;
   rightLevel: number;
   drawId?: number | null;
+  /** 按哪条号码规则取得（默认规则、管理员指定、发放、回滚为空） */
+  ruleId?: string;
   operator?: string;
   note?: string;
   createdAt: string;
@@ -282,9 +463,164 @@ export type NumberAdminUser = {
   frozen: NumberHold[] | null;
   history: NumberHistory[] | null;
   luck: NumberLuck;
+  /** 以下是号码规则带来的字段，老后端没有 */
+  membership?: NumberMembership;
+  /** 名下仍生效的会员档位（带名字） */
+  tiers?: NumberAudience[] | null;
+  /** 他的换号冷却天数（档位方案覆盖后） */
+  cooldownDays?: number;
+  /** 当前号码按哪条规则取得 */
+  rule?: NumberRuleBrief | null;
+  /** 那条规则生效的保留策略 */
+  retention?: NumberRetention | null;
+  /** 此刻还在不在规则的对照里 */
+  qualified?: boolean;
+  /** 收回时间（失去资格后宽限期的终点） */
+  lapseAt?: string | null;
+  /** 他现在能用的号码规则 */
+  access?: NumberAccessView[] | null;
+  /** 积分余额 */
+  points?: number;
 };
 
 export type NumberReserveResult = { reserved: number[] | null; skipped: string[] | null };
+
+// ── 规则的视图、预览、统计、库存、日志 ──
+
+/** 一条规则的简要（号码按它取得时展示）；exists=false 是已删除的规则，只剩 ID */
+export type NumberRuleBrief = {
+  id: string;
+  name: string;
+  match?: string;
+  enabled: boolean;
+  exists: boolean;
+};
+
+/** 一条对某个人生效的号码规则 */
+export type NumberAccessView = {
+  rule: string;
+  name: string;
+  match: string;
+  tier?: number | null;
+  pick: boolean;
+  draw: boolean;
+  cost: NumberCost;
+  costLabel: string;
+  /** 这条对照的受众（「SVIP」「任意会员」） */
+  audience: string;
+  lengths?: number[] | null;
+};
+
+export type NumberPreviewRequest = {
+  /** 草稿；不传时用已保存的 */
+  settings?: NumberSettings | null;
+  number?: string;
+  /** 管理端主键：按这个人此刻的会员事实再判一次 */
+  userId?: number;
+};
+
+/** 一类人（或一个人）对这个号码的结论 */
+export type NumberPreviewCell = NumberAudience & {
+  /** short_closed / length / rule / admin_only；能拿时为空 */
+  blocked?: string;
+  message: string;
+  rule?: string;
+  ruleName?: string;
+  pick: boolean;
+  draw: boolean;
+  cost?: NumberCost | null;
+  costLabel?: string;
+  cooldownDays: number;
+  retention?: NumberRetention | null;
+};
+
+/** 命中这个号码的一条规则 */
+export type NumberRuleHit = {
+  rule: string;
+  name: string;
+  /** 优先级（1 起） */
+  priority: number;
+  exclusive: boolean;
+  tier?: number | null;
+  audiences: string[] | null;
+};
+
+export type NumberPreviewNumber = {
+  number: number;
+  length: number;
+  short: boolean;
+  tier: number;
+  tierName: string;
+  /** 等级由哪条规则覆盖 */
+  tierRule?: string;
+  patterns: string[] | null;
+  patternNames: string[] | null;
+  matched: NumberRuleHit[] | null;
+  matrix: NumberPreviewCell[] | null;
+  user?: NumberPreviewCell | null;
+  /** 能不能被当成默认号发给新用户（只对默认位数有意义） */
+  plainDefault: boolean;
+  ownerId?: number;
+  ownerAccount?: string;
+  hold?: NumberHold | null;
+};
+
+export type NumberPreview = {
+  issues: NumberIssue[] | null;
+  plainDeny: string[] | null;
+  columns: NumberAudience[] | null;
+  number?: NumberPreviewNumber | null;
+};
+
+export type NumberRuleStat = {
+  rule: string;
+  name: string;
+  exists: boolean;
+  enabled: boolean;
+  /** 正按这条规则持有号码的人数 */
+  holders: number;
+  /** 等待收回的人数 */
+  lapsing: number;
+  taken7d: number;
+  takenTotal: number;
+};
+
+export type NumberInventoryRow = {
+  length: number;
+  inUse: number;
+  reserved: number;
+  frozen: number;
+  candidate: number;
+  /** 这个位数的号码总数 */
+  space: number;
+  short: boolean;
+  /** 对用户开放（短号看短号设置，普通号看位数范围） */
+  open: boolean;
+  /** 短号配额（0 不限） */
+  quota: number;
+  /** 配额还剩多少；-1 不限 */
+  remaining: number;
+};
+
+export type NumberSettingsLog = {
+  id: number;
+  operator: string;
+  summary: string[] | null;
+  before: NumberSettings;
+  after: NumberSettings;
+  createdAt: string;
+};
+
+export type NumberBulkReserveRequest = {
+  /** 1–4 位里要保留的位数 */
+  lengths: number[];
+  /** 只保留命中这条规则（已保存的设置里）的号；空为这些位数的全部空闲号 */
+  rule?: string;
+  note?: string;
+  expiresAt?: string | null;
+};
+
+export type NumberSweepResult = { checked: number; lapsing: number; restored: number; reclaimed: number };
 
 // ── 请求 ──
 
@@ -386,4 +722,63 @@ export function reserveNumbers(token: string, appKey: string, payload: { numbers
 /** 删掉一条占用：保留号放出、冻结提前解除、候选释放 */
 export function releaseNumberHold(token: string, appKey: string, number: number | string) {
   return apiRequest<null>(`${base(appKey)}/holds/${encodeURIComponent(String(number))}`, { method: "DELETE", token });
+}
+
+// ── 号码规则 ──
+
+/** 体检一份（可以是未保存的）设置，并给出一个号码对每类人、对一个具体用户的结论。只算不写 */
+export function previewNumberRules(token: string, appKey: string, payload: NumberPreviewRequest) {
+  return apiRequest<NumberPreview>(`${base(appKey)}/settings/preview`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload)
+  });
+}
+
+/** 设置改动日志（带改动前后的整份设置） */
+export function listNumberSettingsLog(token: string, appKey: string, params: { page?: number; limit?: number }) {
+  return apiRequest<NumberPage<NumberSettingsLog>>(`${base(appKey)}/settings/log${buildQuery(params)}`, { token });
+}
+
+/** 按规则统计：持有人数、等待收回、近 7 天与累计换上次数 */
+export function getNumberRuleStats(token: string, appKey: string) {
+  return apiRequest<{ items: NumberRuleStat[] | null }>(`${base(appKey)}/rules/stats`, { token });
+}
+
+/** 1–12 位各位数的库存：在用、保留、冻结、候选，短号开放与配额 */
+export function getNumberInventory(token: string, appKey: string) {
+  return apiRequest<{ items: NumberInventoryRow[] | null }>(`${base(appKey)}/inventory`, { token });
+}
+
+/** 按位数（可再按规则筛）一次保留一批短号 */
+export function bulkReserveNumbers(token: string, appKey: string, payload: NumberBulkReserveRequest) {
+  return apiRequest<NumberReserveResult>(`${base(appKey)}/holds/bulk`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload)
+  });
+}
+
+/** 立即跑一轮本应用的保留策略巡检（平时十分钟一轮） */
+export function sweepNumberRetention(token: string, appKey: string) {
+  return apiRequest<NumberSweepResult>(`${base(appKey)}/retention/sweep`, { method: "POST", token });
+}
+
+/** 收回号码：换成默认位数的普通号，旧号冻结给本人 */
+export function reclaimNumber(token: string, appKey: string, userId: number, payload: { note?: string }) {
+  return apiRequest<NumberHistory>(`${base(appKey)}/users/${userId}/reclaim`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload)
+  });
+}
+
+/** 结束当前的换号冷却 */
+export function resetNumberCooldown(token: string, appKey: string, userId: number) {
+  return apiRequest<null>(`${base(appKey)}/users/${userId}/cooldown/reset`, { method: "POST", token });
+}
+
+/** 当前号码脱离规则，不再受保留策略约束（改为永久持有） */
+export function exemptNumberRetention(token: string, appKey: string, userId: number) {
+  return apiRequest<null>(`${base(appKey)}/users/${userId}/retention/exempt`, { method: "POST", token });
 }
