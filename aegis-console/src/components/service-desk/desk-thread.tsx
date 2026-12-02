@@ -254,7 +254,9 @@ function ThreadHeader({
               {ticket.requesterName || "匿名用户"}
             </span>
             <span className="block truncate text-xs text-muted-foreground" title={formatDateTime(ticket.createdAt)}>
-              <span className="mr-2 font-mono">{ticket.ticketNo}</span>
+              <span className="mr-2 font-mono">
+                #{ticket.id} · {ticket.ticketNo}
+              </span>
               {client ? <span className="mr-2">{client}</span> : null}
               {formatRelativeTime(ticket.createdAt)}提交
             </span>

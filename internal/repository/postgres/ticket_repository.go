@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,6 +134,15 @@ func ticketScopeClause(scope ticketdomain.Scope, args *[]any) string {
 }
 
 // ticketFilterClauses 把查询条件翻译成 WHERE 片段。
+// ticketIDKeyword 认出按工单编号搜索的关键词：纯数字，或「#」加数字。
+func ticketIDKeyword(keyword string) (int64, bool) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(keyword, "#"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
 func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope, args *[]any) []string {
 	clauses := make([]string, 0, 12)
 	if c := ticketScopeClause(scope, args); c != "" {
@@ -176,12 +186,20 @@ func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope,
 		clauses = append(clauses, fmt.Sprintf("(t.requester_user_id = $%d OR t.requester_admin_id = $%d)", len(*args), len(*args)))
 	}
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
+		// 工单编号（接口与 MCP 返回的 id，控制台显示为「#476」）：「476」「#476」都按 id 精确命中，
+		// 同时照旧模糊匹配单号、标题、提单人与回复内容。
+		idClause := ""
+		if id, ok := ticketIDKeyword(keyword); ok {
+			keyword = strings.TrimPrefix(keyword, "#")
+			*args = append(*args, id)
+			idClause = fmt.Sprintf("t.id = $%d OR ", len(*args))
+		}
 		*args = append(*args, "%"+keyword+"%")
 		pos := len(*args)
 		clauses = append(clauses, fmt.Sprintf(
-			"(t.title ILIKE $%d OR t.ticket_no ILIKE $%d OR t.requester_name ILIKE $%d "+
+			"(%st.title ILIKE $%d OR t.ticket_no ILIKE $%d OR t.requester_name ILIKE $%d "+
 				"OR EXISTS (SELECT 1 FROM ticket_messages m WHERE m.ticket_id = t.id AND m.content ILIKE $%d))",
-			pos, pos, pos, pos))
+			idClause, pos, pos, pos, pos))
 	}
 	if len(query.Tags) > 0 {
 		*args = append(*args, query.Tags)
@@ -224,8 +242,12 @@ func ticketOrderBy(query ticketdomain.ListQuery, adminID int64) string {
 	}
 	// 我创建的应用排前面。adminID 来自会话（整数），直接拼进 SQL 不需要占位符
 	prefix := "ORDER BY "
+	// 按编号搜索时编号正好相同的那张排最前，其余模糊匹配到的照常排。id 是解析出的整数，直接拼进 SQL
+	if id, ok := ticketIDKeyword(strings.TrimSpace(query.Keyword)); ok {
+		prefix += fmt.Sprintf("(t.id = %d) DESC, ", id)
+	}
 	if query.OwnedFirst && adminID > 0 {
-		prefix = fmt.Sprintf("ORDER BY (ap.created_by IS NOT DISTINCT FROM %d) DESC, ", adminID)
+		prefix += fmt.Sprintf("(ap.created_by IS NOT DISTINCT FROM %d) DESC, ", adminID)
 	}
 	switch strings.TrimSpace(query.SortBy) {
 	case "created":

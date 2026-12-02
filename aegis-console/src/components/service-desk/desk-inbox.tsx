@@ -433,7 +433,11 @@ const InboxRow = memo(function InboxRow({
             {item.requesterName || "匿名用户"}
           </span>
           <CategoryTag name={item.categoryName} categoryKey={item.categoryKey} />
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground" title={formatDateTime(lastAt)}>
+          {/* 工单编号：接口、MCP 与回复里说的「#476」就是它，搜索框里输入它能直接找到 */}
+          <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-muted-foreground" title={item.ticketNo}>
+            #{item.id}
+          </span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title={formatDateTime(lastAt)}>
             {formatRelativeTime(lastAt)}
           </span>
         </span>

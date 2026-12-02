@@ -72,7 +72,7 @@ export function SearchField({
             event.currentTarget.blur();
           }
         }}
-        placeholder={`搜索标题、编号、${person}、内容`}
+        placeholder={`搜索 #编号、单号、标题、${person}、内容`}
         aria-label={`搜索${noun}`}
         className="h-8 w-full rounded-lg bg-muted/60 pl-8 pr-8 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-ring/40"
       />

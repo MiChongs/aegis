@@ -63,6 +63,11 @@ export function countDeskFilters(state: DeskState) {
   return [state.category, state.priority, state.assignee].filter((value) => value !== null).length;
 }
 
+/** 是不是在按编号找单：工单编号（「476」「#476」，即接口里的 id）或完整单号（TK 开头）。 */
+export function isTicketNumberKeyword(keyword: string) {
+  return /^#?\d+$/.test(keyword) || /^TK\d{6,}$/i.test(keyword);
+}
+
 /** 页面状态 → 列表接口参数。keyword 由调用方传防抖后的值 */
 export function deskListParams(kind: TicketKind, state: DeskState, keyword: string): Omit<TicketListParams, "page"> {
   const params: Omit<TicketListParams, "page"> = {
@@ -82,7 +87,8 @@ export function deskListParams(kind: TicketKind, state: DeskState, keyword: stri
   };
   // 「待处理」要显式列出状态：后端不传状态时只排除终态（不采纳 / 已关闭 / 已撤销），已解决的仍会混进来，
   // 列表条数就和页签上的计数对不上
-  if (state.view === "all") params.includeClosed = true;
+  // 按编号找单（「476」「#476」或完整单号）时不受当前页签的状态限制：已解决、已关闭的单照样搜得到
+  if (state.view === "all" || isTicketNumberKeyword(keyword)) params.includeClosed = true;
   else if (state.view === "active") params.status = ACTIVE_STATUSES;
   else if (state.view === "overdue") {
     params.status = ACTIVE_STATUSES;
