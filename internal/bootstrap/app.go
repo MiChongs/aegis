@@ -78,6 +78,8 @@ type APIApp struct {
 	Storage *service.StorageService
 	// AccountDeletion 账号注销：后台循环执行到期的冷静期申请并发到期提醒，退出时必须 Stop
 	AccountDeletion *service.AccountDeletionService
+	// UserNumbers 用户号码：后台巡检按号码规则取得、已失去资格的号码（docs/user-number.md「保留策略」），退出时必须 Stop
+	UserNumbers *service.UserNumberService
 	// EmailSync 邮件服务：后台对账不推送回执的服务商（Cloud Mail）的投递状态
 	EmailSync *service.EmailService
 	// Suspension 封禁申诉与全站封禁：后台每分钟兜底跑没审过的申诉，退出时必须 Stop
@@ -561,6 +563,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 用户号码（docs/user-number.md）：换号后作废 /me 缓存并刷新管理端搜索索引
 	userNumberService := service.NewUserNumberService(log, pg, sessions)
 	userNumberService.SetAdminUserSearchService(adminUserSearch)
+	userNumberService.SetNotifier(notificationService)
 	levelService := service.NewLevelService(log, pg)
 	levelService.SetNotifier(notificationService)
 	levelService.SetEventPublisher(realtimeService)
@@ -1061,6 +1064,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		CloudStorage:       cloudStorageService,
 		Storage:            storageService,
 		AccountDeletion:    accountDeletionService,
+		UserNumbers:        userNumberService,
 		EmailSync:          emailService,
 		Suspension:         suspensionService,
 		RegisterIP:         registerIPService,
@@ -1126,6 +1130,9 @@ func (a *APIApp) Start(ctx context.Context) error {
 	}
 	if a.AccountDeletion != nil {
 		a.AccountDeletion.Start(ctx)
+	}
+	if a.UserNumbers != nil {
+		a.UserNumbers.Start(ctx)
 	}
 	if a.EmailSync != nil {
 		a.EmailSync.StartSkymailSync(ctx)
@@ -1239,6 +1246,9 @@ func (a *APIApp) close(ctx context.Context) {
 	}
 	if a.AccountDeletion != nil {
 		a.AccountDeletion.Stop()
+	}
+	if a.UserNumbers != nil {
+		a.UserNumbers.Stop()
 	}
 	if a.Suspension != nil {
 		a.Suspension.Stop()

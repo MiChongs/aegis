@@ -248,14 +248,15 @@ var gatewayOperations = []authprotocol.Operation{
 		Summary: "修改作品的名称与设计稿；被运营下架的作品报 40363"},
 	{Key: "cosmeticWorkshopDelete", Method: "DELETE", Path: "/cosmetics/workshop/items/{itemId}", Auth: true,
 		Summary: "删除作品（正戴着的随之摘下）"},
-	// 用户号码（docs/user-number.md）：5–12 位、按应用唯一、可以更换的展示号码；id 仍是终生不变的对外 ID。
+	// 用户号码（docs/user-number.md）：1–12 位（1–4 位短号需应用开放并由号码规则授权）、按应用唯一、可以更换的展示号码；
+	// id 仍是终生不变的对外 ID。号码规则按会员档位决定能自选 / 能摇到哪些号、花什么，查号与联想的 block / rule / cost 说明结论。
 	// 换号三条路：摇号单里选（不再扣别的权益）、换回自己冻结中的旧号（免费）、用改号卡 / 靓号券自选。号码在请求里用字符串传。
 	{Key: "numberMe", Method: "GET", Path: "/numbers/me", Auth: true,
-		Summary: "我的号码页：号码与等级、冷却、权益余额、打开的摇号单、今日号运与各级概率、冻结中的旧号、规则与规律目录"},
+		Summary: "我的号码页：号码与等级、冷却、权益余额、打开的摇号单、今日号运与各级概率、冻结中的旧号、规则与规律目录、按号码规则取得时的规则与收回时间、我的会员档位能用的号码规则（access）"},
 	{Key: "numberCheck", Method: "GET", Path: "/numbers/check", Auth: true,
 		Summary: "查一个号码（number）：等级与命中的规律、是否空闲（reason）、需要什么权益、现在能不能换"},
 	{Key: "numberSuggest", Method: "GET", Path: "/numbers/suggest", Auth: true,
-		Summary: "自选联想：含 q 的空闲号码；q 为空时按 tier 给一组这一级的空闲号码（count ≤ 30）"},
+		Summary: "自选联想：含 q 的空闲号码；q 为空时按 rule（号码规则）或 tier 给一组空闲号码（count ≤ 30）"},
 	{Key: "numberDraw", Method: "POST", Path: "/numbers/draw", Auth: true,
 		Summary: "摇一次号（扣一次摇号次数）：候选号锁定若干分钟、只给自己；新摇一次作废上一张；冷却中不扣次数"},
 	{Key: "numberDrawDiscard", Method: "POST", Path: "/numbers/draws/{drawId}/discard", Auth: true,

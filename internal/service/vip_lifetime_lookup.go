@@ -25,7 +25,7 @@ const lifetimeLookupMaxEmailAccounts = 20
 type lifetimeLookupKey struct {
 	// PublicID 16 位对外 ID（/me 的 id）
 	PublicID int64
-	// Number 用户号码（5–12 位，资料页展示的那个）
+	// Number 用户号码（1–12 位，资料页展示的那个）
 	Number int64
 	// Email 资料里的邮箱，原样保留大小写（查询时不区分大小写）
 	Email string

@@ -37,6 +37,10 @@ var (
 	ErrUserNumberSelfPickOff    = errors.New("user number: self pick disabled")
 	ErrUserNumberNotCooling     = errors.New("user number: not in cooldown")
 	ErrUserNumberNoBoost        = errors.New("user number: no cooldown boost card left")
+	ErrUserNumberNoPick         = errors.New("user number: rule allows draw only")
+	ErrUserNumberQuota          = errors.New("user number: short number quota used up")
+	ErrUserNumberNoPoints       = errors.New("user number: not enough points")
+	ErrUserNumberShortClosed    = errors.New("user number: short numbers not open for grants")
 )
 
 // UserNumberCooldownError 冷却中，Until 之后才能再换。
@@ -84,18 +88,46 @@ func getUserNumberSettings(ctx context.Context, q numberQuerier, appID int64) (u
 	return settings, nil
 }
 
-// SaveUserNumberSettings 保存应用的号码设置（调用方先 Normalize + Validate）。
-func (r *Repository) SaveUserNumberSettings(ctx context.Context, appID int64, settings usernumber.Settings, operator string) error {
+// SaveUserNumberSettings 保存应用的号码设置（调用方先 Normalize + Validate），同一事务里写一条改动日志：
+// summary 由调用方按改动前后算好（usernumber.DiffSettings），before 取库里的旧设置（锁住那一行再读）。
+func (r *Repository) SaveUserNumberSettings(ctx context.Context, appID int64, settings usernumber.Settings, operator string,
+	summarize func(before usernumber.Settings) []string) error {
 	settings.UpdatedBy, settings.UpdatedAt = "", nil
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		return err
 	}
-	_, err = r.pool.Exec(ctx, `INSERT INTO user_number_settings (appid, config, updated_by, updated_at)
+	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var beforeRaw []byte
+		err := tx.QueryRow(ctx, `SELECT config FROM user_number_settings WHERE appid = $1 FOR UPDATE`, appID).Scan(&beforeRaw)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		before, err := getUserNumberSettings(ctx, tx, appID)
+		if err != nil {
+			return err
+		}
+		if len(beforeRaw) == 0 {
+			beforeRaw, _ = json.Marshal(before)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO user_number_settings (appid, config, updated_by, updated_at)
 VALUES ($1, $2, $3, NOW())
 ON CONFLICT (appid) DO UPDATE SET config = EXCLUDED.config, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-		appID, raw, operator)
-	return err
+			appID, raw, operator); err != nil {
+			return err
+		}
+		summary := []string{}
+		if summarize != nil {
+			summary = summarize(before)
+		}
+		if len(summary) == 0 {
+			return nil
+		}
+		summaryRaw, _ := json.Marshal(summary)
+		_, err = tx.Exec(ctx, `INSERT INTO user_number_settings_log (appid, operator, summary, before, after)
+VALUES ($1, $2, $3, $4, $5)`, appID, truncateColumn(operator, 128), summaryRaw, beforeRaw, raw)
+		return err
+	})
 }
 
 // ── 号码与权益 ──
@@ -108,14 +140,17 @@ type UserNumberRecord struct {
 	ChangedAt *time.Time
 	// BoostSeconds 本轮冷却已被加速卡减掉的秒数（下一次自己换号时清零）
 	BoostSeconds int64
+	// Rule 按哪条号码规则取得（空为默认规则或管理员指定）；LapseAt 失去规则资格后的收回时间
+	Rule    string
+	LapseAt *time.Time
 }
 
 // GetUserNumber 用户当前的号码；用户不存在时 ErrUserNumberUserNotFound。
 func (r *Repository) GetUserNumber(ctx context.Context, appID, userID int64) (*UserNumberRecord, error) {
 	rec := &UserNumberRecord{UserID: userID}
-	err := r.pool.QueryRow(ctx, `SELECT number, number_tier, number_changed_at, number_cooldown_boost_seconds
+	err := r.pool.QueryRow(ctx, `SELECT number, number_tier, number_changed_at, number_cooldown_boost_seconds, number_rule, number_lapse_at
 FROM users WHERE appid = $1 AND id = $2`,
-		appID, userID).Scan(&rec.Number, &rec.Tier, &rec.ChangedAt, &rec.BoostSeconds)
+		appID, userID).Scan(&rec.Number, &rec.Tier, &rec.ChangedAt, &rec.BoostSeconds, &rec.Rule, &rec.LapseAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUserNumberUserNotFound
 	}
@@ -283,17 +318,23 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 // consumeUserNumberRightTx 扣一份权益，扣不到报 noRight。title 写进流水（可空）。
 func consumeUserNumberRightTx(ctx context.Context, tx pgx.Tx, appID, userID int64, kind string, level int,
 	origin, ref, title string, noRight error) error {
+	return consumeUserNumberRightsTx(ctx, tx, appID, userID, kind, level, 1, origin, ref, title, noRight)
+}
+
+// consumeUserNumberRightsTx 扣 amount 份权益（不够整笔不扣，报 noRight）。
+func consumeUserNumberRightsTx(ctx context.Context, tx pgx.Tx, appID, userID int64, kind string, level int, amount int64,
+	origin, ref, title string, noRight error) error {
 	var balance int64
-	err := tx.QueryRow(ctx, `UPDATE user_number_rights SET balance = balance - 1, used = used + 1, updated_at = NOW()
-WHERE appid = $1 AND user_id = $2 AND kind = $3 AND level = $4 AND balance > 0
-RETURNING balance`, appID, userID, kind, level).Scan(&balance)
+	err := tx.QueryRow(ctx, `UPDATE user_number_rights SET balance = balance - $5, used = used + $5, updated_at = NOW()
+WHERE appid = $1 AND user_id = $2 AND kind = $3 AND level = $4 AND balance >= $5
+RETURNING balance`, appID, userID, kind, level, amount).Scan(&balance)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return noRight
 	}
 	if err != nil {
 		return err
 	}
-	return insertUserNumberLedgerTx(ctx, tx, appID, userID, kind, level, -1, balance, origin, ref, title, "")
+	return insertUserNumberLedgerTx(ctx, tx, appID, userID, kind, level, -amount, balance, origin, ref, title, "")
 }
 
 // ── 占用与可用性 ──
@@ -424,6 +465,7 @@ type numberSwitch struct {
 	rightKind      string
 	rightLevel     int
 	drawID         int64
+	ruleID         string
 	operator, note string
 	freezeDays     int
 	now            time.Time
@@ -435,14 +477,16 @@ func applyUserNumberSwitchTx(ctx context.Context, tx pgx.Tx, sw numberSwitch) (*
 	// 自己换号开始新一轮冷却，上一轮用加速卡减掉的秒数随之清零
 	changedAt := any(nil)
 	switch sw.source {
-	case usernumber.SourceChange, usernumber.SourceTicket, usernumber.SourceDraw, usernumber.SourceFrozen:
+	case usernumber.SourceChange, usernumber.SourceTicket, usernumber.SourceDraw, usernumber.SourceFrozen, usernumber.SourceRule:
 		changedAt = sw.now
 	}
+	// 换上的号按哪条规则取得（保留策略只约束这些号）；收回时间随换号清掉
 	if _, err := tx.Exec(ctx, `UPDATE users SET number = $3, number_tier = $4,
     number_changed_at = COALESCE($5::timestamptz, number_changed_at),
     number_cooldown_boost_seconds = CASE WHEN $5::timestamptz IS NULL THEN number_cooldown_boost_seconds ELSE 0 END,
+    number_rule = $6, number_lapse_at = NULL,
     updated_at = NOW()
-WHERE appid = $1 AND id = $2`, sw.appID, sw.userID, sw.newNumber, sw.tier, changedAt); err != nil {
+WHERE appid = $1 AND id = $2`, sw.appID, sw.userID, sw.newNumber, sw.tier, changedAt, sw.ruleID); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return nil, ErrUserNumberTaken
@@ -469,7 +513,7 @@ WHERE user_number_holds.kind <> 'reserved'`,
 		}
 	}
 	h := &usernumber.History{AppID: sw.appID, UserID: sw.userID, NewNumber: sw.newNumber, Tier: sw.tier, Source: sw.source,
-		RightKind: sw.rightKind, RightLvl: sw.rightLevel, Operator: sw.operator, Note: sw.note}
+		RightKind: sw.rightKind, RightLvl: sw.rightLevel, RuleID: sw.ruleID, Operator: sw.operator, Note: sw.note}
 	if sw.oldNumber > 0 {
 		old := sw.oldNumber
 		h.OldNumber = &old
@@ -481,10 +525,10 @@ WHERE user_number_holds.kind <> 'reserved'`,
 		h.DrawID = drawID
 	}
 	err := tx.QueryRow(ctx, `INSERT INTO user_number_history
-(appid, user_id, old_number, new_number, tier, source, right_kind, right_level, draw_id, operator, note, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at`,
+(appid, user_id, old_number, new_number, tier, source, right_kind, right_level, draw_id, operator, note, created_at, rule_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, created_at`,
 		sw.appID, sw.userID, h.OldNumber, sw.newNumber, sw.tier, sw.source, sw.rightKind, sw.rightLevel, drawID,
-		truncateColumn(sw.operator, 128), truncateColumn(sw.note, 256), sw.now).Scan(&h.ID, &h.CreatedAt)
+		truncateColumn(sw.operator, 128), truncateColumn(sw.note, 256), sw.now, sw.ruleID).Scan(&h.ID, &h.CreatedAt)
 	return h, err
 }
 
@@ -511,10 +555,14 @@ func (r *Repository) ChangeUserNumber(ctx context.Context, req usernumber.Change
 		if err := avail.Err(req.UserID, false); err != nil {
 			return err
 		}
+		if err := checkShortQuotaTx(ctx, tx, req.AppID, req.UserID, req.Number, req.Quota); err != nil {
+			return err
+		}
 
 		sw := numberSwitch{appID: req.AppID, userID: req.UserID, oldNumber: cur.number, newNumber: req.Number, tier: tier,
-			freezeDays: settings.FreezeDays, now: now}
+			ruleID: req.RuleID, freezeDays: settings.FreezeDays, now: now}
 		var used *usernumber.Right
+		var charged *usernumber.Cost
 		switch {
 		case req.DrawID > 0:
 			if err := pickFromDrawTx(ctx, tx, req.AppID, req.UserID, req.DrawID, req.Number, now); err != nil {
@@ -523,10 +571,21 @@ func (r *Repository) ChangeUserNumber(ctx context.Context, req usernumber.Change
 			sw.source, sw.drawID = usernumber.SourceDraw, req.DrawID
 		case avail.OwnFrozen(req.UserID):
 			sw.source = usernumber.SourceFrozen
-		default:
-			if !settings.SelfPick {
-				return ErrUserNumberSelfPickOff
+		case !settings.SelfPick:
+			return ErrUserNumberSelfPickOff
+		case !req.Pickable:
+			return ErrUserNumberNoPick
+		case req.Cost.Kind != "" && req.Cost.Kind != usernumber.CostDefault:
+			// 号码规则写明了花费：照着扣，不再按等级自动选
+			if err := chargeUserNumberRuleTx(ctx, tx, req, &sw); err != nil {
+				return err
 			}
+			cost := req.Cost
+			charged = &cost
+			if cost.Kind == usernumber.CostRight && cost.Right != usernumber.RightDraw {
+				used = &usernumber.Right{Kind: cost.Right, Level: cost.Level, Name: usernumber.RightName(cost.Right, cost.Level)}
+			}
+		default:
 			// 客户端指定的那份权益（老版本按本地缓存的余额算）用不了时，改用自动选的那份，
 			// 只有一份够用的都没有才报没有权益
 			rights, err := listUserNumberRights(ctx, tx, req.AppID, req.UserID)
@@ -560,8 +619,8 @@ func (r *Repository) ChangeUserNumber(ctx context.Context, req usernumber.Change
 			return err
 		}
 		old := cur.number
-		result = &usernumber.ChangeResult{Number: req.Number, Tier: tier, OldNumber: &old, Source: sw.source, Used: used, Rights: rights,
-			NextChangeAt: settings.NextChangeAt(&now, 0, now)}
+		result = &usernumber.ChangeResult{Number: req.Number, Tier: tier, OldNumber: &old, Source: sw.source, Used: used, Charged: charged,
+			Rule: req.RuleID, Rights: rights, NextChangeAt: settings.NextChangeAt(&now, 0, now)}
 		return nil
 	})
 	return result, err
@@ -680,6 +739,9 @@ func assignUserNumberTx(ctx context.Context, tx pgx.Tx, req usernumber.AssignReq
 	if err := avail.Err(req.UserID, req.Force); err != nil {
 		return nil, err
 	}
+	if err := checkShortQuotaTx(ctx, tx, req.AppID, req.UserID, req.Number, req.Quota); err != nil {
+		return nil, err
+	}
 	source := req.Source
 	if source == "" {
 		source = usernumber.SourceAdmin
@@ -730,6 +792,14 @@ VALUES ($1, $2, $3, 'open', $4, $5) RETURNING id`, appID, userID, luck, now, exp
 		for _, c := range candidates {
 			if len(draw.Candidates) >= want {
 				break
+			}
+			if digits := len(strconv.FormatInt(c.Number, 10)); digits <= usernumber.ShortMaxLength {
+				if err := checkShortQuotaTx(ctx, tx, appID, userID, c.Number, settings.Short.Quota(digits)); err != nil {
+					if errors.Is(err, ErrUserNumberQuota) {
+						continue
+					}
+					return err
+				}
 			}
 			tag, err := tx.Exec(ctx, `INSERT INTO user_number_holds (appid, number, kind, tier, user_id, draw_id, expires_at, created_by)
 SELECT $1, $2, 'candidate', $3, $4, $5, $6, 'draw'
@@ -856,11 +926,11 @@ FROM user_number_draws d WHERE `+where+fmt.Sprintf(` ORDER BY d.created_at DESC,
 // ── 列表 ──
 
 const userNumberHistoryColumns = `h.id, h.appid, h.user_id, h.old_number, h.new_number, h.tier, h.source, h.right_kind, h.right_level,
-h.draw_id, h.operator, h.note, h.created_at, COALESCE(u.account, ''), COALESCE(p.nickname, '')`
+h.draw_id, h.rule_id, h.operator, h.note, h.created_at, COALESCE(u.account, ''), COALESCE(p.nickname, '')`
 
 func historyScanTargets(h *usernumber.History) []any {
 	return []any{&h.ID, &h.AppID, &h.UserID, &h.OldNumber, &h.NewNumber, &h.Tier, &h.Source, &h.RightKind, &h.RightLvl,
-		&h.DrawID, &h.Operator, &h.Note, &h.CreatedAt, &h.Account, &h.Nickname}
+		&h.DrawID, &h.RuleID, &h.Operator, &h.Note, &h.CreatedAt, &h.Account, &h.Nickname}
 }
 
 // ListUserNumberHistory 换号记录（userID 为 0 时全应用，新的在前）。
@@ -1119,7 +1189,15 @@ func assignNumberRewardTx(ctx context.Context, tx pgx.Tx, appID, userID int64, t
 		return "", err
 	}
 	cls := usernumber.Classify(number, &settings)
-	_, err = assignUserNumberTx(ctx, tx, usernumber.AssignRequest{AppID: appID, UserID: userID, Number: number,
+	quota := 0
+	if digits := len(strconv.FormatInt(number, 10)); digits <= usernumber.ShortMaxLength {
+		// 物品发放发短号要应用允许（短号设置的「物品发放可发」），并占配额；管理员指定不受这两条限制
+		if !settings.Short.Grant {
+			return "", ErrUserNumberShortClosed
+		}
+		quota = settings.Short.Quota(digits)
+	}
+	_, err = assignUserNumberTx(ctx, tx, usernumber.AssignRequest{AppID: appID, UserID: userID, Number: number, Quota: quota,
 		Source: usernumber.SourceGrant, Operator: "item_grant", Note: title}, settings, cls.Tier, time.Now())
 	if errors.Is(err, ErrUserNumberSame) {
 		return "（已是这个号码）", nil

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"aegis/internal/domain/usernumber"
+	pgrepo "aegis/internal/repository/postgres"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/gin-gonic/gin"
@@ -99,7 +101,7 @@ func (h *Handler) AppSuggestUserNumbers(c *gin.Context) {
 		}
 	}
 	items, err := h.userNumber.Suggest(c.Request.Context(), session.AppID, session.UserID, c.Query("q"), tier,
-		parsePositiveInt(c.Query("count"), 12))
+		parsePositiveInt(c.Query("count"), 12), c.Query("rule"))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -553,4 +555,165 @@ func (h *Handler) AdminReleaseUserNumberHold(c *gin.Context) {
 		return
 	}
 	response.Success(c, http.StatusOK, "已放出", nil)
+}
+
+// ── 号码规则（docs/user-number.md「号码规则」） ──
+
+// AdminPreviewUserNumberRules 体检一份（可以是未保存的）设置，并给出一个号码对每类人、对一个具体用户的结论。只算不写。
+func (h *Handler) AdminPreviewUserNumberRules(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	var req service.UserNumberPreviewRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	result, err := h.userNumber.Preview(c.Request.Context(), appID, req)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "ok", result)
+}
+
+// AdminUserNumberSettingsLog 号码设置的改动日志（谁、什么时候、改了哪些项，带改动前后的整份设置）。
+func (h *Handler) AdminUserNumberSettingsLog(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	page, limit := parsePositiveInt(c.Query("page"), 1), parsePositiveInt(c.Query("limit"), 20)
+	items, total, err := h.userNumber.SettingsLog(c.Request.Context(), appID, page, limit)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "ok", UserNumberPage[pgrepo.UserNumberSettingsLog]{Items: items, Total: total, Page: page, Limit: limit})
+}
+
+// AdminUserNumberRuleStats 按规则统计：持有人数、等待收回、近 7 天与累计换上次数。
+func (h *Handler) AdminUserNumberRuleStats(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	items, err := h.userNumber.RuleStats(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "ok", gin.H{"items": items})
+}
+
+// AdminUserNumberInventory 1–12 位各位数的号码：在用、保留、冻结、候选，短号开放与配额。
+func (h *Handler) AdminUserNumberInventory(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	items, err := h.userNumber.Inventory(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "ok", gin.H{"items": items})
+}
+
+// AdminBulkReserveUserNumbers 按位数（可再按规则筛）一次保留一批短号。
+func (h *Handler) AdminBulkReserveUserNumbers(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	var req service.UserNumberBulkReserveRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	_, operator := adminAccount(c)
+	result, err := h.userNumber.BulkReserve(c.Request.Context(), appID, req, operator)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "已保留", result)
+}
+
+// AdminSweepUserNumberRetention 立即跑一轮本应用的保留策略巡检（平时十分钟一轮）。
+func (h *Handler) AdminSweepUserNumberRetention(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	result, err := h.userNumber.SweepRetention(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "巡检完成", result)
+}
+
+// UserNumberReclaimRequest 管理员收回号码。
+type UserNumberReclaimRequest struct {
+	Note string `json:"note"`
+}
+
+// AdminReclaimUserNumber 收回一个人的号码：换成默认位数的普通号，旧号冻结给本人。
+func (h *Handler) AdminReclaimUserNumber(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	userID, ok := cardKeyPathID(c, "userId")
+	if !ok {
+		return
+	}
+	var req UserNumberReclaimRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	_, operator := adminAccount(c)
+	result, err := h.userNumber.Reclaim(c.Request.Context(), appID, userID, req.Note, operator)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "已收回", result)
+}
+
+// AdminResetUserNumberCooldown 结束一个人当前的换号冷却。
+func (h *Handler) AdminResetUserNumberCooldown(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	userID, ok := cardKeyPathID(c, "userId")
+	if !ok {
+		return
+	}
+	if err := h.userNumber.ResetCooldown(c.Request.Context(), appID, userID); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "冷却已结束", nil)
+}
+
+// AdminExemptUserNumberRetention 让一个人的当前号码脱离规则，不再受保留策略约束。
+func (h *Handler) AdminExemptUserNumberRetention(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.userNumberReady(c) {
+		return
+	}
+	userID, ok := cardKeyPathID(c, "userId")
+	if !ok {
+		return
+	}
+	if err := h.userNumber.ExemptRetention(c.Request.Context(), appID, userID); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "已改为永久持有", nil)
 }

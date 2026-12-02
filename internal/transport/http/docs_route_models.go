@@ -289,9 +289,12 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/apps/{appkey}/notifications/delete-by-filter"):                                        AdminNotificationDeleteFilterRequest{},   // DeleteAdminAppNotificationsByFilter
 		routeKey("GET", "/api/admin/apps/{appkey}/notifications/export"):                                                   AdminNotificationListQuery{},             // ExportAdminAppNotifications
 		routeKey("POST", "/api/admin/apps/{appkey}/numbers/holds"):                                                         UserNumberReserveRequest{},               // AdminReserveUserNumbers
+		routeKey("POST", "/api/admin/apps/{appkey}/numbers/holds/bulk"):                                                    service.UserNumberBulkReserveRequest{},   // AdminBulkReserveUserNumbers
 		routeKey("PUT", "/api/admin/apps/{appkey}/numbers/settings"):                                                       usernumber.Settings{},                    // AdminSaveUserNumberSettings
 		routeKey("POST", "/api/admin/apps/{appkey}/numbers/settings/odds"):                                                 UserNumberOddsRequest{},                  // AdminPreviewUserNumberOdds
+		routeKey("POST", "/api/admin/apps/{appkey}/numbers/settings/preview"):                                              service.UserNumberPreviewRequest{},       // AdminPreviewUserNumberRules
 		routeKey("POST", "/api/admin/apps/{appkey}/numbers/users/{userId}/assign"):                                         UserNumberAssignRequest{},                // AdminAssignUserNumber
+		routeKey("POST", "/api/admin/apps/{appkey}/numbers/users/{userId}/reclaim"):                                        UserNumberReclaimRequest{},               // AdminReclaimUserNumber
 		routeKey("POST", "/api/admin/apps/{appkey}/numbers/users/{userId}/rights"):                                         UserNumberRightAdjustRequest{},           // AdminAdjustUserNumberRight
 		routeKey("POST", "/api/admin/apps/{appkey}/numbers/users/{userId}/rollback"):                                       UserNumberRollbackRequest{},              // AdminRollbackUserNumber
 		routeKey("DELETE", "/api/admin/apps/{appkey}/oauth-bindings"):                                                      AdminUnbindOAuthRequest{},                // AdminDeleteAppOAuthBinding

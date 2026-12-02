@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -39,6 +40,11 @@ const (
 	errCodeUserNumberUser         = 42954 // 404 用户不存在
 	errCodeUserNumberNotCooling   = 42955 // 409 不在换号冷却中，加速卡不扣
 	errCodeUserNumberNoBoost      = 42956 // 403 冷却加速卡不足
+	errCodeUserNumberRuleLocked   = 42957 // 403 号码规则只给某些会员档位
+	errCodeUserNumberDrawOnly     = 42958 // 403 号码规则只允许摇号获得
+	errCodeUserNumberQuota        = 42959 // 409 这个位数的短号已经发完
+	errCodeUserNumberNoPoints     = 42940 // 403 积分不足
+	errCodeUserNumberShortClosed  = 42941 // 403 短号没有开放给这个渠道
 )
 
 // numberLuckActivity 号运在每日运气哈希里的「活动号」：与任何抽奖活动错开，号运与抽奖运气各是一份。
@@ -52,7 +58,10 @@ type UserNumberService struct {
 	pg       *pgrepo.Repository
 	sessions *redisrepo.SessionRepository
 	search   *AdminUserSearchService
+	notifier notificationDeliverer
 	now      func() time.Time
+	stop     chan struct{}
+	stopOnce *sync.Once
 }
 
 func NewUserNumberService(log *zap.Logger, pg *pgrepo.Repository, sessions *redisrepo.SessionRepository) *UserNumberService {
@@ -77,11 +86,14 @@ func newNumberRand() *rand.Rand {
 
 // UserNumberRules 用户端看到的规则。
 type UserNumberRules struct {
-	MinLength     int  `json:"minLength"`
-	MaxLength     int  `json:"maxLength"`
-	DefaultLength int  `json:"defaultLength"`
-	SelfPick      bool `json:"selfPick"`
-	CooldownDays  int  `json:"cooldownDays"`
+	MinLength int `json:"minLength"`
+	MaxLength int `json:"maxLength"`
+	// ShortLengths 开放给用户的短号位数（1–4，需要号码规则授权才拿得到）
+	ShortLengths  []int `json:"shortLengths"`
+	DefaultLength int   `json:"defaultLength"`
+	SelfPick      bool  `json:"selfPick"`
+	// CooldownDays 这个人的换号冷却（档位方案覆盖后的）
+	CooldownDays int `json:"cooldownDays"`
 	// BoostHours 一张冷却加速卡缩短几小时（0 为一张直接结束冷却）
 	BoostHours      int `json:"boostHours"`
 	FreezeDays      int `json:"freezeDays"`
@@ -123,6 +135,11 @@ type UserNumberView struct {
 	Rules        UserNumberRules         `json:"rules"`
 	Tiers        []usernumber.TierSpec   `json:"tiers"`
 	Catalog      []UserNumberPatternView `json:"catalog"`
+	// Rule 当前号码按哪条号码规则取得（默认规则为空）；LapseAt 失去资格后的收回时间
+	Rule    *UserNumberRuleBrief `json:"rule,omitempty"`
+	LapseAt *time.Time           `json:"lapseAt,omitempty"`
+	// Access 我现在能用的号码规则（自选 / 摇号、花费）
+	Access []UserNumberAccessView `json:"access"`
 }
 
 // UserNumberCheck 一个号码对当前用户来说怎么样。
@@ -151,6 +168,16 @@ type UserNumberCheck struct {
 	UseKind  string `json:"useKind,omitempty"`
 	UseLevel int    `json:"useLevel,omitempty"`
 	UseName  string `json:"useName,omitempty"`
+	// Short 1–4 位短号
+	Short bool `json:"short,omitempty"`
+	// Rule / RuleName 这个号对你来说归哪条号码规则（默认规则为空）
+	Rule     string `json:"rule,omitempty"`
+	RuleName string `json:"ruleName,omitempty"`
+	// Cost / CostLabel 按号码规则自选的花费（默认规则不填，看 need* / use*）
+	Cost      *usernumber.Cost `json:"cost,omitempty"`
+	CostLabel string           `json:"costLabel,omitempty"`
+	// NeedAudiences Block=rule 时：哪些人能拿（「SVIP」「永久会员」）
+	NeedAudiences []string `json:"needAudiences,omitempty"`
 }
 
 // 号码空闲但现在换不了的原因（UserNumberCheck.Block）。
@@ -159,6 +186,12 @@ const (
 	numberBlockCooldown    = "cooldown"
 	numberBlockSelfPickOff = "self_pick_off"
 	numberBlockNoRight     = "no_right"
+	// 号码规则带来的：只给某些会员档位、只能由管理员指定、只能摇号获得、短号配额已满、积分不足
+	numberBlockRule      = "rule"
+	numberBlockAdminOnly = "admin_only"
+	numberBlockDrawOnly  = "draw_only"
+	numberBlockQuota     = "quota"
+	numberBlockNoPoints  = "no_points"
 )
 
 // numberGate 一个人此刻的换号条件：一次读齐，查号与联想的每一项共用。
@@ -167,44 +200,118 @@ type numberGate struct {
 	selfPick bool
 	cooling  bool
 	rights   usernumber.Rights
+	points   int64
+	member   usernumber.Membership
+	st       *usernumber.Settings
+	// quotaFull 短号配额满了没有（按位数缓存，只在用到时查）
+	quotaFull func(number int64) bool
+	names     numberAudienceNames
 }
 
 func (s *UserNumberService) gate(ctx context.Context, appID, userID int64, st *usernumber.Settings) (numberGate, error) {
-	g := numberGate{enabled: st.Enabled, selfPick: st.SelfPick}
+	g := numberGate{enabled: st.Enabled, selfPick: st.SelfPick, st: st}
 	rec, err := s.pg.GetUserNumber(ctx, appID, userID)
 	if err != nil {
 		return g, s.mapErr(err)
 	}
-	g.cooling = st.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, s.now()) != nil
+	if g.member, err = s.pg.GetUserNumberMembership(ctx, appID, userID); err != nil {
+		return g, s.mapErr(err)
+	}
+	effective := st.ForMember(g.member)
+	g.cooling = effective.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, s.now()) != nil
 	if g.rights, err = s.pg.ListUserNumberRights(ctx, appID, userID); err != nil {
 		return g, err
+	}
+	if g.points, err = s.pg.GetUserNumberPoints(ctx, appID, userID); err != nil {
+		return g, err
+	}
+	g.names = s.audienceNames(ctx, appID)
+	cache := map[int]bool{}
+	g.quotaFull = func(number int64) bool {
+		digits := len(strconv.FormatInt(number, 10))
+		quota := st.Short.Quota(digits)
+		if digits > usernumber.ShortMaxLength || quota <= 0 {
+			return false
+		}
+		if full, ok := cache[digits]; ok {
+			return full
+		}
+		full, err := s.pg.UserNumberQuotaFull(ctx, appID, userID, number, quota)
+		if err != nil {
+			s.log.Warn("count short number quota failed", zap.Error(err))
+		}
+		cache[digits] = full
+		return full
 	}
 	return g, nil
 }
 
-// apply 给一个空闲号码填上 CanChange / Block / Use*：与 ChangeUserNumber 的判断顺序一致
-// （冷却 → 自己的冻结号免费 → 只能摇号 → 自动选权益）。
+// apply 给一个空闲号码填上 CanChange / Block / Use* / Rule / Cost：与 ChangeUserNumber 的判断顺序一致
+// （冷却 → 号码规则拦下 → 自己的冻结号免费 → 只能摇号 → 配额 → 按规则或等级扣什么）。
 func (g numberGate) apply(out *UserNumberCheck) {
 	out.CanChange, out.Block, out.UseKind, out.UseLevel, out.UseName = false, "", "", 0, ""
-	switch {
-	case !out.Available:
+	out.Rule, out.RuleName, out.Cost, out.CostLabel, out.NeedAudiences = "", "", nil, "", nil
+	if !out.Available {
 		return
+	}
+	verdict := g.st.Judge(out.Number, g.member)
+	if verdict.Rule != nil {
+		out.Rule, out.RuleName = verdict.Rule.ID, verdict.Rule.Name
+		if cost := verdict.Cost(); cost.Kind != usernumber.CostDefault {
+			out.Cost, out.CostLabel = &cost, usernumber.CostLabel(cost)
+			out.NeedKind, out.NeedLevel, out.NeedName = cost.Kind, cost.Level, out.CostLabel
+			if cost.Kind == usernumber.CostRight {
+				out.NeedKind = cost.Right
+			}
+		}
+	}
+	switch {
 	case !g.enabled:
 		out.Block = numberBlockDisabled
 	case g.cooling:
 		out.Block = numberBlockCooldown
+	case verdict.Blocked == usernumber.BlockRule:
+		out.Block = numberBlockRule
+		out.NeedAudiences = g.names.of(verdict.BlockedBy.Access)
+	case verdict.Blocked == usernumber.BlockAdminOnly:
+		out.Block = numberBlockAdminOnly
+	case verdict.Blocked != "":
+		// 位数 / 短号不开放：查号时已经在 reason 里说了，这里只是防御
+		out.Block = numberBlockRule
 	case out.OwnFrozen:
 		out.CanChange = true
 	case !g.selfPick:
 		out.Block = numberBlockSelfPickOff
+	case !verdict.CanPick():
+		out.Block = numberBlockDrawOnly
+	case g.quotaFull != nil && g.quotaFull(out.Number):
+		out.Block = numberBlockQuota
 	default:
-		kind, level, ok := usernumber.PickRight(g.rights, out.Tier)
-		if !ok {
-			out.Block = numberBlockNoRight
-			return
+		switch cost := verdict.Cost(); cost.Kind {
+		case usernumber.CostFree:
+			out.CanChange = true
+		case usernumber.CostRight:
+			if g.rights.Balance(cost.Right, cost.Level) < cost.Amount {
+				out.Block = numberBlockNoRight
+				return
+			}
+			out.CanChange = true
+			out.UseKind, out.UseLevel, out.UseName = cost.Right, cost.Level, usernumber.RightName(cost.Right, cost.Level)
+		case usernumber.CostPoints:
+			if g.points < cost.Amount {
+				out.Block = numberBlockNoPoints
+				return
+			}
+			out.CanChange = true
+		default:
+			kind, level, ok := usernumber.PickRight(g.rights, out.Tier)
+			if !ok {
+				out.Block = numberBlockNoRight
+				return
+			}
+			out.CanChange = true
+			out.UseKind, out.UseLevel, out.UseName = kind, level, usernumber.RightName(kind, level)
 		}
-		out.CanChange = true
-		out.UseKind, out.UseLevel, out.UseName = kind, level, usernumber.RightName(kind, level)
 	}
 }
 
@@ -218,6 +325,8 @@ const (
 	numberReasonReserved  = "reserved"
 	numberReasonFrozen    = "frozen"
 	numberReasonLocked    = "locked"
+	// numberReasonShort 1–4 位短号没有开放这个位数
+	numberReasonShort = "short_closed"
 )
 
 func (s *UserNumberService) settings(ctx context.Context, appID int64) (usernumber.Settings, error) {
@@ -225,7 +334,11 @@ func (s *UserNumberService) settings(ctx context.Context, appID int64) (usernumb
 }
 
 func rulesOf(st usernumber.Settings) UserNumberRules {
-	return UserNumberRules{MinLength: st.MinLength, MaxLength: st.MaxLength, DefaultLength: st.DefaultLength, SelfPick: st.SelfPick,
+	short := []int{}
+	if st.Short.Enabled {
+		short = append(short, st.Short.Lengths...)
+	}
+	return UserNumberRules{MinLength: st.MinLength, MaxLength: st.MaxLength, ShortLengths: short, DefaultLength: st.DefaultLength, SelfPick: st.SelfPick,
 		CooldownDays: st.CooldownDays, BoostHours: st.BoostHours, FreezeDays: st.FreezeDays, DrawCandidates: st.DrawCandidates, DrawHoldMinutes: st.DrawHoldMinutes}
 }
 
@@ -298,18 +411,25 @@ func (s *UserNumberService) Me(ctx context.Context, appID, userID int64) (*UserN
 	if err != nil {
 		return nil, err
 	}
+	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
+	effective := st.ForMember(member)
 	now := s.now()
 	draw, err := s.pg.GetOpenUserNumberDraw(ctx, appID, userID, now)
 	if err != nil {
 		return nil, err
 	}
 	cls := usernumber.Classify(rec.Number, &st)
+	names := s.audienceNames(ctx, appID)
 	view := &UserNumberView{
 		Enabled: st.Enabled, Number: rec.Number, Tier: cls.Tier, TierName: cls.TierName,
 		Patterns: cls.Patterns, PatternNames: patternNames(cls.Patterns),
-		ChangedAt: rec.ChangedAt, NextChangeAt: st.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, now),
+		ChangedAt: rec.ChangedAt, NextChangeAt: effective.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, now),
 		Rights: rights, Draw: draw, Luck: s.luck(ctx, appID, userID, &st),
-		Frozen: []usernumber.Hold{}, Rules: rulesOf(st), Tiers: usernumber.Tiers(), Catalog: catalogOf(&st),
+		Frozen: []usernumber.Hold{}, Rules: rulesOf(effective), Tiers: usernumber.Tiers(), Catalog: catalogOf(&st),
+		Rule: ruleBrief(&st, rec.Rule), LapseAt: rec.LapseAt, Access: accessViews(&st, member, names),
 	}
 	if frozen, err := s.ownFrozen(ctx, appID, userID); err == nil {
 		view.Frozen = frozen
@@ -348,7 +468,16 @@ func (s *UserNumberService) Check(ctx context.Context, appID, userID int64, raw 
 		return out, nil
 	}
 	out.Number = number
-	if err := st.ValidNumber(number); err != nil {
+	out.Short = len(strconv.FormatInt(number, 10)) <= usernumber.ShortMaxLength
+	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
+	switch st.Judge(number, member).Blocked {
+	case usernumber.BlockShortClosed:
+		out.Reason, out.Message = numberReasonShort, "这个位数的短号暂未开放"
+		return out, nil
+	case usernumber.BlockLength:
 		out.Reason = numberReasonLength
 		out.Message = "号码须为 " + strconv.Itoa(st.MinLength) + "–" + strconv.Itoa(st.MaxLength) + " 位"
 		return out, nil
@@ -393,7 +522,7 @@ func (s *UserNumberService) Check(ctx context.Context, appID, userID int64, raw 
 }
 
 // Suggest 自选联想：含 part 的空闲号码（part 为空时按 tier 造号，tier < 0 时给普通号）。
-func (s *UserNumberService) Suggest(ctx context.Context, appID, userID int64, part string, tier, count int) ([]UserNumberCheck, error) {
+func (s *UserNumberService) Suggest(ctx context.Context, appID, userID int64, part string, tier, count int, ruleID string) ([]UserNumberCheck, error) {
 	st, err := s.settings(ctx, appID)
 	if err != nil {
 		return nil, err
@@ -410,7 +539,17 @@ func (s *UserNumberService) Suggest(ctx context.Context, appID, userID int64, pa
 	}
 	r := newNumberRand()
 	var raw []int64
+	rule := st.FindRule(strings.TrimSpace(ruleID))
 	switch {
+	case rule != nil && part == "":
+		// 按一条规则造号（「SVIP 专属号」一栏）
+		seen := map[int64]bool{}
+		for i := 0; i < count*6 && len(raw) < count*3; i++ {
+			if n := rule.Generate(st.DefaultLength, r); n > 0 && !seen[n] {
+				seen[n] = true
+				raw = append(raw, n)
+			}
+		}
 	case part != "":
 		raw = usernumber.ContainingNumbers(part, count*3, &st, r)
 	default:
@@ -440,13 +579,18 @@ func (s *UserNumberService) Suggest(ctx context.Context, appID, userID int64, pa
 			break
 		}
 		cls := usernumber.Classify(n, &st)
-		if part == "" && usernumber.ValidTier(tier) && cls.Tier != tier {
+		if part == "" && rule == nil && usernumber.ValidTier(tier) && cls.Tier != tier {
+			continue
+		}
+		// 位数或短号不开放的不给（规则拦下的照给，客户端据 block=rule 展示「需要某某档位」）
+		if v := st.Judge(n, g.member); v.Blocked == usernumber.BlockShortClosed || v.Blocked == usernumber.BlockLength {
 			continue
 		}
 		kind, level := usernumber.Requirement(cls.Tier)
 		item := UserNumberCheck{Number: n, Valid: true, Available: true, Reason: numberReasonAvailable,
 			Message: "这个号码可以使用", Tier: cls.Tier, TierName: cls.TierName, Patterns: cls.Patterns,
-			PatternNames: patternNames(cls.Patterns), NeedKind: kind, NeedLevel: level, NeedName: usernumber.RightName(kind, level)}
+			PatternNames: patternNames(cls.Patterns), NeedKind: kind, NeedLevel: level, NeedName: usernumber.RightName(kind, level),
+			Short: len(strconv.FormatInt(n, 10)) <= usernumber.ShortMaxLength}
 		g.apply(&item)
 		out = append(out, item)
 	}
@@ -469,25 +613,42 @@ func (s *UserNumberService) Draw(ctx context.Context, appID, userID int64) (*Use
 	if !st.Enabled {
 		return nil, apperrors.New(errCodeUserNumberDisabled, http.StatusForbidden, "号码更换暂未开放")
 	}
+	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
 	luck := s.luck(ctx, appID, userID, &st)
 	factor := s.luckFactor(luck)
 	r := newNumberRand()
 	want := st.DrawCandidates
 	seen := map[int64]bool{}
 	var pool []usernumber.Candidate
-	for i := 0; i < want*4 && len(pool) < want*3; i++ {
-		tier := st.RollTier(factor, r)
-		n := usernumber.NumberOfTier(tier, &st, r)
-		for n == 0 && tier > usernumber.TierCommon {
-			tier--
+	// 来源：各级（按规律造号）+ 对这个人开了摇号的号码规则（按规则造号），权重都乘号运。
+	// 造出来的号逐个按规则判：规则不让他摇到的（独占给别人、只许自选）剔掉
+	sources := st.DrawSources(member, factor)
+	for i := 0; i < want*6 && len(pool) < want*3; i++ {
+		source := usernumber.RollSource(sources, r)
+		var n int64
+		if source.Rule != nil {
+			n = source.Rule.Generate(st.DefaultLength, r)
+		} else {
+			tier := source.Tier
 			n = usernumber.NumberOfTier(tier, &st, r)
+			for n == 0 && tier > usernumber.TierCommon {
+				tier--
+				n = usernumber.NumberOfTier(tier, &st, r)
+			}
 		}
 		if n == 0 || seen[n] {
 			continue
 		}
+		verdict := st.Judge(n, member)
+		if !verdict.CanDraw() {
+			continue
+		}
 		seen[n] = true
 		cls := usernumber.Classify(n, &st)
-		pool = append(pool, usernumber.Candidate{Number: n, Tier: cls.Tier, Patterns: cls.Patterns})
+		pool = append(pool, usernumber.Candidate{Number: n, Tier: cls.Tier, Patterns: cls.Patterns, Rule: verdict.RuleID()})
 	}
 	numbers := make([]int64, len(pool))
 	for i, c := range pool {
@@ -507,7 +668,7 @@ func (s *UserNumberService) Draw(ctx context.Context, appID, userID int64) (*Use
 			candidates = append(candidates, c)
 		}
 	}
-	draw, err := s.pg.CreateUserNumberDraw(ctx, appID, userID, candidates, want, factor, st, s.now())
+	draw, err := s.pg.CreateUserNumberDraw(ctx, appID, userID, candidates, want, factor, st.ForMember(member), s.now())
 	if err != nil {
 		return nil, s.mapErr(err)
 	}
@@ -532,13 +693,23 @@ func (s *UserNumberService) Change(ctx context.Context, appID, userID int64, raw
 	if !st.Enabled {
 		return nil, apperrors.New(errCodeUserNumberDisabled, http.StatusForbidden, "号码更换暂未开放")
 	}
-	number, err := s.parseValid(raw, &st)
+	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
 	if err != nil {
+		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为纯数字且不以 0 开头")
+	}
+	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
+	verdict := st.Judge(number, member)
+	if err := s.verdictErr(ctx, appID, &st, verdict); err != nil {
 		return nil, err
 	}
 	cls := usernumber.Classify(number, &st)
+	digits := len(strconv.FormatInt(number, 10))
 	result, err := s.pg.ChangeUserNumber(ctx, usernumber.ChangeRequest{AppID: appID, UserID: userID, Number: number, DrawID: drawID,
-		UseKind: strings.TrimSpace(useKind), UseLevel: useLevel}, st, cls.Tier, s.now())
+		UseKind: strings.TrimSpace(useKind), UseLevel: useLevel, RuleID: verdict.RuleID(), Pickable: verdict.CanPick(),
+		Cost: verdict.Cost(), Quota: st.Short.Quota(digits)}, st.ForMember(member), cls.Tier, s.now())
 	if err != nil {
 		return nil, s.mapErr(err)
 	}
@@ -561,23 +732,15 @@ func (s *UserNumberService) Boost(ctx context.Context, appID, userID int64, requ
 	if !st.Enabled {
 		return nil, apperrors.New(errCodeUserNumberDisabled, http.StatusForbidden, "号码更换暂未开放")
 	}
-	result, err := s.pg.BoostUserNumberCooldown(ctx, appID, userID, requestID, st, s.now())
+	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
+	result, err := s.pg.BoostUserNumberCooldown(ctx, appID, userID, requestID, st.ForMember(member), s.now())
 	if err != nil {
 		return nil, s.mapErr(err)
 	}
 	return result, nil
-}
-
-func (s *UserNumberService) parseValid(raw string, st *usernumber.Settings) (int64, error) {
-	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
-	if err != nil {
-		return 0, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为纯数字且不以 0 开头")
-	}
-	if err := st.ValidNumber(number); err != nil {
-		return 0, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest,
-			"号码须为 "+strconv.Itoa(st.MinLength)+"–"+strconv.Itoa(st.MaxLength)+" 位")
-	}
-	return number, nil
 }
 
 // History 我的换号记录。
@@ -673,6 +836,14 @@ func (s *UserNumberService) mapErr(err error) error {
 		return apperrors.New(errCodeUserNumberNotCooling, http.StatusConflict, "当前不在换号冷却中，无需加速")
 	case errors.Is(err, pgrepo.ErrUserNumberNoBoost):
 		return apperrors.New(errCodeUserNumberNoBoost, http.StatusForbidden, "冷却加速卡不足")
+	case errors.Is(err, pgrepo.ErrUserNumberNoPick):
+		return apperrors.New(errCodeUserNumberDrawOnly, http.StatusForbidden, "这个号码只能通过摇号获得")
+	case errors.Is(err, pgrepo.ErrUserNumberQuota):
+		return apperrors.New(errCodeUserNumberQuota, http.StatusConflict, "这个位数的短号已经发完了")
+	case errors.Is(err, pgrepo.ErrUserNumberNoPoints):
+		return apperrors.New(errCodeUserNumberNoPoints, http.StatusForbidden, "积分不足")
+	case errors.Is(err, pgrepo.ErrUserNumberShortClosed):
+		return apperrors.New(errCodeUserNumberShortClosed, http.StatusForbidden, "应用没有允许物品发放短号")
 	}
 	return err
 }
@@ -686,6 +857,8 @@ type UserNumberCatalog struct {
 	Rights   []usernumber.Right     `json:"rights"`
 	Origins  []UserNumberOriginView `json:"origins"`
 	Limits   UserNumberLimits       `json:"limits"`
+	// Rules 号码规则编辑器的目录：匹配方式、锚定、生日格式、受众（含本应用的会员档位）、花费、保留策略
+	Rules UserNumberRuleCatalog `json:"rules"`
 }
 
 // UserNumberOriginView 一个流水来源。
@@ -699,6 +872,9 @@ type UserNumberLimits struct {
 	HardMinLength    int `json:"hardMinLength"`
 	HardMaxLength    int `json:"hardMaxLength"`
 	MinDefaultLength int `json:"minDefaultLength"`
+	// RegularMinLength 普通号最短位数（minLength 的下限）；ShortMaxLength 短号最长位数
+	RegularMinLength int `json:"regularMinLength"`
+	ShortMaxLength   int `json:"shortMaxLength"`
 }
 
 // Catalog 管理端目录。
@@ -709,7 +885,9 @@ func (s *UserNumberService) Catalog(ctx context.Context, appID int64) (*UserNumb
 	}
 	out := &UserNumberCatalog{Tiers: usernumber.Tiers(), Patterns: usernumber.Patterns(&st),
 		Limits: UserNumberLimits{HardMinLength: usernumber.HardMinLength, HardMaxLength: usernumber.HardMaxLength,
-			MinDefaultLength: usernumber.MinDefaultLength}}
+			MinDefaultLength: usernumber.MinDefaultLength, RegularMinLength: usernumber.RegularMinLength,
+			ShortMaxLength: usernumber.ShortMaxLength},
+		Rules: s.ruleCatalog(ctx, appID)}
 	out.Rights = append(out.Rights, usernumber.Right{Kind: usernumber.RightChange, Name: usernumber.RightName(usernumber.RightChange, 0)})
 	for level := usernumber.TierFine; level <= usernumber.TierSupreme; level++ {
 		out.Rights = append(out.Rights, usernumber.Right{Kind: usernumber.RightTicket, Level: level, Name: usernumber.RightName(usernumber.RightTicket, level)})
@@ -736,7 +914,10 @@ func (s *UserNumberService) SaveSettings(ctx context.Context, appID int64, st us
 	if err := st.Validate(); err != nil {
 		return nil, apperrors.New(40000, http.StatusBadRequest, err.Error())
 	}
-	if err := s.pg.SaveUserNumberSettings(ctx, appID, st, operator); err != nil {
+	after := st
+	if err := s.pg.SaveUserNumberSettings(ctx, appID, st, operator, func(before usernumber.Settings) []string {
+		return usernumber.DiffSettings(before, after)
+	}); err != nil {
 		return nil, err
 	}
 	return s.Settings(ctx, appID)
@@ -794,6 +975,20 @@ type UserNumberAdminUser struct {
 	Frozen       []usernumber.Hold    `json:"frozen"`
 	History      []usernumber.History `json:"history"`
 	Luck         UserNumberLuck       `json:"luck"`
+	// Membership 判定号码规则用的会员事实；Tiers 他名下仍生效的档位（带名字）
+	Membership usernumber.Membership `json:"membership"`
+	Tiers      []UserNumberAudience  `json:"tiers"`
+	// CooldownDays 他的换号冷却（档位方案覆盖后）
+	CooldownDays int `json:"cooldownDays"`
+	// Rule 当前号码按哪条规则取得；Retention 那条规则生效的保留策略；Qualified 他此刻还在不在规则的对照里；LapseAt 收回时间
+	Rule      *UserNumberRuleBrief  `json:"rule,omitempty"`
+	Retention *usernumber.Retention `json:"retention,omitempty"`
+	Qualified bool                  `json:"qualified"`
+	LapseAt   *time.Time            `json:"lapseAt,omitempty"`
+	// Access 他现在能用的号码规则
+	Access []UserNumberAccessView `json:"access"`
+	// Points 积分余额（规则花积分时用）
+	Points int64 `json:"points"`
 }
 
 // AdminUser 一个用户的号码、权益、打开的摇号单、冻结的旧号与最近的换号记录。
@@ -819,11 +1014,28 @@ func (s *UserNumberService) AdminUser(ctx context.Context, appID, userID int64) 
 	if err != nil {
 		return nil, err
 	}
+	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
+	effective := st.ForMember(member)
+	points, err := s.pg.GetUserNumberPoints(ctx, appID, userID)
+	if err != nil {
+		return nil, err
+	}
+	names := s.audienceNames(ctx, appID)
 	cls := usernumber.Classify(rec.Number, &st)
 	out := &UserNumberAdminUser{UserID: userID, Number: rec.Number, Tier: cls.Tier, TierName: cls.TierName,
 		Patterns: cls.Patterns, PatternNames: patternNames(cls.Patterns), ChangedAt: rec.ChangedAt,
-		NextChangeAt: st.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, now), Rights: rights, Draw: draw, History: history,
-		Frozen: []usernumber.Hold{}, Luck: s.luck(ctx, appID, userID, &st)}
+		NextChangeAt: effective.NextChangeAt(rec.ChangedAt, rec.BoostSeconds, now), Rights: rights, Draw: draw, History: history,
+		Frozen: []usernumber.Hold{}, Luck: s.luck(ctx, appID, userID, &st),
+		Membership: member, Tiers: names.held(member), CooldownDays: effective.CooldownDays,
+		Rule: ruleBrief(&st, rec.Rule), LapseAt: rec.LapseAt, Access: accessViews(&st, member, names), Points: points}
+	if rule := st.FindRule(rec.Rule); rule != nil {
+		retention := st.RetentionOf(rule)
+		out.Retention = &retention
+		out.Qualified = rule.Enabled && rule.Qualifies(member)
+	}
 	if frozen, err := s.ownFrozen(ctx, appID, userID); err == nil {
 		out.Frozen = frozen
 	}
@@ -839,9 +1051,6 @@ func (s *UserNumberService) Assign(ctx context.Context, appID, userID int64, raw
 	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为纯数字且不以 0 开头")
-	}
-	if number < 10000 || number > 999999999999 {
-		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为 5–12 位")
 	}
 	cls := usernumber.Classify(number, &st)
 	h, err := s.pg.AssignUserNumber(ctx, usernumber.AssignRequest{AppID: appID, UserID: userID, Number: number, Force: force,
@@ -942,7 +1151,7 @@ func (s *UserNumberService) Reserve(ctx context.Context, appID int64, raws []str
 	seen := map[int64]bool{}
 	for _, raw := range raws {
 		n, err := usernumber.ParseNumber(strings.TrimSpace(raw))
-		if err != nil || n < 10000 || n > 999999999999 || seen[n] {
+		if err != nil || seen[n] {
 			if strings.TrimSpace(raw) != "" && !seen[n] {
 				out.Skipped = append(out.Skipped, raw)
 			}

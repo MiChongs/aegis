@@ -2547,8 +2547,8 @@ func shouldUseAdminUserSearch(query userdomain.AdminUserQuery) bool {
 	if strings.HasPrefix(strings.TrimSpace(query.Keyword), "#") {
 		return false
 	}
-	// 5–12 位纯数字可能是用户报来的号码（docs/user-number.md），索引里没有这一列，交给 Postgres
-	if keyword := strings.TrimSpace(query.Keyword); len(keyword) >= 5 && len(keyword) <= 12 {
+	// 1–12 位纯数字可能是用户报来的号码（docs/user-number.md，1–4 位是短号），索引里没有这一列，交给 Postgres
+	if keyword := strings.TrimSpace(query.Keyword); len(keyword) >= 1 && len(keyword) <= 12 {
 		if _, err := strconv.ParseInt(keyword, 10, 64); err == nil {
 			return false
 		}

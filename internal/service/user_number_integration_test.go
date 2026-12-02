@@ -88,7 +88,7 @@ func TestUserNumberIntegration(t *testing.T) {
 	}
 
 	// 联想与查号同一套判断：有改号卡时普通号可以换、会扣改号卡；稀有号用稀有券
-	suggested, err := numbers.Suggest(ctx, appID, alice, "", usernumber.TierCommon, 6)
+	suggested, err := numbers.Suggest(ctx, appID, alice, "", usernumber.TierCommon, 6, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestUserNumberIntegration(t *testing.T) {
 	if _, err := numbers.Change(ctx, appID, alice, "527777103", 0, "", 0); code(err) != errCodeUserNumberCooldown {
 		t.Fatalf("cooldown: %v", err)
 	}
-	if suggested, err = numbers.Suggest(ctx, appID, alice, "", usernumber.TierCommon, 3); err != nil || len(suggested) == 0 ||
+	if suggested, err = numbers.Suggest(ctx, appID, alice, "", usernumber.TierCommon, 3, ""); err != nil || len(suggested) == 0 ||
 		suggested[0].CanChange || suggested[0].Block != numberBlockCooldown {
 		t.Fatalf("suggest while cooling: %+v %v", suggested, err)
 	}

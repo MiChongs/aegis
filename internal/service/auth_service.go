@@ -2101,9 +2101,10 @@ func (s *AuthService) loginIdentifiers(ctx context.Context, appID int64) ([]stri
 	return policy.Identifiers, nil
 }
 
-// isUserNumberText 号码的文本形式：5–12 位、不以 0 开头的纯数字（docs/user-number.md）。
+// isUserNumberText 号码的文本形式：1–12 位、不以 0 开头的纯数字（docs/user-number.md；1–4 位是短号）。
+// 短号与纯数字老账号名撞上时，几类候选合在一起由密码决定，与 5–12 位号码同一条路径。
 func isUserNumberText(value string) bool {
-	if len(value) < 5 || len(value) > 12 || value[0] == '0' {
+	if len(value) < 1 || len(value) > 12 || value[0] == '0' {
 		return false
 	}
 	for _, r := range value {

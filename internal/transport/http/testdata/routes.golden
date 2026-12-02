@@ -340,9 +340,12 @@ GET	/api/admin/apps/:appkey/numbers/draws	AdminUserNumberDraws
 GET	/api/admin/apps/:appkey/numbers/history	AdminUserNumberHistory
 GET	/api/admin/apps/:appkey/numbers/holds	AdminUserNumberHolds
 GET	/api/admin/apps/:appkey/numbers/inspect	AdminInspectUserNumber
+GET	/api/admin/apps/:appkey/numbers/inventory	AdminUserNumberInventory
 GET	/api/admin/apps/:appkey/numbers/ledger	AdminUserNumberLedger
 GET	/api/admin/apps/:appkey/numbers/overview	AdminUserNumberOverview
+GET	/api/admin/apps/:appkey/numbers/rules/stats	AdminUserNumberRuleStats
 GET	/api/admin/apps/:appkey/numbers/settings	AdminUserNumberSettings
+GET	/api/admin/apps/:appkey/numbers/settings/log	AdminUserNumberSettingsLog
 GET	/api/admin/apps/:appkey/numbers/users/:userId	AdminUserNumberOfUser
 GET	/api/admin/apps/:appkey/oauth-bindings	AdminListAppOAuthBindings
 GET	/api/admin/apps/:appkey/oauth-providers	AdminListAppOAuthProviders
@@ -1164,8 +1167,14 @@ POST	/api/admin/apps/:appkey/notifications/campaigns/:campaignId/recall	AdminRec
 POST	/api/admin/apps/:appkey/notifications/campaigns/preview	AdminPreviewNotificationAudience
 POST	/api/admin/apps/:appkey/notifications/delete-by-filter	DeleteAdminAppNotificationsByFilter
 POST	/api/admin/apps/:appkey/numbers/holds	AdminReserveUserNumbers
+POST	/api/admin/apps/:appkey/numbers/holds/bulk	AdminBulkReserveUserNumbers
+POST	/api/admin/apps/:appkey/numbers/retention/sweep	AdminSweepUserNumberRetention
 POST	/api/admin/apps/:appkey/numbers/settings/odds	AdminPreviewUserNumberOdds
+POST	/api/admin/apps/:appkey/numbers/settings/preview	AdminPreviewUserNumberRules
 POST	/api/admin/apps/:appkey/numbers/users/:userId/assign	AdminAssignUserNumber
+POST	/api/admin/apps/:appkey/numbers/users/:userId/cooldown/reset	AdminResetUserNumberCooldown
+POST	/api/admin/apps/:appkey/numbers/users/:userId/reclaim	AdminReclaimUserNumber
+POST	/api/admin/apps/:appkey/numbers/users/:userId/retention/exempt	AdminExemptUserNumberRetention
 POST	/api/admin/apps/:appkey/numbers/users/:userId/rights	AdminAdjustUserNumberRight
 POST	/api/admin/apps/:appkey/numbers/users/:userId/rollback	AdminRollbackUserNumber
 POST	/api/admin/apps/:appkey/oauth-providers	AdminCreateAppOAuthProvider

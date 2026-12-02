@@ -198,6 +198,15 @@ func init() {
 		View("GET /api/admin/apps/:appkey/numbers/holds", "查看号码占用", ""),
 		Write("POST /api/admin/apps/:appkey/numbers/holds", "保留号码", "保留号", SeverityMedium),
 		Write("DELETE /api/admin/apps/:appkey/numbers/holds/:number", "放出号码占用", "保留号", SeverityMedium),
+		Write("POST /api/admin/apps/:appkey/numbers/holds/bulk", "按位数批量保留短号", "保留号", SeverityMedium),
+		View("POST /api/admin/apps/:appkey/numbers/settings/preview", "预览号码规则", ""),
+		View("GET /api/admin/apps/:appkey/numbers/settings/log", "查看号码设置改动日志", ""),
+		View("GET /api/admin/apps/:appkey/numbers/rules/stats", "查看号码规则统计", ""),
+		View("GET /api/admin/apps/:appkey/numbers/inventory", "查看号码库存", ""),
+		Write("POST /api/admin/apps/:appkey/numbers/retention/sweep", "执行号码保留巡检", "号码规则", SeverityMedium),
+		Write("POST /api/admin/apps/:appkey/numbers/users/:userId/reclaim", "收回用户号码", "用户号码", SeverityHigh),
+		Write("POST /api/admin/apps/:appkey/numbers/users/:userId/cooldown/reset", "结束用户换号冷却", "用户号码", SeverityMedium),
+		Write("POST /api/admin/apps/:appkey/numbers/users/:userId/retention/exempt", "用户号码改为永久持有", "用户号码", SeverityMedium),
 
 		// 邀请
 		View("GET /api/admin/apps/:appkey/invite/catalog", "查看邀请配置目录", ""),
