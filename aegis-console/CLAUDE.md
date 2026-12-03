@@ -1642,6 +1642,46 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
    内置角色的代码定义经 `locked` 锁定，额外允许与禁止写进 override。
 5. 角色列表走 `/api/admin/profile/roles`（任意已登录管理员可读）：授权编辑者不必另持「角色权限：查看」。
 
+## 应用用户列表（/app-users）
+
+版面自上而下：标题与应用切换 → 概况条（用户总数 / 今日新增 / 在期会员 / 受限账号 + 近 30 天注册走势）
+→ 搜索框 → 人群分段（全部 / 正常 / 受限 / 会员 / 永久会员 / 会员已过期，各带人数）
+→ 左侧筛选栏 + 右侧结果（工具栏、表格或卡片、分页）。页面根节点是 `@container/users`，
+筛选栏在容器宽度 ≥ 64rem（`@5xl/users`）时常驻左侧，更窄时收进工具栏的「筛选」弹层，两处渲染同一个 `FilterPanel`。
+
+| 文件（`components/users/app-users/`） | 职责 |
+|---|---|
+| `panel.tsx` | 页面骨架：查询状态 ↔ 地址栏、选中、预览、导出 |
+| `shared.ts` | `UserQueryState` 与 URL 编解码、筛选登记表（精确字段 / 状态 / 会员 / 人群分段）、展示格式化 |
+| `search-bar.tsx` | 搜索框：联想、命中字段高亮、精确匹配置顶、检索方式、最近搜索 |
+| `filter-panel.tsx` | 筛选栏：账号状态与会员（带人数）、注册时间、积分区间、注册属地、按字段 |
+| `results-toolbar.tsx` | 结果数、排序、列表 / 卡片、行高、列显隐、保存的视图、导出、已筛胶囊 |
+| `table.tsx` | 表格与卡片视图（虚拟滚动、表头排序、预览行高亮） |
+| `user-preview.tsx` | 右侧快速预览：取列表行数据、↑↓ 切换、回车进详情 |
+| `overview-strip.tsx` | 概况条（走势图走 `ChartContainer`） |
+| `app-switcher.tsx` / `saved-views.tsx` / `pagination.tsx` / `bulk-actions.tsx` | 应用检索切换 / 保存的视图 / 分页 / 批量操作条 |
+| `lib/app-user-search-history-store.ts` | 最近搜索（按应用、本机、每应用 8 条） |
+
+后端接口：
+
+| 接口 | 用途 |
+|---|---|
+| `GET /apps/:appkey/users` | 列表。在原有条件上另认 `vip`（member / timed / lifetime / expired / none）、`integralMin` / `integralMax`、`region`（注册省或市包含匹配） |
+| `GET /apps/:appkey/users/search?q=&limit=` | 联想：`kind`（输入形态）、`total`（同一关键字在列表里的命中数）、`items[].matches`（命中字段与程度：3 完全相同 / 2 开头相同 / 1 包含 / 0 读音） |
+| `GET /apps/:appkey/users/summary` | 账号状态与会员状态的分布，一条语句数出 |
+
+约束：
+
+1. **输入形态、命中判定、排序都在后端的纯函数里**（`internal/domain/user/admin_search.go`）。
+   控制台的 `classifyInput` 只用来在联想返回之前先摆出检索方式，排序与「为什么命中」以接口为准。
+2. **联想与列表走同一条检索路径**（拼音索引或 Postgres），所以联想里的「N 位」与回车后的列表一致。
+   会员、积分、属地、标识码、自定义 ID 不在拼音索引里，带这些条件的查询走 Postgres。
+3. **只有一位完全一致的人才置顶直达。** 两位以上（共用邮箱）说明这个值不唯一，交给下面的列表。
+4. **点行打开预览，点名字进详情。** 名字是真链接，可以新标签打开；预览不发请求，要处置再进详情。
+5. **文本条件 350ms 防抖即时生效，没有「应用」按钮；任何条件变化回到第 1 页、清空选中。**
+6. 会员分段的口径与后端 `adminUserVIPCondition` 一一对应：永久优先；限时在期 = 未永久且到期时间在未来；
+   已过期 = 未永久且到期时间已过；从未开通 = 两列都为空。限时 + 永久 + 已过期 + 从未开通 = 总数。
+
 ## 应用用户详情（/users/app-users/[appKey]/[userId]）
 
 一屏承载对单个应用用户的**全部**管理动作。页签同步到 `?tab=`，`?from=` 原样保留：

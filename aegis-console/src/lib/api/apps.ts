@@ -82,13 +82,72 @@ export type AdminAppUserListParams = {
   order?: "asc" | "desc";
   page?: number;
   limit?: number;
+  /** 会员状态：member 在期（含永久）/ timed 限时在期 / lifetime 永久 / expired 已过期 / none 从未开通 */
+  vip?: AdminUserVipFilter;
+  /** 积分闭区间 */
+  integralMin?: number;
+  integralMax?: number;
+  /** 注册属地（省或市）包含匹配 */
+  region?: string;
 };
+
+export type AdminUserVipFilter = "member" | "timed" | "lifetime" | "expired" | "none";
 
 export function getAdminAppUsers(token: string, appKey: string, params?: AdminAppUserListParams) {
   return apiRequest<PagedResult<AdminAppUserItem>>(
     `/api/admin/apps/${encodeURIComponent(appKey)}/users${buildQuery({ ...params })}`,
     { token }
   );
+}
+
+/** 搜索框输入的形态，与后端 userdomain.ClassifyAdminUserSearch 一致 */
+export type AdminUserSearchKind = "publicId" | "userId" | "number" | "email" | "phone" | "ip" | "text";
+
+/** 命中字段。level：3 完全相同 / 2 开头相同 / 1 包含 / 0 读音（拼音或首字母）命中 */
+export type AdminUserSearchMatch = {
+  field: string;
+  label: string;
+  value: string;
+  level: number;
+};
+
+export type AdminUserSearchHit = {
+  user: AdminAppUserItem;
+  score: number;
+  matches: AdminUserSearchMatch[];
+};
+
+export type AdminUserSearchResult = {
+  query: string;
+  kind: AdminUserSearchKind;
+  /** 同一关键字在列表里的命中总数 */
+  total: number;
+  items: AdminUserSearchHit[];
+  tookMs: number;
+};
+
+/** 搜索框联想：按命中程度排好的前几位用户（limit 上限 20） */
+export function searchAdminAppUsers(token: string, appKey: string, q: string, limit = 8) {
+  return apiRequest<AdminUserSearchResult>(
+    `/api/admin/apps/${encodeURIComponent(appKey)}/users/search${buildQuery({ q, limit })}`,
+    { token }
+  );
+}
+
+/** 账号状态与会员状态的分布，一条语句数出，各段相加对得上总数 */
+export type AdminUserSummary = {
+  total: number;
+  enabled: number;
+  disabled: number;
+  member: number;
+  timed: number;
+  lifetime: number;
+  expired: number;
+  none: number;
+};
+
+export function getAdminAppUserSummary(token: string, appKey: string) {
+  return apiRequest<AdminUserSummary>(`/api/admin/apps/${encodeURIComponent(appKey)}/users/summary`, { token });
 }
 
 /** 设备目录里的一台设备（来自登录记录），与后端 user.AdminDeviceItem 对齐。 */

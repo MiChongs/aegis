@@ -193,6 +193,7 @@ import {
 } from "@/lib/api/system";
 import type { FirewallLogListParams, IPBanListParams } from "@/lib/api/system";
 import type { AdminAppNotificationParams, AdminAppUserListParams, PointsAdjustPayload } from "@/lib/api/apps";
+import { getAdminAppUserSummary, searchAdminAppUsers } from "@/lib/api/apps";
 import type { StorageBatchAction, StorageObjectQuery } from "@/lib/api/types";
 import {
   bulkDeletePlatformBanners,
@@ -292,6 +293,29 @@ export function useAdminAppUsersQuery(appKey?: string | null, params?: AdminAppU
     enabled: Boolean(token && appKey),
     // 翻页 / 改排序时保留上一页数据，避免表格整块闪成骨架
     placeholderData: (previous) => previous
+  });
+}
+
+/** 搜索框联想。保留上一次结果：边打字边看，列表不会在每个字符之间闪空 */
+export function useAdminAppUserSearchQuery(appKey: string | null | undefined, q: string, limit = 8) {
+  const token = useAdminToken();
+  const keyword = q.trim();
+  return useQuery({
+    queryKey: ["admin-app-user-search", token, appKey, keyword, limit],
+    queryFn: () => searchAdminAppUsers(token as string, appKey as string, keyword, limit),
+    enabled: Boolean(token && appKey && keyword),
+    placeholderData: (previous) => previous,
+    staleTime: 15_000
+  });
+}
+
+export function useAdminAppUserSummaryQuery(appKey?: string | null) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: ["admin-app-user-summary", token, appKey],
+    queryFn: () => getAdminAppUserSummary(token as string, appKey as string),
+    enabled: Boolean(token && appKey),
+    staleTime: 30_000
   });
 }
 

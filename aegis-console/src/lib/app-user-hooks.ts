@@ -46,6 +46,8 @@ const USER_SCOPE_KEYS = [
   ["admin-user-active-ban"],
   ["admin-app-user"],
   ["admin-app-users"],
+  ["admin-app-user-summary"],
+  ["admin-app-user-search"],
   ["admin-app-stats"],
   ["admin-user-sessions"],
   ["admin-user-login-audits"],
@@ -313,6 +315,8 @@ export function useAdminUserSessionAuditsQuery(
 
 const LIST_SCOPE_KEYS = [
   ["admin-app-users"],
+  ["admin-app-user-summary"],
+  ["admin-app-user-search"],
   ["admin-app-user"],
   ["admin-app-stats"],
   ["admin-app-trend"],
