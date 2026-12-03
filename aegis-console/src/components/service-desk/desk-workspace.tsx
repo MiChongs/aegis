@@ -7,14 +7,16 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ResizableGroup, ResizableHandle, ResizablePanel, usePanelLayout } from "@/components/ui/resizable";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { useTicketStatsQuery, useTicketsInfiniteQuery } from "@/lib/ticket-hooks";
+import { useTicketSearchSyntax, useTicketStatsQuery, useTicketsInfiniteQuery } from "@/lib/ticket-hooks";
+import { hasSearchText } from "@/lib/ticket-search";
+import { useDeskSearchStore } from "@/lib/ticket-search-store";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 import { DeskAppRail, useDeskApps } from "./desk-app-rail";
 import type { DeskComposerHandle } from "./desk-composer";
 import { DeskContextPanel, type ContextTab } from "./desk-context-panel";
 import { useDesk } from "./desk-context";
-import { DeskInbox, deskViewCounts } from "./desk-inbox";
+import { DeskInbox, deskSearchCounts, deskViewCounts } from "./desk-inbox";
 import { DeskOverview } from "./desk-overview";
 import { DeskQueue } from "./desk-queue";
 import { deskListParams, type DeskState, type SetDeskState } from "./desk-state";
@@ -93,25 +95,41 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
   const showRail = isWide;
 
   const keyword = useDebouncedValue(state.q.trim(), 300);
-  const params = useMemo(() => deskListParams(desk.kind, state, keyword), [desk.kind, state, keyword]);
+  const catalog = useTicketSearchSyntax();
+  const hasText = useMemo(() => hasSearchText(keyword, catalog), [keyword, catalog]);
+  const params = useMemo(() => deskListParams(desk.kind, state, keyword, hasText), [desk.kind, state, keyword, hasText]);
   const listQuery = useTicketsInfiniteQuery(params);
   const items = useMemo(() => listQuery.data?.pages.flatMap((page) => page.items) ?? [], [listQuery.data]);
   const total = listQuery.data?.pages[0]?.total ?? 0;
   const statsQuery = useTicketStatsQuery(state.app ?? undefined, desk.kind);
+  // 搜索解读（认出的条件、高亮词、按状态分的命中数）；清空搜索后不再沿用上一句的
+  const search = keyword ? listQuery.data?.pages[0]?.search : undefined;
+  const searchTerms = useMemo(() => search?.terms ?? [], [search]);
+  const recordSearch = useDeskSearchStore((s) => s.record);
 
   // 「已超时」的数字按应用汇总算：统计接口的首响超时与解决超时会把同一条算两次
   const { apps, totals, ownedTotals } = useDeskApps();
   const overdue =
     state.app !== null ? apps.find((app) => app.appid === state.app)?.overdue : state.own ? ownedTotals.overdue : totals.overdue;
   const counts = useMemo(() => {
+    // 搜索时页签上是这句搜索在各状态里的命中数
+    if (search?.facets) return deskSearchCounts(search.facets);
     const base = deskViewCounts(statsQuery.data, overdue);
     // 只看我创建的应用时，统计接口给的是全部应用的数，只留按应用汇总算得出的那两项
     if (state.app === null && state.own) return { active: ownedTotals.active, open: ownedTotals.unaccepted, overdue };
     return base;
-  }, [statsQuery.data, overdue, state.app, state.own, ownedTotals]);
+  }, [search, statsQuery.data, overdue, state.app, state.own, ownedTotals]);
 
   const selectedId = state.id;
   const select = useCallback((id: number | null) => void setState({ id }), [setState]);
+  // 从搜索结果里点开一条，这句搜索算「用上了」，记进最近搜索
+  const openFromList = useCallback(
+    (id: number) => {
+      if (state.q.trim()) recordSearch(desk.kind, state.q);
+      select(id);
+    },
+    [state.q, recordSearch, desk.kind, select]
+  );
   const showQueue = useCallback((open: boolean) => void setState({ queue: open, id: null }), [setState]);
   const selectApp = useCallback(
     (appid: number | null, own = false) => void setState({ app: appid, own: appid === null && own, category: null, id: null }),
@@ -182,8 +200,10 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
       query={listQuery}
       items={items}
       total={total}
+      search={search}
       searchRef={searchRef}
-      onOpen={select}
+      onSearch={(query) => recordSearch(desk.kind, query)}
+      onOpen={openFromList}
       showAppPicker={!showRail}
       onSelectApp={selectApp}
       queueActive={state.queue && !selectedId}
@@ -213,6 +233,7 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
         onTogglePanel={() => setPanel(!panelOpen)}
         onShowUser={showUser}
         onCompose={compose}
+        searchTerms={searchTerms}
       >
         {(ticket) => (
           <AnimatePresence initial={false}>

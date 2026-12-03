@@ -193,6 +193,72 @@ export type TicketItem = {
   queuePosition?: number;
   /** 排队详情（详情接口填，所在应用开启了排队且入过队才有） */
   queue?: TicketQueueStatus;
+  /** 搜索关键词命中的第一条消息（只在带关键词的列表里有） */
+  searchHit?: TicketSearchHit;
+};
+
+// ─────────────── 搜索 ───────────────
+
+/** 关键词命中的消息：列表行显示命中的那句话，点开后会话里高亮 */
+export type TicketSearchHit = {
+  messageId: number;
+  internal?: boolean;
+  snippet: string;
+};
+
+/** 后端认出的一个限定条件。raw 是用户写下的原文，去掉条件时按它从搜索框里删 */
+export type TicketSearchFilter = {
+  key: string;
+  negate?: boolean;
+  values?: string[];
+  me?: boolean;
+  none?: boolean;
+  raw: string;
+  label: string;
+};
+
+export type TicketSearchFacets = {
+  statuses: Partial<Record<TicketStatus, number>>;
+  overdue: number;
+  total: number;
+};
+
+/** 列表接口回传的搜索解读 */
+export type TicketSearchInfo = {
+  /** 要高亮的词（不含排除词） */
+  terms: string[];
+  filters: TicketSearchFilter[];
+  fields?: string[];
+  warnings?: string[];
+  /** 状态由搜索条件决定（写了状态，或只是按编号找单），视图的状态限制没有生效 */
+  statusFromQuery: boolean;
+  exactLookup: boolean;
+  facets?: TicketSearchFacets;
+};
+
+export type TicketSearchKeyType = "enum" | "person" | "entity" | "tag" | "text" | "date" | "number";
+
+/** 搜索语法目录里的一个键（元数据接口的 search） */
+export type TicketSearchKey = {
+  key: string;
+  label: string;
+  aliases: string[];
+  type: TicketSearchKeyType;
+  hint: string;
+  example: string;
+  options?: { value: string; label: string; aliases?: string[] }[];
+  /** 有取值建议接口 */
+  suggest?: boolean;
+  me?: boolean;
+  none?: boolean;
+};
+
+/** 某个键的一个候选值：value 写进搜索框，label 给人看 */
+export type TicketSearchSuggestion = {
+  value: string;
+  label: string;
+  hint?: string;
+  count: number;
 };
 
 export type TicketScopeInfo = {
@@ -209,6 +275,8 @@ export type TicketListResponse = {
   total: number;
   totalPages: number;
   scope?: TicketScopeInfo;
+  /** 带关键词时才有 */
+  search?: TicketSearchInfo;
 };
 
 export type TicketStats = {
@@ -351,6 +419,8 @@ export type TicketMetadata = {
   priorities: { value: TicketPriority; label: string; weight: number }[];
   sources: { value: TicketSource; label: string }[];
   slaStates: { value: TicketSLAState; label: string }[];
+  /** 搜索语法目录：搜索框补全与语法说明都从这里取 */
+  search?: TicketSearchKey[];
 };
 
 // ─────────────── 查询参数 ───────────────
@@ -382,7 +452,19 @@ export type TicketListParams = {
   owned?: boolean;
   /** 我创建的应用排在前面（不改变范围，只改顺序） */
   ownedFirst?: boolean;
+  /** 解读 keyword 里「今天」「2026-11-01」所用的时区，控制台传浏览器时区 */
+  tz?: string;
+  /** 带关键词的第一页回传按状态分的命中数（search.facets） */
+  facets?: boolean;
   page?: number;
+  limit?: number;
+};
+
+export type TicketSearchSuggestParams = {
+  key: string;
+  q?: string;
+  kind?: TicketKind;
+  appid?: number;
   limit?: number;
 };
 
@@ -476,6 +558,14 @@ export function getTicket(token: string, id: number | string) {
 
 export function getTicketStats(token: string, appid?: number, kind?: TicketKind) {
   return apiRequest<TicketStats>(`/api/admin/tickets/stats${buildQuery({ appid, kind })}`, { token });
+}
+
+/** 搜索框补全：可见范围内某个键的常用取值 */
+export function suggestTicketSearchValues(token: string, params: TicketSearchSuggestParams) {
+  return apiRequest<TicketSearchSuggestion[]>(
+    `/api/admin/tickets/search/suggest${buildQuery({ key: params.key, q: params.q, kind: params.kind, appid: params.appid, limit: params.limit })}`,
+    { token }
+  );
 }
 
 export function getTicketApps(token: string, kind?: TicketKind) {

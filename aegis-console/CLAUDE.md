@@ -1526,7 +1526,10 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `service-desk/desk-workspace.tsx` | 装配：四栏、快捷键、资料栏并排 / 浮层切换、应用栏收起 |
 | `service-desk/desk-app-rail.tsx` | 应用栏、窄屏应用切换器、`AppMark`（应用首字色块）、`useDeskApps()` |
 | `service-desk/desk-inbox.tsx` | 收件箱：视图页签、筛选菜单（cmdk）、虚拟列表行（勾选、应用标记、时限、受理人） |
-| `service-desk/desk-inbox-head.tsx` | 搜索框、排序、批量操作条（指派给我 / 状态 / 优先级 / 关闭 / 删除） |
+| `service-desk/desk-inbox-head.tsx` | 排序、排队队列按钮、批量操作条（指派给我 / 状态 / 优先级 / 关闭 / 删除） |
+| `service-desk/desk-search.tsx` | 搜索框（跟着光标补全条件与取值、收藏与最近搜索、语法说明）、搜索解读行、`HighlightText` |
+| `service-desk/desk-thread-search.tsx` | 会话里标出搜索词（CSS Custom Highlight API）与「上一处 / 下一处」 |
+| `lib/ticket-search.ts` + `lib/ticket-search-store.ts` | 搜索框的切词、补全上下文、删条件、高亮切分（`scripts/ticket-search.test.mjs`）；最近与收藏的搜索（本机） |
 | `service-desk/desk-thread.tsx` | 页头（人 → 标题 → 属性胶囊）与会话流 |
 | `service-desk/desk-composer.tsx` | 回复框（Tiptap，产出 Markdown） |
 | `service-desk/desk-context-panel.tsx` | 资料栏：「用户」资料卡与「详情」（受理人与处理组、时效、标签、关注人、附件、操作记录） |
@@ -1568,6 +1571,22 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
    渠道配置表单由 `/api/admin/notify/catalog` 元数据动态渲染，不要把渠道字段硬编码回组件里。
 
 通知深链：后端 `ticketConsoleLink` 按 kind 拼 `/feedback?id=` 或 `/tickets?id=`。
+
+**搜索**（语法与接口见后端 `docs/ticket-search.md`）：地址栏 `q` 是一整句搜索（关键词 + `键:值` 条件），原样作为 `keyword` 交给后端解析，
+前端不另判条件是否合法。语法目录取元数据接口的 `search`（`useTicketSearchSyntax()`），条件取值建议走 `GET /api/admin/tickets/search/suggest`（`useTicketSearchSuggestQuery`），
+都不在前端硬编码一份；`lib/ticket-search.ts` 只管输入侧（切词规则与后端 `tokenizeSearch` 一致，改一边要改另一边）。
+
+1. 搜索框是一个 combobox：下拉面板跟着光标所在的词走（空输入 → 收藏 / 最近 / 快捷条件；普通词 → 能补成的条件；条件的值 → 选项、常用时间、按出现次数排的取值）。
+   写条件的值时默认选中第一项，回车写入；其余时候回车就是搜索这句。面板 `onMouseDown` 阻止默认行为，点面板不让输入框失焦。
+2. 最近搜索只记「用上了」的：按回车、从面板选整句、或从结果里点开一条（`useDeskSearchStore.record`）。收藏的搜索不被挤掉。两者按 kind 分开、只存本机。
+3. 搜索时列表参数多带 `tz`（浏览器时区）与 `facets=true`；页签数字换成这句搜索在各状态里的命中数（`deskSearchCounts`）。
+   后端回 `statusFromQuery`（搜索写了状态，或只是按编号找单）时视图的状态限制没有生效，页签变淡并提示；当前视图没有、别的状态里有时空状态给「在全部里查看」。
+4. 排序默认 `auto`：有普通关键词时 `sortBy=relevance`，否则最近更新。旧书签的 `sort=updated` 仍然有效。
+5. 解读行（`DeskSearchSummary`）的条件胶囊来自后端 `search.filters`，× 按 `raw` 原文从 `q` 里删（`removeSearchToken`），不要按 label 反推。
+   应用 / 分类写的是 ID 时胶囊换成名字（补全写入的就是 ID）。
+6. 列表行高亮 `search.terms`；关键词只出现在后面的回复或备注里时，摘要换成后端给的 `searchHit.snippet`，并用图标标出是会话还是内部备注。
+7. 会话里用 `CSS.highlights` 染色（`::highlight(desk-search)` 在 globals.css），不往 Markdown 渲染出来的节点里插 `<mark>`；
+   跳到命中处前先 `stopScroll()` 停掉贴底跟随，只滚会话这一个容器。换一句搜索靠换 `key` 重新挂载。
 
 **撤回单条回复**：会话里每条消息悬停出「撤回」（只看后端逐条给的 `canRetract`，不在前端按作者或角色推断），
 确认框带选填原因，调 `DELETE /api/admin/tickets/:id/messages/:messageId`（`use-desk-actions.ts` 的 `retractMessage`）。

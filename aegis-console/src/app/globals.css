@@ -2154,3 +2154,14 @@
     transform: translateX(300%);
   }
 }
+
+/* 服务台会话里的搜索命中（desk-thread-search.tsx，CSS Custom Highlight API）：全部命中淡黄，当前这一处深一些 */
+::highlight(desk-search) {
+  background-color: color-mix(in oklab, var(--color-amber-300) 60%, transparent);
+  color: inherit;
+}
+
+::highlight(desk-search-current) {
+  background-color: var(--color-amber-400);
+  color: var(--color-neutral-950);
+}

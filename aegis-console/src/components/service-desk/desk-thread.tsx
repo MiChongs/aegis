@@ -74,6 +74,7 @@ import { newRewardRequestId } from "@/lib/api/feedback-rewards";
 import { AppMark } from "./desk-app-rail";
 import { useDesk } from "./desk-context";
 import { QUEUE_EVENT_LABEL } from "./desk-queue-kit";
+import { ThreadSearchHighlights } from "./desk-thread-search";
 
 // 详情（工单与反馈共用）：页头 + 会话 + 回复框。
 //
@@ -92,6 +93,8 @@ type Props = {
   onShowUser: () => void;
   /** 回复、写备注：交给工作台去聚焦回复框 */
   onCompose: (mode: "reply" | "internal") => void;
+  /** 收件箱当前的搜索词：会话里标出命中处并滚到第一处 */
+  searchTerms?: string[];
   /** 右侧面板：拿到详情数据后由工作台渲染，这里只负责留位置 */
   children?: (ticket: TicketItem) => React.ReactNode;
 };
@@ -106,6 +109,7 @@ export function DeskThread({
   onTogglePanel,
   onShowUser,
   onCompose,
+  searchTerms,
   children
 }: Props) {
   const detailQuery = useTicketDetailQuery(ticketId);
@@ -144,7 +148,7 @@ export function DeskThread({
           onShowUser={onShowUser}
           onCompose={onCompose}
         />
-        <Conversation key={`c-${ticket.id}`} ticket={ticket} />
+        <Conversation key={`c-${ticket.id}`} ticket={ticket} searchTerms={searchTerms} />
         <DeskComposer key={`r-${ticket.id}`} ticket={ticket} ref={composerRef} />
       </div>
       {children?.(ticket)}
@@ -693,7 +697,7 @@ function buildEntries(messages: TicketMessage[], events: TicketEvent[]): Entry[]
  * 反馈多数只有一问一答，左右分栏的气泡在宽屏上会把两句话拉到屏幕两端。
  * 用户的话是灰底，客服回复是描边白底并带「客服」标记，内部备注是琥珀色。
  */
-function Conversation({ ticket }: { ticket: TicketItem }) {
+function Conversation({ ticket, searchTerms }: { ticket: TicketItem; searchTerms?: string[] }) {
   const desk = useDesk();
   const actions = useDeskActions(ticket);
   const entries = useMemo(() => buildEntries(ticket.messages ?? [], ticket.events ?? []), [ticket.messages, ticket.events]);
@@ -728,6 +732,9 @@ function Conversation({ ticket }: { ticket: TicketItem }) {
         {ticket.rating ? <RatingCard ticket={ticket} /> : null}
       </StickToBottom.Content>
       <JumpToLatest />
+      {searchTerms?.length ? (
+        <ThreadSearchHighlights key={searchTerms.join("\u0000")} terms={searchTerms} version={ticket.messages} />
+      ) : null}
 
       <AlertDialog
         open={retractTarget !== null}

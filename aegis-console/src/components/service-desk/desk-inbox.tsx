@@ -3,10 +3,11 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { motion } from "motion/react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { AlarmClock, Check, ImageIcon, Inbox, ListFilter, Lock, Paperclip, Star, X } from "lucide-react";
+import { AlarmClock, Check, ImageIcon, Inbox, ListFilter, Lock, MessageSquareText, NotebookPen, Paperclip, SearchX, Star, X } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
 import { useTicketCategoriesQuery, type useTicketsInfiniteQuery } from "@/lib/ticket-hooks";
-import type { TicketItem, TicketPriority, TicketStats } from "@/lib/api/tickets";
+import type { TicketItem, TicketPriority, TicketSearchFacets, TicketSearchInfo, TicketStats, TicketStatus } from "@/lib/api/tickets";
+import { containsTerm } from "@/lib/ticket-search";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -36,9 +37,10 @@ import {
 } from "@/components/tickets/ticket-shared";
 import { AppMark, DeskAppPicker } from "./desk-app-rail";
 import { useDesk } from "./desk-context";
-import { BulkBar, QueueButton, RefreshButton, SearchField, SortMenu } from "./desk-inbox-head";
+import { BulkBar, QueueButton, RefreshButton, SortMenu } from "./desk-inbox-head";
 import { CategoryTag, flattenPreview } from "./desk-kit";
 import { QueuePositionTag } from "./desk-queue-kit";
+import { DeskSearchBox, DeskSearchSummary, HighlightText } from "./desk-search";
 import { countDeskFilters, type DeskState, type DeskView, type SetDeskState } from "./desk-state";
 
 // 收件箱：服务台的列表栏。
@@ -49,6 +51,7 @@ import { countDeskFilters, type DeskState, type DeskView, type SetDeskState } fr
 // 行首单独一条勾选槽（悬停显出，勾了任意一条后全部常显），勾了几条之后顶部换成批量操作条。
 
 const ROW_HEIGHT = 92;
+const NO_TERMS: string[] = [];
 
 type ListQuery = ReturnType<typeof useTicketsInfiniteQuery>;
 
@@ -61,7 +64,11 @@ type Props = {
   query: ListQuery;
   items: TicketItem[];
   total: number;
+  /** 列表接口回传的搜索解读（有搜索时才有） */
+  search?: TicketSearchInfo;
   searchRef: RefObject<HTMLInputElement | null>;
+  /** 按回车或从建议里选了整句：记进最近搜索 */
+  onSearch: (query: string) => void;
   onOpen: (id: number) => void;
   /** 应用栏不在时（窄屏 / 收起），列表顶部给应用切换器 */
   showAppPicker: boolean;
@@ -70,6 +77,22 @@ type Props = {
   queueActive: boolean;
   onToggleQueue: () => void;
 };
+
+/** 搜索时页签上的数字：这句搜索在各状态里的命中数（不受当前视图限制） */
+export function deskSearchCounts(facets: TicketSearchFacets): ViewCounts {
+  const n = (status: TicketStatus) => facets.statuses[status] ?? 0;
+  return {
+    active: n("open") + n("processing") + n("pending"),
+    open: n("open"),
+    processing: n("processing"),
+    pending: n("pending"),
+    overdue: facets.overdue,
+    resolved: n("resolved"),
+    rejected: n("rejected"),
+    closed: n("closed") + n("cancelled"),
+    all: facets.total
+  };
+}
 
 export function deskViewCounts(stats?: TicketStats, overdue?: number): ViewCounts {
   if (!stats) return {};
@@ -105,7 +128,9 @@ export function DeskInbox({
   query,
   items,
   total,
+  search,
   searchRef,
+  onSearch,
   onOpen,
   showAppPicker,
   onSelectApp,
@@ -115,6 +140,11 @@ export function DeskInbox({
   const { noun } = useDesk();
   const filterCount = countDeskFilters(state);
   const filtered = filterCount > 0 || Boolean(state.q.trim());
+  const terms = search?.terms ?? NO_TERMS;
+  // 状态由搜索条件决定时，视图页签只剩计数的意义
+  const statusFromQuery = Boolean(search?.statusFromQuery);
+  // 当前视图里没有，但这句搜索在别的状态里有
+  const elsewhere = search?.facets && items.length === 0 && !statusFromQuery && state.view !== "all" ? search.facets.total : 0;
 
   // 勾选：只保留当前列表里还在的那几条（换筛选后自动失效，不必另外清）
   const [picked, setPicked] = useState<Set<number>>(() => new Set());
@@ -150,7 +180,7 @@ export function DeskInbox({
           />
         ) : (
           <>
-            <SearchField state={state} setState={setState} searchRef={searchRef} />
+            <DeskSearchBox state={state} setState={setState} searchRef={searchRef} onCommit={onSearch} />
             <FilterMenu state={state} setState={setState} count={filterCount} />
             <SortMenu state={state} setState={setState} />
             <QueueButton active={queueActive} onClick={onToggleQueue} />
@@ -158,15 +188,21 @@ export function DeskInbox({
         )}
       </div>
 
+      {selecting ? null : <DeskSearchSummary q={state.q} appid={state.app} info={search} setState={setState} />}
+
       {/* 视图页签：下划线跟着选中项滑动 */}
       <div
         role="tablist"
         aria-label={`${noun}视图`}
+        title={statusFromQuery ? "状态以搜索条件为准，页签上的数字是各状态里的命中数" : undefined}
         // 页签排不下时横向滚动；鼠标滚轮只有纵向，这里把它折算成横向
         onWheel={(event) => {
           if (event.deltaY) event.currentTarget.scrollLeft += event.deltaY;
         }}
-        className="flex shrink-0 gap-4 overflow-x-auto border-b px-4 [scrollbar-width:none]"
+        className={cn(
+          "flex shrink-0 gap-4 overflow-x-auto border-b px-4 transition-opacity [scrollbar-width:none]",
+          statusFromQuery && "opacity-60"
+        )}
       >
         {VIEWS.map((item) => {
           const active = state.view === item.value;
@@ -233,9 +269,24 @@ export function DeskInbox({
             hasMore={Boolean(query.hasNextPage)}
             loadingMore={query.isFetchingNextPage}
             onLoadMore={() => void query.fetchNextPage()}
-            showStatus={state.view === "active" || state.view === "all" || state.view === "overdue"}
+            showStatus={state.view === "active" || state.view === "all" || state.view === "overdue" || statusFromQuery}
             showApp={state.app === null}
+            terms={terms}
             empty={
+              elsewhere > 0 ? (
+                <div className="flex flex-col items-center gap-3 px-6 py-20 text-center">
+                  <span className="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                    <SearchX className="size-5" />
+                  </span>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-foreground">这个视图里没有</p>
+                    <p className="text-xs text-muted-foreground">其他状态里有 {elsewhere} 条符合的{noun}</p>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => void setState({ view: "all" })}>
+                    在「全部」里查看
+                  </Button>
+                </div>
+              ) : (
               <div className="flex flex-col items-center gap-3 px-6 py-20 text-center">
                 <span className="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
                   <Inbox className="size-5" />
@@ -249,6 +300,7 @@ export function DeskInbox({
                   </p>
                 </div>
               </div>
+              )
             }
           />
         )}
@@ -282,6 +334,7 @@ function InboxList({
   onLoadMore,
   showStatus,
   showApp,
+  terms,
   empty
 }: {
   items: TicketItem[];
@@ -295,6 +348,8 @@ function InboxList({
   onLoadMore: () => void;
   showStatus: boolean;
   showApp: boolean;
+  /** 要高亮的搜索词 */
+  terms: string[];
   empty: ReactNode;
 }) {
   const { noun } = useDesk();
@@ -326,6 +381,7 @@ function InboxList({
           selecting={selecting}
           showStatus={showStatus}
           showApp={showApp}
+          terms={terms}
           onOpen={onOpen}
           onToggle={onToggle}
         />
@@ -346,6 +402,7 @@ const InboxRow = memo(function InboxRow({
   selecting,
   showStatus,
   showApp,
+  terms,
   onOpen,
   onToggle
 }: {
@@ -355,12 +412,16 @@ const InboxRow = memo(function InboxRow({
   selecting: boolean;
   showStatus: boolean;
   showApp: boolean;
+  terms: string[];
   onOpen: (id: number) => void;
   onToggle: (id: number) => void;
 }) {
   const awaiting = isAwaitingReply(item);
   const lastAt = item.lastMessageAt || item.updatedAt;
   const preview = flattenPreview(item.preview);
+  // 关键词只出现在后面的回复或备注里时，摘要换成命中的那句话
+  const hit = item.searchHit && terms.length > 0 && !containsTerm(preview, terms) ? item.searchHit : undefined;
+  const summary = hit ? flattenPreview(hit.snippet) : preview;
   const images = item.imageCount ?? 0;
   const files = item.attachmentCount ?? 0;
   const done = isTerminalStatus(item.status);
@@ -430,7 +491,7 @@ const InboxRow = memo(function InboxRow({
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
           <span className={cn("truncate text-sm", awaiting ? "font-semibold text-foreground" : "font-medium text-foreground/80")}>
-            {item.requesterName || "匿名用户"}
+            <HighlightText text={item.requesterName || "匿名用户"} terms={terms} />
           </span>
           <CategoryTag name={item.categoryName} categoryKey={item.categoryKey} />
           {/* 工单编号：接口、MCP 与回复里说的「#476」就是它，搜索框里输入它能直接找到 */}
@@ -444,7 +505,9 @@ const InboxRow = memo(function InboxRow({
 
         <span className={cn("mt-0.5 flex items-center gap-1 text-sm", awaiting ? "text-foreground" : "text-foreground/80")}>
           {item.locked ? <Lock className="size-3 shrink-0 text-muted-foreground" aria-label="已锁定" /> : null}
-          <span className="truncate">{item.title}</span>
+          <span className="truncate">
+            <HighlightText text={item.title} terms={terms} />
+          </span>
         </span>
 
         <span className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
@@ -455,7 +518,20 @@ const InboxRow = memo(function InboxRow({
             </span>
           ) : null}
           {item.queuePosition ? <QueuePositionTag position={item.queuePosition} /> : null}
-          <span className="min-w-0 flex-1 truncate">{preview || " "}</span>
+          {hit ? (
+            <span
+              className="inline-flex shrink-0 items-center"
+              title={hit.internal ? "命中在内部备注里" : "命中在会话里"}
+              aria-label={hit.internal ? "命中在内部备注里" : "命中在会话里"}
+            >
+              {hit.internal ? (
+                <NotebookPen className="size-3 text-amber-600 dark:text-amber-400" />
+              ) : (
+                <MessageSquareText className="size-3" />
+              )}
+            </span>
+          ) : null}
+          <span className="min-w-0 flex-1 truncate">{summary ? <HighlightText text={summary} terms={terms} /> : " "}</span>
           {priorityText ? <span className={cn("shrink-0 font-medium", priorityText)}>{PRIORITY_LABEL[item.priority]}</span> : null}
           {due && dueTone ? (
             <span className={cn("inline-flex shrink-0 items-center gap-0.5", dueTone)} title={due.text}>

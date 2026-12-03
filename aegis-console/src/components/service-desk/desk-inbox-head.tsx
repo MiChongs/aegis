@@ -8,7 +8,6 @@ import {
   ListOrdered,
   Loader2,
   RefreshCw,
-  Search,
   Trash2,
   UserCheck,
   X,
@@ -48,49 +47,7 @@ import { useDesk } from "./desk-context";
 import { DESK_SORTS, DESK_SORT_LABEL, type DeskSort, type DeskState, type SetDeskState } from "./desk-state";
 
 // 收件箱的顶部两种形态：平时是「搜索 + 筛选 + 排序」，勾选了几条之后换成批量操作条。
-
-export function SearchField({
-  state,
-  setState,
-  searchRef
-}: {
-  state: DeskState;
-  setState: SetDeskState;
-  searchRef: React.RefObject<HTMLInputElement | null>;
-}) {
-  const { noun, person } = useDesk();
-  return (
-    <div className="relative min-w-0 flex-1">
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-      <input
-        ref={searchRef}
-        value={state.q}
-        onChange={(event) => void setState({ q: event.target.value })}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            void setState({ q: "" });
-            event.currentTarget.blur();
-          }
-        }}
-        placeholder={`搜索 #编号、单号、标题、${person}、内容`}
-        aria-label={`搜索${noun}`}
-        className="h-8 w-full rounded-lg bg-muted/60 pl-8 pr-8 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-ring/40"
-      />
-      {state.q ? (
-        <button
-          type="button"
-          onClick={() => void setState({ q: "" })}
-          aria-label="清空搜索"
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <X className="size-3.5" />
-        </button>
-      ) : (
-        <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2">/</Kbd>
-      )}
-    </div>
-  );
-}
+// 搜索框在 desk-search.tsx。
 
 export function SortMenu({ state, setState }: { state: DeskState; setState: SetDeskState }) {
   return (
@@ -105,12 +62,13 @@ export function SortMenu({ state, setState }: { state: DeskState; setState: SetD
         </TooltipTrigger>
         <TooltipContent>排序：{DESK_SORT_LABEL[state.sort]}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="end" className="w-40">
+      <DropdownMenuContent align="end" className="w-52">
         <DropdownMenuLabel className="text-xs text-muted-foreground">排序</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={state.sort} onValueChange={(value) => void setState({ sort: value as DeskSort })}>
           {DESK_SORTS.map((value) => (
             <DropdownMenuRadioItem key={value} value={value}>
               {DESK_SORT_LABEL[value]}
+              {value === "auto" ? <span className="ml-auto pl-2 text-[11px] text-muted-foreground">搜索时按相关度</span> : null}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

@@ -36,6 +36,7 @@ import {
   saveTicketSLAPolicy,
   setTicketGroupMembers,
   setTicketWatchers,
+  suggestTicketSearchValues,
   updateTicket,
   uploadTicketAttachment,
   watchTicket,
@@ -49,6 +50,7 @@ import {
   type TicketQuickReplyPayload,
   type TicketReplyPayload,
   type TicketSLAPayload,
+  type TicketSearchSuggestParams,
   type TicketStatus,
   type TicketUpdatePayload
 } from "@/lib/api/tickets";
@@ -232,6 +234,24 @@ export function useTicketMetadataQuery() {
     enabled: Boolean(token),
     staleTime: 30 * 60_000,
     gcTime: 60 * 60_000
+  });
+}
+
+/** 搜索语法目录（元数据接口的 search） */
+export function useTicketSearchSyntax() {
+  const metadata = useTicketMetadataQuery();
+  return metadata.data?.search ?? [];
+}
+
+/** 搜索框补全：某个键在可见范围内的常用取值。params 为 null 时不请求 */
+export function useTicketSearchSuggestQuery(params: TicketSearchSuggestParams | null) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["ticket-search-suggest", token, params],
+    queryFn: () => suggestTicketSearchValues(token as string, params as TicketSearchSuggestParams),
+    enabled: Boolean(token && params),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000
   });
 }
 
