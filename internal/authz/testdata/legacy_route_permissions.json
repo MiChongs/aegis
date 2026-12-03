@@ -2395,6 +2395,20 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/users/search",
+    "permission": "app:user:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/users/summary",
+    "permission": "app:user:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/versions",
     "permission": "app:read",
     "appScoped": true,

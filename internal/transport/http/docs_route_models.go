@@ -373,6 +373,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("GET", "/api/admin/apps/{appkey}/users"):                                                                  AdminUserListQuery{},                     // AdminAppUsers
 		routeKey("POST", "/api/admin/apps/{appkey}/users/bans/batch"):                                                      AdminUserBanBatchCreateRequest{},         // BatchCreateAdminAppUserBan
 		routeKey("GET", "/api/admin/apps/{appkey}/users/export"):                                                           AdminUserListQuery{},                     // ExportAdminAppUsers
+		routeKey("GET", "/api/admin/apps/{appkey}/users/search"):                                                           AdminUserSearchQuery{},                   // AdminAppUserSearch
 		routeKey("PUT", "/api/admin/apps/{appkey}/users/status/batch"):                                                     AdminUserBatchStatusRequest{},            // BatchUpdateAdminAppUserStatus
 		routeKey("PUT", "/api/admin/apps/{appkey}/users/{userId}/account"):                                                 AdminRenameUserRequest{},                 // AdminRenameAppUser
 		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/account-deletion"):                                       AccountDeletionAdminCreateRequest{},      // AdminCreateUserAccountDeletion

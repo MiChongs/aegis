@@ -376,6 +376,63 @@ type AdminUserListQuery struct {
 	Order string `form:"order"`
 	Page  int    `form:"page"`
 	Limit int    `form:"limit"`
+	// VIP 会员状态：member / timed / lifetime / expired / none，其它值视为不限
+	VIP string `form:"vip"`
+	// IntegralMin / IntegralMax 积分闭区间
+	IntegralMin *int64 `form:"integralMin"`
+	IntegralMax *int64 `form:"integralMax"`
+	// Region 注册属地（省或市）包含匹配
+	Region string `form:"region"`
+}
+
+// toDomain 列表与导出共用的换算；返回的字符串非空即参数错误的提示。
+func (q AdminUserListQuery) toDomain() (userdomain.AdminUserQuery, string) {
+	createdFrom, err := parseOptionalDateTime(q.CreatedFrom)
+	if err != nil {
+		return userdomain.AdminUserQuery{}, "createdFrom 格式错误"
+	}
+	createdTo, err := parseOptionalDateTime(q.CreatedTo)
+	if err != nil {
+		return userdomain.AdminUserQuery{}, "createdTo 格式错误"
+	}
+	// 纯日期的截止日包含当天整天
+	if createdTo != nil && len(strings.TrimSpace(q.CreatedTo)) == len("2006-01-02") {
+		adjusted := createdTo.Add(24*time.Hour - time.Nanosecond)
+		createdTo = &adjusted
+	}
+	if q.IntegralMin != nil && q.IntegralMax != nil && *q.IntegralMin > *q.IntegralMax {
+		return userdomain.AdminUserQuery{}, "积分下限不能大于上限"
+	}
+	return userdomain.AdminUserQuery{
+		Keyword:     q.Keyword,
+		Account:     q.Account,
+		Nickname:    q.Nickname,
+		Email:       q.Email,
+		Phone:       q.Phone,
+		InviteCode:  q.InviteCode,
+		RegisterIP:  q.RegisterIP,
+		MarkCode:    q.MarkCode,
+		CustomID:    q.CustomID,
+		UserID:      q.UserID,
+		Enabled:     q.Enabled,
+		CreatedFrom: createdFrom,
+		CreatedTo:   createdTo,
+		VIP:         userdomain.NormalizeVIPFilter(q.VIP),
+		IntegralMin: q.IntegralMin,
+		IntegralMax: q.IntegralMax,
+		Region:      strings.TrimSpace(q.Region),
+		Sort:        q.Sort,
+		Order:       q.Order,
+		Page:        q.Page,
+		Limit:       q.Limit,
+		IDs:         parseInt64List(q.IDs),
+	}, ""
+}
+
+// AdminUserSearchQuery 搜索框联想。
+type AdminUserSearchQuery struct {
+	Q     string `form:"q"`
+	Limit int    `form:"limit"`
 }
 
 type AdminUserStatusRequest struct {

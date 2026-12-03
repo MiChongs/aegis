@@ -829,6 +829,53 @@ func (s *UserService) ListAdminUsers(ctx context.Context, appID int64, query use
 	}, nil
 }
 
+const (
+	adminUserSuggestDefaultLimit = 8
+	adminUserSuggestMaxLimit     = 20
+	adminUserSuggestMaxRunes     = 128
+)
+
+// SearchAdminUsers 搜索框的联想：识别输入形态、检索候选人、按「哪个字段命中得多准」重排。
+//
+// 检索与列表同一条路（关键字走拼音索引或 Postgres），所以联想里的「共 N 位」与按回车后的列表一致。
+// 候选人取展示条数的三倍：检索引擎的相关度只看词频，账号完全相同的那个人可能排在第五，
+// 重排要有余量才能把他提到第一。
+func (s *UserService) SearchAdminUsers(ctx context.Context, appID int64, raw string, limit int) (*userdomain.AdminUserSearchResult, error) {
+	startedAt := time.Now()
+	keyword := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(keyword) > adminUserSuggestMaxRunes {
+		return nil, apperrors.New(40000, http.StatusBadRequest, "搜索内容过长")
+	}
+	if limit <= 0 {
+		limit = adminUserSuggestDefaultLimit
+	}
+	if limit > adminUserSuggestMaxLimit {
+		limit = adminUserSuggestMaxLimit
+	}
+	result := &userdomain.AdminUserSearchResult{
+		Query: keyword,
+		Kind:  userdomain.ClassifyAdminUserSearch(keyword),
+		Items: []userdomain.AdminUserSearchHit{},
+	}
+	if keyword == "" {
+		return result, nil
+	}
+
+	list, err := s.ListAdminUsers(ctx, appID, userdomain.AdminUserQuery{Keyword: keyword, Page: 1, Limit: limit * 3})
+	if err != nil {
+		return nil, err
+	}
+	result.Total = list.Total
+	result.Items = userdomain.RankAdminUserSearchHits(list.Items, keyword, limit)
+	result.TookMs = time.Since(startedAt).Milliseconds()
+	return result, nil
+}
+
+// GetAdminUserSummary 应用用户按账号状态与会员状态的分布。
+func (s *UserService) GetAdminUserSummary(ctx context.Context, appID int64) (*userdomain.AdminUserSummary, error) {
+	return s.pg.GetAdminUserSummary(ctx, appID)
+}
+
 func (s *UserService) GetAdminUser(ctx context.Context, appID int64, userID int64) (*userdomain.AdminUserView, error) {
 	item, err := s.pg.GetAdminUserByApp(ctx, appID, userID)
 	if err != nil {
@@ -2542,6 +2589,11 @@ func shouldUseAdminUserSearch(query userdomain.AdminUserQuery) bool {
 	// 标识码 / 自定义 ID 不在索引里；`#123` 直达是 Postgres 侧的语义。
 	// 这些条件经过 Bleve 会被静默丢弃，宁可放弃加速也不能丢条件。
 	if strings.TrimSpace(query.MarkCode) != "" || strings.TrimSpace(query.CustomID) != "" {
+		return false
+	}
+	// 会员、积分、注册属地同样不在索引里
+	if userdomain.NormalizeVIPFilter(query.VIP) != "" || query.IntegralMin != nil || query.IntegralMax != nil ||
+		strings.TrimSpace(query.Region) != "" {
 		return false
 	}
 	if strings.HasPrefix(strings.TrimSpace(query.Keyword), "#") {

@@ -1511,7 +1511,58 @@ func isAdminUserFastPath(adminQuery userdomain.AdminUserQuery) bool {
 		strings.TrimSpace(adminQuery.CustomID) == "" &&
 		adminQuery.UserID == nil &&
 		adminQuery.CreatedFrom == nil &&
-		adminQuery.CreatedTo == nil
+		adminQuery.CreatedTo == nil &&
+		userdomain.NormalizeVIPFilter(adminQuery.VIP) == "" &&
+		adminQuery.IntegralMin == nil &&
+		adminQuery.IntegralMax == nil &&
+		strings.TrimSpace(adminQuery.Region) == ""
+}
+
+// adminUserVIPCondition 会员状态筛选的 SQL 条件，与控制台和 `AdminUserVIPFilters` 的定义逐条对应。
+// 「当前时刻」用 NOW()：筛选与列表在同一条语句里取时间，不会出现分页之间口径漂移。
+func adminUserVIPCondition(filter string) string {
+	switch userdomain.NormalizeVIPFilter(filter) {
+	case userdomain.VIPFilterMember:
+		return "(u.vip_lifetime_at IS NOT NULL OR u.vip_expire_at > NOW())"
+	case userdomain.VIPFilterTimed:
+		return "(u.vip_lifetime_at IS NULL AND u.vip_expire_at > NOW())"
+	case userdomain.VIPFilterLifetime:
+		return "u.vip_lifetime_at IS NOT NULL"
+	case userdomain.VIPFilterExpired:
+		return "(u.vip_lifetime_at IS NULL AND u.vip_expire_at <= NOW())"
+	case userdomain.VIPFilterNone:
+		return "(u.vip_lifetime_at IS NULL AND u.vip_expire_at IS NULL)"
+	}
+	return ""
+}
+
+// GetAdminUserSummary 一条语句数完全部分段：各分段计数取自同一快照，加起来对得上总数。
+func (r *Repository) GetAdminUserSummary(ctx context.Context, appID int64) (*userdomain.AdminUserSummary, error) {
+	query := fmt.Sprintf(`SELECT
+	COUNT(*),
+	COUNT(*) FILTER (WHERE u.enabled),
+	COUNT(*) FILTER (WHERE NOT u.enabled),
+	COUNT(*) FILTER (WHERE %s),
+	COUNT(*) FILTER (WHERE %s),
+	COUNT(*) FILTER (WHERE %s),
+	COUNT(*) FILTER (WHERE %s),
+	COUNT(*) FILTER (WHERE %s)
+FROM users u
+WHERE u.appid = $1`,
+		adminUserVIPCondition(userdomain.VIPFilterMember),
+		adminUserVIPCondition(userdomain.VIPFilterTimed),
+		adminUserVIPCondition(userdomain.VIPFilterLifetime),
+		adminUserVIPCondition(userdomain.VIPFilterExpired),
+		adminUserVIPCondition(userdomain.VIPFilterNone),
+	)
+	var item userdomain.AdminUserSummary
+	if err := r.pool.QueryRow(ctx, query, appID).Scan(
+		&item.Total, &item.Enabled, &item.Disabled,
+		&item.Member, &item.Timed, &item.Lifetime, &item.Expired, &item.NoVIP,
+	); err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
 // parseAdminUserDirectID 识别 `#123` 形态的「按 ID 直达」关键字。
@@ -1604,6 +1655,21 @@ WHERE u.appid = $1`
 	if adminQuery.CreatedTo != nil {
 		baseQuery += fmt.Sprintf(" AND u.created_at <= $%d", len(args)+1)
 		args = append(args, *adminQuery.CreatedTo)
+	}
+	if condition := adminUserVIPCondition(adminQuery.VIP); condition != "" {
+		baseQuery += " AND " + condition
+	}
+	if adminQuery.IntegralMin != nil {
+		baseQuery += fmt.Sprintf(" AND u.integral >= $%d", len(args)+1)
+		args = append(args, *adminQuery.IntegralMin)
+	}
+	if adminQuery.IntegralMax != nil {
+		baseQuery += fmt.Sprintf(" AND u.integral <= $%d", len(args)+1)
+		args = append(args, *adminQuery.IntegralMax)
+	}
+	if region := strings.TrimSpace(adminQuery.Region); region != "" {
+		baseQuery += fmt.Sprintf(" AND (COALESCE(p.register_province, '') ILIKE $%d OR COALESCE(p.register_city, '') ILIKE $%d)", len(args)+1, len(args)+1)
+		args = append(args, "%"+region+"%")
 	}
 	return baseQuery, args
 }

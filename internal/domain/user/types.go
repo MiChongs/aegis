@@ -451,6 +451,13 @@ type AdminUserQuery struct {
 	IDs         []int64    `json:"ids,omitempty"`
 	CreatedFrom *time.Time `json:"createdFrom,omitempty"`
 	CreatedTo   *time.Time `json:"createdTo,omitempty"`
+	// VIP 会员状态筛选，取值见 AdminUserVIPFilters；空或不认识的值 = 不限。
+	VIP string `json:"vip,omitempty"`
+	// IntegralMin / IntegralMax 积分闭区间，任一端为 nil 即该端不限。
+	IntegralMin *int64 `json:"integralMin,omitempty"`
+	IntegralMax *int64 `json:"integralMax,omitempty"`
+	// Region 注册属地（省或市）包含匹配，如「广东」「深圳」。
+	Region string `json:"region,omitempty"`
 	// Sort 排序字段（外部名，如 createdAt / integral）。空 = createdAt。
 	// 取值由仓储层白名单校验，非法值回落到默认排序而不是报错 ——
 	// 一个拼错的排序参数不该让整个列表打不开。

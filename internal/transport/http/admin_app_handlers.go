@@ -530,40 +530,12 @@ func (h *Handler) AdminAppUsers(c *gin.Context) {
 	}
 	var query AdminUserListQuery
 	_ = bind(c, &query)
-	createdFrom, err := parseOptionalDateTime(query.CreatedFrom)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "createdFrom 格式错误")
+	adminQuery, message := query.toDomain()
+	if message != "" {
+		response.Error(c, http.StatusBadRequest, 40000, message)
 		return
 	}
-	createdTo, err := parseOptionalDateTime(query.CreatedTo)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "createdTo 格式错误")
-		return
-	}
-	if createdTo != nil && len(strings.TrimSpace(query.CreatedTo)) == len("2006-01-02") {
-		adjusted := createdTo.Add(24*time.Hour - time.Nanosecond)
-		createdTo = &adjusted
-	}
-	items, err := h.user.ListAdminUsers(c.Request.Context(), appID, userdomain.AdminUserQuery{
-		Keyword:     query.Keyword,
-		Account:     query.Account,
-		Nickname:    query.Nickname,
-		Email:       query.Email,
-		Phone:       query.Phone,
-		InviteCode:  query.InviteCode,
-		RegisterIP:  query.RegisterIP,
-		MarkCode:    query.MarkCode,
-		CustomID:    query.CustomID,
-		UserID:      query.UserID,
-		Enabled:     query.Enabled,
-		CreatedFrom: createdFrom,
-		CreatedTo:   createdTo,
-		Sort:        query.Sort,
-		Order:       query.Order,
-		Page:        query.Page,
-		Limit:       query.Limit,
-		IDs:         parseInt64List(query.IDs),
-	})
+	items, err := h.user.ListAdminUsers(c.Request.Context(), appID, adminQuery)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -574,6 +546,46 @@ func (h *Handler) AdminAppUsers(c *gin.Context) {
 		h.avatar.AttachAdminUserAvatars(c.Request.Context(), requestBaseURL(c.Request), appID, items.Items)
 	}
 	response.Success(c, 200, "获取成功", items)
+}
+
+// AdminAppUserSearch 搜索框联想：识别输入形态，返回按命中程度排好的前几位用户与各自命中的字段。
+func (h *Handler) AdminAppUserSearch(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok {
+		return
+	}
+	var query AdminUserSearchQuery
+	_ = bind(c, &query)
+	result, err := h.user.SearchAdminUsers(c.Request.Context(), appID, query.Q, query.Limit)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	if h.avatar != nil && len(result.Items) > 0 {
+		users := make([]userdomain.AdminUserView, len(result.Items))
+		for index := range result.Items {
+			users[index] = result.Items[index].User
+		}
+		h.avatar.AttachAdminUserAvatars(c.Request.Context(), requestBaseURL(c.Request), appID, users)
+		for index := range result.Items {
+			result.Items[index].User.Avatar = users[index].Avatar
+		}
+	}
+	response.Success(c, 200, "获取成功", result)
+}
+
+// AdminAppUserSummary 应用用户按账号状态与会员状态的分布。
+func (h *Handler) AdminAppUserSummary(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok {
+		return
+	}
+	item, err := h.user.GetAdminUserSummary(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "获取成功", item)
 }
 
 func (h *Handler) ExportAdminAppUsers(c *gin.Context) {
@@ -587,38 +599,15 @@ func (h *Handler) ExportAdminAppUsers(c *gin.Context) {
 	}
 	var query AdminUserListQuery
 	_ = bind(c, &query)
-	createdFrom, err := parseOptionalDateTime(query.CreatedFrom)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "createdFrom 格式错误")
+	adminQuery, message := query.toDomain()
+	if message != "" {
+		response.Error(c, http.StatusBadRequest, 40000, message)
 		return
 	}
-	createdTo, err := parseOptionalDateTime(query.CreatedTo)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "createdTo 格式错误")
-		return
-	}
-	if createdTo != nil && len(strings.TrimSpace(query.CreatedTo)) == len("2006-01-02") {
-		adjusted := createdTo.Add(24*time.Hour - time.Nanosecond)
-		createdTo = &adjusted
-	}
-	items, err := h.user.ExportAdminUsers(c.Request.Context(), appID, userdomain.AdminUserQuery{
-		Keyword:     query.Keyword,
-		Account:     query.Account,
-		Nickname:    query.Nickname,
-		Email:       query.Email,
-		Phone:       query.Phone,
-		InviteCode:  query.InviteCode,
-		RegisterIP:  query.RegisterIP,
-		MarkCode:    query.MarkCode,
-		CustomID:    query.CustomID,
-		UserID:      query.UserID,
-		Enabled:     query.Enabled,
-		CreatedFrom: createdFrom,
-		CreatedTo:   createdTo,
-		Sort:        query.Sort,
-		Order:       query.Order,
-		Limit:       query.Limit,
-	})
+	// 导出不分页，也不按 ID 批量取
+	adminQuery.Page = 0
+	adminQuery.IDs = nil
+	items, err := h.user.ExportAdminUsers(c.Request.Context(), appID, adminQuery)
 	if err != nil {
 		h.writeError(c, err)
 		return

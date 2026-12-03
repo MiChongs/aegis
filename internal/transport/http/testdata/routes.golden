@@ -441,6 +441,8 @@ GET	/api/admin/apps/:appkey/users/:userId/wallet	AdminAppUserWallet
 GET	/api/admin/apps/:appkey/users/:userId/wallet/transactions	AdminAppUserWalletTransactions
 GET	/api/admin/apps/:appkey/users/devices	AdminAppDevices
 GET	/api/admin/apps/:appkey/users/export	ExportAdminAppUsers
+GET	/api/admin/apps/:appkey/users/search	AdminAppUserSearch
+GET	/api/admin/apps/:appkey/users/summary	AdminAppUserSummary
 GET	/api/admin/apps/:appkey/versions	AdminListVersions
 GET	/api/admin/apps/:appkey/versions/:vid	AdminGetVersion
 GET	/api/admin/apps/:appkey/versions/stats	AdminVersionStats

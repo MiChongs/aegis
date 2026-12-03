@@ -124,3 +124,56 @@ func TestFastPathRejectsProfileSortFields(t *testing.T) {
 		}
 	}
 }
+
+// 会员、积分、属地都是筛选条件：任何一项给出时快路径（只按启用状态数人）就不再成立。
+func TestFastPathRejectsBenefitFilters(t *testing.T) {
+	minimum := int64(10)
+	cases := []userdomain.AdminUserQuery{
+		{VIP: "member"},
+		{IntegralMin: &minimum},
+		{IntegralMax: &minimum},
+		{Region: "广东"},
+	}
+	for _, query := range cases {
+		if isAdminUserFastPath(query) {
+			t.Fatalf("query %+v carries a filter and must leave the fast path", query)
+		}
+	}
+	if !isAdminUserFastPath(userdomain.AdminUserQuery{VIP: "gold"}) {
+		t.Fatal("an unknown vip value is dropped and should keep the fast path")
+	}
+}
+
+func TestBuildAdminUserListBaseQueryBenefitFilters(t *testing.T) {
+	minimum, maximum := int64(100), int64(500)
+	query, args := buildAdminUserListBaseQuery(7, userdomain.AdminUserQuery{
+		VIP:         "lifetime",
+		IntegralMin: &minimum,
+		IntegralMax: &maximum,
+		Region:      "深圳",
+	})
+	for _, fragment := range []string{
+		"u.vip_lifetime_at IS NOT NULL",
+		"u.integral >= $2",
+		"u.integral <= $3",
+		"p.register_province, '') ILIKE $4 OR COALESCE(p.register_city, '') ILIKE $4",
+	} {
+		if !strings.Contains(query, fragment) {
+			t.Fatalf("query is missing %q:\n%s", fragment, query)
+		}
+	}
+	if len(args) != 4 || args[1] != minimum || args[2] != maximum || args[3] != "%深圳%" {
+		t.Fatalf("unexpected args %#v", args)
+	}
+}
+
+func TestAdminUserVIPConditionCoversEveryFilter(t *testing.T) {
+	for _, filter := range userdomain.AdminUserVIPFilters {
+		if adminUserVIPCondition(filter) == "" {
+			t.Fatalf("vip filter %q has no SQL condition", filter)
+		}
+	}
+	if adminUserVIPCondition("unknown") != "" {
+		t.Fatal("unknown vip filter must not add a condition")
+	}
+}
