@@ -311,12 +311,8 @@ func remoteDisplayName(u pgrepo.RemoteUser) string {
 	return maskListenAccount(u.Account)
 }
 
-func remoteNumber(n int64) string {
-	if n <= 0 {
-		return ""
-	}
-	return strconv.FormatInt(n, 10)
-}
+// remoteNumber 号码原样给出（数字串，首位可以是 0）。
+func remoteNumber(n string) string { return n }
 
 func remotePublicID(id int64) string {
 	if id <= 0 {

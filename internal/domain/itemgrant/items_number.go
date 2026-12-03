@@ -5,10 +5,10 @@ import "aegis/internal/domain/usernumber"
 // MaxNumberRights 号码权益单笔上限（改号卡、靓号券、摇号次数、冷却加速卡）。
 const MaxNumberRights = 1000
 
-// validNumberText 指定号码：1–12 位、不以 0 开头的纯数字（应用的位数范围与短号设置在发放时再判）。
+// validNumberText 指定号码：1–12 位纯数字，首位可以是 0（应用的位数范围、短号设置与 leadingZero 在发放时再判）。
 func validNumberText(text string) bool {
-	n, err := usernumber.ParseNumber(text)
-	return err == nil && n >= 1 && n <= 999999999999
+	_, err := usernumber.ParseNumber(text)
+	return err == nil
 }
 
 // numberTicketName 靓号券的名称（带等级）。

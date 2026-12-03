@@ -241,8 +241,11 @@ data class AegisSession(
     val refreshExpiresAt: String = "",
     val tokenType: String = "",
     val userId: Long = 0,
-    /** 号码（5–12 位、可以更换，docs/user-number.md）：展示用；本地数据的键仍是 [userId]。 */
-    val number: Long = 0,
+    /**
+     * 号码（1–12 位数字串、可以更换，docs/user-number.md）：展示用；本地数据的键仍是 [userId]。
+     * 首位可以是 0（"007" 与 "7" 是两个号），按字符串原样展示与比较，不要转成数字。
+     */
+    val number: String = "",
     val account: String = "",
     val provider: String = "",
     val requiresSecondFactor: Boolean = false,

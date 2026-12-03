@@ -3,7 +3,7 @@
 // ── 两层身份 ──
 //
 //	对外 ID（users.public_id）  16 位随机数、终生不变：OAuth2 sub、头像与广告令牌、客户端本地数据都认它
-//	号码（users.number）        5–12 位纯数字、按应用唯一、可以更换：用户看到、搜索、炫耀的就是它
+//	号码（users.number）        1–12 位数字串（首位可以是 0）、按应用唯一、可以更换：用户看到、搜索、炫耀的就是它
 //
 // 号码只是「展示与查找用的名字」，任何令牌、签名、第三方关联都不挂在号码上：换号不会让任何东西失效。
 //
@@ -240,7 +240,7 @@ func (r Rights) Balance(kind string, level int) int64 {
 
 // Candidate 摇号的一个候选号。
 type Candidate struct {
-	Number   int64    `json:"number"`
+	Number   string   `json:"number"`
 	Tier     int      `json:"tier"`
 	Patterns []string `json:"patterns,omitempty"`
 	// Rule 这个候选号归哪条号码规则（默认规则为空）
@@ -256,7 +256,7 @@ type Draw struct {
 	// Luck 摇号时的号运系数（1 为平均）
 	Luck      float64    `json:"luck"`
 	Status    string     `json:"status"`
-	Picked    *int64     `json:"picked,omitempty"`
+	Picked    *string    `json:"picked,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
 	ExpiresAt time.Time  `json:"expiresAt"`
 	ClosedAt  *time.Time `json:"closedAt,omitempty"`
@@ -264,16 +264,16 @@ type Draw struct {
 
 // History 一次换号。
 type History struct {
-	ID        int64  `json:"id"`
-	AppID     int64  `json:"appid"`
-	UserID    int64  `json:"userId"`
-	OldNumber *int64 `json:"oldNumber,omitempty"`
-	NewNumber int64  `json:"newNumber"`
-	Tier      int    `json:"tier"`
-	Source    string `json:"source"`
-	RightKind string `json:"rightKind,omitempty"`
-	RightLvl  int    `json:"rightLevel"`
-	DrawID    *int64 `json:"drawId,omitempty"`
+	ID        int64   `json:"id"`
+	AppID     int64   `json:"appid"`
+	UserID    int64   `json:"userId"`
+	OldNumber *string `json:"oldNumber,omitempty"`
+	NewNumber string  `json:"newNumber"`
+	Tier      int     `json:"tier"`
+	Source    string  `json:"source"`
+	RightKind string  `json:"rightKind,omitempty"`
+	RightLvl  int     `json:"rightLevel"`
+	DrawID    *int64  `json:"drawId,omitempty"`
 	// RuleID 按哪条号码规则取得（默认规则、管理员指定、发放、回滚为空）
 	RuleID    string    `json:"ruleId,omitempty"`
 	Operator  string    `json:"operator,omitempty"`
@@ -307,7 +307,7 @@ type LedgerEntry struct {
 // Hold 一条占用。
 type Hold struct {
 	AppID     int64      `json:"appid"`
-	Number    int64      `json:"number"`
+	Number    string     `json:"number"`
 	Kind      string     `json:"kind"`
 	Tier      int        `json:"tier"`
 	UserID    *int64     `json:"userId,omitempty"`
@@ -335,7 +335,7 @@ type Grant struct {
 type ChangeRequest struct {
 	AppID  int64
 	UserID int64
-	Number int64
+	Number string
 	// DrawID 从摇号单里选：号码必须是这张单的候选号，不再扣别的权益
 	DrawID int64
 	// UseKind / UseLevel 指定用哪一种权益；留空时自动选能用的里最便宜的（普通号先用改号卡）
@@ -351,11 +351,11 @@ type ChangeRequest struct {
 
 // ChangeResult 换号结果。
 type ChangeResult struct {
-	Number    int64  `json:"number"`
-	Tier      int    `json:"tier"`
-	OldNumber *int64 `json:"oldNumber,omitempty"`
-	Source    string `json:"source"`
-	Used      *Right `json:"used,omitempty"`
+	Number    string  `json:"number"`
+	Tier      int     `json:"tier"`
+	OldNumber *string `json:"oldNumber,omitempty"`
+	Source    string  `json:"source"`
+	Used      *Right  `json:"used,omitempty"`
 	// Charged 按号码规则自选时实际的花费（免费 / 积分 / 指定权益 × 数量）；走默认权益时为空，看 used
 	Charged *Cost `json:"charged,omitempty"`
 	// Rule 所属号码规则
@@ -383,7 +383,7 @@ type BoostResult struct {
 type AssignRequest struct {
 	AppID  int64
 	UserID int64
-	Number int64
+	Number string
 	// Force 管理员：可以拿保留号与别人的冻结号、不看冷却（仍不能抢别人正在用的号）
 	Force bool
 	// Quota 短号配额（0 不限；管理员指定不受限，物品发放受限）

@@ -424,8 +424,8 @@ func giftUserName(user pointstore.GiftUser) string {
 	switch {
 	case strings.TrimSpace(user.Nickname) != "":
 		return user.Nickname
-	case user.Number > 0:
-		return strconv.FormatInt(user.Number, 10)
+	case user.Number != "":
+		return user.Number
 	}
 	return "好友"
 }

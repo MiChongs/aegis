@@ -12,7 +12,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { NUMBER_LIMITS, NUMBER_TIERS, type NumberCatalog, type NumberIssue, type NumberSettings, type NumberTierSpec } from "@/lib/api/user-number";
+import {
+  LEADING_ZERO_OPTIONS,
+  NUMBER_LIMITS,
+  NUMBER_TIERS,
+  type NumberCatalog,
+  type NumberIssue,
+  type NumberLeadingZero,
+  type NumberSettings,
+  type NumberTierSpec
+} from "@/lib/api/user-number";
 import { useNumberOddsQuery } from "@/lib/user-number-hooks";
 import { cn } from "@/lib/utils";
 import { audiencesOf } from "./number-rule-shared";
@@ -149,6 +158,7 @@ export function NumberSettingsPanel({
             <LengthSelect label="最长" value={settings.maxLength} options={lengths(regularMin, hardMax)} disabled={readOnly} onChange={(v) => patch("maxLength", v)} />
             <LengthSelect label="新用户默认" value={settings.defaultLength} options={lengths(minDefault, hardMax)} disabled={readOnly} onChange={(v) => patch("defaultLength", v)} />
           </div>
+          <LeadingZeroSelect value={settings.leadingZero ?? "allow"} disabled={readOnly} onChange={(v) => patch("leadingZero", v)} />
         </SectionCard>
       </div>
 
@@ -298,6 +308,36 @@ export function NumberSettingsPanel({
         onSaved={onSaved}
         onOpenIssues={onOpenRules}
       />
+    </div>
+  );
+}
+
+/** 首位为 0 的号码（含一位的 0）：默认号永远不发这类号，这里决定用户能不能拿 */
+function LeadingZeroSelect({
+  value,
+  disabled,
+  onChange
+}: {
+  value: NumberLeadingZero;
+  disabled?: boolean;
+  onChange: (value: NumberLeadingZero) => void;
+}) {
+  const current = LEADING_ZERO_OPTIONS.find((option) => option.value === value) ?? LEADING_ZERO_OPTIONS[0];
+  return (
+    <div className="mt-3 space-y-1.5">
+      <Label className="text-[11px] font-medium">首位为 0 的号码</Label>
+      <Select value={current.value} onValueChange={(next) => onChange(next as NumberLeadingZero)} disabled={disabled}>
+        <SelectTrigger size="sm" className="h-8 w-full text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {LEADING_ZERO_OPTIONS.map((option) => (
+            <SelectItem key={option.value} value={option.value} className="text-xs" title={option.hint}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }

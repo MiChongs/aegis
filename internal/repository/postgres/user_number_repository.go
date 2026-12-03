@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -135,7 +136,7 @@ VALUES ($1, $2, $3, $4, $5)`, appID, truncateColumn(operator, 128), summaryRaw, 
 // UserNumberRecord 一个用户当前的号码。
 type UserNumberRecord struct {
 	UserID    int64
-	Number    int64
+	Number    string
 	Tier      int
 	ChangedAt *time.Time
 	// BoostSeconds 本轮冷却已被加速卡减掉的秒数（下一次自己换号时清零）
@@ -158,8 +159,8 @@ FROM users WHERE appid = $1 AND id = $2`,
 }
 
 // GetUserNumbers 一批用户的号码（主键 → 号码），不存在的不出现在结果里。
-func (r *Repository) GetUserNumbers(ctx context.Context, appID int64, userIDs []int64) (map[int64]int64, error) {
-	out := make(map[int64]int64, len(userIDs))
+func (r *Repository) GetUserNumbers(ctx context.Context, appID int64, userIDs []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(userIDs))
 	if len(userIDs) == 0 {
 		return out, nil
 	}
@@ -169,7 +170,8 @@ func (r *Repository) GetUserNumbers(ctx context.Context, appID int64, userIDs []
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, number int64
+		var id int64
+		var number string
 		if err := rows.Scan(&id, &number); err != nil {
 			return nil, err
 		}
@@ -179,7 +181,7 @@ func (r *Repository) GetUserNumbers(ctx context.Context, appID int64, userIDs []
 }
 
 // FindUserIDByNumber 号码 → 用户主键；没人用时返回 0。
-func (r *Repository) FindUserIDByNumber(ctx context.Context, appID, number int64) (int64, error) {
+func (r *Repository) FindUserIDByNumber(ctx context.Context, appID int64, number string) (int64, error) {
 	var id int64
 	err := r.pool.QueryRow(ctx, `SELECT id FROM users WHERE appid = $1 AND number = $2`, appID, number).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -380,11 +382,11 @@ func (a UserNumberAvailability) OwnFrozen(userID int64) bool {
 }
 
 // CheckUserNumber 号码当前的占用情况。
-func (r *Repository) CheckUserNumber(ctx context.Context, appID, number int64) (UserNumberAvailability, error) {
+func (r *Repository) CheckUserNumber(ctx context.Context, appID int64, number string) (UserNumberAvailability, error) {
 	return checkUserNumber(ctx, r.pool, appID, number)
 }
 
-func checkUserNumber(ctx context.Context, q numberQuerier, appID, number int64) (UserNumberAvailability, error) {
+func checkUserNumber(ctx context.Context, q numberQuerier, appID int64, number string) (UserNumberAvailability, error) {
 	var out UserNumberAvailability
 	err := q.QueryRow(ctx, `SELECT id FROM users WHERE appid = $1 AND number = $2`, appID, number).Scan(&out.OwnerID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -404,22 +406,23 @@ FROM user_number_holds WHERE appid = $1 AND number = $2 AND (expires_at IS NULL 
 }
 
 // FreeUserNumbers 一批号码里还没人用、也没有生效占用的（保持输入顺序）。
-func (r *Repository) FreeUserNumbers(ctx context.Context, appID int64, numbers []int64) ([]int64, error) {
+func (r *Repository) FreeUserNumbers(ctx context.Context, appID int64, numbers []string) ([]string, error) {
 	if len(numbers) == 0 {
 		return nil, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT n FROM unnest($2::bigint[]) WITH ORDINALITY AS t(n, ord)
-WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.appid = $1 AND u.number = t.n)
-  AND NOT EXISTS (SELECT 1 FROM user_number_holds h WHERE h.appid = $1 AND h.number = t.n
+	// number::text 在列是 TEXT 时不产生转换（照走唯一索引）；迁移 000187 之前列还是 BIGINT 时也能跑
+	rows, err := r.pool.Query(ctx, `SELECT n FROM unnest($2::text[]) WITH ORDINALITY AS t(n, ord)
+WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.appid = $1 AND u.number::text = t.n)
+  AND NOT EXISTS (SELECT 1 FROM user_number_holds h WHERE h.appid = $1 AND h.number::text = t.n
                   AND (h.expires_at IS NULL OR h.expires_at > NOW()))
 ORDER BY ord`, appID, numbers)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
+	var out []string
 	for rows.Next() {
-		var n int64
+		var n string
 		if err := rows.Scan(&n); err != nil {
 			return nil, err
 		}
@@ -431,7 +434,7 @@ ORDER BY ord`, appID, numbers)
 // ── 换号 ──
 
 type lockedUserNumber struct {
-	number    int64
+	number    string
 	tier      int
 	changedAt *time.Time
 	boost     int64
@@ -458,8 +461,8 @@ func cooldownErr(settings usernumber.Settings, cur lockedUserNumber, now time.Ti
 
 type numberSwitch struct {
 	appID, userID  int64
-	oldNumber      int64
-	newNumber      int64
+	oldNumber      string
+	newNumber      string
 	tier           int
 	source         string
 	rightKind      string
@@ -501,7 +504,7 @@ WHERE appid = $1 AND id = $2`, sw.appID, sw.userID, sw.newNumber, sw.tier, chang
 			return nil, err
 		}
 	}
-	if sw.freezeDays > 0 && sw.oldNumber > 0 {
+	if sw.freezeDays > 0 && sw.oldNumber != "" {
 		if _, err := tx.Exec(ctx, `INSERT INTO user_number_holds (appid, number, kind, tier, user_id, note, expires_at, created_by)
 VALUES ($1, $2, 'frozen', (SELECT number_tier FROM users WHERE id = $3), $3, '换号后冻结', $4, 'system')
 ON CONFLICT (appid, number) DO UPDATE
@@ -514,7 +517,7 @@ WHERE user_number_holds.kind <> 'reserved'`,
 	}
 	h := &usernumber.History{AppID: sw.appID, UserID: sw.userID, NewNumber: sw.newNumber, Tier: sw.tier, Source: sw.source,
 		RightKind: sw.rightKind, RightLvl: sw.rightLevel, RuleID: sw.ruleID, Operator: sw.operator, Note: sw.note}
-	if sw.oldNumber > 0 {
+	if sw.oldNumber != "" {
 		old := sw.oldNumber
 		h.OldNumber = &old
 	}
@@ -601,7 +604,7 @@ func (r *Repository) ChangeUserNumber(ctx context.Context, req usernumber.Change
 				}
 			}
 			if err := consumeUserNumberRightTx(ctx, tx, req.AppID, req.UserID, kind, level, usernumber.OriginChange,
-				strconv.FormatInt(req.Number, 10), "", ErrUserNumberNoRight); err != nil {
+				req.Number, "", ErrUserNumberNoRight); err != nil {
 				return err
 			}
 			sw.rightKind, sw.rightLevel = kind, level
@@ -678,7 +681,7 @@ WHERE appid = $1 AND user_id = $2 AND origin = 'boost' AND ref = $3 LIMIT 1`, ap
 	return result, nil
 }
 
-func pickFromDrawTx(ctx context.Context, tx pgx.Tx, appID, userID, drawID, number int64, now time.Time) error {
+func pickFromDrawTx(ctx context.Context, tx pgx.Tx, appID, userID, drawID int64, number string, now time.Time) error {
 	var status string
 	var expiresAt time.Time
 	var raw []byte
@@ -694,7 +697,7 @@ WHERE id = $1 AND appid = $2 AND user_id = $3 FOR UPDATE`, drawID, appID, userID
 		return ErrUserNumberDrawNotFound
 	}
 	var candidates []usernumber.Candidate
-	_ = json.Unmarshal(raw, &candidates)
+	candidates = decodeUserNumberCandidates(raw)
 	found := false
 	for _, c := range candidates {
 		if c.Number == number {
@@ -793,7 +796,7 @@ VALUES ($1, $2, $3, 'open', $4, $5) RETURNING id`, appID, userID, luck, now, exp
 			if len(draw.Candidates) >= want {
 				break
 			}
-			if digits := len(strconv.FormatInt(c.Number, 10)); digits <= usernumber.ShortMaxLength {
+			if digits := len(c.Number); digits <= usernumber.ShortMaxLength {
 				if err := checkShortQuotaTx(ctx, tx, appID, userID, c.Number, settings.Short.Quota(digits)); err != nil {
 					if errors.Is(err, ErrUserNumberQuota) {
 						continue
@@ -914,7 +917,7 @@ FROM user_number_draws d WHERE `+where+fmt.Sprintf(` ORDER BY d.created_at DESC,
 		if err := rows.Scan(&d.ID, &d.AppID, &d.UserID, &raw, &d.Luck, &d.Status, &d.Picked, &d.CreatedAt, &d.ExpiresAt, &d.ClosedAt); err != nil {
 			return nil, 0, err
 		}
-		_ = json.Unmarshal(raw, &d.Candidates)
+		d.Candidates = decodeUserNumberCandidates(raw)
 		if d.Candidates == nil {
 			d.Candidates = []usernumber.Candidate{}
 		}
@@ -1027,8 +1030,8 @@ FROM user_number_holds WHERE `+where+fmt.Sprintf(` ORDER BY created_at DESC, num
 }
 
 // ReserveUserNumbers 把一批号码设为保留号（已有人在用的跳过；覆盖冻结与候选）。返回实际保留的号码。
-func (r *Repository) ReserveUserNumbers(ctx context.Context, appID int64, holds []usernumber.Hold, operator string) ([]int64, error) {
-	var added []int64
+func (r *Repository) ReserveUserNumbers(ctx context.Context, appID int64, holds []usernumber.Hold, operator string) ([]string, error) {
+	var added []string
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		for _, h := range holds {
 			tag, err := tx.Exec(ctx, `INSERT INTO user_number_holds (appid, number, kind, tier, note, expires_at, created_by)
@@ -1051,7 +1054,7 @@ SET kind = 'reserved', tier = EXCLUDED.tier, user_id = NULL, draw_id = NULL, not
 }
 
 // ReleaseUserNumberHold 删掉一条占用（保留、冻结或候选）。返回是否删到。
-func (r *Repository) ReleaseUserNumberHold(ctx context.Context, appID, number int64) (bool, error) {
+func (r *Repository) ReleaseUserNumberHold(ctx context.Context, appID int64, number string) (bool, error) {
 	tag, err := r.pool.Exec(ctx, `DELETE FROM user_number_holds WHERE appid = $1 AND number = $2`, appID, number)
 	if err != nil {
 		return false, err
@@ -1190,7 +1193,7 @@ func assignNumberRewardTx(ctx context.Context, tx pgx.Tx, appID, userID int64, t
 	}
 	cls := usernumber.Classify(number, &settings)
 	quota := 0
-	if digits := len(strconv.FormatInt(number, 10)); digits <= usernumber.ShortMaxLength {
+	if digits := len(number); digits <= usernumber.ShortMaxLength {
 		// 物品发放发短号要应用允许（短号设置的「物品发放可发」），并占配额；管理员指定不受这两条限制
 		if !settings.Short.Grant {
 			return "", ErrUserNumberShortClosed
@@ -1206,4 +1209,30 @@ func assignNumberRewardTx(ctx context.Context, tx pgx.Tx, appID, userID int64, t
 		return "", err
 	}
 	return "（" + cls.TierName + "）", nil
+}
+
+// decodeUserNumberCandidates 摇号单里的候选。迁移 000187 之前写下的单里号码是 JSON 数字，之后是字符串（首位的 0
+// 才留得住），两种都认；号码是数字时按十进制原样转成字符串。解不开的返回空列表。
+func decodeUserNumberCandidates(raw []byte) []usernumber.Candidate {
+	var items []struct {
+		Number   json.RawMessage `json:"number"`
+		Tier     int             `json:"tier"`
+		Patterns []string        `json:"patterns,omitempty"`
+		Rule     string          `json:"rule,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return []usernumber.Candidate{}
+	}
+	out := make([]usernumber.Candidate, 0, len(items))
+	for _, item := range items {
+		var number string
+		if err := json.Unmarshal(item.Number, &number); err != nil {
+			number = strings.TrimSpace(string(item.Number))
+		}
+		if !usernumber.IsNumberText(number) {
+			continue
+		}
+		out = append(out, usernumber.Candidate{Number: number, Tier: item.Tier, Patterns: item.Patterns, Rule: item.Rule})
+	}
+	return out
 }

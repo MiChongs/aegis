@@ -34,13 +34,14 @@ async def test_lists(backend, call):
 
 
 async def test_inspect_rejects_bad_number(call_error):
-    await call_error("numbers_inspect", {"app": "demo", "number": "01234"})
-    await call_error("numbers_inspect", {"app": "demo", "number": "0"})
+    await call_error("numbers_inspect", {"app": "demo", "number": "12a"})
+    await call_error("numbers_inspect", {"app": "demo", "number": ""})
     await call_error("numbers_inspect", {"app": "demo", "number": "1234567890123"})
 
 
-async def test_inspect_accepts_short_numbers(backend, call):
-    for number in ("8", "66", "520", "1314"):
+async def test_inspect_accepts_short_and_leading_zero_numbers(backend, call):
+    # 首位为 0 的号原样传：「007」不是「7」
+    for number in ("8", "66", "520", "1314", "0", "007", "012345678901"):
         await call("numbers_inspect", {"app": "demo", "number": number})
         assert backend.last().query == {"number": number}
 
@@ -62,6 +63,10 @@ async def test_save_settings_merges_current(backend, call, call_error):
 
     await call("numbers_save_settings", {"app": "demo", "pattern_tiers": {"mirror": None, "aabb": None}})
     assert "patternTiers" not in backend.last().json
+
+    await call("numbers_save_settings", {"app": "demo", "leading_zero": "admin"})
+    assert backend.last().json["leadingZero"] == "admin" and backend.last().json["cooldownDays"] == 7
+    await call_error("numbers_save_settings", {"app": "demo", "leading_zero": "maybe"})
 
     await call("numbers_save_settings", {"app": "demo", "boost_hours": 0})
     assert backend.last().json["boostHours"] == 0 and backend.last().json["cooldownDays"] == 7
@@ -119,7 +124,9 @@ async def test_reserve_release(backend, call, call_error):
     await call("numbers_reserve", {"app": "demo", "numbers": ["99999"]})
     assert backend.last().json == {"numbers": ["99999"]}
     await call_error("numbers_reserve", {"app": "demo", "numbers": []})
-    await call_error("numbers_reserve", {"app": "demo", "numbers": ["0999"]})
+    await call_error("numbers_reserve", {"app": "demo", "numbers": ["09a9"]})
+    await call("numbers_reserve", {"app": "demo", "numbers": ["0999"]})
+    assert backend.last().json == {"numbers": ["0999"]}, "首位为 0 的号原样传"
     await call("numbers_release", {"app": "demo", "number": "88888"})
     assert (backend.last().method, backend.last().path) == ("DELETE", f"{BASE}/holds/88888")
 

@@ -11,8 +11,8 @@ type User struct {
 	// PublicID 对外用户 ID：随机 16 位数字，建号时由数据库发放、终生不变、注销后不复用。
 	// 用户与第三方能看到的地方一律给它，ID 只在服务端内部与管理端使用（docs/user-public-id.md）。
 	PublicID int64 `json:"publicId"`
-	// Number 号码：5–12 位、按应用唯一、可以更换（docs/user-number.md）。用户看到、搜索的是它，令牌与第三方不挂在它上面
-	Number          int64      `json:"number"`
+	// Number 号码：1–12 位数字串（首位可以是 0）、按应用唯一、可以更换（docs/user-number.md）。用户看到、搜索的是它，令牌与第三方不挂在它上面
+	Number          string     `json:"number"`
 	NumberTier      int        `json:"numberTier"`
 	AppID           int64      `json:"appid"`
 	Account         string     `json:"account"`
@@ -509,7 +509,7 @@ type AdminUserView struct {
 	// PublicID 对外用户 ID（用户在 App 里看到、报给客服的那个号）
 	PublicID int64 `json:"publicId"`
 	// Number 号码（docs/user-number.md），NumberTier 换号时判定的等级
-	Number          int64      `json:"number"`
+	Number          string     `json:"number"`
 	NumberTier      int        `json:"numberTier"`
 	AppID           int64      `json:"appid"`
 	Account         string     `json:"account"`
@@ -579,7 +579,7 @@ type AutoSignCandidate struct {
 type MyView struct {
 	ID int64 `json:"id"`
 	// Number 号码（docs/user-number.md）：展示与查找用，可以更换；id 仍是终生不变的对外 ID
-	Number              int64  `json:"number"`
+	Number              string `json:"number"`
 	NumberTier          int    `json:"numberTier"`
 	AppID               int64  `json:"appid"`
 	Account             string `json:"account"`

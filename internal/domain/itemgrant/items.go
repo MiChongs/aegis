@@ -302,7 +302,7 @@ func ValidateItem(item Item) error {
 	case ValueText:
 		if item.Type == ItemNumberAssign {
 			if !validNumberText(item.Text) {
-				return fmt.Errorf("「%s」需要填写 1–12 位、不以 0 开头的纯数字", spec.Label)
+				return fmt.Errorf("「%s」需要填写 1–12 位纯数字（首位可以是 0）", spec.Label)
 			}
 			return nil
 		}

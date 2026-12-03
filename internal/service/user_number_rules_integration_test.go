@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -127,7 +128,7 @@ VALUES ($1, $2, $3, '会员', 30, 'admin', NOW() + INTERVAL '30 days', $4)`, "UN
 		t.Fatalf("svip change result (cooldown 0 via profile): %+v", res)
 	}
 	rec, _ := pg.GetUserNumber(ctx, appID, star)
-	if rec.Number != 3377 || rec.Rule != "svip4" {
+	if rec.Number != "3377" || rec.Rule != "svip4" {
 		t.Fatalf("rule recorded on user: %+v", rec)
 	}
 
@@ -175,9 +176,9 @@ VALUES ($1, $2, $3, '会员', 30, 'admin', NOW() + INTERVAL '30 days', $4)`, "UN
 		t.Fatal(err)
 	}
 	for _, c := range drawn.Draw.Candidates {
-		d := strconv.FormatInt(c.Number, 10)
+		d := c.Number
 		if len(d) <= 4 || d[len(d)-2:] == "77" {
-			t.Fatalf("guest drew a number reserved by rules: %d", c.Number)
+			t.Fatalf("guest drew a number reserved by rules: %s", c.Number)
 		}
 	}
 
@@ -202,10 +203,10 @@ VALUES ($1, $2, $3, '会员', 30, 'admin', NOW() + INTERVAL '30 days', $4)`, "UN
 		t.Fatalf("second sweep: %+v %v", sweep, err)
 	}
 	rec, _ = pg.GetUserNumber(ctx, appID, star)
-	if rec.Number == 3377 || rec.Rule != "" || len(strconv.FormatInt(rec.Number, 10)) != draft.DefaultLength {
+	if rec.Number == "3377" || rec.Rule != "" || len(rec.Number) != draft.DefaultLength || rec.Number[0] == '0' {
 		t.Fatalf("reclaimed into plain number: %+v", rec)
 	}
-	hold, _ := pg.CheckUserNumber(ctx, appID, 3377)
+	hold, _ := pg.CheckUserNumber(ctx, appID, "3377")
 	if hold.Hold == nil || hold.Hold.Kind != usernumber.HoldFrozen || hold.Hold.UserID == nil || *hold.Hold.UserID != star {
 		t.Fatalf("old number frozen for owner: %+v", hold.Hold)
 	}
@@ -243,19 +244,23 @@ VALUES ($1, $2, $3, '会员', 30, 'admin', NOW() + INTERVAL '30 days', $4)`, "UN
 		id := insertTestUser(t, ctx, pool, appID, "unr-new-"+strconv.Itoa(i), "0")
 		r, _ := pg.GetUserNumber(ctx, appID, id)
 		if !settings.IsPlainDefault(r.Number) {
-			t.Fatalf("default number %d is not plain under rules", r.Number)
+			t.Fatalf("default number %s is not plain under rules", r.Number)
 		}
 	}
 	// 发号排除的 SQL 与 Go 的规则判定一致：Go 判为不能白送的默认位数号，SQL 一定也排除
 	rnd := rand.New(rand.NewPCG(11, 12))
-	for range 3000 {
-		n := int64(100000000 + rnd.IntN(900000000))
+	for i := range 3000 {
+		// 一成的样本首位是 0：SQL 一律不放行（默认号首位不为 0），Go 也一律判不能白送
+		n := strconv.Itoa(100000000 + rnd.IntN(900000000))
+		if i%10 == 0 {
+			n = "0" + n[1:]
+		}
 		var plain bool
-		if err := pool.QueryRow(ctx, `SELECT aegis_user_number_is_plain($1, $2)`, n, settings.PlainDeny).Scan(&plain); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT aegis_user_number_plain($1, $2)`, n, settings.PlainDeny).Scan(&plain); err != nil {
 			t.Fatal(err)
 		}
 		if plain && !settings.IsPlainDefault(n) {
-			t.Fatalf("SQL lets %d through but Go says it is not plain", n)
+			t.Fatalf("SQL lets %s through but Go says it is not plain", n)
 		}
 	}
 
@@ -273,8 +278,8 @@ VALUES ($1, $2, $3, '会员', 30, 'admin', NOW() + INTERVAL '30 days', $4)`, "UN
 	}
 	hits := 0
 	for range 4000 {
-		n := int64(100000000 + rnd.IntN(900000000))
-		d := strconv.FormatInt(n, 10)
+		n := strconv.Itoa(100000000 + rnd.IntN(900000000))
+		d := n
 		matched := false
 		for i := range probe.Rules {
 			if probe.Rules[i].Match.Matches(d) {
@@ -286,11 +291,11 @@ VALUES ($1, $2, $3, '会员', 30, 'admin', NOW() + INTERVAL '30 days', $4)`, "UN
 		}
 		hits++
 		var plain bool
-		if err := pool.QueryRow(ctx, `SELECT aegis_user_number_is_plain($1, $2)`, n, probe.PlainDeny).Scan(&plain); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT aegis_user_number_plain($1, $2)`, n, probe.PlainDeny).Scan(&plain); err != nil {
 			t.Fatal(err)
 		}
 		if plain {
-			t.Fatalf("SQL deny %v misses %d", probe.PlainDeny, n)
+			t.Fatalf("SQL deny %v misses %s", probe.PlainDeny, n)
 		}
 	}
 	if hits == 0 {
@@ -325,9 +330,9 @@ VALUES ($1, $2, $3, '会员', 30, 'admin', NOW() + INTERVAL '30 days', $4)`, "UN
 		t.Fatalf("rule stats: %+v %v", stats, err)
 	}
 
-	// 批量保留 3 位 AABB 不成立（模板 4 位）→ 按位数保留全部空闲的 3 位号
+	// 批量保留 3 位 AABB 不成立（模板 4 位）→ 按位数保留全部空闲的 3 位号（首位为 0 的「000」–「099」也算，共 1000 个）
 	reserved, err := numbers.BulkReserve(ctx, appID, UserNumberBulkReserveRequest{Lengths: []int{3}, Note: "预留"}, "tester")
-	if err != nil || len(reserved.Reserved) != 900 {
+	if err != nil || len(reserved.Reserved) != 1000 || !slices.Contains(reserved.Reserved, "000") || !slices.Contains(reserved.Reserved, "007") {
 		t.Fatalf("bulk reserve: %d %v", len(reserved.Reserved), err)
 	}
 }

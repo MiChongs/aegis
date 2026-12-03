@@ -69,7 +69,7 @@ export function NumberText({
   className?: string;
   size?: "sm" | "lg";
 }) {
-  if (number === null || number === undefined || number === "" || number === 0) {
+  if (number === null || number === undefined || number === "") {
     return <span className="text-muted-foreground">—</span>;
   }
   return (
@@ -83,7 +83,7 @@ export function NumberText({
 }
 
 /** 列表里的小号码标签：普通号灰色，靓号用等级色 */
-export function NumberChip({ number, tier, className }: { number?: number | null; tier?: number | null; className?: string }) {
+export function NumberChip({ number, tier, className }: { number?: string | null; tier?: number | null; className?: string }) {
   if (!number) return null;
   const pretty = (tier ?? 0) > 0;
   const spec = numberTierOf(tier);

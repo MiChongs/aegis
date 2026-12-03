@@ -113,7 +113,7 @@ type LoginResult struct {
 	// PublicUserID 对外用户 ID，响应里的 userId 就是它（docs/user-public-id.md）
 	PublicUserID int64 `json:"userId"`
 	// Number 号码（docs/user-number.md）：展示用，可以更换
-	Number               int64                  `json:"number,omitempty"`
+	Number               string                 `json:"number,omitempty"`
 	Account              string                 `json:"account"`
 	Provider             string                 `json:"provider,omitempty"`
 	RequiresSecondFactor bool                   `json:"requiresSecondFactor,omitempty"`

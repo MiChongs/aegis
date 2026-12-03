@@ -10,7 +10,7 @@ import (
 // 每条规律有一个默认等级，应用可以改它落在哪一级，或者停用（PatternTiers 里写 -1）。
 // 命中多条时取最高的一级；一条都不命中是普通号。
 //
-// 数据库里发默认号的函数（迁移 000165 的 aegis_user_number_is_plain）按这些规律的**超集**过滤：
+// 数据库里发默认号的函数（迁移 000187 的 aegis_user_number_plain）按这些规律的**超集**过滤：
 // 凡是它放行的默认位数号码，这里一定判普通（TestPlainFilterIsSuperset 钉住）。
 // 所以新增规律时，要么它在默认位数（8–12 位）下本来就被那个函数挡住，要么同步改那个函数。
 
@@ -30,25 +30,26 @@ type Pattern struct {
 
 // 规律键。
 const (
-	PatternAllSame    = "all_same"
-	PatternLen1       = "len1"
-	PatternLen2       = "len2"
-	PatternLen3       = "len3"
-	PatternLen4       = "len4"
-	PatternLen5       = "len5"
-	PatternLen6       = "len6"
-	PatternLen7       = "len7"
-	PatternLeopard5   = "leopard5"
-	PatternRun4       = "run4"
-	PatternStraight4  = "straight4"
-	PatternYearTail   = "year_tail"
-	PatternRun3Tail   = "run3_tail"
-	PatternAABB       = "aabb"
-	PatternABAB       = "abab"
-	PatternLuckyTail  = "lucky_tail"
-	PatternMirror     = "mirror"
-	PatternDisabled   = -1
-	maxPatternRetries = 400
+	PatternAllSame     = "all_same"
+	PatternLen1        = "len1"
+	PatternLen2        = "len2"
+	PatternLen3        = "len3"
+	PatternLen4        = "len4"
+	PatternLen5        = "len5"
+	PatternLen6        = "len6"
+	PatternLen7        = "len7"
+	PatternLeopard5    = "leopard5"
+	PatternRun4        = "run4"
+	PatternStraight4   = "straight4"
+	PatternYearTail    = "year_tail"
+	PatternRun3Tail    = "run3_tail"
+	PatternAABB        = "aabb"
+	PatternABAB        = "abab"
+	PatternLuckyTail   = "lucky_tail"
+	PatternMirror      = "mirror"
+	PatternLeadingZero = "leading_zero"
+	PatternDisabled    = -1
+	maxPatternRetries  = 400
 )
 
 var luckyTails = []string{"520", "1314", "168", "518", "666", "888", "999"}
@@ -104,6 +105,10 @@ var patterns = []Pattern{
 	{Key: PatternABAB, Name: "ABAB", Example: "507373219", DefaultTier: TierFine,
 		match: hasABAB,
 		build: func(n int, r Rand) string { a, b := twoDigits(r); return embed(n, string([]byte{a, b, a, b}), r) }},
+	// 首位为 0：默认号永远不发这类号（数据库的普通号过滤要求首位是 1–9），用户能不能拿看应用的 leadingZero
+	{Key: PatternLeadingZero, Name: "零字头号", Example: "007", DefaultTier: TierFine,
+		match: HasLeadingZero,
+		build: func(n int, r Rand) string { return "0" + anyDigits(n-1, r) }},
 	{Key: PatternLuckyTail, Name: "吉利尾号", Example: "730261314", DefaultTier: TierFine,
 		match: func(d string) bool {
 			return slices.ContainsFunc(luckyTails, func(t string) bool { return len(d) > len(t) && d[len(d)-len(t):] == t })
@@ -144,7 +149,7 @@ func PatternName(key string) string {
 
 // Classification 一个号码的等级与命中的规律（按等级由高到低）。
 type Classification struct {
-	Number   int64    `json:"number"`
+	Number   string   `json:"number"`
 	Tier     int      `json:"tier"`
 	TierName string   `json:"tierName"`
 	Patterns []string `json:"patterns"`
@@ -153,8 +158,8 @@ type Classification struct {
 }
 
 // Classify 判一个号码的等级。号码本身合法与否不在这里判（见 Settings.ValidNumber）。
-func Classify(number int64, settings *Settings) Classification {
-	digits := strconv.FormatInt(number, 10)
+func Classify(number string, settings *Settings) Classification {
+	digits := number
 	type hit struct {
 		key  string
 		tier int
@@ -286,6 +291,23 @@ func randomDigits(n int, r Rand) string {
 	return string(b)
 }
 
+// anyDigits n 位随机数字，首位也可以是 0（n 为 0 时是空串）。
+func anyDigits(n int, r Rand) string {
+	b := make([]byte, max(n, 0))
+	for i := range b {
+		b[i] = byte('0' + r.IntN(10))
+	}
+	return string(b)
+}
+
+// digitsFor 造一个 n 位的随机号：用户能拿首位为 0 的号时首位也随机，否则首位非 0。
+func digitsFor(n int, settings *Settings, r Rand) string {
+	if settings.zeroForUsers() {
+		return anyDigits(n, r)
+	}
+	return randomDigits(n, r)
+}
+
 func twoDigits(r Rand) (byte, byte) {
 	a := byte('0' + r.IntN(10))
 	b := byte('0' + r.IntN(9))
@@ -295,7 +317,7 @@ func twoDigits(r Rand) (byte, byte) {
 	return a, b
 }
 
-// embed 在 n 位随机数里随机位置嵌入一段；落在首位时这段不能以 0 开头（否则整体右移一位）。
+// embed 在 n 位随机数（首位非 0）里随机位置嵌入一段；落在首位时这段不以 0 开头（零字头号由「零字头」规律与规则去造）。
 func embed(n int, part string, r Rand) string {
 	if len(part) >= n {
 		return part[:n]
@@ -347,28 +369,31 @@ func buildMirror(n int, r Rand) string {
 }
 
 // BuildNumber 按一条规律造一个 length 位的号码（位数被规律固定时用规律的位数）。
-func BuildNumber(p Pattern, length int, r Rand) int64 {
+func BuildNumber(p Pattern, length int, r Rand) string {
 	if len(p.lengths) > 0 {
 		length = p.lengths[0]
 	}
-	n, _ := strconv.ParseInt(p.build(length, r), 10, 64)
-	return n
+	if length < 1 {
+		return ""
+	}
+	return p.build(length, r)
 }
 
-// PlainNumber 一个 length 位、在 settings 下判普通的号码（最多试若干次，失败返回 0）。
-func PlainNumber(length int, settings *Settings, r Rand) int64 {
+// PlainNumber 一个 length 位、在 settings 下判普通的号码（最多试若干次，失败返回空串）。
+// 「零字头」规律停用且应用开放首位为 0 时，首位为 0 的普通号也会造出来。
+func PlainNumber(length int, settings *Settings, r Rand) string {
 	for range maxPatternRetries {
-		n, _ := strconv.ParseInt(randomDigits(length, r), 10, 64)
+		n := digitsFor(length, settings, r)
 		if Classify(n, settings).Tier == TierCommon {
 			return n
 		}
 	}
-	return 0
+	return ""
 }
 
 // NumberOfTier 造一个恰好落在 tier 级的号码：从这一级的规律里随机挑一条来造，造出来再判一次
-// （顺手命中了更高的规律就重来）。这一级没有可用规律时返回 0。
-func NumberOfTier(tier int, settings *Settings, r Rand) int64 {
+// （顺手命中了更高的规律就重来）。这一级没有可用规律时返回空串。
+func NumberOfTier(tier int, settings *Settings, r Rand) string {
 	if tier == TierCommon {
 		return PlainNumber(settings.DefaultLength, settings, r)
 	}
@@ -380,10 +405,13 @@ func NumberOfTier(tier int, settings *Settings, r Rand) int64 {
 		if len(p.lengths) > 0 && !settings.lengthAllowed(p.lengths[0]) {
 			continue
 		}
+		if p.Key == PatternLeadingZero && !settings.zeroForUsers() {
+			continue
+		}
 		pool = append(pool, p)
 	}
 	if len(pool) == 0 {
-		return 0
+		return ""
 	}
 	for range maxPatternRetries {
 		p := pool[r.IntN(len(pool))]
@@ -396,24 +424,24 @@ func NumberOfTier(tier int, settings *Settings, r Rand) int64 {
 			return n
 		}
 	}
-	return 0
+	return ""
 }
 
 // ContainingNumbers 自选时的联想：把 part 嵌进默认位数的随机号里，返回最多 count 个合法号码（未判占用）。
-// part 本身就是合法位数时它排第一个。
-func ContainingNumbers(part string, count int, settings *Settings, r Rand) []int64 {
-	seen := map[int64]bool{}
-	var out []int64
-	add := func(n int64) {
-		if n > 0 && !seen[n] && settings.ValidNumber(n) == nil {
+// part 本身就是一个号码时它排第一个（首位的 0 原样保留：输入「007」联想的第一个就是「007」）。
+func ContainingNumbers(part string, count int, settings *Settings, r Rand) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(n string) {
+		if n != "" && !seen[n] && settings.ValidNumber(n) == nil {
 			seen[n] = true
 			out = append(out, n)
 		}
 	}
-	// 输入本身就是一个号码时排第一个（短号、普通区之外的位数也给出来，能不能拿由调用方按规则判）
-	if n, err := strconv.ParseInt(part, 10, 64); err == nil && part != "" && part[0] != '0' && len(part) <= HardMaxLength && !seen[n] {
-		seen[n] = true
-		out = append(out, n)
+	// 输入本身就是一个号码时排第一个（短号、普通区之外的位数、首位为 0 的也给出来，能不能拿由调用方按规则判）
+	if IsNumberText(part) {
+		seen[part] = true
+		out = append(out, part)
 	}
 	length := max(settings.DefaultLength, len(part))
 	for i := 0; len(out) < count && i < count*20; i++ {
@@ -429,8 +457,7 @@ func ContainingNumbers(part string, count int, settings *Settings, r Rand) []int
 		if s == "" {
 			break
 		}
-		n, _ := strconv.ParseInt(s, 10, 64)
-		add(n)
+		add(s)
 	}
 	return out
 }

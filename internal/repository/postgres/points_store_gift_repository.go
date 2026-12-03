@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"aegis/internal/domain/usernumber"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,7 +99,7 @@ type PointsStoreGiftAccount struct {
 	Inactive bool
 }
 
-const giftAccountSQL = `SELECT u.id, COALESCE(u.public_id, 0), COALESCE(u.number, 0), u.account,
+const giftAccountSQL = `SELECT u.id, COALESCE(u.public_id, 0), COALESCE(u.number::text, ''), u.account,
        COALESCE(p.nickname, ''), COALESCE(p.avatar, ''), u.created_at,
        (NOT u.enabled OR (u.disabled_end_time IS NOT NULL AND u.disabled_end_time > NOW())
         OR EXISTS (SELECT 1 FROM user_account_bans b WHERE b.appid = u.appid AND b.user_id = u.id AND b.status = 'active'
@@ -131,16 +132,20 @@ func (r *Repository) PointsStoreGiftAccount(ctx context.Context, appID, userID i
 // 对外 ID 是 16 位、号码最多 12 位，两者不会撞：客户端从候选列表里选的人带对外 ID，手输的是号码。
 func (r *Repository) FindPointsStoreGiftRecipient(ctx context.Context, appID int64, key string) (int64, error) {
 	key = strings.TrimSpace(key)
-	value, err := strconv.ParseInt(key, 10, 64)
-	if err != nil || value <= 0 {
-		return 0, nil
-	}
+	// 号码是数字串、按原样比（「007」不是「7」）；对外 ID 是 16 位整数
+	var arg any = key
 	column := "number"
 	if len(key) >= 16 {
-		column = "public_id"
+		value, err := strconv.ParseInt(key, 10, 64)
+		if err != nil || value <= 0 {
+			return 0, nil
+		}
+		column, arg = "public_id", value
+	} else if !usernumber.IsNumberText(key) {
+		return 0, nil
 	}
 	var id int64
-	err = r.pool.QueryRow(ctx, `SELECT id FROM users WHERE appid = $1 AND `+column+` = $2`, appID, value).Scan(&id)
+	err := r.pool.QueryRow(ctx, `SELECT id FROM users WHERE appid = $1 AND `+column+` = $2`, appID, arg).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -173,7 +178,7 @@ func (r *Repository) PointsStoreGiftCandidates(ctx context.Context, appID, userI
 ), ranked AS (
     SELECT DISTINCT ON (uid) uid, relation, at FROM c WHERE uid <> $2 ORDER BY uid, prio, at DESC
 )
-SELECT u.id, COALESCE(u.public_id, 0), COALESCE(u.number, 0), COALESCE(p.nickname, ''), COALESCE(p.avatar, ''),
+SELECT u.id, COALESCE(u.public_id, 0), COALESCE(u.number::text, ''), COALESCE(p.nickname, ''), COALESCE(p.avatar, ''),
        ranked.relation, ranked.at
 FROM ranked JOIN users u ON u.id = ranked.uid AND u.appid = $1
 LEFT JOIN user_profiles p ON p.user_id = u.id
@@ -356,8 +361,8 @@ g.status, g.risk_action, g.risk_hits, g.risk_facts, COALESCE(g.risk_decision_id,
 COALESCE(g.device_id, ''), COALESCE(g.client_ip, ''), COALESCE(g.review_note, ''), COALESCE(g.reviewed_by, ''), g.reviewed_at,
 COALESCE(g.revoke_note, ''), COALESCE(g.revoked_by, ''), g.revoked_at, g.revocation, COALESCE(g.refund_transaction_no, ''),
 g.created_at, g.updated_at,
-COALESCE(su.public_id, 0), COALESCE(su.number, 0), COALESCE(su.account, ''), COALESCE(sp.nickname, ''), COALESCE(sp.avatar, ''),
-COALESCE(ru.public_id, 0), COALESCE(ru.number, 0), COALESCE(ru.account, ''), COALESCE(rp.nickname, ''), COALESCE(rp.avatar, '')`
+COALESCE(su.public_id, 0), COALESCE(su.number::text, ''), COALESCE(su.account, ''), COALESCE(sp.nickname, ''), COALESCE(sp.avatar, ''),
+COALESCE(ru.public_id, 0), COALESCE(ru.number::text, ''), COALESCE(ru.account, ''), COALESCE(rp.nickname, ''), COALESCE(rp.avatar, '')`
 
 const pointsStoreGiftFrom = ` FROM points_store_gifts g
 LEFT JOIN points_store_redemptions rd ON rd.id = g.redemption_id
@@ -625,8 +630,8 @@ func giftUserLabel(user pointstore.GiftUser) string {
 	switch {
 	case strings.TrimSpace(user.Nickname) != "":
 		return user.Nickname
-	case user.Number > 0:
-		return strconv.FormatInt(user.Number, 10)
+	case user.Number != "":
+		return user.Number
 	}
 	return user.Account
 }

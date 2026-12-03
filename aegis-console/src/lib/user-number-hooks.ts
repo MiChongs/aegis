@@ -275,7 +275,7 @@ export function useReleaseNumberHoldMutation(appKey: string) {
   const token = useAdminToken();
   const invalidate = useInvalidateNumbers();
   return useMutation({
-    mutationFn: (number: number | string) => releaseNumberHold(token as string, appKey, number),
+    mutationFn: (number: string) => releaseNumberHold(token as string, appKey, number),
     onSuccess: invalidate
   });
 }

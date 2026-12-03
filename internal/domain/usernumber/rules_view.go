@@ -154,6 +154,7 @@ func DiffSettings(before, after Settings) []string {
 	field("号运至尊加成", before.LuckSupreme, after.LuckSupreme)
 	field("规律等级", before.PatternTiers, after.PatternTiers)
 	field("短号", before.Short, after.Short)
+	field("首位为 0 的号码", before.LeadingZero, after.LeadingZero)
 	field("档位方案", before.Profiles, after.Profiles)
 	field("默认保留策略", before.Retention, after.Retention)
 

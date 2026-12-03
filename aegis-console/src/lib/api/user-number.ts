@@ -150,8 +150,8 @@ export const NUMBER_LIMITS = {
   shortMaxLength: 4
 } as const;
 
-/** 号码格式：1–12 位纯数字、不以 0 开头 */
-export const NUMBER_PATTERN = /^[1-9]\d{0,11}$/;
+/** 号码格式：1–12 位纯数字，首位可以是 0（"007" 与 "7" 是两个号） */
+export const NUMBER_PATTERN = /^\d{1,12}$/;
 
 // ── 号码规则（internal/domain/usernumber/rules.go） ──
 
@@ -277,6 +277,8 @@ export type NumberSettings = {
   profiles?: NumberProfile[] | null;
   /** 失去规则资格后已持有号码的默认处理（keep / reclaim） */
   retention?: NumberRetention;
+  /** 首位为 0 的号码（含一位的 0）：allow 用户能自选与摇到、admin 只能由管理员指定、deny 谁都拿不到；老后端没有 */
+  leadingZero?: NumberLeadingZero;
   /** 由规则推出的发号排除正则（Postgres 语法），只读：保存时后端重算 */
   readonly plainDeny?: string[] | null;
   updatedBy?: string;
@@ -302,8 +304,22 @@ export function defaultNumberSettings(): NumberSettings {
     short: defaultShortPolicy(),
     rules: [],
     profiles: [],
-    retention: { mode: "keep" }
+    retention: { mode: "keep" },
+    leadingZero: "allow"
   };
+}
+
+export type NumberLeadingZero = "allow" | "admin" | "deny";
+
+export const LEADING_ZERO_OPTIONS: { value: NumberLeadingZero; label: string; hint: string }[] = [
+  { value: "allow", label: "开放", hint: "用户能自选、能摇到（按「零字头号」规律的等级，默认精品；规则照常生效）" },
+  { value: "admin", label: "只能管理员指定", hint: "用户查号会看到「只能由管理员指定」，后台指定、保留与物品发放照常" },
+  { value: "deny", label: "不开放", hint: "谁都拿不到，已经持有的人不受影响" }
+];
+
+/** 号码首位是 0（含一位的 "0"）。 */
+export function hasLeadingZero(number: string | null | undefined): boolean {
+  return !!number && number.charCodeAt(0) === 48;
 }
 
 export function defaultShortPolicy(): NumberShortPolicy {
@@ -329,7 +345,8 @@ export type NumberOverview = {
 // ── 记录 ──
 
 export type NumberCandidate = {
-  number: number;
+  /** 号码是数字串：首位可以是 0（"007" 与 "7" 是两个号），不要转成数字 */
+  number: string;
   tier: number;
   patterns?: string[] | null;
   /** 这个候选号归哪条号码规则（默认规则为空） */
@@ -345,7 +362,7 @@ export type NumberDraw = {
   candidates: NumberCandidate[] | null;
   luck: number;
   status: NumberDrawStatus;
-  picked?: number | null;
+  picked?: string | null;
   createdAt: string;
   expiresAt: string;
   closedAt?: string | null;
@@ -367,8 +384,8 @@ export type NumberHistory = {
   id: number;
   appid: number;
   userId: number;
-  oldNumber?: number | null;
-  newNumber: number;
+  oldNumber?: string | null;
+  newNumber: string;
   tier: number;
   source: NumberHistorySource | string;
   rightKind?: string;
@@ -404,7 +421,7 @@ export type NumberLedgerEntry = {
 
 export type NumberHold = {
   appid: number;
-  number: number;
+  number: string;
   kind: NumberHoldKind;
   tier: number;
   userId?: number | null;
@@ -422,7 +439,7 @@ export type NumberListParams = { userId?: number; kind?: string; page?: number; 
 // ── 查号与用户 ──
 
 export type NumberInspect = {
-  number: number;
+  number: string;
   tier: number;
   tierName: string;
   patterns: string[] | null;
@@ -451,7 +468,7 @@ export type NumberLuck = {
 
 export type NumberAdminUser = {
   userId: number;
-  number: number;
+  number: string;
   tier: number;
   tierName: string;
   patterns: string[] | null;
@@ -483,7 +500,7 @@ export type NumberAdminUser = {
   points?: number;
 };
 
-export type NumberReserveResult = { reserved: number[] | null; skipped: string[] | null };
+export type NumberReserveResult = { reserved: string[] | null; skipped: string[] | null };
 
 // ── 规则的视图、预览、统计、库存、日志 ──
 
@@ -546,7 +563,7 @@ export type NumberRuleHit = {
 };
 
 export type NumberPreviewNumber = {
-  number: number;
+  number: string;
   length: number;
   short: boolean;
   tier: number;
@@ -591,8 +608,10 @@ export type NumberInventoryRow = {
   reserved: number;
   frozen: number;
   candidate: number;
-  /** 这个位数的号码总数 */
+  /** 这个位数的号码总数（首位可以是 0 时是 10 的位数次方） */
   space: number;
+  /** 在用的号码里首位为 0 的个数；老后端没有 */
+  leadingZero?: number;
   short: boolean;
   /** 对用户开放（短号看短号设置，普通号看位数范围） */
   open: boolean;
@@ -720,7 +739,7 @@ export function reserveNumbers(token: string, appKey: string, payload: { numbers
 }
 
 /** 删掉一条占用：保留号放出、冻结提前解除、候选释放 */
-export function releaseNumberHold(token: string, appKey: string, number: number | string) {
+export function releaseNumberHold(token: string, appKey: string, number: string) {
   return apiRequest<null>(`${base(appKey)}/holds/${encodeURIComponent(String(number))}`, { method: "DELETE", token });
 }
 

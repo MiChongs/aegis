@@ -1,6 +1,7 @@
 package service
 
 import (
+	"aegis/internal/domain/usernumber"
 	"context"
 	"net/http"
 	"net/mail"
@@ -25,8 +26,8 @@ const lifetimeLookupMaxEmailAccounts = 20
 type lifetimeLookupKey struct {
 	// PublicID 16 位对外 ID（/me 的 id）
 	PublicID int64
-	// Number 用户号码（1–12 位，资料页展示的那个）
-	Number int64
+	// Number 用户号码（1–12 位数字串，首位可以是 0，资料页展示的那个）
+	Number string
 	// Email 资料里的邮箱，原样保留大小写（查询时不区分大小写）
 	Email string
 }
@@ -44,17 +45,15 @@ func parseLifetimeLookupKey(raw string) (lifetimeLookupKey, bool) {
 		}
 		return lifetimeLookupKey{Email: raw}, true
 	}
+	// 号码最长 12 位，按原样认（「007」不是「7」）
+	if usernumber.IsNumberText(raw) {
+		return lifetimeLookupKey{Number: raw}, true
+	}
 	value, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || value <= 0 {
+	if err != nil || value < userPublicIDMin || value > userPublicIDMax {
 		return lifetimeLookupKey{}, false
 	}
-	if value >= userPublicIDMin {
-		if value > userPublicIDMax {
-			return lifetimeLookupKey{}, false
-		}
-		return lifetimeLookupKey{PublicID: value}, true
-	}
-	return lifetimeLookupKey{Number: value}, true
+	return lifetimeLookupKey{PublicID: value}, true
 }
 
 // userPublicIDMax 对外用户 ID 号段的上界（2^53−1，与迁移 000112 的 CHECK 约束一致）

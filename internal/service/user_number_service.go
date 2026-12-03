@@ -121,7 +121,7 @@ type UserNumberLuck struct {
 // UserNumberView 我的号码页。
 type UserNumberView struct {
 	Enabled      bool                    `json:"enabled"`
-	Number       int64                   `json:"number"`
+	Number       string                  `json:"number"`
 	Tier         int                     `json:"tier"`
 	TierName     string                  `json:"tierName"`
 	Patterns     []string                `json:"patterns"`
@@ -144,7 +144,7 @@ type UserNumberView struct {
 
 // UserNumberCheck 一个号码对当前用户来说怎么样。
 type UserNumberCheck struct {
-	Number       int64    `json:"number"`
+	Number       string   `json:"number"`
 	Valid        bool     `json:"valid"`
 	Available    bool     `json:"available"`
 	Reason       string   `json:"reason"`
@@ -204,7 +204,7 @@ type numberGate struct {
 	member   usernumber.Membership
 	st       *usernumber.Settings
 	// quotaFull 短号配额满了没有（按位数缓存，只在用到时查）
-	quotaFull func(number int64) bool
+	quotaFull func(number string) bool
 	names     numberAudienceNames
 }
 
@@ -227,8 +227,8 @@ func (s *UserNumberService) gate(ctx context.Context, appID, userID int64, st *u
 	}
 	g.names = s.audienceNames(ctx, appID)
 	cache := map[int]bool{}
-	g.quotaFull = func(number int64) bool {
-		digits := len(strconv.FormatInt(number, 10))
+	g.quotaFull = func(number string) bool {
+		digits := len(number)
 		quota := st.Short.Quota(digits)
 		if digits > usernumber.ShortMaxLength || quota <= 0 {
 			return false
@@ -327,6 +327,8 @@ const (
 	numberReasonLocked    = "locked"
 	// numberReasonShort 1–4 位短号没有开放这个位数
 	numberReasonShort = "short_closed"
+	// numberReasonLeadingZero 首位为 0，应用没对用户开放（leadingZero 为 admin 或 deny）
+	numberReasonLeadingZero = "leading_zero"
 )
 
 func (s *UserNumberService) settings(ctx context.Context, appID int64) (usernumber.Settings, error) {
@@ -462,18 +464,24 @@ func (s *UserNumberService) Check(ctx context.Context, appID, userID int64, raw 
 		return nil, err
 	}
 	out := &UserNumberCheck{Patterns: []string{}, PatternNames: []string{}}
-	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
+	number, err := usernumber.ParseNumber(raw)
 	if err != nil {
-		out.Reason, out.Message = numberReasonFormat, "号码须为纯数字且不以 0 开头"
+		out.Reason, out.Message = numberReasonFormat, "号码须为 1–12 位纯数字"
 		return out, nil
 	}
 	out.Number = number
-	out.Short = len(strconv.FormatInt(number, 10)) <= usernumber.ShortMaxLength
+	out.Short = len(number) <= usernumber.ShortMaxLength
 	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
 	if err != nil {
 		return nil, s.mapErr(err)
 	}
 	switch st.Judge(number, member).Blocked {
+	case usernumber.BlockLeadingZero:
+		out.Reason, out.Message = numberReasonLeadingZero, "这个应用不开放首位为 0 的号码"
+		if st.LeadingZero == usernumber.LeadingZeroAdmin {
+			out.Message = "首位为 0 的号码只能由管理员指定"
+		}
+		return out, nil
 	case usernumber.BlockShortClosed:
 		out.Reason, out.Message = numberReasonShort, "这个位数的短号暂未开放"
 		return out, nil
@@ -538,14 +546,15 @@ func (s *UserNumberService) Suggest(ctx context.Context, appID, userID int64, pa
 		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码最长 "+strconv.Itoa(st.MaxLength)+" 位")
 	}
 	r := newNumberRand()
-	var raw []int64
+	var raw []string
 	rule := st.FindRule(strings.TrimSpace(ruleID))
+	zero := st.LeadingZero == usernumber.LeadingZeroAllow
 	switch {
 	case rule != nil && part == "":
 		// 按一条规则造号（「SVIP 专属号」一栏）
-		seen := map[int64]bool{}
+		seen := map[string]bool{}
 		for i := 0; i < count*6 && len(raw) < count*3; i++ {
-			if n := rule.Generate(st.DefaultLength, r); n > 0 && !seen[n] {
+			if n := rule.Generate(st.DefaultLength, zero, r); n != "" && !seen[n] {
 				seen[n] = true
 				raw = append(raw, n)
 			}
@@ -556,9 +565,9 @@ func (s *UserNumberService) Suggest(ctx context.Context, appID, userID int64, pa
 		if !usernumber.ValidTier(tier) {
 			tier = usernumber.TierCommon
 		}
-		seen := map[int64]bool{}
+		seen := map[string]bool{}
 		for i := 0; i < count*4 && len(raw) < count*3; i++ {
-			if n := usernumber.NumberOfTier(tier, &st, r); n > 0 && !seen[n] {
+			if n := usernumber.NumberOfTier(tier, &st, r); n != "" && !seen[n] {
 				seen[n] = true
 				raw = append(raw, n)
 			}
@@ -582,15 +591,16 @@ func (s *UserNumberService) Suggest(ctx context.Context, appID, userID int64, pa
 		if part == "" && rule == nil && usernumber.ValidTier(tier) && cls.Tier != tier {
 			continue
 		}
-		// 位数或短号不开放的不给（规则拦下的照给，客户端据 block=rule 展示「需要某某档位」）
-		if v := st.Judge(n, g.member); v.Blocked == usernumber.BlockShortClosed || v.Blocked == usernumber.BlockLength {
+		// 位数、短号、首位为 0 不开放的不给（规则拦下的照给，客户端据 block=rule 展示「需要某某档位」）
+		if v := st.Judge(n, g.member); v.Blocked == usernumber.BlockShortClosed || v.Blocked == usernumber.BlockLength ||
+			v.Blocked == usernumber.BlockLeadingZero {
 			continue
 		}
 		kind, level := usernumber.Requirement(cls.Tier)
 		item := UserNumberCheck{Number: n, Valid: true, Available: true, Reason: numberReasonAvailable,
 			Message: "这个号码可以使用", Tier: cls.Tier, TierName: cls.TierName, Patterns: cls.Patterns,
 			PatternNames: patternNames(cls.Patterns), NeedKind: kind, NeedLevel: level, NeedName: usernumber.RightName(kind, level),
-			Short: len(strconv.FormatInt(n, 10)) <= usernumber.ShortMaxLength}
+			Short: len(n) <= usernumber.ShortMaxLength}
 		g.apply(&item)
 		out = append(out, item)
 	}
@@ -621,25 +631,26 @@ func (s *UserNumberService) Draw(ctx context.Context, appID, userID int64) (*Use
 	factor := s.luckFactor(luck)
 	r := newNumberRand()
 	want := st.DrawCandidates
-	seen := map[int64]bool{}
+	seen := map[string]bool{}
+	zero := st.LeadingZero == usernumber.LeadingZeroAllow
 	var pool []usernumber.Candidate
 	// 来源：各级（按规律造号）+ 对这个人开了摇号的号码规则（按规则造号），权重都乘号运。
 	// 造出来的号逐个按规则判：规则不让他摇到的（独占给别人、只许自选）剔掉
 	sources := st.DrawSources(member, factor)
 	for i := 0; i < want*6 && len(pool) < want*3; i++ {
 		source := usernumber.RollSource(sources, r)
-		var n int64
+		var n string
 		if source.Rule != nil {
-			n = source.Rule.Generate(st.DefaultLength, r)
+			n = source.Rule.Generate(st.DefaultLength, zero, r)
 		} else {
 			tier := source.Tier
 			n = usernumber.NumberOfTier(tier, &st, r)
-			for n == 0 && tier > usernumber.TierCommon {
+			for n == "" && tier > usernumber.TierCommon {
 				tier--
 				n = usernumber.NumberOfTier(tier, &st, r)
 			}
 		}
-		if n == 0 || seen[n] {
+		if n == "" || seen[n] {
 			continue
 		}
 		verdict := st.Judge(n, member)
@@ -650,7 +661,7 @@ func (s *UserNumberService) Draw(ctx context.Context, appID, userID int64) (*Use
 		cls := usernumber.Classify(n, &st)
 		pool = append(pool, usernumber.Candidate{Number: n, Tier: cls.Tier, Patterns: cls.Patterns, Rule: verdict.RuleID()})
 	}
-	numbers := make([]int64, len(pool))
+	numbers := make([]string, len(pool))
 	for i, c := range pool {
 		numbers[i] = c.Number
 	}
@@ -658,7 +669,7 @@ func (s *UserNumberService) Draw(ctx context.Context, appID, userID int64) (*Use
 	if err != nil {
 		return nil, err
 	}
-	freeSet := map[int64]bool{}
+	freeSet := map[string]bool{}
 	for _, n := range free {
 		freeSet[n] = true
 	}
@@ -693,9 +704,9 @@ func (s *UserNumberService) Change(ctx context.Context, appID, userID int64, raw
 	if !st.Enabled {
 		return nil, apperrors.New(errCodeUserNumberDisabled, http.StatusForbidden, "号码更换暂未开放")
 	}
-	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
+	number, err := usernumber.ParseNumber(raw)
 	if err != nil {
-		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为纯数字且不以 0 开头")
+		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为 1–12 位纯数字")
 	}
 	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
 	if err != nil {
@@ -706,7 +717,7 @@ func (s *UserNumberService) Change(ctx context.Context, appID, userID int64, raw
 		return nil, err
 	}
 	cls := usernumber.Classify(number, &st)
-	digits := len(strconv.FormatInt(number, 10))
+	digits := len(number)
 	result, err := s.pg.ChangeUserNumber(ctx, usernumber.ChangeRequest{AppID: appID, UserID: userID, Number: number, DrawID: drawID,
 		UseKind: strings.TrimSpace(useKind), UseLevel: useLevel, RuleID: verdict.RuleID(), Pickable: verdict.CanPick(),
 		Cost: verdict.Cost(), Quota: st.Short.Quota(digits)}, st.ForMember(member), cls.Tier, s.now())
@@ -940,9 +951,9 @@ func (s *UserNumberService) Inspect(ctx context.Context, appID int64, raw string
 	if err != nil {
 		return nil, err
 	}
-	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
+	number, err := usernumber.ParseNumber(raw)
 	if err != nil {
-		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为纯数字且不以 0 开头")
+		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为 1–12 位纯数字")
 	}
 	cls := usernumber.Classify(number, &st)
 	out := &UserNumberInspect{Classification: cls, Valid: st.ValidNumber(number) == nil, PatternNames: patternNames(cls.Patterns)}
@@ -963,7 +974,7 @@ func (s *UserNumberService) Inspect(ctx context.Context, appID int64, raw string
 // UserNumberAdminUser 管理端一个用户的号码详情。
 type UserNumberAdminUser struct {
 	UserID       int64                `json:"userId"`
-	Number       int64                `json:"number"`
+	Number       string               `json:"number"`
 	Tier         int                  `json:"tier"`
 	TierName     string               `json:"tierName"`
 	Patterns     []string             `json:"patterns"`
@@ -1048,9 +1059,12 @@ func (s *UserNumberService) Assign(ctx context.Context, appID, userID int64, raw
 	if err != nil {
 		return nil, err
 	}
-	number, err := usernumber.ParseNumber(strings.TrimSpace(raw))
+	number, err := usernumber.ParseNumber(raw)
 	if err != nil {
-		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为纯数字且不以 0 开头")
+		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为 1–12 位纯数字")
+	}
+	if err := st.AdminAllows(number); err != nil {
+		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "这个应用不开放首位为 0 的号码（号码设置里的「首位为 0 的号码」为不开放）")
 	}
 	cls := usernumber.Classify(number, &st)
 	h, err := s.pg.AssignUserNumber(ctx, usernumber.AssignRequest{AppID: appID, UserID: userID, Number: number, Force: force,
@@ -1132,7 +1146,7 @@ func (s *UserNumberService) Holds(ctx context.Context, appID int64, kind string,
 
 // UserNumberReserveResult 保留号码的结果。
 type UserNumberReserveResult struct {
-	Reserved []int64 `json:"reserved"`
+	Reserved []string `json:"reserved"`
 	// Skipped 已有人在用或格式不对，没保留
 	Skipped []string `json:"skipped"`
 }
@@ -1146,11 +1160,14 @@ func (s *UserNumberService) Reserve(ctx context.Context, appID int64, raws []str
 	if err != nil {
 		return nil, err
 	}
-	out := &UserNumberReserveResult{Reserved: []int64{}, Skipped: []string{}}
+	out := &UserNumberReserveResult{Reserved: []string{}, Skipped: []string{}}
 	var holds []usernumber.Hold
-	seen := map[int64]bool{}
+	seen := map[string]bool{}
 	for _, raw := range raws {
-		n, err := usernumber.ParseNumber(strings.TrimSpace(raw))
+		n, err := usernumber.ParseNumber(raw)
+		if err == nil {
+			err = st.AdminAllows(n)
+		}
 		if err != nil || seen[n] {
 			if strings.TrimSpace(raw) != "" && !seen[n] {
 				out.Skipped = append(out.Skipped, raw)
@@ -1164,7 +1181,7 @@ func (s *UserNumberService) Reserve(ctx context.Context, appID int64, raws []str
 	if err != nil {
 		return nil, err
 	}
-	addedSet := map[int64]bool{}
+	addedSet := map[string]bool{}
 	for _, n := range added {
 		addedSet[n] = true
 	}
@@ -1172,7 +1189,7 @@ func (s *UserNumberService) Reserve(ctx context.Context, appID int64, raws []str
 		if addedSet[h.Number] {
 			out.Reserved = append(out.Reserved, h.Number)
 		} else {
-			out.Skipped = append(out.Skipped, strconv.FormatInt(h.Number, 10))
+			out.Skipped = append(out.Skipped, h.Number)
 		}
 	}
 	return out, nil
@@ -1180,9 +1197,9 @@ func (s *UserNumberService) Reserve(ctx context.Context, appID int64, raws []str
 
 // Release 删掉一条占用（保留、冻结或候选）。
 func (s *UserNumberService) Release(ctx context.Context, appID int64, raw string) error {
-	n, err := usernumber.ParseNumber(strings.TrimSpace(raw))
+	n, err := usernumber.ParseNumber(raw)
 	if err != nil {
-		return apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为纯数字且不以 0 开头")
+		return apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为 1–12 位纯数字")
 	}
 	ok, err := s.pg.ReleaseUserNumberHold(ctx, appID, n)
 	if err != nil {

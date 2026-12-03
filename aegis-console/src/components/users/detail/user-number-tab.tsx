@@ -553,7 +553,7 @@ function AssignDialog({
 }: {
   appKey: string;
   userId: number;
-  currentNumber: number;
+  currentNumber: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -564,7 +564,7 @@ function AssignDialog({
   const inspect = useNumberInspectQuery(appKey, number);
   const assign = useAssignNumberMutation(appKey, userId);
   const info = valid ? inspect.data : undefined;
-  const same = valid && Number(number) === currentNumber;
+  const same = valid && number === currentNumber;
   const takenByOther = Boolean(info?.ownerId && info.ownerId !== userId);
   const held = Boolean(info?.hold && !(info.hold.kind === "frozen" && info.hold.userId === userId));
 
@@ -595,13 +595,13 @@ function AssignDialog({
             value={number}
             inputMode="numeric"
             maxLength={12}
-            placeholder="1–12 位，不以 0 开头"
+            placeholder="1–12 位数字，首位可以是 0"
             onChange={(event) => setNumber(event.target.value.replace(/\D/g, ""))}
             className="font-mono tabular-nums"
           />
           <div className="min-h-5 text-[11px]">
             {!number ? null : !valid ? (
-              <span className="text-muted-foreground">号码须为 1–12 位且不以 0 开头</span>
+              <span className="text-muted-foreground">号码须为 1–12 位纯数字</span>
             ) : same ? (
               <span className="text-amber-600 dark:text-amber-400">与当前号码相同</span>
             ) : inspect.isLoading ? (

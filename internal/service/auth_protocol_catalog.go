@@ -753,7 +753,7 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 	{Code: errCodeUserNumberDisabled, Name: "NUMBER_CHANGE_DISABLED", Message: "号码更换暂未开放",
 		Recovery: authprotocol.RecoveryNone, Hint: "/numbers/me 的 enabled 为 false 时隐藏换号与摇号入口，号码照常展示"},
 	{Code: errCodeUserNumberInvalid, Name: "NUMBER_INVALID", Message: "号码格式或位数不对",
-		Recovery: authprotocol.RecoveryNone, Hint: "纯数字、不以 0 开头、位数在 rules.minLength–maxLength 之间"},
+		Recovery: authprotocol.RecoveryNone, Hint: "1–12 位纯数字（首位可以是 0，按字符串传）；普通号位数在 rules.minLength–maxLength 之间，短号与首位为 0 的号看应用是否开放"},
 	{Code: errCodeUserNumberTaken, Name: "NUMBER_TAKEN", Message: "号码已被使用", Recovery: authprotocol.RecoveryNone,
 		Hint: "换一个号；提交前可用 /numbers/check 预查"},
 	{Code: errCodeUserNumberHeld, Name: "NUMBER_HELD", Message: "号码保留、冻结或正被摇号锁定", Recovery: authprotocol.RecoveryNone,

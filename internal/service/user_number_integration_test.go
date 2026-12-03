@@ -51,8 +51,8 @@ func TestUserNumberIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(strconv.FormatInt(me.Number, 10)) != 9 || me.Tier != usernumber.TierCommon {
-		t.Fatalf("default number: %d tier %d", me.Number, me.Tier)
+	if len(me.Number) != 9 || me.Number[0] == '0' || me.Tier != usernumber.TierCommon {
+		t.Fatalf("default number: %s tier %d", me.Number, me.Tier)
 	}
 	aliceStart := me.Number
 	// 另一个应用可以有同一个号
@@ -105,8 +105,8 @@ func TestUserNumberIntegration(t *testing.T) {
 	}
 
 	// 改号卡换普通号；客户端指定了一份没有的权益（老版本按缓存余额算）时改用自动选的那份
-	plain := int64(530729164)
-	result, err := numbers.Change(ctx, appID, alice, strconv.FormatInt(plain, 10), 0, usernumber.RightTicket, usernumber.TierSupreme)
+	plain := "530729164"
+	result, err := numbers.Change(ctx, appID, alice, plain, 0, usernumber.RightTicket, usernumber.TierSupreme)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestUserNumberIntegration(t *testing.T) {
 		t.Fatalf("ticket change: %+v", result)
 	}
 	// 旧号冻结：bob 拿不到，alice 免费换回
-	check, err = numbers.Check(ctx, appID, bob, strconv.FormatInt(plain, 10))
+	check, err = numbers.Check(ctx, appID, bob, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,14 +140,14 @@ func TestUserNumberIntegration(t *testing.T) {
 		t.Fatalf("frozen for others: %+v", check)
 	}
 	clock = clock.Add(8 * 24 * time.Hour)
-	check, err = numbers.Check(ctx, appID, alice, strconv.FormatInt(plain, 10))
+	check, err = numbers.Check(ctx, appID, alice, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !check.OwnFrozen || !check.CanChange {
 		t.Fatalf("own frozen: %+v", check)
 	}
-	result, err = numbers.Change(ctx, appID, alice, strconv.FormatInt(plain, 10), 0, "", 0)
+	result, err = numbers.Change(ctx, appID, alice, plain, 0, "", 0)
 	if err != nil || result.Source != usernumber.SourceFrozen {
 		t.Fatalf("switch back: %+v %v", result, err)
 	}
@@ -167,14 +167,14 @@ func TestUserNumberIntegration(t *testing.T) {
 		Level: usernumber.TierSupreme, Amount: 1, Origin: usernumber.OriginAdmin}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := numbers.Change(ctx, appID, alice, strconv.FormatInt(pick.Number, 10), 0, "", 0); code(err) != errCodeUserNumberHeld {
+	if _, err := numbers.Change(ctx, appID, alice, pick.Number, 0, "", 0); code(err) != errCodeUserNumberHeld {
 		t.Fatalf("candidate locked for others: %v", err)
 	}
 	// 不在单里的号不能按摇号选
 	if _, err := numbers.Change(ctx, appID, bob, "530729999", drawn.Draw.ID, "", 0); err == nil {
 		t.Fatal("non-candidate must be rejected")
 	}
-	result, err = numbers.Change(ctx, appID, bob, strconv.FormatInt(pick.Number, 10), drawn.Draw.ID, "", 0)
+	result, err = numbers.Change(ctx, appID, bob, pick.Number, drawn.Draw.ID, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestUserNumberIntegration(t *testing.T) {
 		t.Fatalf("draw pick: %+v", result)
 	}
 	// 选完以后其余候选号释放
-	free, err := pg.FreeUserNumbers(ctx, appID, []int64{drawn.Draw.Candidates[len(drawn.Draw.Candidates)-1].Number})
+	free, err := pg.FreeUserNumbers(ctx, appID, []string{drawn.Draw.Candidates[len(drawn.Draw.Candidates)-1].Number})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,16 +190,16 @@ func TestUserNumberIntegration(t *testing.T) {
 		t.Fatalf("other candidates should be released: %v", free)
 	}
 	// 同一张单不能再选
-	if _, err := numbers.Change(ctx, appID, bob, strconv.FormatInt(drawn.Draw.Candidates[len(drawn.Draw.Candidates)-1].Number, 10), drawn.Draw.ID, "", 0); err == nil {
+	if _, err := numbers.Change(ctx, appID, bob, drawn.Draw.Candidates[len(drawn.Draw.Candidates)-1].Number, drawn.Draw.ID, "", 0); err == nil {
 		t.Fatal("closed draw must be rejected")
 	}
 
 	// 保留号：用户拿不到、管理员可以指定
-	reserved, err := numbers.Reserve(ctx, appID, []string{"66666", "abc", strconv.FormatInt(plain, 10)}, "活动奖品", nil, "admin")
+	reserved, err := numbers.Reserve(ctx, appID, []string{"66666", "abc", plain}, "活动奖品", nil, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reserved.Reserved) != 1 || reserved.Reserved[0] != 66666 || len(reserved.Skipped) != 2 {
+	if len(reserved.Reserved) != 1 || reserved.Reserved[0] != "66666" || len(reserved.Skipped) != 2 {
 		t.Fatalf("reserve: %+v", reserved)
 	}
 	if _, err := numbers.Change(ctx, appID, alice, "66666", 0, "", 0); code(err) != errCodeUserNumberHeld && code(err) != errCodeUserNumberInvalid {
@@ -216,7 +216,7 @@ func TestUserNumberIntegration(t *testing.T) {
 		t.Fatalf("assign: %+v", h)
 	}
 	// 不能抢别人正在用的号
-	if _, err := numbers.Assign(ctx, appID, bob, strconv.FormatInt(plain, 10), true, "", "admin"); code(err) != errCodeUserNumberTaken {
+	if _, err := numbers.Assign(ctx, appID, bob, plain, true, "", "admin"); code(err) != errCodeUserNumberTaken {
 		t.Fatalf("assign taken: %v", err)
 	}
 
@@ -290,7 +290,7 @@ func TestUserNumberIntegration(t *testing.T) {
 	}
 	dave := insertTestUser(t, ctx, pool, appID, "un-dave", "0")
 	rec, err := pg.GetUserNumber(ctx, appID, dave)
-	if err != nil || len(strconv.FormatInt(rec.Number, 10)) != 10 {
+	if err != nil || len(rec.Number) != 10 {
 		t.Fatalf("10-digit default: %+v %v", rec, err)
 	}
 
@@ -318,12 +318,12 @@ func TestUserNumberLoginIntegration(t *testing.T) {
 	}
 	alice := insertTestUser(t, ctx, pool, appA, "nl-alice", "0")
 	bob := insertTestUser(t, ctx, pool, appB, "nl-bob", "0")
-	const shared = int64(530729164)
-	if _, err := numbers.Assign(ctx, appA, alice, strconv.FormatInt(shared, 10), true, "", "admin"); err != nil {
+	const shared = "530729164"
+	if _, err := numbers.Assign(ctx, appA, alice, shared, true, "", "admin"); err != nil {
 		t.Fatal(err)
 	}
 	// 另一个应用里同一个号给另一个人：不冲突
-	if _, err := numbers.Assign(ctx, appB, bob, strconv.FormatInt(shared, 10), true, "", "admin"); err != nil {
+	if _, err := numbers.Assign(ctx, appB, bob, shared, true, "", "admin"); err != nil {
 		t.Fatalf("same number in another app: %v", err)
 	}
 

@@ -71,14 +71,12 @@ export function matcherProblem(m: NumberMatcher): string | null {
     case "contains": {
       const values = m.values ?? [];
       if (!values.length || values.length > MAX_VALUES) return `号段要填 1–${MAX_VALUES} 个`;
-      if (m.kind === "prefix" && values.some((v) => v.startsWith("0"))) return "开头号段不能以 0 开头";
       return null;
     }
     case "template": {
       const t = m.template ?? "";
       if (!/^[A-Zx0-9]{1,12}$/.test(t)) return "模板只能用大写字母 A–Z、x 与数字，1–12 位";
       if (new Set(t.replace(/[^A-Z]/g, "")).size > 9) return "模板里不同的字母最多 9 个";
-      if ((m.anchor === "head" || m.anchor === "full") && t.startsWith("0")) return "从开头套的模板不能以 0 开头";
       return null;
     }
     case "regex": {

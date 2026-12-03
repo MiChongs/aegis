@@ -2,6 +2,7 @@ package service
 
 import (
 	"aegis/internal/domain/accountdeletion"
+	"aegis/internal/domain/usernumber"
 	"aegis/pkg/egress"
 	"aegis/pkg/sessiontoken"
 	riskevents "aegis/services/risk/events"
@@ -2057,9 +2058,8 @@ func (s *AuthService) resolveLoginCandidates(ctx context.Context, appID int64, i
 	default:
 		// 号码按应用唯一：只在本应用里找（别的应用里同一个号是另一个人）
 		if numberLike && (slices.Contains(identifiers, "number") || slices.Contains(identifiers, "id")) {
-			number, _ := strconv.ParseInt(identifier, 10, 64)
 			var id int64
-			if id, err = s.pg.FindUserIDByNumber(ctx, appID, number); err == nil && id > 0 && !slices.Contains(ids, id) {
+			if id, err = s.pg.FindUserIDByNumber(ctx, appID, identifier); err == nil && id > 0 && !slices.Contains(ids, id) {
 				ids = append(ids, id)
 			}
 		}
@@ -2101,19 +2101,10 @@ func (s *AuthService) loginIdentifiers(ctx context.Context, appID int64) ([]stri
 	return policy.Identifiers, nil
 }
 
-// isUserNumberText 号码的文本形式：1–12 位、不以 0 开头的纯数字（docs/user-number.md；1–4 位是短号）。
-// 短号与纯数字老账号名撞上时，几类候选合在一起由密码决定，与 5–12 位号码同一条路径。
-func isUserNumberText(value string) bool {
-	if len(value) < 1 || len(value) > 12 || value[0] == '0' {
-		return false
-	}
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
+// isUserNumberText 号码的文本形式：1–12 位纯数字，首位可以是 0（docs/user-number.md；1–4 位是短号）。
+// 号码按原样比对，「007」与「7」是两个号。短号与纯数字老账号名撞上时，几类候选合在一起由密码决定，
+// 与 5–12 位号码同一条路径。
+func isUserNumberText(value string) bool { return usernumber.IsNumberText(value) }
 
 // isPublicUserIDText 16 位对外用户 ID 的文本形式// isPublicUserIDText 16 位对外用户 ID 的文本形式（[10^15, 2^53−1]，见 docs/user-public-id.md）。
 func isPublicUserIDText(value string) bool {

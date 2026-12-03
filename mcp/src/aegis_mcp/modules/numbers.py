@@ -48,16 +48,16 @@ RECLAIM = POST(f"{B}/users/:userId/reclaim")
 COOLDOWN_RESET = POST(f"{B}/users/:userId/cooldown/reset")
 RETENTION_EXEMPT = POST(f"{B}/users/:userId/retention/exempt")
 
-NUMBER_PATTERN = r"^[1-9][0-9]{0,11}$"
-Number = Annotated[str, Field(pattern=NUMBER_PATTERN, description="号码：1–12 位纯数字字符串，不以 0 开头（1–4 位是短号；用字符串传，避免大数丢精度）")]
+NUMBER_PATTERN = r"^[0-9]{1,12}$"
+Number = Annotated[str, Field(pattern=NUMBER_PATTERN, description="号码：1–12 位纯数字字符串，首位可以是 0（「007」与「7」是两个号；1–4 位是短号）。一律用字符串传，前导零不能丢")]
 OptionalUser = Annotated[int | None, Field(gt=0, description="只看这个用户（管理端用户 ID），留空为全部")]
 RightKind = Literal["change", "ticket", "draw", "boost"]
 HoldKind = Literal["reserved", "frozen", "candidate"]
 
 TIERS_HELP = "等级：0 普通 / 1 精品 / 2 稀有 / 3 传说 / 4 至尊"
 PATTERN_KEYS = (
-    "all_same 全同号 / len5 五位号 / len6 六位号 / len7 七位号 / leopard5 豹子号 / mirror 对称号 / run4 四连号 / "
-    "straight4 顺子号 / year_tail 年份尾号 / run3_tail 尾号三连 / aabb / abab / lucky_tail 吉利尾号"
+    "all_same 全同号 / len1–len4 一到四位号 / len5 五位号 / len6 六位号 / len7 七位号 / leopard5 豹子号 / mirror 对称号 / run4 四连号 / "
+    "straight4 顺子号 / year_tail 年份尾号 / run3_tail 尾号三连 / aabb / abab / leading_zero 零字头号 / lucky_tail 吉利尾号"
 )
 
 # 工具参数名 → 后端 Settings 字段名
@@ -65,7 +65,7 @@ _SETTING_FIELDS = {
     "enabled": "enabled", "min_length": "minLength", "max_length": "maxLength", "default_length": "defaultLength",
     "self_pick": "selfPick", "cooldown_days": "cooldownDays", "boost_hours": "boostHours", "freeze_days": "freezeDays",
     "draw_candidates": "drawCandidates", "draw_hold_minutes": "drawHoldMinutes", "draw_weights": "drawWeights",
-    "luck_spread": "luckSpread", "luck_supreme": "luckSupreme",
+    "luck_spread": "luckSpread", "luck_supreme": "luckSupreme", "leading_zero": "leadingZero",
 }
 # 规则、短号、档位方案、默认保留策略都是整份设置的一部分：整份保存时必须原样带上，否则会被清掉
 _SETTING_KEYS = (*_SETTING_FIELDS.values(), "patternTiers", "short", "rules", "profiles", "retention")
@@ -142,6 +142,10 @@ async def save_settings(
     draw_weights: Weights = None,
     luck_spread: Annotated[float | None, Field(ge=0, le=2, description="号运差异 σ（0 关闭号运，默认 0.3）")] = None,
     luck_supreme: Annotated[bool | None, Field(description="号运叠加抽奖设置里的应用级至尊加成")] = None,
+    leading_zero: Annotated[
+        Literal["allow", "admin", "deny"] | None,
+        Field(description="首位为 0 的号码（含一位的 0）：allow 用户能自选与摇到（按「零字头」规律 leading_zero 的等级，默认精品）、admin 只能由管理员指定、deny 谁都拿不到。默认号的首位永远不是 0"),
+    ] = None,
     pattern_tiers: PatternTiers = None,
 ) -> Any:
     """修改号码设置：只传要改的字段，工具先读当前设置、合并后整份保存。
@@ -152,7 +156,7 @@ async def save_settings(
         "enabled": enabled, "min_length": min_length, "max_length": max_length, "default_length": default_length,
         "self_pick": self_pick, "cooldown_days": cooldown_days, "boost_hours": boost_hours, "freeze_days": freeze_days,
         "draw_candidates": draw_candidates, "draw_hold_minutes": draw_hold_minutes, "draw_weights": draw_weights,
-        "luck_spread": luck_spread, "luck_supreme": luck_supreme,
+        "luck_spread": luck_spread, "luck_supreme": luck_supreme, "leading_zero": leading_zero,
     }
     if all(value is None for value in values.values()) and not pattern_tiers:
         raise ToolError("至少给一个要修改的字段")
@@ -449,7 +453,7 @@ async def save_rule_settings(
 @server.tool(**READ("numbers"))
 async def preview_rules(
     app: AppRef,
-    number: Annotated[str, Field(pattern=r"^([1-9][0-9]{0,11})?$", description="要看的号码（留空只体检规则）")] = "",
+    number: Annotated[str, Field(pattern=r"^([0-9]{1,12})?$", description="要看的号码（留空只体检规则）")] = "",
     user_id: Annotated[int | None, Field(gt=0, description="再按这个用户此刻的会员事实判一次（管理端用户 ID）")] = None,
     rules: Annotated[list[dict[str, Any]] | None, Field(description="试算用的规则列表（整份替换当前规则，不保存）；留空用已保存的")] = None,
 ) -> Any:

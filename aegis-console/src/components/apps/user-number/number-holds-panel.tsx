@@ -94,7 +94,7 @@ export function NumberInspectPanel({ appKey, tiers, canWrite }: { appKey: string
               className="h-8 pl-8 font-mono text-sm tabular-nums"
             />
           </div>
-          {number && !valid ? <span className="text-xs text-muted-foreground">号码须为 1–12 位且不以 0 开头</span> : null}
+          {number && !valid ? <span className="text-xs text-muted-foreground">号码须为 1–12 位纯数字</span> : null}
         </FilterBar>
       }
     >

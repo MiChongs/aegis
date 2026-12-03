@@ -3,7 +3,6 @@ package usernumber
 import (
 	"math/rand/v2"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -50,24 +49,24 @@ func TestJudge(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		number  int64
+		number  string
 		who     Membership
 		blocked string
 		rule    string
 		pick    bool
 		draw    bool
 	}{
-		{"两位号没开放", 66, pilot, BlockShortClosed, "", false, false},
-		{"四位 AABB 给领航者", 3377, pilot, "", "pilot4", true, true},
-		{"四位 AABB 别人拿不到", 3377, svip, BlockRule, "", false, false},
-		{"四位非 AABB 没有规则明确放开", 3412, pilot, BlockLength, "", false, false},
-		{"尾号 888 给 SVIP", 530271888, svip, "", "svip888", true, false},
-		{"尾号 888 VIP 拿不到", 530271888, vip, BlockRule, "", false, false},
-		{"六位号会员能摇不能选", 473920, vip, "", "member67", false, true},
-		{"六位号非会员拿不到", 473920, guest, BlockRule, "", false, false},
-		{"五位号低于 minLength", 36521, svip, BlockLength, "", false, false},
-		{"生日尾号所有人能选、没开摇号", 530270520, guest, "", "birthday", true, false},
-		{"普通号走默认", 530729164, guest, "", "", true, true},
+		{"两位号没开放", "66", pilot, BlockShortClosed, "", false, false},
+		{"四位 AABB 给领航者", "3377", pilot, "", "pilot4", true, true},
+		{"四位 AABB 别人拿不到", "3377", svip, BlockRule, "", false, false},
+		{"四位非 AABB 没有规则明确放开", "3412", pilot, BlockLength, "", false, false},
+		{"尾号 888 给 SVIP", "530271888", svip, "", "svip888", true, false},
+		{"尾号 888 VIP 拿不到", "530271888", vip, BlockRule, "", false, false},
+		{"六位号会员能摇不能选", "473920", vip, "", "member67", false, true},
+		{"六位号非会员拿不到", "473920", guest, BlockRule, "", false, false},
+		{"五位号低于 minLength", "36521", svip, BlockLength, "", false, false},
+		{"生日尾号所有人能选、没开摇号", "530270520", guest, "", "birthday", true, false},
+		{"普通号走默认", "530729164", guest, "", "", true, true},
 	}
 	for _, c := range cases {
 		v := s.Judge(c.number, c.who)
@@ -75,16 +74,16 @@ func TestJudge(t *testing.T) {
 			t.Errorf("%s：blocked=%q rule=%q pick=%v draw=%v", c.name, v.Blocked, v.RuleID(), v.CanPick(), v.CanDraw())
 		}
 	}
-	if c := s.Judge(530271888, svip).Cost(); c.Kind != CostRight || c.Amount != 2 || c.Level != 3 {
+	if c := s.Judge("530271888", svip).Cost(); c.Kind != CostRight || c.Amount != 2 || c.Level != 3 {
 		t.Fatalf("svip cost %+v", c)
 	}
-	if c := s.Judge(530729164, guest).Cost(); c.Kind != CostDefault {
+	if c := s.Judge("530729164", guest).Cost(); c.Kind != CostDefault {
 		t.Fatalf("default cost %+v", c)
 	}
-	if got := Classify(530271888, &s); got.Tier != TierLegend || got.TierRule != "svip888" {
+	if got := Classify("530271888", &s); got.Tier != TierLegend || got.TierRule != "svip888" {
 		t.Fatalf("tier override %+v", got)
 	}
-	if got := Classify(530270520, &s); got.Tier != TierFine {
+	if got := Classify("530270520", &s); got.Tier != TierFine {
 		t.Fatalf("birthday tier %+v", got)
 	}
 }
@@ -137,12 +136,12 @@ func TestRuleGenerateMatches(t *testing.T) {
 	for i := range s.Rules {
 		rule := &s.Rules[i]
 		for range 200 {
-			n := rule.Generate(s.DefaultLength, r)
-			if n == 0 {
+			n := rule.Generate(s.DefaultLength, true, r)
+			if n == "" {
 				t.Fatalf("%s produced nothing", rule.ID)
 			}
-			if !rule.Match.Matches(strconv.FormatInt(n, 10)) {
-				t.Fatalf("%s produced %d that does not match", rule.ID, n)
+			if !rule.Match.Matches(n) {
+				t.Fatalf("%s produced %s that does not match", rule.ID, n)
 			}
 		}
 	}
@@ -202,8 +201,7 @@ func TestPlainDenyIsSuperset(t *testing.T) {
 				break
 			}
 		}
-		n, _ := strconv.ParseInt(d, 10, 64)
-		if !denied && !s.IsPlainDefault(n) {
+		if !denied && !s.IsPlainDefault(d) {
 			t.Fatalf("%s passes SQL but is not plain under rules", d)
 		}
 	}
@@ -255,7 +253,7 @@ func TestNormalizeKeepsLegacySettings(t *testing.T) {
 		t.Fatalf("%+v", legacy)
 	}
 	// 老设置里没有短号：短号对谁都不开放
-	if v := legacy.Judge(88, Membership{Member: true, Lifetime: true}); v.Blocked != BlockShortClosed {
+	if v := legacy.Judge("88", Membership{Member: true, Lifetime: true}); v.Blocked != BlockShortClosed {
 		t.Fatalf("short must be closed by default: %+v", v)
 	}
 }

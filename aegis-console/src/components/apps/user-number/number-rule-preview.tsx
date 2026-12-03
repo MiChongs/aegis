@@ -71,7 +71,7 @@ export function NumberRulePreview({
               className="h-8 pl-8 font-mono text-sm tabular-nums"
             />
           </div>
-          {probe.number && !numberValid ? <span className="text-xs text-muted-foreground">号码须为 1–12 位且不以 0 开头</span> : null}
+          {probe.number && !numberValid ? <span className="text-xs text-muted-foreground">号码须为 1–12 位纯数字</span> : null}
           {fetching ? <span className="text-[11px] text-muted-foreground">计算中</span> : null}
         </div>
       }

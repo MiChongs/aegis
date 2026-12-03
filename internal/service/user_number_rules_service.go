@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -173,6 +174,14 @@ func (s *UserNumberService) verdictErr(ctx context.Context, appID int64, st *use
 			"号码须为 "+strconv.Itoa(st.MinLength)+"–"+strconv.Itoa(st.MaxLength)+" 位")
 	case usernumber.BlockAdminOnly:
 		return apperrors.New(errCodeUserNumberHeld, http.StatusConflict, "这个号码暂不开放")
+	case usernumber.BlockLeadingZero:
+		if st.LeadingZero == usernumber.LeadingZeroAdmin {
+			return apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "首位为 0 的号码只能由管理员指定")
+		}
+		return apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "这个应用不开放首位为 0 的号码")
+	}
+	if v.BlockedBy == nil {
+		return apperrors.New(errCodeUserNumberHeld, http.StatusConflict, "这个号码暂不开放")
 	}
 	need := s.audienceNames(ctx, appID).of(v.BlockedBy.Access)
 	return apperrors.New(errCodeUserNumberRuleLocked, http.StatusForbidden, "这个号码只开放给："+strings.Join(need, "、"))
@@ -264,7 +273,7 @@ type UserNumberRuleHit struct {
 
 // UserNumberPreviewNumber 一个号码的预览。
 type UserNumberPreviewNumber struct {
-	Number       int64                   `json:"number"`
+	Number       string                  `json:"number"`
 	Length       int                     `json:"length"`
 	Short        bool                    `json:"short"`
 	Tier         int                     `json:"tier"`
@@ -296,6 +305,7 @@ var blockMessages = map[string]string{
 	usernumber.BlockLength:      "位数不在普通范围，也没有规则明确放开",
 	usernumber.BlockRule:        "命中独占规则，不在对照里",
 	usernumber.BlockAdminOnly:   "命中独占规则且没有对照：只能由管理员指定",
+	usernumber.BlockLeadingZero: "首位为 0 的号码没有对用户开放",
 }
 
 // Preview 体检一份设置，并给出一个号码对每一类人（以及一个具体的人）的结论。只算不写。
@@ -330,9 +340,9 @@ func (s *UserNumberService) Preview(ctx context.Context, appID int64, req UserNu
 	}
 	number, err := usernumber.ParseNumber(raw)
 	if err != nil {
-		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为 1–12 位纯数字且不以 0 开头")
+		return nil, apperrors.New(errCodeUserNumberInvalid, http.StatusBadRequest, "号码须为 1–12 位纯数字")
 	}
-	d := strconv.FormatInt(number, 10)
+	d := number
 	cls := usernumber.Classify(number, &st)
 	pn := &UserNumberPreviewNumber{Number: number, Length: len(d), Short: len(d) <= usernumber.ShortMaxLength,
 		Tier: cls.Tier, TierName: cls.TierName, TierRule: cls.TierRule, Patterns: cls.Patterns, PatternNames: patternNames(cls.Patterns),
@@ -457,7 +467,7 @@ func (s *UserNumberService) Inventory(ctx context.Context, appID int64) ([]UserN
 	if err != nil {
 		return nil, err
 	}
-	stock, err := s.pg.UserNumberInventory(ctx, appID)
+	stock, err := s.pg.UserNumberInventory(ctx, appID, st.LeadingZero != usernumber.LeadingZeroDeny)
 	if err != nil {
 		return nil, err
 	}
@@ -495,7 +505,8 @@ type UserNumberBulkReserveRequest struct {
 	ExpiresAt *time.Time `json:"expiresAt"`
 }
 
-// BulkReserve 按位数保留一批短号（一次最多 1–4 位的全部空闲号，约一万个）。
+// BulkReserve 按位数保留一批短号（一次最多 1–4 位的全部空闲号，约一万一千个）。首位为 0 的号（含一位的「0」）
+// 在应用没设成 deny 时一并保留。
 func (s *UserNumberService) BulkReserve(ctx context.Context, appID int64, req UserNumberBulkReserveRequest, operator string) (*UserNumberReserveResult, error) {
 	st, err := s.settings(ctx, appID)
 	if err != nil {
@@ -510,9 +521,10 @@ func (s *UserNumberService) BulkReserve(ctx context.Context, appID int64, req Us
 			return nil, apperrors.New(40400, http.StatusNotFound, "规则不存在")
 		}
 	}
-	var numbers []int64
+	var numbers []string
 	var tiers []int16
 	seen := map[int]bool{}
+	zero := st.LeadingZero != usernumber.LeadingZeroDeny
 	for _, l := range req.Lengths {
 		if l < 1 || l > usernumber.ShortMaxLength {
 			return nil, apperrors.New(40000, http.StatusBadRequest, "批量保留只用于 1–4 位短号")
@@ -521,12 +533,13 @@ func (s *UserNumberService) BulkReserve(ctx context.Context, appID int64, req Us
 			continue
 		}
 		seen[l] = true
-		lo, hi := int64(1), int64(9)
-		for range l - 1 {
-			lo, hi = lo*10, hi*10+9
+		space := 1
+		for range l {
+			space *= 10
 		}
-		for n := lo; n <= hi; n++ {
-			if rule != nil && !rule.Match.Matches(strconv.FormatInt(n, 10)) {
+		for v := range space {
+			n := fmt.Sprintf("%0*d", l, v)
+			if (!zero && usernumber.HasLeadingZero(n)) || (rule != nil && !rule.Match.Matches(n)) {
 				continue
 			}
 			numbers = append(numbers, n)
@@ -539,7 +552,7 @@ func (s *UserNumberService) BulkReserve(ctx context.Context, appID int64, req Us
 	}
 	out := &UserNumberReserveResult{Reserved: added, Skipped: []string{}}
 	if out.Reserved == nil {
-		out.Reserved = []int64{}
+		out.Reserved = []string{}
 	}
 	// 跳过的是有人在用的号；一万个号逐个列出来没有意义，只给数量
 	if skipped := len(numbers) - len(added); skipped > 0 {
@@ -559,7 +572,7 @@ func (s *UserNumberService) Reclaim(ctx context.Context, appID, userID int64, no
 	if strings.TrimSpace(note) == "" {
 		note = "管理员收回"
 	}
-	h, err := s.pg.ReclaimUserNumber(ctx, appID, userID, 0, operator, note, st, s.now())
+	h, err := s.pg.ReclaimUserNumber(ctx, appID, userID, "", operator, note, st, s.now())
 	if err != nil {
 		return nil, s.mapErr(err)
 	}
@@ -709,7 +722,7 @@ func (s *UserNumberService) sweepHolder(ctx context.Context, appID int64, st *us
 		out.Lapsing++
 		if retention.GraceDays > 0 {
 			s.notify(ctx, appID, h.UserID, "号码即将收回",
-				"你的号码 "+strconv.FormatInt(h.Number, 10)+" 来自「"+rule.Name+"」，你已不满足这条规则的会员条件。"+
+				"你的号码 "+h.Number+" 来自「"+rule.Name+"」，你已不满足这条规则的会员条件。"+
 					lapse.In(lotteryDayStart(now).Location()).Format("2006-01-02 15:04")+" 前恢复会员资格可继续使用，否则将换成一个普通号码。")
 			return nil
 		}
@@ -725,7 +738,7 @@ func (s *UserNumberService) sweepHolder(ctx context.Context, appID int64, st *us
 	out.Reclaimed++
 	s.afterChange(appID, h.UserID)
 	s.notify(ctx, appID, h.UserID, "号码已收回",
-		"你的号码 "+strconv.FormatInt(h.Number, 10)+" 已换成 "+strconv.FormatInt(history.NewNumber, 10)+
+		"你的号码 "+h.Number+" 已换成 "+history.NewNumber+
 			"。原号码会为你保留一段时间，恢复会员资格后可免费换回。")
 	return nil
 }

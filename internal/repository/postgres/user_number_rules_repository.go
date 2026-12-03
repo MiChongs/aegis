@@ -48,7 +48,7 @@ func userNumberMembershipQ(ctx context.Context, q queryExecutor, appID, userID i
 // chargeUserNumberRuleTx 按号码规则写明的花费扣：免费不扣；指定权益扣 amount 份（不够整笔不扣）；
 // 积分走积分账本（分类 user_number，周期排行榜不计）。顺手填好换号记录的来源与权益。
 func chargeUserNumberRuleTx(ctx context.Context, tx pgx.Tx, req usernumber.ChangeRequest, sw *numberSwitch) error {
-	ref := strconv.FormatInt(req.Number, 10)
+	ref := req.Number
 	cost := req.Cost
 	sw.note = usernumber.CostLabel(cost)
 	switch cost.Kind {
@@ -86,8 +86,8 @@ func chargeUserNumberRuleTx(ctx context.Context, tx pgx.Tx, req usernumber.Chang
 
 // checkShortQuotaTx 短号配额：这个位数在用的号（不算本人）+ 别人摇号锁定中的候选，满了报 ErrUserNumberQuota。
 // 同一应用同一位数的判定串行（事务级咨询锁），两个人并发抢最后一个名额不会都过。
-func checkShortQuotaTx(ctx context.Context, tx pgx.Tx, appID, userID, number int64, quota int) error {
-	digits := len(strconv.FormatInt(number, 10))
+func checkShortQuotaTx(ctx context.Context, tx pgx.Tx, appID, userID int64, number string, quota int) error {
+	digits := len(number)
 	if quota <= 0 || digits > usernumber.ShortMaxLength {
 		return nil
 	}
@@ -95,13 +95,14 @@ func checkShortQuotaTx(ctx context.Context, tx pgx.Tx, appID, userID, number int
 		strconv.FormatInt(appID, 10)+":"+strconv.Itoa(digits)); err != nil {
 		return err
 	}
-	lo, hi := pow10(digits-1), pow10(digits)-1
+	// 位数就是串长（「007」是 3 位）；length(number) <= 4 让查询走迁移 000187 的短号部分索引。
+	// number::text：列是 TEXT 时这个转换不存在（解析时就去掉了，索引照用），迁移之前列还是 BIGINT 时也能跑
 	var used int64
 	if err := tx.QueryRow(ctx, `SELECT
-  (SELECT COUNT(*) FROM users WHERE appid = $1 AND number BETWEEN $2 AND $3 AND id <> $4)
-+ (SELECT COUNT(*) FROM user_number_holds h WHERE h.appid = $1 AND h.kind = 'candidate' AND h.number BETWEEN $2 AND $3
-     AND (h.user_id IS NULL OR h.user_id <> $4) AND (h.expires_at IS NULL OR h.expires_at > NOW()))`,
-		appID, lo, hi, userID).Scan(&used); err != nil {
+  (SELECT COUNT(*) FROM users WHERE appid = $1 AND length(number::text) <= 4 AND length(number::text) = $2 AND id <> $3)
++ (SELECT COUNT(*) FROM user_number_holds h WHERE h.appid = $1 AND h.kind = 'candidate' AND length(h.number::text) = $2
+     AND (h.user_id IS NULL OR h.user_id <> $3) AND (h.expires_at IS NULL OR h.expires_at > NOW()))`,
+		appID, digits, userID).Scan(&used); err != nil {
 		return err
 	}
 	if used >= int64(quota) {
@@ -123,7 +124,7 @@ func pow10(n int) int64 {
 // UserNumberRuleHolder 一个按规则取得号码的人。
 type UserNumberRuleHolder struct {
 	UserID  int64
-	Number  int64
+	Number  string
 	Rule    string
 	LapseAt *time.Time
 }
@@ -166,15 +167,15 @@ WHERE appid = $1 AND number_rule <> '' AND id > $2 ORDER BY id LIMIT $3`, appID,
 }
 
 // SetUserNumberLapse 记下（或清掉）收回时间；号码与规则已经变了时不动。
-func (r *Repository) SetUserNumberLapse(ctx context.Context, appID, userID, number int64, rule string, lapseAt *time.Time) error {
+func (r *Repository) SetUserNumberLapse(ctx context.Context, appID, userID int64, number, rule string, lapseAt *time.Time) error {
 	_, err := r.pool.Exec(ctx, `UPDATE users SET number_lapse_at = $5
 WHERE appid = $1 AND id = $2 AND number = $3 AND number_rule = $4`, appID, userID, number, rule, lapseAt)
 	return err
 }
 
 // ReclaimUserNumber 收回号码：换成一个默认位数的普通号（发号函数与建号同一个），旧号冻结给本人。
-// expect > 0 时号码已经不是它（用户自己换了）就什么都不做，返回 nil, nil。
-func (r *Repository) ReclaimUserNumber(ctx context.Context, appID, userID, expect int64, operator, note string,
+// expect 非空且号码已经不是它（用户自己换了）时什么都不做，返回 nil, nil。
+func (r *Repository) ReclaimUserNumber(ctx context.Context, appID, userID int64, expect, operator, note string,
 	settings usernumber.Settings, now time.Time) (*usernumber.History, error) {
 	var h *usernumber.History
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -182,11 +183,11 @@ func (r *Repository) ReclaimUserNumber(ctx context.Context, appID, userID, expec
 		if err != nil {
 			return err
 		}
-		if expect > 0 && cur.number != expect {
+		if expect != "" && cur.number != expect {
 			return nil
 		}
-		var fresh int64
-		if err := tx.QueryRow(ctx, `SELECT aegis_new_user_number($1)`, appID).Scan(&fresh); err != nil {
+		fresh, err := issueUserNumberTx(ctx, tx, appID)
+		if err != nil {
 			return err
 		}
 		freeze := settings.FreezeDays
@@ -236,29 +237,35 @@ type UserNumberLengthStock struct {
 	Reserved  int64 `json:"reserved"`
 	Frozen    int64 `json:"frozen"`
 	Candidate int64 `json:"candidate"`
-	// Space 这个位数一共有多少个号（不以 0 开头）
+	// Space 这个位数一共有多少个号：首位可以是 0 时是 10^位数，否则 9×10^(位数−1)
 	Space int64 `json:"space"`
+	// LeadingZero 其中首位为 0 的在用号码数
+	LeadingZero int64 `json:"leadingZero"`
 }
 
-// UserNumberInventory 各位数的号码占用（1–12 位全列，没有的为 0）。
-func (r *Repository) UserNumberInventory(ctx context.Context, appID int64) ([]UserNumberLengthStock, error) {
+// UserNumberInventory 各位数的号码占用（1–12 位全列，没有的为 0）。zero 为应用是否开放首位为 0 的号（只影响 space）。
+func (r *Repository) UserNumberInventory(ctx context.Context, appID int64, zero bool) ([]UserNumberLengthStock, error) {
 	out := make([]UserNumberLengthStock, usernumber.HardMaxLength)
 	for i := range out {
 		out[i] = UserNumberLengthStock{Length: i + 1, Space: 9 * pow10(i)}
+		if zero {
+			out[i].Space = 10 * pow10(i)
+		}
 	}
-	rows, err := r.pool.Query(ctx, `SELECT length(number::text), COUNT(*) FROM users WHERE appid = $1 GROUP BY 1`, appID)
+	rows, err := r.pool.Query(ctx, `SELECT length(number::text), COUNT(*), COUNT(*) FILTER (WHERE number::text LIKE '0%') FROM users
+WHERE appid = $1 GROUP BY 1`, appID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var l int
-		var n int64
-		if err := rows.Scan(&l, &n); err != nil {
+		var n, zeros int64
+		if err := rows.Scan(&l, &n, &zeros); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if l >= 1 && l <= len(out) {
-			out[l-1].InUse = n
+			out[l-1].InUse, out[l-1].LeadingZero = n, zeros
 		}
 	}
 	rows.Close()
@@ -407,13 +414,13 @@ WHERE appid = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, appID, l
 // ── 批量保留 ──
 
 // ReserveUserNumbersBulk 一次保留一大批号码（一条语句；有人在用的跳过，覆盖冻结与候选）。返回实际保留的号码。
-func (r *Repository) ReserveUserNumbersBulk(ctx context.Context, appID int64, numbers []int64, tiers []int16, note string,
-	expiresAt *time.Time, operator string) ([]int64, error) {
+func (r *Repository) ReserveUserNumbersBulk(ctx context.Context, appID int64, numbers []string, tiers []int16, note string,
+	expiresAt *time.Time, operator string) ([]string, error) {
 	if len(numbers) == 0 {
 		return nil, nil
 	}
 	rows, err := r.pool.Query(ctx, `INSERT INTO user_number_holds (appid, number, kind, tier, note, expires_at, created_by)
-SELECT $1, t.n, 'reserved', t.tier, $4, $5, $6 FROM unnest($2::bigint[], $3::smallint[]) AS t(n, tier)
+SELECT $1, t.n, 'reserved', t.tier, $4, $5, $6 FROM unnest($2::text[], $3::smallint[]) AS t(n, tier)
 WHERE NOT EXISTS (SELECT 1 FROM users WHERE appid = $1 AND number = t.n)
 ON CONFLICT (appid, number) DO UPDATE
 SET kind = 'reserved', tier = EXCLUDED.tier, user_id = NULL, draw_id = NULL, note = EXCLUDED.note,
@@ -427,9 +434,9 @@ RETURNING number`, appID, numbers, tiers, truncateColumn(note, 256), expiresAt, 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
+	var out []string
 	for rows.Next() {
-		var n int64
+		var n string
 		if err := rows.Scan(&n); err != nil {
 			return nil, err
 		}
@@ -449,7 +456,7 @@ func (r *Repository) GetUserNumberPoints(ctx context.Context, appID, userID int6
 }
 
 // UserNumberQuotaFull 短号配额满了没有（查号与联想展示用，不加锁；换号时事务里再判一次）。
-func (r *Repository) UserNumberQuotaFull(ctx context.Context, appID, userID, number int64, quota int) (bool, error) {
+func (r *Repository) UserNumberQuotaFull(ctx context.Context, appID, userID int64, number string, quota int) (bool, error) {
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		return checkShortQuotaTx(ctx, tx, appID, userID, number, quota)
 	})
@@ -457,4 +464,22 @@ func (r *Repository) UserNumberQuotaFull(ctx context.Context, appID, userID, num
 		return true, nil
 	}
 	return false, err
+}
+
+// issueUserNumberTx 按应用的默认位数发一个普通号（与建号触发器同一个函数）。迁移 000187 之前库里只有
+// BIGINT 版的 aegis_new_user_number，找不到新函数时退回它（滚动发布时新代码先于迁移上线）。
+func issueUserNumberTx(ctx context.Context, tx pgx.Tx, appID int64) (string, error) {
+	var fresh string
+	if _, err := tx.Exec(ctx, `SAVEPOINT issue_user_number`); err != nil {
+		return "", err
+	}
+	err := tx.QueryRow(ctx, `SELECT aegis_issue_user_number($1)`, appID).Scan(&fresh)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42883" {
+		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT issue_user_number`); err != nil {
+			return "", err
+		}
+		err = tx.QueryRow(ctx, `SELECT aegis_new_user_number($1)::text`, appID).Scan(&fresh)
+	}
+	return fresh, err
 }

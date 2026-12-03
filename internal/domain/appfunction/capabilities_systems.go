@@ -418,8 +418,8 @@ declare interface AegisDrawResult {
 		Namespace: "number",
 		Members:   []string{"get"},
 		Declaration: `
-    /** 当前调用者的号码。未开启号码时 enabled 为 false */
-    get(userId?: number): { enabled: boolean; number: number; tier: number; tierName: string; [key: string]: any } | null;`,
+    /** 当前调用者的号码（1–12 位数字串，首位可以是 0，如 "007"）。未开启号码时 enabled 为 false */
+    get(userId?: number): { enabled: boolean; number: string; tier: number; tierName: string; [key: string]: any } | null;`,
 	},
 	{
 		Key: CapPaymentRead, Group: CapGroupEngage,

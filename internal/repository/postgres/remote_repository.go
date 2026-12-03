@@ -78,7 +78,7 @@ ON CONFLICT (appid) DO UPDATE SET settings = EXCLUDED.settings, updated_by = EXC
 type RemoteUser struct {
 	ID        int64
 	PublicID  int64
-	Number    int64
+	Number    string
 	Account   string
 	Nickname  string
 	RawAvatar string

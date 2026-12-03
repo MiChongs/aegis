@@ -541,7 +541,7 @@ type GiftUser struct {
 	// UserID 主键，只在管理端给
 	UserID   int64  `json:"userId,omitempty"`
 	PublicID int64  `json:"publicId,omitempty"`
-	Number   int64  `json:"number,omitempty"`
+	Number   string `json:"number,omitempty"`
 	Account  string `json:"account,omitempty"`
 	Nickname string `json:"nickname"`
 	Avatar   string `json:"avatar"`

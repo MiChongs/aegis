@@ -409,6 +409,7 @@ const (
 	BlockLength      = "length"       // 位数不在允许范围，也没有规则明确放开
 	BlockRule        = "rule"         // 命中独占规则，但这个人不在对照里
 	BlockAdminOnly   = "admin_only"   // 命中独占规则，对照为空（只能由管理员指定）
+	BlockLeadingZero = "leading_zero" // 首位为 0，应用没有对用户开放这类号（leadingZero 为 admin 或 deny）
 )
 
 // Verdict 一个号码对一个人的判定。
@@ -448,10 +449,13 @@ func (v Verdict) Cost() Cost {
 	return v.Access.Cost
 }
 
-// Judge 一个号码对一个人的判定（号码格式由 ParseNumber 管，这里只看位数、短号与规则）。
-func (s *Settings) Judge(number int64, m Membership) Verdict {
-	d := strconv.FormatInt(number, 10)
+// Judge 一个号码对一个人的判定（号码格式由 ParseNumber 管，这里只看首位的 0、位数、短号与规则）。
+func (s *Settings) Judge(number string, m Membership) Verdict {
+	d := number
 	length := len(d)
+	if HasLeadingZero(d) && !s.zeroForUsers() {
+		return Verdict{Blocked: BlockLeadingZero}
+	}
 	short := length <= ShortMaxLength
 	if short && !s.Short.LengthOpen(length) {
 		return Verdict{Blocked: BlockShortClosed}
@@ -550,8 +554,9 @@ func (s *Settings) tierOverride(d string) (int, *Rule, bool) {
 
 // ── 造号 ──
 
-// Generate 按规则造一个号码：位数取匹配器列出的（没列时用 fallback），造好后再判一次命中。造不出返回 0。
-func (r *Rule) Generate(fallback int, rnd Rand) int64 {
+// Generate 按规则造一个号码：位数取匹配器列出的（没列时用 fallback），造好后再判一次命中。造不出返回空串。
+// zero 为 false 时不造首位为 0 的号（应用没对用户开放这类号）。
+func (r *Rule) Generate(fallback int, zero bool, rnd Rand) string {
 	lengths := r.Match.Lengths
 	if len(lengths) == 0 {
 		lengths = []int{fallback}
@@ -559,15 +564,14 @@ func (r *Rule) Generate(fallback int, rnd Rand) int64 {
 	for range maxPatternRetries / 4 {
 		length := lengths[rnd.IntN(len(lengths))]
 		s := r.Match.build(length, rnd)
-		if s == "" || len(s) != length || s[0] == '0' {
+		if s == "" || len(s) != length || (!zero && HasLeadingZero(s)) {
 			continue
 		}
 		if r.Match.Matches(s) {
-			n, _ := strconv.ParseInt(s, 10, 64)
-			return n
+			return s
 		}
 	}
-	return 0
+	return ""
 }
 
 func (m *Matcher) build(length int, r Rand) string {
@@ -696,7 +700,7 @@ func (r *Rule) sqlDeny(defaultLength int) (string, bool) {
 	case MatchLength:
 		return ".", true
 	case MatchPattern:
-		// 内置规律在默认位数下早已被 aegis_user_number_is_plain 挡住（TestPlainFilterIsSuperset）
+		// 内置规律在默认位数下早已被 aegis_user_number_plain 挡住（TestPlainFilterIsSuperset）
 		return "", false
 	case MatchTail:
 		return "(?:" + strings.Join(m.Values, "|") + ")$", len(m.Values) > 0
@@ -756,7 +760,7 @@ func templateRegex(t, anchor string) (string, bool) {
 }
 
 // PlainDeny 发默认号时要额外排除的正则（Postgres 语法），由规则推出。Normalize 时重算并随设置一起存，
-// 迁移 000186 的 aegis_new_user_number 读它。
+// 迁移 000187 的 aegis_issue_user_number 读它。
 func (s *Settings) plainDeny() []string {
 	var out []string
 	for i := range s.Rules {
@@ -768,11 +772,12 @@ func (s *Settings) plainDeny() []string {
 }
 
 // IsPlainDefault 一个默认位数的号码能不能当默认号白送：判普通，且不落在任何独占规则里。
-func (s *Settings) IsPlainDefault(n int64) bool {
-	if Classify(n, s).Tier != TierCommon {
+// 默认号的首位永远不是 0。
+func (s *Settings) IsPlainDefault(n string) bool {
+	if HasLeadingZero(n) || Classify(n, s).Tier != TierCommon {
 		return false
 	}
-	d := strconv.FormatInt(n, 10)
+	d := n
 	for i := range s.Rules {
 		rule := &s.Rules[i]
 		if rule.Enabled && rule.Exclusive && rule.Match.Matches(d) {
@@ -945,9 +950,6 @@ func (m *Matcher) validate() error {
 			if len(v) > HardMaxLength || !digitsOnly(v) {
 				return fmt.Errorf("号段「%s」须为 1–12 位数字", v)
 			}
-			if m.Kind == MatchPrefix && v[0] == '0' {
-				return fmt.Errorf("开头号段「%s」不能以 0 开头", v)
-			}
 		}
 	case MatchTemplate:
 		if !templatePattern.MatchString(m.Template) {
@@ -964,11 +966,6 @@ func (m *Matcher) validate() error {
 		}
 		if len(letters) == 0 && !strings.ContainsAny(m.Template, "x0123456789") {
 			return fmt.Errorf("模板不能为空")
-		}
-		if m.Anchor == AnchorHead || m.Anchor == AnchorFull {
-			if m.Template[0] == '0' {
-				return fmt.Errorf("从开头套的模板不能以 0 开头")
-			}
 		}
 	case MatchBirthday:
 		if m.Format != BirthdayMMDD && m.Format != BirthdayYYMMDD && m.Format != BirthdayYYYYMMDD {
@@ -1098,12 +1095,11 @@ func (s *Settings) Inspect(knownTiers []int64) []Issue {
 		tierConflict := ""
 		fallback := s.DefaultLength
 		for range 200 {
-			n := r.Generate(fallback, rnd)
-			if n == 0 {
+			d := r.Generate(fallback, s.zeroForUsers(), rnd)
+			if d == "" {
 				continue
 			}
 			samples++
-			d := strconv.FormatInt(n, 10)
 			if r.Tier != nil {
 				if tier, by, ok := s.tierOverride(d); ok && by != r && tier != *r.Tier && tierConflict == "" {
 					tierConflict = by.Name
@@ -1174,8 +1170,7 @@ func (s *Settings) plainShare(rnd *mrand.Rand) float64 {
 	ok := 0
 	const n = 2000
 	for range n {
-		v, _ := strconv.ParseInt(randomDigits(s.DefaultLength, rnd), 10, 64)
-		if s.IsPlainDefault(v) {
+		if s.IsPlainDefault(randomDigits(s.DefaultLength, rnd)) {
 			ok++
 		}
 	}

@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// 位数的硬边界：最短 1 位，最长 12 位（远小于 2^53，客户端按 Long / JS number 解析都不丢精度）。
-// 1–4 位是短号（ShortPolicy 管），5–12 位是普通区（minLength / maxLength 管）。
+// 位数的硬边界：最短 1 位，最长 12 位。号码是数字串，首位可以是 0（「007」和「7」是两个号，一位的「0」也是号），
+// 接口里一律是 JSON 字符串。1–4 位是短号（ShortPolicy 管），5–12 位是普通区（minLength / maxLength 管）。
 const (
 	HardMinLength = 1
 	HardMaxLength = 12
@@ -54,6 +55,9 @@ type Settings struct {
 	Profiles []Profile `json:"profiles"`
 	// Retention 失去规则资格后已持有号码的默认处理（规则上写 inherit 的跟随它）
 	Retention Retention `json:"retention"`
+	// LeadingZero 首位为 0 的号码（含一位的「0」）：allow 用户能自选、能摇到（按「零字头」规律的等级与规则），
+	// admin 只能由管理员指定，deny 谁都拿不到。默认号的首位永远不是 0
+	LeadingZero string `json:"leadingZero"`
 	// PlainDeny 由规则推出的发号排除正则（Postgres 语法），Normalize 时重算；只读，发号的数据库函数读它
 	PlainDeny []string `json:"plainDeny,omitempty"`
 
@@ -79,7 +83,23 @@ func DefaultSettings() Settings {
 		Rules:           []Rule{},
 		Profiles:        []Profile{},
 		Retention:       Retention{Mode: RetentionKeep},
+		LeadingZero:     LeadingZeroAllow,
 	}
+}
+
+// 首位为 0 的号码的开放方式。
+const (
+	LeadingZeroAllow = "allow" // 用户能自选、能摇到
+	LeadingZeroAdmin = "admin" // 只能由管理员指定
+	LeadingZeroDeny  = "deny"  // 谁都拿不到
+)
+
+// HasLeadingZero 号码首位是 0（含一位的「0」）。
+func HasLeadingZero(number string) bool { return number != "" && number[0] == '0' }
+
+// zeroForUsers 用户能不能拿到首位为 0 的号码（造号、联想都按它决定要不要造这类号）。
+func (s *Settings) zeroForUsers() bool {
+	return s == nil || s.LeadingZero == "" || s.LeadingZero == LeadingZeroAllow
 }
 
 // Normalize 填默认值、夹范围、清理不认识的规律键。
@@ -147,6 +167,9 @@ func (s *Settings) Normalize() {
 	if s.Retention.Mode != RetentionReclaim {
 		s.Retention.GraceDays = 0
 	}
+	if s.LeadingZero == "" {
+		s.LeadingZero = LeadingZeroAllow
+	}
 	s.PlainDeny = s.plainDeny()
 }
 
@@ -213,6 +236,11 @@ func (s *Settings) Validate() error {
 			return fmt.Errorf("档位方案里同一类人只能有一条（%s 重复）", key)
 		}
 		seen[key] = true
+	}
+	switch s.LeadingZero {
+	case LeadingZeroAllow, LeadingZeroAdmin, LeadingZeroDeny:
+	default:
+		return errors.New("首位为 0 的号码只能设为 allow（开放）、admin（只能管理员指定）或 deny（不开放）")
 	}
 	switch s.Retention.Mode {
 	case RetentionKeep:
@@ -293,36 +321,58 @@ func BoostTitle(stepSeconds int64, ended bool) string {
 
 // 号码不合法的几种情况。
 var (
-	ErrNumberFormat = errors.New("号码须为纯数字且不以 0 开头")
-	ErrNumberLength = errors.New("号码位数不在允许范围内")
+	ErrNumberFormat      = errors.New("号码须为 1–12 位纯数字")
+	ErrNumberLength      = errors.New("号码位数不在允许范围内")
+	ErrNumberLeadingZero = errors.New("这个应用不开放首位为 0 的号码")
 )
 
-// ValidNumber 号码是否落在普通区的位数范围内（造号用；用户能不能拿看 Judge，它还会放行规则明确列出的位数）。
-func (s *Settings) ValidNumber(n int64) error {
-	if n <= 0 {
+// ValidNumber 号码是否落在普通区的位数范围内、首位为 0 时用户能不能拿（造号用；用户能不能拿看 Judge，
+// 它还会放行规则明确列出的位数）。
+func (s *Settings) ValidNumber(n string) error {
+	if !IsNumberText(n) {
 		return ErrNumberFormat
 	}
-	if !s.lengthAllowed(len(strconv.FormatInt(n, 10))) {
+	if HasLeadingZero(n) && !s.zeroForUsers() {
+		return ErrNumberLeadingZero
+	}
+	if !s.lengthAllowed(len(n)) {
 		return ErrNumberLength
 	}
 	return nil
 }
 
-// ParseNumber 解析用户输入的号码（只认纯数字）。
-func ParseNumber(raw string) (int64, error) {
-	if raw == "" || raw[0] == '0' || len(raw) > HardMaxLength {
-		return 0, ErrNumberFormat
+// AdminAllows 管理员（与物品发放）能不能指定这个号：只有 leadingZero=deny 时首位为 0 的号不行。
+func (s *Settings) AdminAllows(n string) error {
+	if !IsNumberText(n) {
+		return ErrNumberFormat
+	}
+	if HasLeadingZero(n) && s != nil && s.LeadingZero == LeadingZeroDeny {
+		return ErrNumberLeadingZero
+	}
+	return nil
+}
+
+// IsNumberText 1–12 位纯数字（首位可以是 0）。
+func IsNumberText(raw string) bool {
+	if raw == "" || len(raw) > HardMaxLength {
+		return false
 	}
 	for i := 0; i < len(raw); i++ {
 		if raw[i] < '0' || raw[i] > '9' {
-			return 0, ErrNumberFormat
+			return false
 		}
 	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, ErrNumberFormat
+	return true
+}
+
+// ParseNumber 解析用户输入的号码：去掉首尾空白后须为 1–12 位纯数字，首位的 0 原样保留（「007」不是「7」）。
+// 应用开不开放首位为 0 的号由 Judge / AdminAllows 判。
+func ParseNumber(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if !IsNumberText(raw) {
+		return "", ErrNumberFormat
 	}
-	return n, nil
+	return raw, nil
 }
 
 // ── 权益的选择 ──
