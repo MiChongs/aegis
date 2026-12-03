@@ -664,6 +664,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/tickets/quick-replies"):                                                               TicketQuickReplyRequest{},                // AdminSaveTicketQuickReply
 		routeKey("PUT", "/api/admin/tickets/quick-replies/{id}"):                                                           TicketQuickReplyRequest{},                // AdminSaveTicketQuickReply
 		routeKey("PUT", "/api/admin/tickets/reward-policy"):                                                                FeedbackRewardPolicyRequest{},            // AdminSaveFeedbackRewardPolicy
+		routeKey("GET", "/api/admin/tickets/search/suggest"):                                                               TicketSearchSuggestQuery{},               // AdminTicketSearchSuggest
 		routeKey("POST", "/api/admin/tickets/sla-policies"):                                                                TicketSLARequest{},                       // AdminSaveTicketSLAPolicy
 		routeKey("PUT", "/api/admin/tickets/sla-policies/{id}"):                                                            TicketSLARequest{},                       // AdminSaveTicketSLAPolicy
 		routeKey("PATCH", "/api/admin/tickets/{ticketId}"):                                                                 TicketUpdateRequest{},                    // AdminUpdateTicket

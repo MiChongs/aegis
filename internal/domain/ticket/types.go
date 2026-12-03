@@ -238,6 +238,9 @@ type Ticket struct {
 	// QueuePosition 在排队中的第几位（列表填充，只有在排的单有）；Queue 排队详情（详情填充，见 queue.go）
 	QueuePosition int64        `json:"queuePosition,omitempty"`
 	Queue         *QueueStatus `json:"queue,omitempty"`
+
+	// SearchHit 搜索关键词命中的第一条消息（只在带关键词的列表里有，见 search.go）
+	SearchHit *SearchHit `json:"searchHit,omitempty"`
 }
 
 // Message 工单会话消息。
@@ -516,6 +519,12 @@ type ListQuery struct {
 	Owned bool `json:"owned,omitempty"`
 	// OwnedFirst=true 时我创建的应用排在前面，再按 SortBy 排。不改变可见范围，只改顺序
 	OwnedFirst bool `json:"ownedFirst,omitempty"`
+	// TZ 解读搜索里「今天」「2026-11-01」所用的时区（IANA 名，控制台传浏览器时区）；空为服务器时区
+	TZ string `json:"tz,omitempty"`
+	// Facets=true 且有搜索时，回传按状态分的命中数
+	Facets bool `json:"facets,omitempty"`
+	// Search 由服务层从 Keyword 解析，不由调用方直接传
+	Search *SearchQuery `json:"-"`
 }
 
 // ListResponse 分页结果。
@@ -527,6 +536,8 @@ type ListResponse struct {
 	TotalPages int      `json:"totalPages"`
 	// Scope 回传当前会话的数据可见范围，前端可据此提示「你只看得到指派给自己的工单」
 	Scope *ScopeInfo `json:"scope,omitempty"`
+	// Search 搜索解读（带关键词时才有）：认出的条件、高亮词、提示与按状态分的命中数
+	Search *SearchInfo `json:"search,omitempty"`
 }
 
 // CreateCommand 创建工单。
@@ -647,6 +658,10 @@ type Scope struct {
 	GroupIDs []int64
 	// PersonalOnly=true 时即使有 AppIDs 也只看本人相关（无 ticket:read 权限点的组成员）
 	PersonalOnly bool
+	// InternalAll / InternalAppIDs 能看内部备注的范围（全局或应用作用域的 ticket:internal）；
+	// 与我有关的单另行放行。搜索只在这个范围里匹配内部备注，与详情的 ViewInternal 同口径
+	InternalAll    bool
+	InternalAppIDs []int64
 }
 
 // ScopeInfo 回传给前端的可见范围说明。

@@ -51,6 +51,8 @@ func (h *Handler) AdminListTickets(c *gin.Context) {
 		OwnedFirst:    q.OwnedFirst,
 		Page:          q.Page,
 		Limit:         q.Limit,
+		TZ:            q.TZ,
+		Facets:        q.Facets,
 	}
 	if from, err := parseOptionalDateTime(q.CreatedFrom); err == nil {
 		query.CreatedFrom = from
@@ -109,6 +111,29 @@ func (h *Handler) AdminTicketStats(c *gin.Context) {
 		return
 	}
 	response.Success(c, http.StatusOK, "获取成功", stats)
+}
+
+// AdminTicketSearchSuggest 搜索框补全：可见范围内某个键的常用取值（按出现次数排）
+// GET /api/admin/tickets/search/suggest?key=assignee&q=张&kind=feedback&appid=
+func (h *Handler) AdminTicketSearchSuggest(c *gin.Context) {
+	session, ok := adminAccessSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
+		return
+	}
+	var q TicketSearchSuggestQuery
+	if err := c.ShouldBindQuery(&q); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, "缺少搜索键 key")
+		return
+	}
+	items, err := h.ticket.SuggestSearchValues(c.Request.Context(), session, ticketdomain.SuggestQuery{
+		Key: q.Key, Prefix: q.Q, Kind: q.Kind, AppID: q.AppID, Limit: q.Limit,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "获取成功", items)
 }
 
 // AdminTicketApps 按应用汇总的计数（我创建的应用在前）
@@ -199,6 +224,7 @@ func (h *Handler) ExportAdminTickets(c *gin.Context) {
 		IncludeClosed: true,
 		SortBy:        q.SortBy,
 		SortDir:       q.SortDir,
+		TZ:            q.TZ,
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "5000"))
 	items, err := h.ticket.Export(c.Request.Context(), session, query, limit)
@@ -859,6 +885,8 @@ func (h *Handler) AdminTicketMetadata(c *gin.Context) {
 			{"value": ticketdomain.KindTicket, "label": "工单"},
 			{"value": ticketdomain.KindFeedback, "label": "意见反馈"},
 		},
+		// 搜索语法目录：控制台搜索框的补全与语法说明都从这里取
+		"search": ticketdomain.SearchSyntax(),
 		"slaStates": []gin.H{
 			{"value": ticketdomain.SLAOnTime, "label": "正常"},
 			{"value": ticketdomain.SLAWarning, "label": "预警"},

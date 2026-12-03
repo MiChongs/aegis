@@ -38,6 +38,20 @@ type TicketListQuery struct {
 	OwnedFirst bool `form:"ownedFirst"`
 	Page       int  `form:"page"`
 	Limit      int  `form:"limit"`
+	// TZ 解读 keyword 里「今天」「2026-11-01」所用的时区（IANA 名，如 Asia/Shanghai）
+	TZ string `form:"tz"`
+	// Facets=true 时带关键词的第一页回传按状态分的命中数（search.facets）
+	Facets bool `form:"facets"`
+}
+
+// TicketSearchSuggestQuery 搜索框补全的取值建议。
+type TicketSearchSuggestQuery struct {
+	// Key 搜索键（规范名或别名）：assignee / requester / app / category / group / tag / platform / version / device
+	Key   string `form:"key" binding:"required"`
+	Q     string `form:"q"`
+	Kind  string `form:"kind"`
+	AppID *int64 `form:"appid"`
+	Limit int    `form:"limit"`
 }
 
 // TicketCreateRequest 建单请求。

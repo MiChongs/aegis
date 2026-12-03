@@ -79,7 +79,14 @@ async def list_tickets(
     group_id: int | None = None,
     assignee_id: Annotated[int | None, Field(description="受理管理员 ID")] = None,
     requester_id: Annotated[int | None, Field(description="提单用户 ID")] = None,
-    keyword: str = "",
+    keyword: Annotated[str, Field(description=(
+        "一整句搜索（docs/ticket-search.md）：空格分开的词都要命中，\"引号\"成段，-词 排除；"
+        "#476 按编号、TK… 按单号（不受状态限制）；条件写法 键:值，逗号分开任一命中，前加 - 排除，例如 "
+        "状态:待受理,处理中 优先级:紧急 受理人:我/无/账号 提单人:alice 应用:远航 分类:闪退 标签:已回访 "
+        "创建:>2026-11-01 / 7d / 本月 评分:<3 is:overdue/awaiting/queued has:image/note in:title 版本:3.2。"
+        "写了状态条件时 status / include_closed 让位；结果的 search 字段给出认出的条件与提示"
+    ))] = "",
+    tz: Annotated[str, Field(description="解读 keyword 里「今天」「2026-11-01」的时区（IANA 名），空为服务器时区")] = "",
     tags: Annotated[list[str] | None, Field(description="标签（任一命中）")] = None,
     sla_state: Annotated[str, Field(description="SLA 状态，如 ok / warning / breached")] = "",
     mine: Annotated[bool | None, Field(description="只看指派给我的")] = None,
@@ -89,7 +96,7 @@ async def list_tickets(
     include_closed: Annotated[bool | None, Field(description="包含已关闭")] = None,
     created_from: IsoTime = "",
     created_to: IsoTime = "",
-    sort_by: Annotated[str, Field(description="排序字段，如 createdAt / updatedAt / priority")] = "",
+    sort_by: Annotated[str, Field(description="updated 最近更新（默认）/ created / priority / due / queue / relevance（按 keyword 相关度）")] = "",
     sort_dir: Literal["", "asc", "desc"] = "",
     page: Page = 1,
     limit: Limit = 20,
@@ -97,7 +104,7 @@ async def list_tickets(
     """工单列表（可见范围由服务端按权限裁剪，结果里的 scope 说明可见范围）。"""
     return await TICKETS(query=q(
         appid=await _appid(app), kind=kind, status=status, priority=priority, categoryId=category_id, groupId=group_id,
-        assigneeId=assignee_id, requesterId=requester_id, keyword=keyword, tags=tags, slaState=sla_state,
+        assigneeId=assignee_id, requesterId=requester_id, keyword=keyword, tz=tz, tags=tags, slaState=sla_state,
         mine=mine, unassigned=unassigned, overdueOnly=overdue_only, rated=rated, includeClosed=include_closed,
         createdFrom=created_from, createdTo=created_to, sortBy=sort_by, sortDir=sort_dir, page=page, limit=limit,
     ))

@@ -81,8 +81,8 @@
 | `notify_provider_im.go` | — | 钉钉 / 企业微信 / Slack 群机器人 |
 | `notify_provider_local.go` | — | 通用 Webhook（HMAC 签名）+ 邮件 / 站内信 / 实时推送 |
 | `notify_admin.go` | — | 渠道 / 订阅 / 模板 / 投递记录的管理面 + 测试发送 |
-| `ticket_service.go` | `TicketService` | 工单建单、回复、指派、状态流转、附件、评价 |
-| `ticket_access.go` | — | 工单权限：`Scope` 可见范围推导 + `ActionSet` 动作集判定 |
+| `ticket_service.go` | `TicketService` | 工单建单、回复、指派、状态流转、附件、评价；列表的 `keyword` 在 `normalizeTicketQuery` 里解析成搜索（语法见 [docs/ticket-search.md](../../docs/ticket-search.md)） |
+| `ticket_access.go` | — | 工单权限：`Scope` 可见范围（含能看内部备注的范围，搜索据此匹配备注）推导 + `ActionSet` 动作集判定 |
 | `ticket_sla.go` | — | SLA 计时（支持工作时间窗口）与巡检告警 |
 | `ticket_notify.go` | — | 工单 → NotifyHub 的唯一桥梁（事件构造与收件人解析） |
 | `ticket_config_service.go` | — | 分类 / 处理组 / SLA 策略 / 快捷回复配置 |

@@ -72,7 +72,14 @@ func (s *TicketService) ResolveScope(ctx context.Context, access *admindomain.Ac
 
 	if access.IsSuperAdmin {
 		scope.All = true
+		scope.InternalAll = true
 		return scope, nil
+	}
+	// 内部备注的可见范围（搜索据此决定在哪些单上匹配备注）
+	if s.can(ctx, access, PermTicketInternal, nil) {
+		scope.InternalAll = true
+	} else {
+		scope.InternalAppIDs = s.scopedAppIDs(ctx, access, PermTicketInternal)
 	}
 	// 全局作用域的 ticket:read → 看全部
 	if s.can(ctx, access, PermTicketRead, nil) {
@@ -81,6 +88,14 @@ func (s *TicketService) ResolveScope(ctx context.Context, access *admindomain.Ac
 	}
 
 	// 逐个应用作用域判定
+	appIDs := s.scopedAppIDs(ctx, access, PermTicketRead)
+	scope.AppIDs = appIDs
+	scope.PersonalOnly = len(appIDs) == 0
+	return scope, nil
+}
+
+// scopedAppIDs 在哪些应用作用域上拥有某权限点（升序、去重）。
+func (s *TicketService) scopedAppIDs(ctx context.Context, access *admindomain.AccessContext, permission string) []int64 {
 	appIDs := make([]int64, 0, len(access.Assignments))
 	seen := make(map[int64]struct{}, len(access.Assignments))
 	for _, assignment := range access.Assignments {
@@ -90,16 +105,14 @@ func (s *TicketService) ResolveScope(ctx context.Context, access *admindomain.Ac
 		if _, ok := seen[*assignment.AppID]; ok {
 			continue
 		}
-		if !s.can(ctx, access, PermTicketRead, assignment.AppID) {
+		seen[*assignment.AppID] = struct{}{}
+		if !s.can(ctx, access, permission, assignment.AppID) {
 			continue
 		}
-		seen[*assignment.AppID] = struct{}{}
 		appIDs = append(appIDs, *assignment.AppID)
 	}
 	sort.Slice(appIDs, func(i, j int) bool { return appIDs[i] < appIDs[j] })
-	scope.AppIDs = appIDs
-	scope.PersonalOnly = len(appIDs) == 0
-	return scope, nil
+	return appIDs
 }
 
 // ScopeInfo 把范围翻译成给前端展示的说明。

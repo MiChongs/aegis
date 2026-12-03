@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -69,13 +68,14 @@ const ticketJoins = `FROM tickets t
 	LEFT JOIN user_profiles rp ON rp.user_id = t.requester_user_id
 	LEFT JOIN admin_accounts ra ON ra.id = t.requester_admin_id`
 
-func scanTicket(row interface{ Scan(dest ...any) error }) (*ticketdomain.Ticket, error) {
+// scanTicket 读一行 ticketColumns；extra 接在固定列之后（例如搜索命中的消息）。
+func scanTicket(row interface{ Scan(dest ...any) error }, extra ...any) (*ticketdomain.Ticket, error) {
 	item := &ticketdomain.Ticket{}
 	var (
 		metadataRaw []byte
 		tags        []string
 	)
-	err := row.Scan(
+	dest := []any{
 		&item.ID, &item.TicketNo, &item.AppID,
 		&item.RequesterType, &item.RequesterUserID, &item.RequesterAdminID, &item.RequesterName, &item.RequesterContact,
 		&item.CategoryID, &item.Title, &item.Status, &item.Priority, &item.Source,
@@ -92,7 +92,8 @@ func scanTicket(row interface{ Scan(dest ...any) error }) (*ticketdomain.Ticket,
 		&item.AssigneeAvatarRef.Raw, &item.AssigneeAvatarRef.Email, &item.AssigneeAvatarRef.Account,
 		&item.Preview,
 		&item.ImageCount, &item.AttachmentCount,
-	)
+	}
+	err := row.Scan(append(dest, extra...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +112,17 @@ func ticketScopeClause(scope ticketdomain.Scope, args *[]any) string {
 	if scope.All {
 		return ""
 	}
-	personal := make([]string, 0, 4)
+	personalClause := ticketPersonalClause(scope, args)
+	if scope.PersonalOnly || len(scope.AppIDs) == 0 {
+		return personalClause
+	}
+	*args = append(*args, scope.AppIDs)
+	return fmt.Sprintf("(t.appid = ANY($%d) OR %s)", len(*args), personalClause)
+}
+
+// ticketPersonalClause 「与我有关」：受理人 / 管理员提单人 / 代提人 / 关注人 / 我所在的处理组。
+func ticketPersonalClause(scope ticketdomain.Scope, args *[]any) string {
+	personal := make([]string, 0, 5)
 	*args = append(*args, scope.AdminID)
 	adminPos := len(*args)
 	personal = append(personal,
@@ -124,25 +135,10 @@ func ticketScopeClause(scope ticketdomain.Scope, args *[]any) string {
 		*args = append(*args, scope.GroupIDs)
 		personal = append(personal, fmt.Sprintf("t.group_id = ANY($%d)", len(*args)))
 	}
-	personalClause := "(" + strings.Join(personal, " OR ") + ")"
-
-	if scope.PersonalOnly || len(scope.AppIDs) == 0 {
-		return personalClause
-	}
-	*args = append(*args, scope.AppIDs)
-	return fmt.Sprintf("(t.appid = ANY($%d) OR %s)", len(*args), personalClause)
+	return "(" + strings.Join(personal, " OR ") + ")"
 }
 
 // ticketFilterClauses 把查询条件翻译成 WHERE 片段。
-// ticketIDKeyword 认出按工单编号搜索的关键词：纯数字，或「#」加数字。
-func ticketIDKeyword(keyword string) (int64, bool) {
-	id, err := strconv.ParseInt(strings.TrimPrefix(keyword, "#"), 10, 64)
-	if err != nil || id <= 0 {
-		return 0, false
-	}
-	return id, true
-}
-
 func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope, args *[]any) []string {
 	clauses := make([]string, 0, 12)
 	if c := ticketScopeClause(scope, args); c != "" {
@@ -185,22 +181,8 @@ func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope,
 		*args = append(*args, *query.RequesterID)
 		clauses = append(clauses, fmt.Sprintf("(t.requester_user_id = $%d OR t.requester_admin_id = $%d)", len(*args), len(*args)))
 	}
-	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
-		// 工单编号（接口与 MCP 返回的 id，控制台显示为「#476」）：「476」「#476」都按 id 精确命中，
-		// 同时照旧模糊匹配单号、标题、提单人与回复内容。
-		idClause := ""
-		if id, ok := ticketIDKeyword(keyword); ok {
-			keyword = strings.TrimPrefix(keyword, "#")
-			*args = append(*args, id)
-			idClause = fmt.Sprintf("t.id = $%d OR ", len(*args))
-		}
-		*args = append(*args, "%"+keyword+"%")
-		pos := len(*args)
-		clauses = append(clauses, fmt.Sprintf(
-			"(%st.title ILIKE $%d OR t.ticket_no ILIKE $%d OR t.requester_name ILIKE $%d "+
-				"OR EXISTS (SELECT 1 FROM ticket_messages m WHERE m.ticket_id = t.id AND m.content ILIKE $%d))",
-			idClause, pos, pos, pos, pos))
-	}
+	// 搜索框里的一整句（关键词 + 限定条件），语法见 domain/ticket/search.go 与 docs/ticket-search.md
+	clauses = append(clauses, ticketSearchClauses(query.Search, scope, args)...)
 	if len(query.Tags) > 0 {
 		*args = append(*args, query.Tags)
 		clauses = append(clauses, fmt.Sprintf("t.tags && $%d", len(*args)))
@@ -210,8 +192,7 @@ func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope,
 		clauses = append(clauses, fmt.Sprintf("t.sla_state = $%d", len(*args)))
 	}
 	if query.OverdueOnly {
-		clauses = append(clauses, `((t.first_responded_at IS NULL AND t.first_response_due_at IS NOT NULL AND t.first_response_due_at < NOW())
-			OR (t.resolved_at IS NULL AND t.resolve_due_at IS NOT NULL AND t.resolve_due_at < NOW()))`)
+		clauses = append(clauses, ticketOverdueCondition)
 	}
 	if query.CreatedFrom != nil {
 		*args = append(*args, *query.CreatedFrom)
@@ -235,21 +216,28 @@ func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope,
 	return clauses
 }
 
-func ticketOrderBy(query ticketdomain.ListQuery, adminID int64) string {
+// ticketOrderBy 排序。score 是相关度表达式（ticketSearchScore），只有 sortBy=relevance 时用到。
+func ticketOrderBy(query ticketdomain.ListQuery, adminID int64, score string) string {
 	dir := "DESC"
 	if strings.EqualFold(strings.TrimSpace(query.SortDir), "asc") {
 		dir = "ASC"
 	}
-	// 我创建的应用排前面。adminID 来自会话（整数），直接拼进 SQL 不需要占位符
 	prefix := "ORDER BY "
 	// 按编号搜索时编号正好相同的那张排最前，其余模糊匹配到的照常排。id 是解析出的整数，直接拼进 SQL
-	if id, ok := ticketIDKeyword(strings.TrimSpace(query.Keyword)); ok {
-		prefix += fmt.Sprintf("(t.id = %d) DESC, ", id)
+	if ids := ticketSearchExactIDs(query.Search); len(ids) > 0 {
+		prefix += fmt.Sprintf("(t.id IN (%s)) DESC, ", joinInt64(ids))
 	}
+	// 我创建的应用排前面。adminID 来自会话（整数），直接拼进 SQL 不需要占位符
 	if query.OwnedFirst && adminID > 0 {
 		prefix += fmt.Sprintf("(ap.created_by IS NOT DISTINCT FROM %d) DESC, ", adminID)
 	}
 	switch strings.TrimSpace(query.SortBy) {
+	case "relevance":
+		// 相关度：关键词命中在标题、提单人、单号上的分高；没有关键词时退回最近更新
+		if score != "" {
+			return prefix + "(" + score + ") DESC, t.updated_at DESC, t.id DESC"
+		}
+		return prefix + "t.updated_at DESC, t.id DESC"
 	case "created":
 		return prefix + "t.created_at " + dir + ", t.id " + dir
 	case "priority":
@@ -291,8 +279,14 @@ func (r *Repository) ListTickets(ctx context.Context, query ticketdomain.ListQue
 	if page < 1 {
 		page = 1
 	}
+	// 相关度与命中片段只有列表这一句用到，参数放在计数之后追加（计数语句里不能有用不上的参数）
+	score := ""
+	if strings.TrimSpace(query.SortBy) == "relevance" {
+		score = ticketSearchScore(query.Search, &args)
+	}
+	hitJoin, hitColumns := ticketSearchHitJoin(query.Search, scope, &args)
 	args = append(args, limit, (page-1)*limit)
-	listSQL := "SELECT " + ticketColumns + " " + ticketJoins + where + " " + ticketOrderBy(query, scope.AdminID) +
+	listSQL := "SELECT " + ticketColumns + hitColumns + " " + ticketJoins + hitJoin + where + " " + ticketOrderBy(query, scope.AdminID, score) +
 		fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 
 	rows, err := r.pool.Query(ctx, listSQL, args...)
@@ -301,15 +295,71 @@ func (r *Repository) ListTickets(ctx context.Context, query ticketdomain.ListQue
 	}
 	defer rows.Close()
 
+	terms := query.Search.HighlightTerms()
 	items := make([]ticketdomain.Ticket, 0, limit)
 	for rows.Next() {
-		item, err := scanTicket(rows)
+		var (
+			item *ticketdomain.Ticket
+			err  error
+		)
+		if hitJoin == "" {
+			item, err = scanTicket(rows)
+		} else {
+			var (
+				hitID       *int64
+				hitContent  *string
+				hitInternal *bool
+			)
+			item, err = scanTicket(rows, &hitID, &hitContent, &hitInternal)
+			if err == nil && hitID != nil && hitContent != nil {
+				item.SearchHit = &ticketdomain.SearchHit{
+					MessageID: *hitID,
+					Internal:  hitInternal != nil && *hitInternal,
+					Snippet:   ticketdomain.SearchSnippet(*hitContent, terms, 140),
+				}
+			}
+		}
 		if err != nil {
 			return nil, 0, err
 		}
 		items = append(items, *item)
 	}
 	return items, total, rows.Err()
+}
+
+// TicketSearchFacets 当前搜索按状态分的命中数：去掉视图的状态限制（状态、含已结、只看超时），搜索本身的条件照常生效。
+func (r *Repository) TicketSearchFacets(ctx context.Context, query ticketdomain.ListQuery, scope ticketdomain.Scope) (*ticketdomain.SearchFacets, error) {
+	query.Statuses = nil
+	query.IncludeClosed = true
+	query.OverdueOnly = false
+	args := make([]any, 0, 16)
+	clauses := ticketFilterClauses(query, scope, &args)
+	where := ""
+	if len(clauses) > 0 {
+		where = " WHERE " + strings.Join(clauses, " AND ")
+	}
+	sql := `SELECT t.status, COUNT(*),
+		COUNT(*) FILTER (WHERE t.status IN ('open','processing','pending') AND ` + ticketOverdueCondition + `) ` +
+		ticketJoins + where + " GROUP BY t.status"
+	rows, err := r.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	facets := &ticketdomain.SearchFacets{Statuses: map[string]int64{}}
+	for rows.Next() {
+		var (
+			status         string
+			count, overdue int64
+		)
+		if err := rows.Scan(&status, &count, &overdue); err != nil {
+			return nil, err
+		}
+		facets.Statuses[status] = count
+		facets.Overdue += overdue
+		facets.Total += count
+	}
+	return facets, rows.Err()
 }
 
 // GetTicketByID 单条查询（不做范围校验，由服务层判定）。
@@ -1974,8 +2024,12 @@ func (r *Repository) ListTicketsForExport(ctx context.Context, query ticketdomai
 	if len(clauses) > 0 {
 		where = " WHERE " + strings.Join(clauses, " AND ")
 	}
+	score := ""
+	if strings.TrimSpace(query.SortBy) == "relevance" {
+		score = ticketSearchScore(query.Search, &args)
+	}
 	args = append(args, limit)
-	sql := "SELECT " + ticketColumns + " " + ticketJoins + where + " " + ticketOrderBy(query, scope.AdminID) + fmt.Sprintf(" LIMIT $%d", len(args))
+	sql := "SELECT " + ticketColumns + " " + ticketJoins + where + " " + ticketOrderBy(query, scope.AdminID, score) + fmt.Sprintf(" LIMIT $%d", len(args))
 	rows, err := r.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

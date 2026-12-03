@@ -90,14 +90,44 @@ func (s *TicketService) List(ctx context.Context, access *admindomain.AccessCont
 			items[i].QueuePosition = positions[items[i].ID]
 		}
 	}
-	return &ticketdomain.ListResponse{
+	resp := &ticketdomain.ListResponse{
 		Items:      items,
 		Page:       query.Page,
 		Limit:      query.Limit,
 		Total:      total,
 		TotalPages: totalPages(total, query.Limit),
 		Scope:      ScopeInfo(scope),
-	}, nil
+	}
+	if !query.Search.Empty() {
+		resp.Search = query.Search.Info()
+		// 按状态分的命中数只在第一页取：翻页时页签计数不变
+		if query.Facets && query.Page == 1 {
+			facets, err := s.pg.TicketSearchFacets(ctx, query, scope)
+			if err != nil {
+				return nil, err
+			}
+			resp.Search.Facets = facets
+		}
+	}
+	return resp, nil
+}
+
+// SuggestSearchValues 搜索框补全：可见范围内某个键的常用取值。
+func (s *TicketService) SuggestSearchValues(ctx context.Context, access *admindomain.AccessContext, query ticketdomain.SuggestQuery) ([]ticketdomain.SearchSuggestion, error) {
+	scope, err := s.ResolveScope(ctx, access)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := ticketdomain.SearchKeyByName(query.Key)
+	if !ok || !key.Suggest {
+		return []ticketdomain.SearchSuggestion{}, nil
+	}
+	query.Key = key.Key
+	query.Kind = normalizeTicketKind(query.Kind)
+	if runes := []rune(strings.TrimSpace(query.Prefix)); len(runes) > 100 {
+		query.Prefix = string(runes[:100])
+	}
+	return s.pg.SuggestTicketSearchValues(ctx, query, scope)
 }
 
 // Detail 工单详情：会话 + 时间线 + 附件 + 关注人 + 可执行动作。
@@ -267,6 +297,27 @@ func normalizeTicketQuery(query *ticketdomain.ListQuery) {
 	query.Statuses = filterValues(query.Statuses, ticketdomain.ValidStatuses)
 	query.Priorities = filterValues(query.Priorities, ticketdomain.ValidPriorities)
 	query.Kind = normalizeTicketKind(query.Kind)
+	if strings.TrimSpace(query.SortBy) == "relevance" && strings.TrimSpace(query.Keyword) == "" {
+		query.SortBy = ""
+	}
+	query.Search = nil
+	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
+		query.Search = ticketdomain.ParseSearch(keyword, timeutil.Now(), searchLocation(query.TZ))
+		// 搜索里自己写了状态，或只是按编号 / 单号找单：视图带来的状态限制让位，已结的单照样搜得到
+		if query.Search.HasStatus() || query.Search.ExactLookup() {
+			query.Statuses = nil
+			query.IncludeClosed = true
+			query.OverdueOnly = false
+		}
+	}
+}
+
+// searchLocation 解读搜索日期用的时区：调用方给的 IANA 名，认不出时用服务器默认时区。
+func searchLocation(name string) *time.Location {
+	if strings.TrimSpace(name) == "" {
+		return timeutil.DefaultLocation()
+	}
+	return timeutil.MustDefaultRuleLocation(strings.TrimSpace(name))
 }
 
 // normalizeTicketKind 不认识的类型按「不区分」处理，与状态筛选对非法值的口径一致。

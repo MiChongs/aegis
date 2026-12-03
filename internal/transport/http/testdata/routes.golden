@@ -693,6 +693,7 @@ GET	/api/admin/tickets/queue	AdminTicketQueue
 GET	/api/admin/tickets/queue-policy	AdminGetTicketQueuePolicy
 GET	/api/admin/tickets/quick-replies	AdminListTicketQuickReplies
 GET	/api/admin/tickets/reward-policy	AdminGetFeedbackRewardPolicy
+GET	/api/admin/tickets/search/suggest	AdminTicketSearchSuggest
 GET	/api/admin/tickets/sla-policies	AdminListTicketSLAPolicies
 GET	/api/admin/tickets/stats	AdminTicketStats
 GET	/api/admin/tickets/trend	AdminTicketTrend
