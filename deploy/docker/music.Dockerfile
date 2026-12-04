@@ -29,7 +29,10 @@ RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     done
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata \
+# Alpine 软件源镜像（如 mirrors.aliyun.com）：境内节点连官方 CDN 很慢，留空用官方源
+ARG ALPINE_MIRROR=
+RUN if [ -n "${ALPINE_MIRROR}" ]; then sed -i "s#dl-cdn.alpinelinux.org#${ALPINE_MIRROR}#g" /etc/apk/repositories; fi \
+    && apk add --no-cache ca-certificates tzdata \
     && addgroup -S music && adduser -S music -G music
 COPY --from=build /out/ /usr/local/bin/
 USER music

@@ -9,12 +9,13 @@
 # 用户上传的文件在 Cloudflare R2，不在本机，不需要搬。
 set -euo pipefail
 
-# 只迁结构、不迁数据的表（pg_dump --exclude-table-data 的模式，按 public schema）
+# 只迁结构、不迁数据的表（pg_dump --exclude-table-data 的模式，按 public schema）。
+# 被业务表外键引用的不能放进来：ai_gateway_requests（ai_gateway_jobs 引用）、email_deliveries（退信名单 email_suppressions 引用）照常迁
 LOG_TABLES=(
   admin_audit_logs session_audit_logs login_audit_logs 'login_geo_events*'
-  ai_gateway_request_traces ai_gateway_requests
+  ai_gateway_request_traces
   risk_assessments risk_trail_events
-  notify_deliveries email_deliveries payment_callback_logs app_function_invocations firewall_logs
+  notify_deliveries payment_callback_logs app_function_invocations firewall_logs
   traffic_metrics_minute geo_stats_hourly app_splash_ad_events
 )
 # 要迁的库（主库名取 cluster.env 的 AEGIS_PG_DB）

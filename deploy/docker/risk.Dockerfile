@@ -30,7 +30,10 @@ RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
       ./services/risk/cmd/risk-decision ./services/risk/cmd/risk-admin ./services/risk/cmd/risk-ingest
 
 FROM debian:bookworm-slim
-RUN apt-get update \
+# Debian 软件源镜像（如 mirrors.aliyun.com）：境内节点连官方源很慢，留空用官方源
+ARG DEBIAN_MIRROR=
+RUN if [ -n "${DEBIAN_MIRROR}" ]; then sed -i "s#deb.debian.org#${DEBIAN_MIRROR}#g" /etc/apt/sources.list.d/debian.sources; fi \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r -g 10001 risk && useradd -r -u 10001 -g risk -d /var/lib/aegis-risk risk \

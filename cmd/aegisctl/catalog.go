@@ -28,7 +28,7 @@ var Images = []ImageSpec{
 		Name: "aegis-server", Alias: []string{"server", "api", "worker"}, TagVar: "AEGIS_TAG", ChartKeys: []string{"server"},
 		Dockerfile: "deploy/docker/Dockerfile", Context: ".",
 		Services:  []string{"aegis-api", "aegis-worker", "aegis-migrate"},
-		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY"},
+		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY", "ALPINE_MIRROR": "AEGIS_BUILD_ALPINE_MIRROR"},
 	},
 	{
 		Name: "aegis-console", Alias: []string{"console"}, TagVar: "AEGIS_CONSOLE_TAG", ChartKeys: []string{"console"},
@@ -46,14 +46,14 @@ var Images = []ImageSpec{
 		Name: "aegis-listen-together", Alias: []string{"listen-together", "lt"}, TagVar: "AEGIS_LISTEN_TOGETHER_TAG", ChartKeys: []string{"listenTogether"},
 		Dockerfile: "deploy/docker/listen-together.Dockerfile", Context: ".",
 		Services:  []string{"listen-together"},
-		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY"},
+		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY", "ALPINE_MIRROR": "AEGIS_BUILD_ALPINE_MIRROR"},
 		FixedArgs: map[string]string{"VERSION": "$TAG"},
 	},
 	{
 		Name: "aegis-risk", Alias: []string{"risk"}, TagVar: "AEGIS_RISK_TAG", ChartKeys: []string{"risk", "riskIngest"},
 		Dockerfile: "deploy/docker/risk.Dockerfile", Context: ".",
 		Services:  []string{"risk-migrate", "risk-decision-1", "risk-decision-2", "risk-admin", "risk-ingest"},
-		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY"},
+		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY", "DEBIAN_MIRROR": "AEGIS_BUILD_DEBIAN_MIRROR"},
 		FixedArgs: map[string]string{"VERSION": "$TAG"},
 	},
 	{
@@ -66,14 +66,14 @@ var Images = []ImageSpec{
 		Name: "aegis-music", Alias: []string{"music"}, TagVar: "AEGIS_MUSIC_TAG", ChartKeys: []string{"music"},
 		Dockerfile: "deploy/docker/music.Dockerfile", Context: ".",
 		Services:  []string{"music-rec", "music-ingest", "music-trainer"},
-		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY"},
+		BuildArgs: map[string]string{"GOPROXY": "AEGIS_BUILD_GOPROXY", "ALPINE_MIRROR": "AEGIS_BUILD_ALPINE_MIRROR"},
 		FixedArgs: map[string]string{"VERSION": "$TAG"},
 	},
 	{
 		Name: "aegis-music-deep", Alias: []string{"music-deep", "deep"}, TagVar: "AEGIS_MUSIC_DEEP_TAG", ChartKeys: []string{"musicDeep"},
 		Dockerfile: "deploy/docker/music-deep.Dockerfile", Context: ".",
 		Services:  []string{"music-deep"},
-		BuildArgs: map[string]string{"PIP_INDEX_URL": "AEGIS_BUILD_PIP_INDEX_URL"},
+		BuildArgs: map[string]string{"PIP_INDEX_URL": "AEGIS_BUILD_PIP_INDEX_URL", "DEBIAN_MIRROR": "AEGIS_BUILD_DEBIAN_MIRROR"},
 	},
 }
 

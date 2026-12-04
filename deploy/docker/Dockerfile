@@ -44,12 +44,15 @@ FROM alpine:3.22
 # 而不是"镜像大不大"。
 # 也可以改为挂载自备字体并配 PAYMENT_RECEIPT_FONT_PATH（须是 .ttf/.ttc，不支持 .otf）。
 ARG WITH_CJK_FONTS=1
+# Alpine 软件源镜像（如 mirrors.aliyun.com）：境内节点连官方 CDN 很慢，留空用官方源
+ARG ALPINE_MIRROR=
 # ca-certificates: 出站 TLS（支付/OAuth 上游）；tzdata: 本地化时区（支付凭证按用户时区打印时间）
 # wget 由 busybox 提供（健康检查用）
 #
 # 建账号与建目录并进这一层：放在 COPY 之后再 `chown -R /app` 会多走一遍全部迁移文件，
 # 且多产生一个与上一层等大的镜像层。下面的 COPY 直接带 --chown，落地即是终态属主。
-RUN apk add --no-cache ca-certificates tzdata \
+RUN if [ -n "${ALPINE_MIRROR}" ]; then sed -i "s#dl-cdn.alpinelinux.org#${ALPINE_MIRROR}#g" /etc/apk/repositories; fi \
+    && apk add --no-cache ca-certificates tzdata \
     && if [ "${WITH_CJK_FONTS}" = "1" ]; then apk add --no-cache font-noto-cjk; fi \
     && addgroup -S aegis && adduser -S aegis -G aegis \
     && mkdir -p /app/data /app/.runtime/autocert \

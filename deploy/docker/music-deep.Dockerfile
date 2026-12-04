@@ -21,8 +21,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
 FROM python:3.12-slim
+# Debian 软件源镜像（如 mirrors.aliyun.com）：境内节点连官方源很慢，留空用官方源
+ARG DEBIAN_MIRROR=
 # LightGBM 的轮子依赖系统的 OpenMP 运行库
-RUN apt-get update \
+RUN if [ -n "${DEBIAN_MIRROR}" ]; then sed -i "s#deb.debian.org#${DEBIAN_MIRROR}#g" /etc/apt/sources.list.d/debian.sources; fi \
+    && apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin music
