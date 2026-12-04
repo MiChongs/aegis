@@ -424,4 +424,20 @@ func TestCloudServiceIntegration(t *testing.T) {
 	if purged, err := svc.PurgeExpired(ctx, appID); err != nil || purged == 0 {
 		t.Fatalf("免费档 7 天回收站，10 天前删的应被清除：%d %v", purged, err)
 	}
+
+	// ── 内容带 NUL（\u0000）：jsonb 存不了，去掉后照常写入，不能整批 500 ──
+	nulResult, err := svc.Push(ctx, appID, freeUser, "free-1", []cloudstorage.SyncChange{{
+		Collection: "music.history", ID: "nul:1", Payload: json.RawMessage(`{"title":"歌\u0000名","k\u0000":"v"}`), UpdatedAt: time.Now(),
+	}})
+	if err != nil || nulResult.Accepted != 1 {
+		t.Fatalf("带 NUL 的记录应去掉 NUL 后写入：%+v %v", nulResult, err)
+	}
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT payload::text FROM app_cloud_sync_records
+		WHERE appid = $1 AND user_id = $2 AND collection = 'music.history' AND record_id = 'nul:1'`, appID, freeUser).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != `{"k": "v", "title": "歌名"}` {
+		t.Fatalf("库里应是去掉 NUL 的内容，得到 %s", stored)
+	}
 }

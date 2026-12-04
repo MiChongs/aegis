@@ -417,11 +417,16 @@ func normalizeSyncChange(change *cloudstorage.SyncChange, now time.Time) error {
 	if err := json.Compact(&compacted, change.Payload); err != nil {
 		return apperrors.New(errCodeCloudSyncInvalidRecord, http.StatusUnprocessableEntity, "记录内容不是合法的 JSON")
 	}
-	if compacted.Len() > cloudstorage.MaxSyncRecordBytes {
+	// jsonb 存不了 NUL：带着它写入整批报 22P05、客户端一直重试。去掉不可见的 NUL 后照常写入
+	payload, err := cloudstorage.StripJSONNul(compacted.Bytes())
+	if err != nil {
+		return apperrors.New(errCodeCloudSyncInvalidRecord, http.StatusUnprocessableEntity, "记录内容不是合法的 JSON")
+	}
+	if len(payload) > cloudstorage.MaxSyncRecordBytes {
 		return apperrors.New(errCodeCloudSyncInvalidRecord, http.StatusUnprocessableEntity,
 			fmt.Sprintf("单条记录不能超过 %s", cloudstorage.FormatBytes(cloudstorage.MaxSyncRecordBytes)))
 	}
-	change.Payload = compacted.Bytes()
+	change.Payload = payload
 	return nil
 }
 
