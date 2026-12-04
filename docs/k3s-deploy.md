@@ -70,8 +70,11 @@ aegisctl deploy --tag sha-xxxxxxx
 节点在境内时：Docker Hub、GitHub 不通或很慢，境外整体很慢；境内源很快。
 
 - 镜像：`registries.yaml` 与 Docker 的 `registry-mirrors`（`/etc/docker/daemon.json`）依次用
-  docker.m.daocloud.io、dockerproxy.net、docker.1panel.live（2026-12 湖北电信实测）。
-  自家镜像在节点上构建；第三方镜像用 `mirror-images.sh` 推进私有仓库。
+  docker.m.daocloud.io、dockerproxy.net、docker.1panel.live（2026-12 湖北电信实测）。这几家晚间常只有几百 KB/s 或连接重置，
+  华为云 SWR 的同步仓库 `swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/<仓库>:<标签>` 快得多（几十 MB/s），
+  只是镜像不全（缺 `flink:2.3.0-java21`、`risingwavelabs/risingwave`）。
+  构建前先把 Dockerfile 用到的基础镜像从 SWR 拉下来并 `docker tag` 回 Docker Hub 原名，构建就不再从加速地址下载。
+  自家镜像在节点上构建；第三方镜像用 `mirror-images.sh` 推进私有仓库（默认从 SWR 拉，SWR 没有的用 `DOCKER_MIRROR=docker.1panel.live` 再执行）。
 - cluster.env：`AEGIS_REGISTRY=127.0.0.1:5000`、`AEGIS_CONSOLE_API_BACKEND=http://aegis-api:8088`（集群内服务名），
   构建时的各类下载都走境内源：
 

@@ -3,7 +3,9 @@
 # 在节点上以 root 执行；可重复执行（已在私有仓库里的跳过）。出错就地终止。
 set -euo pipefail
 
-DOCKER_MIRROR="${DOCKER_MIRROR:-docker.m.daocloud.io}"
+# Docker Hub 镜像的来源前缀。默认华为云 SWR 的 Docker Hub 同步仓库（2026-12 湖北节点实测几十 MB/s），
+# 它没有同步的镜像（如 risingwavelabs/risingwave）改用 DOCKER_MIRROR=docker.1panel.live 再执行一次
+DOCKER_MIRROR="${DOCKER_MIRROR:-swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io}"
 REGISTRY="${REGISTRY:-127.0.0.1:5000}"
 
 # 源（Docker Hub 上的写短名，其他仓库写全名） → 私有仓库里的路径
