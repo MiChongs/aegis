@@ -92,6 +92,10 @@ func (a *App) cmdBuild(ctx context.Context, args []string) error {
 		}
 		extraTags = append(extraTags, t)
 	}
+	if a.k3s() {
+		// k3s 节点在境内、连 GitHub 不稳：源码从本机仓库上传，不在节点上 clone
+		return a.k3sBuild(ctx, images, *ref, *tag, extraTags)
+	}
 	envFile, _, err := a.remoteEnv(ctx)
 	if err != nil {
 		return err

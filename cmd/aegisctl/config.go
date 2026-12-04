@@ -44,6 +44,10 @@ type Config struct {
 	ProbeImage string `json:"probeImage,omitempty"`
 	// Stack 栈名（Traefik 后端地址里写死了 aegis_，改名要同时改模板）
 	Stack string `json:"stack,omitempty"`
+	// Platform 部署平台：swarm（默认，Docker Swarm 统一栈）或 k3s（Helm chart，见 docs/k3s-deploy.md）
+	Platform string `json:"platform,omitempty"`
+	// NodeIP k3s 节点的公网地址（init 时交给 node-setup.sh）
+	NodeIP string `json:"nodeIp,omitempty"`
 
 	path string
 }

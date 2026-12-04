@@ -31,6 +31,10 @@ const usage = `aegisctl：Aegis 统一栈（Docker Swarm）运维命令行
   --repo <目录>          本机仓库根目录（默认从当前目录向上找）
   --no-color             不着色（也认 NO_COLOR 环境变量；输出不是终端时自动关闭）
 
+部署平台：config.json 的 "platform" 为 "swarm"（默认）或 "k3s"（Helm chart，docs/k3s-deploy.md）。
+k3s 上 deploy 用 --images 选镜像（默认私有仓库里有这个标签的全部镜像），rollback 的参数是 Helm 修订号；
+没有 traefik、objstore（路由在 chart 里、对外入口在 OpenResty），节点只有 join 与 ls。
+
 集群：
   init [--import-dokploy] [--advertise-addr IP] [--dry-run]
                           准备 manager：/etc/aegis、cluster.env、数据目录、网络、节点标签
@@ -189,6 +193,9 @@ func (e usageError) Error() string { return e.msg }
 func usagef(format string, a ...any) error { return usageError{fmt.Sprintf(format, a...)} }
 
 func (a *App) dispatch(ctx context.Context, cmd string, args []string) error {
+	if a.k3s() {
+		return a.dispatchK3s(ctx, cmd, args)
+	}
 	switch cmd {
 	case "init":
 		return a.cmdInit(ctx, args)
@@ -224,6 +231,51 @@ func (a *App) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.cmdObjstore(ctx, args)
 	case "doctor":
 		return a.cmdDoctor(ctx, args)
+	}
+	return usagef("未知命令 %q，aegisctl help 查看全部命令", cmd)
+}
+
+// dispatchK3s 部署平台为 k3s 时的命令（cmd_k3s.go）；config 与 build 的参数解析两种平台共用
+func (a *App) dispatchK3s(ctx context.Context, cmd string, args []string) error {
+	switch cmd {
+	case "init":
+		return a.k3sInit(ctx, args)
+	case "node":
+		switch {
+		case len(args) > 0 && args[0] == "join":
+			return a.k3sNodeJoin(ctx, args[1:])
+		case len(args) > 0 && args[0] == "ls":
+			return a.k3sNodeLs(ctx)
+		}
+		return usagef("k3s 上的节点命令：node join <ssh 主机> --node-ip <地址> | node ls（标签、排空用 kubectl）")
+	case "config":
+		return a.cmdConfig(ctx, args)
+	case "build":
+		return a.cmdBuild(ctx, args)
+	case "deploy":
+		return a.k3sDeploy(ctx, args)
+	case "migrate":
+		return a.k3sMigrate(ctx, args)
+	case "rollback":
+		return a.k3sRollback(ctx, args)
+	case "down":
+		return a.k3sDown(ctx, args)
+	case "history":
+		return a.k3sHistory(ctx, args)
+	case "status":
+		return a.k3sStatus(ctx, args)
+	case "logs":
+		return a.k3sLogs(ctx, args)
+	case "scale":
+		return a.k3sScale(ctx, args)
+	case "exec":
+		return a.k3sExec(ctx, args)
+	case "backup":
+		return a.k3sBackup(ctx, args)
+	case "doctor":
+		return a.k3sDoctor(ctx, args)
+	case "traefik", "objstore":
+		return usagef("k3s 上没有 %s：路由在 chart 的 ingress.yaml，对外入口在 OpenResty（docs/k3s-deploy.md）", cmd)
 	}
 	return usagef("未知命令 %q，aegisctl help 查看全部命令", cmd)
 }
