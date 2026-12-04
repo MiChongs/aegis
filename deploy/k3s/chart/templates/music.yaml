@@ -1,5 +1,8 @@
 {{- if .Values.enable.music }}
 {{- /* 音乐个性化：无本地数据；ClickHouse 复用 risk-clickhouse（库 aegis_music） */ -}}
+{{- if not .Values.enable.risk }}
+{{- fail "enable.music 需要同时打开 enable.risk：音乐个性化用风控的 ClickHouse（risk-clickhouse）" }}
+{{- end }}
 {{- $root := . -}}
 {{- range $m := list
   (dict "name" "music-rec" "image" "music" "cmd" "/usr/local/bin/music-rec" "port" 8096 "memory" $root.Values.memory.musicRec "service" true)
