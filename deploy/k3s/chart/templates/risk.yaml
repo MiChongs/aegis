@@ -120,16 +120,14 @@ spec:
           {{- include "aegis.hostDir" (dict "root" $root "path" (printf "risk/redis-%d" $i)) | nindent 10 }}
 {{- end }}
 ---
-# 建集群 / 节点换 IP 后重新握手（幂等）：每次安装与升级之后跑一次
+# 建集群 / 节点换 IP 后重新握手（幂等）：每次安装与升级都跑一次。
+# 普通 Job（名字带发布版本号，每次升级换一个新的），和决策服务同批创建：
+# 决策服务要等集群建好才就绪，做成 post-upgrade 钩子的话 helm --wait 等不到决策服务就绪，钩子也就永远不跑。
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: risk-redis-init
+  name: risk-redis-init-r{{ .Release.Revision }}
   labels: {{- include "aegis.labels" (dict "name" "risk-redis-init") | nindent 4 }}
-  annotations:
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "0"
-    helm.sh/hook-delete-policy: before-hook-creation
 spec:
   backoffLimit: 12
   template:
@@ -385,16 +383,13 @@ spec:
         - name: data
           {{- include "aegis.hostDir" (dict "root" . "path" "risk/risingwave") | nindent 10 }}
 ---
-# 一次性初始化（幂等）：建库建表、图空间、向量集合、JetStream 流、流式特征。依赖没就绪时失败重试
+# 一次性初始化（幂等）：建库建表、图空间（含 ADD HOSTS）、向量集合、JetStream 流、流式特征。依赖没就绪时失败重试。
+# 与 risk-redis-init 同理是普通 Job：Nebula storaged 要等这里 ADD HOSTS 才就绪，不能排在 helm --wait 之后
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: risk-migrate
+  name: risk-migrate-r{{ .Release.Revision }}
   labels: {{- include "aegis.labels" (dict "name" "risk-migrate") | nindent 4 }}
-  annotations:
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "1"
-    helm.sh/hook-delete-policy: before-hook-creation
 spec:
   backoffLimit: 20
   template:
