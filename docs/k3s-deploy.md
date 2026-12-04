@@ -69,11 +69,25 @@ aegisctl deploy --tag sha-xxxxxxx
 
 节点在境内时：Docker Hub、GitHub 不通或很慢，境外整体很慢；境内源很快。
 
-- 镜像：`registries.yaml` 与 Docker 的 `registry-mirrors` 把 dockerproxy.net 放在最前（2026-12 湖北电信实测最快）。
+- 镜像：`registries.yaml` 与 Docker 的 `registry-mirrors`（`/etc/docker/daemon.json`）依次用
+  docker.m.daocloud.io、dockerproxy.net、docker.1panel.live（2026-12 湖北电信实测）。
   自家镜像在节点上构建；第三方镜像用 `mirror-images.sh` 推进私有仓库。
-- cluster.env：`AEGIS_REGISTRY=127.0.0.1:5000`、`AEGIS_CONSOLE_API_BACKEND=http://aegis-api:8088`（集群内服务名）、
-  `AEGIS_BUILD_GOPROXY=https://goproxy.cn,direct`、`AEGIS_BUILD_PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/`、
-  `AEGIS_BUILD_MAVEN_MIRROR=https://maven.aliyun.com/repository/public`。
+- cluster.env：`AEGIS_REGISTRY=127.0.0.1:5000`、`AEGIS_CONSOLE_API_BACKEND=http://aegis-api:8088`（集群内服务名），
+  构建时的各类下载都走境内源：
+
+  | 键 | 值 | 用在 |
+  |---|---|---|
+  | `AEGIS_BUILD_GOPROXY` | `https://goproxy.cn,direct` | 全部 Go 镜像 |
+  | `AEGIS_BUILD_ALPINE_MIRROR` | `mirrors.aliyun.com` | server、一起听、music |
+  | `AEGIS_BUILD_DEBIAN_MIRROR` | `mirrors.aliyun.com` | risk、music-deep |
+  | `AEGIS_BUILD_NPM_REGISTRY` | `https://registry.npmmirror.com` | 控制台（npm 与 bun） |
+  | `AEGIS_BUILD_PIP_INDEX_URL` | `https://mirrors.aliyun.com/pypi/simple/` | music-deep 安装 uv |
+  | `AEGIS_BUILD_PYPI_MIRROR` | `https://mirrors.aliyun.com/pypi` | music-deep 锁文件里的 PyPI 包 |
+  | `AEGIS_BUILD_TORCH_CPU_MIRROR` | `https://mirrors.aliyun.com/pytorch-wheels/cpu` | music-deep 的 torch |
+  | `AEGIS_BUILD_MAVEN_MIRROR` | `https://maven.aliyun.com/repository/public` | risk-cep |
+
+- 节点上的构建由 setsid 启动，脱离 SSH 会话；日志与退出码在 `/srv/aegis/build-logs/<镜像>-<标签>.log` 与 `.exit`，
+  SSH 断开后 aegisctl 按已收到的字节数续读日志。
 - `TRUSTED_PROXIES` 与 `RISK_PROXY_CIDRS` 要包含节点自己的公网地址：OpenResty 经 kube-proxy 访问 Traefik，Traefik 看到的上一跳是节点地址，
   不信任它就取不到客户端真实 IP。
 

@@ -34,9 +34,10 @@ cat > /etc/rancher/k3s/registries.yaml <<'EOF'
 mirrors:
   "127.0.0.1:5000":
     endpoint: ["http://127.0.0.1:5000"]
-  # 2026-12-04 在湖北电信节点实测：dockerproxy.net 最快，1panel 两个次之，1ms 与 daocloud 只有几百 B/s
+  # 2026-12-04 晚在湖北电信节点实测：daocloud 约 1.6 MB/s、dockerproxy.net 约 0.9 MB/s、1panel.live 约 0.2 MB/s；
+  # 各家速度随时段起伏，排在前面的失败时 containerd 才换下一个
   docker.io:
-    endpoint: ["https://dockerproxy.net", "https://hub.1panel.dev", "https://docker.1panel.live"]
+    endpoint: ["https://docker.m.daocloud.io", "https://dockerproxy.net", "https://docker.1panel.live"]
   quay.io:
     endpoint: ["https://quay.m.daocloud.io"]
 EOF

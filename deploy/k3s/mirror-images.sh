@@ -3,7 +3,7 @@
 # 在节点上以 root 执行；可重复执行（已在私有仓库里的跳过）。出错就地终止。
 set -euo pipefail
 
-DOCKER_MIRROR="${DOCKER_MIRROR:-dockerproxy.net}"
+DOCKER_MIRROR="${DOCKER_MIRROR:-docker.m.daocloud.io}"
 REGISTRY="${REGISTRY:-127.0.0.1:5000}"
 
 # 源（Docker Hub 上的写短名，其他仓库写全名） → 私有仓库里的路径
