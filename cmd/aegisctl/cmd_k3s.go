@@ -192,23 +192,25 @@ func (a *App) uploadSource(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("本机仓库里找不到提交 %q：%w", ref, err)
 	}
 	sha := strings.TrimSpace(string(out))
-	archive := git("archive", "--format=tar.gz", sha)
-	stdout, err := archive.StdoutPipe()
+	// 先打成本机临时文件再上传：边打包边经 ssh 推送时，Windows 上管道两头互相等待会卡住不动
+	tmp, err := os.CreateTemp("", "aegisctl-src-*.tar.gz")
 	if err != nil {
 		return "", err
 	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
 	var gitErr bytes.Buffer
-	archive.Stderr = &gitErr
-	if err := archive.Start(); err != nil {
-		return "", err
-	}
-	upErr := a.upload(ctx, stdout, fmt.Sprintf(
-		"set -e; rm -rf %[1]s.new; install -d -m 755 %[1]s.new; tar -xzf - -C %[1]s.new; rm -rf %[1]s; mv %[1]s.new %[1]s", remoteSrcDir))
-	if err := archive.Wait(); err != nil {
+	archive := git("archive", "--format=tar.gz", sha)
+	archive.Stdout, archive.Stderr = tmp, &gitErr
+	if err := archive.Run(); err != nil {
 		return "", fmt.Errorf("git archive 失败：%w %s", err, gitErr.String())
 	}
-	if upErr != nil {
-		return "", upErr
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	if err := a.upload(ctx, tmp, fmt.Sprintf(
+		"set -e; rm -rf %[1]s.new; install -d -m 755 %[1]s.new; tar -xzf - -C %[1]s.new; rm -rf %[1]s; mv %[1]s.new %[1]s", remoteSrcDir)); err != nil {
+		return "", err
 	}
 	return sha, nil
 }
