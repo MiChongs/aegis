@@ -1541,6 +1541,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `service-desk/use-desk-actions.ts` | 对一条的全部写操作，胶囊 / 菜单 / 快捷键三处入口共用 |
 | `service-desk/desk-create-dialog.tsx` | 新建（应用按「我创建的 → 其他 → 平台内部」分组，分类按 kind 过滤） |
 | `service-desk/desk-kit.tsx` | `PropertyMenu`（属性胶囊）、`Facts`/`Fact`、分类色点 |
+| `service-desk/desk-proposals.tsx` | 意见反馈的「新功能提议」页签（`?tab=proposals&phase=&psort=&ppage=`，应用范围 `?app=` 与统计分析共用）；`VotePanel` 在资料栏「详情」的提议区块复用 |
 | `tickets/ticket-analytics.tsx` | 统计分析（两页共用，`kind` 必传；趋势与处理人绩效也按 kind 分开） |
 | `tickets/ticket-settings-panel.tsx` + `tickets/settings/` | 工单配置：配置范围（`?scope=`，我创建的应用在前）+ 分类 / 处理组 / SLA / 快捷回复 / 反馈奖励 / 排队（`?section=`） |
 | `tickets/notify-center-panel.tsx` + `tickets/notify/` | 通知出口：投递健康 + 渠道 / 订阅矩阵 / 模板 / 投递记录（`?section=`） |
@@ -1592,6 +1593,10 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 确认框带选填原因，调 `DELETE /api/admin/tickets/:id/messages/:messageId`（`use-desk-actions.ts` 的 `retractMessage`）。
 已撤回的消息（`retracted`）画成虚线占位「回复已撤回 · 谁 于 何时」，后端给了原文（能看内部备注的人）才出「查看原文」折叠。
 对方侧与它生成的站内信由后端一并处理，前端不另发请求。
+
+**新功能提议**（后端 `docs/feedback-proposals.md`）：反馈分类开了「公开提议」（分类编辑里的开关，只对反馈分类显示），
+用户提交的反馈同时公开投票 7 天。阶段（投票中 / 待做 / 已上线 / 未通过 / 已结束）与票数都读后端给的 `proposal` 区块，
+前端不按状态或时间自己推算；处理提议点进反馈台，和普通反馈走同一套写操作，列表 key 以 `tickets` 开头随写操作一起失效。
 
 **反馈奖励**（后端 `docs/feedback-rewards.md`）：反馈详情资料栏「详情」页签有「反馈奖励」区块（`service-desk/desk-reward.tsx`），
 「解决」弹层里有「同时发放奖励」（随 `POST /status` 的 `reward` 提交，后端先发奖励、失败则状态不变）。

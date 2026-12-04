@@ -64,6 +64,8 @@ type CategoryForm = {
   defaultGroupId: string;
   slaPolicyId: string;
   userSubmittable: boolean;
+  /** 公开提议，只对反馈分类有效 */
+  proposal: boolean;
   sort: number;
   enabled: boolean;
   formSchema: TicketFormField[];
@@ -80,6 +82,7 @@ function emptyForm(kind: TicketKind): CategoryForm {
     defaultGroupId: "none",
     slaPolicyId: "none",
     userSubmittable: true,
+    proposal: false,
     sort: 0,
     enabled: true,
     formSchema: []
@@ -97,6 +100,7 @@ function formFromCategory(item: TicketCategory): CategoryForm {
     defaultGroupId: item.defaultGroupId ? String(item.defaultGroupId) : "none",
     slaPolicyId: item.slaPolicyId ? String(item.slaPolicyId) : "none",
     userSubmittable: item.userSubmittable,
+    proposal: Boolean(item.proposal),
     sort: item.sort,
     enabled: item.enabled,
     formSchema: (item.formSchema ?? []).map((field) => ({ ...field, options: field.options ? [...field.options] : undefined }))
@@ -159,6 +163,7 @@ export function CategorySection({ appId }: { appId: number }) {
           defaultGroupId: optionalId(form.defaultGroupId),
           slaPolicyId: optionalId(form.slaPolicyId),
           userSubmittable: form.userSubmittable,
+          proposal: form.kind === "feedback" && form.proposal,
           sort: Number(form.sort) || 0,
           enabled: form.enabled,
           formSchema: form.formSchema.map((field) => ({
@@ -267,6 +272,7 @@ export function CategorySection({ appId }: { appId: number }) {
                             item.defaultGroupId ? `进入 ${groupName.get(item.defaultGroupId) ?? "处理组"}` : "不指定处理组",
                             item.slaPolicyId ? `SLA ${slaName.get(item.slaPolicyId) ?? "已绑定"}` : null,
                             item.userSubmittable ? "用户可自助提交" : "仅管理员代提",
+                            item.kind === "feedback" && item.proposal ? "公开提议" : null,
                             item.description || null
                           ]
                             .filter(Boolean)
@@ -488,6 +494,13 @@ function CategorySheet({
                 <Switch checked={form.userSubmittable} onCheckedChange={(value) => patch({ userSubmittable: value })} />
               }
             />
+            {form.kind === "feedback" ? (
+              <SwitchRow
+                title="公开提议"
+                description="用户在这一类提交的反馈进入新功能提议，同应用的用户都能看到并投票 7 天；已提交的反馈不受影响"
+                control={<Switch checked={form.proposal} onCheckedChange={(value) => patch({ proposal: value })} />}
+              />
+            ) : null}
             <SwitchRow
               title="启用"
               description="停用后不再出现在选择列表里，已有数据不受影响"

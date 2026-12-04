@@ -195,7 +195,51 @@ export type TicketItem = {
   queue?: TicketQueueStatus;
   /** 搜索关键词命中的第一条消息（只在带关键词的列表里有） */
   searchHit?: TicketSearchHit;
+  /** 新功能提议的票数与阶段（提议列表与详情接口填，只有提议有），见下方「新功能提议」 */
+  proposal?: ProposalStats;
 };
+
+// ─────────────── 新功能提议 ───────────────
+// 后端 docs/feedback-proposals.md：分类开了「公开提议」时，用户提交的反馈公开给同应用的用户投票 7 天，
+// 期满想要多于不想要进「待做」，否则不再公开；标为已解决即「已上线」。阶段由后端算，前端只展示。
+
+export type ProposalPhase = "voting" | "planned" | "done" | "declined" | "closed";
+
+export type ProposalStats = {
+  wantCount: number;
+  unwantCount: number;
+  votingEndsAt: string;
+  phase: ProposalPhase;
+  /** 阶段中文名：投票中 / 待做 / 已上线 / 未通过 / 已结束 */
+  phaseText: string;
+  /** 用户端公开列表里看得到（投票中、待做、已上线） */
+  public: boolean;
+};
+
+export type ProposalSort = "latest" | "want" | "votes";
+
+export type ProposalListParams = {
+  appid?: number;
+  phase?: ProposalPhase;
+  sort?: ProposalSort;
+  page?: number;
+  limit?: number;
+};
+
+export type ProposalListResponse = {
+  items: TicketItem[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  /** 各阶段条数（不受 phase 筛选影响），页签计数用 */
+  phases: Partial<Record<ProposalPhase, number>>;
+  scope?: TicketScopeInfo;
+};
+
+export function listProposals(token: string, params: ProposalListParams = {}) {
+  return apiRequest<ProposalListResponse>(`/api/admin/tickets/proposals${buildQuery(params)}`, { token });
+}
 
 // ─────────────── 搜索 ───────────────
 
@@ -347,6 +391,8 @@ export type TicketCategory = {
   slaPolicyId?: number;
   formSchema: TicketFormField[];
   userSubmittable: boolean;
+  /** 公开提议（只对反馈分类有效）：提交的反馈进入新功能提议，同应用的用户都能看到并投票 */
+  proposal?: boolean;
   sort: number;
   enabled: boolean;
   createdAt: string;
@@ -776,6 +822,8 @@ export type TicketCategoryPayload = {
   slaPolicyId?: number;
   formSchema?: TicketFormField[];
   userSubmittable?: boolean;
+  /** 不传表示保持原值 */
+  proposal?: boolean;
   sort?: number;
   enabled?: boolean;
 };

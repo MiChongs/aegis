@@ -72,6 +72,8 @@ type FeedbackCategory struct {
 	Key         string `json:"key"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	// Proposal 公开提议：在这个分类下提交的反馈进入「新功能提议」，同应用的用户都能看到并投票
+	Proposal bool `json:"proposal"`
 }
 
 // FeedbackCategoryRef 反馈所属分类的摘要。
@@ -183,7 +185,7 @@ func (s *TicketService) FeedbackCategories(ctx context.Context, session *authdom
 		if item.Kind != ticketdomain.KindFeedback || !item.UserSubmittable {
 			continue
 		}
-		out = append(out, FeedbackCategory{ID: item.ID, Key: item.Key, Name: item.Name, Description: item.Description})
+		out = append(out, FeedbackCategory{ID: item.ID, Key: item.Key, Name: item.Name, Description: item.Description, Proposal: item.Proposal})
 	}
 	sortFeedbackCategories(out, items)
 	return out, nil
@@ -467,6 +469,11 @@ func (s *TicketService) CreateFeedback(ctx context.Context, session *authdomain.
 
 	userID := session.UserID
 	categoryID := category.ID
+	var votingEndsAt *time.Time
+	if category.Proposal {
+		endsAt := timeutil.Now().Add(ticketdomain.ProposalVotingPeriod)
+		votingEndsAt = &endsAt
+	}
 	item, err := s.create(ctx, ticketdomain.CreateCommand{
 		AppID:            session.AppID,
 		Kind:             ticketdomain.KindFeedback,
@@ -483,6 +490,8 @@ func (s *TicketService) CreateFeedback(ctx context.Context, session *authdomain.
 		Metadata:         metadata,
 		AttachmentIDs:    append(append([]int64{}, imageIDs...), fileIDs...),
 		AttachmentOwner:  &ticketdomain.AttachmentOwner{Type: "user", ID: userID},
+		// 公开提议分类：同一事务里登记提议，提单人自动投「想要」
+		ProposalVotingEndsAt: votingEndsAt,
 	})
 	if err != nil {
 		return nil, err

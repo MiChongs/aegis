@@ -239,6 +239,9 @@ type Ticket struct {
 	QueuePosition int64        `json:"queuePosition,omitempty"`
 	Queue         *QueueStatus `json:"queue,omitempty"`
 
+	// Proposal 新功能提议的票数与阶段（管理端详情与提议列表填充，只有提议有，见 proposal.go）
+	Proposal *ProposalStats `json:"proposal,omitempty"`
+
 	// SearchHit 搜索关键词命中的第一条消息（只在带关键词的列表里有，见 search.go）
 	SearchHit *SearchHit `json:"searchHit,omitempty"`
 }
@@ -406,7 +409,11 @@ type Category struct {
 	SLAPolicyID     *int64      `json:"slaPolicyId,omitempty"`
 	FormSchema      []FormField `json:"formSchema"`
 	UserSubmittable bool        `json:"userSubmittable"`
-	Sort            int         `json:"sort"`
+	// Proposal 公开提议：用户在这个分类下提交的反馈进入「新功能提议」，同应用的用户都能看到并投票（只对反馈分类有效）
+	Proposal bool `json:"proposal"`
+	// ProposalPatch 保存请求里的 proposal；nil 表示请求没带，更新时保持原值
+	ProposalPatch *bool `json:"-"`
+	Sort          int   `json:"sort"`
 	Enabled         bool        `json:"enabled"`
 	CreatedAt       time.Time   `json:"createdAt"`
 	UpdatedAt       time.Time   `json:"updatedAt"`
@@ -563,6 +570,8 @@ type CreateCommand struct {
 	CreatedByAdminID *int64         `json:"-"`
 	// AttachmentOwner 非空时只允许绑定该上传者传的附件（用户端提单）
 	AttachmentOwner *AttachmentOwner `json:"-"`
+	// Proposal 同一事务里登记为新功能提议，投票截止于此刻；提单用户自动投一票「想要」
+	ProposalVotingEndsAt *time.Time `json:"-"`
 }
 
 // AttachmentOwner 附件上传者身份。

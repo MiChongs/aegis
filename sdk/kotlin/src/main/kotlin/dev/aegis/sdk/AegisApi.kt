@@ -1753,6 +1753,32 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
     @JvmOverloads
     fun cancelFeedback(feedbackId: String, reason: String? = null): JsonElement =
         client.call("POST", "/feedback/$feedbackId/cancel", buildBody("reason" to reason), requireAuth = true)
+
+    // ── 新功能提议 ──
+    // 分类 proposal=true 时提交的反馈公开为提议：同应用的用户都能看、投票 7 天，期满想要多于不想要进「待做」。
+
+    /**
+     * 提议列表。[phase] 为空看全部公开阶段，也可以是 `voting` 投票中、`planned` 待做、`done` 已上线；
+     * [sort] 为 `latest` 最新或 `hot` 参与人数多的在前。投票中的条目只有 `participants`，结束后才有 `wantCount` / `unwantCount`。
+     */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun feedbackProposals(page: Int = 1, limit: Int = 20, phase: String? = null, sort: String? = null): JsonElement =
+        client.call(
+            "GET", "/feedback/proposals",
+            query = pageQuery(page, limit) + buildQuery("phase" to phase, "sort" to sort),
+            requireAuth = true,
+        )
+
+    /** 提议详情：完整描述 `content` 与提议里的图片 `images`。 */
+    @Throws(IOException::class)
+    fun feedbackProposal(proposalId: String): JsonElement =
+        client.call("GET", "/feedback/proposals/$proposalId", requireAuth = true)
+
+    /** 投票：[vote] 为 `want` 想要、`unwant` 不想要、`none` 撤回，返回投完的提议；投票结束后 40986。 */
+    @Throws(IOException::class)
+    fun voteFeedbackProposal(proposalId: String, vote: String): JsonElement =
+        client.call("PUT", "/feedback/proposals/$proposalId/vote", buildBody("vote" to vote), requireAuth = true)
 }
 
 /**

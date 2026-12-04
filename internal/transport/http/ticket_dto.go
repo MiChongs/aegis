@@ -188,8 +188,10 @@ type TicketCategoryRequest struct {
 	SLAPolicyID     *int64                  `json:"slaPolicyId"`
 	FormSchema      []ticketdomain.FormField `json:"formSchema"`
 	UserSubmittable *bool                   `json:"userSubmittable"`
-	Sort            int                     `json:"sort"`
-	Enabled         *bool                   `json:"enabled"`
+	// Proposal 公开提议（只对反馈分类有效）。更新时不传表示保持原值
+	Proposal *bool `json:"proposal"`
+	Sort     int   `json:"sort"`
+	Enabled  *bool `json:"enabled"`
 }
 
 // ToDomain 转领域对象。未传的布尔字段取安全默认值。
@@ -216,6 +218,7 @@ func (r TicketCategoryRequest) ToDomain(id int64) ticketdomain.Category {
 	if r.Enabled != nil {
 		item.Enabled = *r.Enabled
 	}
+	item.ProposalPatch = r.Proposal
 	return item
 }
 

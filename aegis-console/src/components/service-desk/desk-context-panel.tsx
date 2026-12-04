@@ -24,6 +24,7 @@ import { HandlingFields, QueueBlock, SlaMeter, TagEditor, Timeline, Watchers } f
 import { Fact, Facts, PanelSection } from "./desk-kit";
 import { AppMark } from "./desk-app-rail";
 import { DeskRewardSection } from "./desk-reward";
+import { VotePanel } from "./desk-proposals";
 import { deskLink, useDesk } from "./desk-context";
 
 // 服务台详情右栏（工单与反馈共用）。
@@ -295,6 +296,26 @@ function DetailTab({ ticket }: { ticket: TicketItem }) {
           <HandlingFields ticket={ticket} />
         </div>
       </PanelSection>
+
+      {ticket.proposal ? (
+        <PanelSection
+          title="新功能提议"
+          action={
+            <Link href="/feedback?tab=proposals" className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground">
+              全部提议
+              <ArrowUpRight className="size-3" />
+            </Link>
+          }
+        >
+          <div className="space-y-2">
+            <VotePanel stats={ticket.proposal} className="md:w-full" />
+            <p className="text-xs text-muted-foreground">
+              {ticket.proposal.public ? "用户在新功能提议里看得到这一条。" : "已不再对用户公开。"}
+              {ticket.proposal.phase === "planned" ? "标为已解决后对用户显示已上线。" : null}
+            </p>
+          </div>
+        </PanelSection>
+      ) : null}
 
       {ticket.kind === "feedback" ? <DeskRewardSection ticket={ticket} /> : null}
 

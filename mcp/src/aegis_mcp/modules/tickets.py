@@ -56,6 +56,7 @@ QUEUE = GET("/api/admin/tickets/queue")
 QUEUE_CLAIM = POST("/api/admin/tickets/queue/claim")
 QUEUE_DISPATCH = POST("/api/admin/tickets/queue/dispatch")
 QUEUE_PIN = POST("/api/admin/tickets/:ticketId/queue/pin")
+PROPOSALS = GET("/api/admin/tickets/proposals")
 
 # 状态一律三个字：待受理 / 处理中 / 等待中 / 已解决 / 不采纳 / 已关闭 / 已撤销
 Status = Literal["open", "processing", "pending", "resolved", "rejected", "closed", "cancelled"]
@@ -324,12 +325,13 @@ async def save_category(
     enabled: bool = True,
     user_submittable: Annotated[bool, Field(description="用户端能否选这个分类提单")] = True,
     form_schema: Annotated[list[dict[str, Any]] | None, Field(description="附加表单字段：[{key,label,type,required,options,placeholder}]")] = None,
+    proposal: Annotated[bool | None, Field(description="公开提议（只对反馈分类有效）：这个分类下提交的反馈进入新功能提议，同应用的用户都能看到并投票；不给则保持原值")] = None,
 ) -> Any:
     """新建或修改工单分类。"""
     payload = body(
         appid=await _appid(app), key=key, kind=kind, name=name, description=description, parentId=parent_id,
         defaultGroupId=default_group_id, defaultPriority=default_priority, slaPolicyId=sla_policy_id, sort=sort,
-        enabled=enabled, userSubmittable=user_submittable, formSchema=form_schema,
+        enabled=enabled, userSubmittable=user_submittable, formSchema=form_schema, proposal=proposal,
     )
     return await (CATEGORY_UPDATE(id=category_id, body=payload) if category_id else CATEGORY_CREATE(body=payload))
 
@@ -422,6 +424,23 @@ async def queue(
     if policy_only:
         return await QUEUE_POLICY(query=q(appid=appid))
     return await QUEUE(query=q(appid=appid, kind=kind, limit=limit))
+
+
+@server.tool(**READ("tickets"))
+async def proposals(
+    app: AppFilter = "",
+    phase: Annotated[
+        Literal["voting", "planned", "done", "declined", "closed"] | None,
+        Field(description="voting 投票中 / planned 待做（期满想要多）/ done 已上线（已解决）/ declined 未通过 / closed 已结束（不采纳、撤销）"),
+    ] = None,
+    sort: Annotated[Literal["latest", "want", "votes"], Field(description="latest 最新 / want 想要多的在前 / votes 投票人数多的在前")] = "latest",
+    page: Page = 1,
+    limit: Limit = 20,
+) -> Any:
+    """新功能提议：公开分类下的反馈，同应用的用户投票 7 天，期满想要多于不想要进「待做」，否则不再公开。
+    每项是反馈工单加 proposal 区块（wantCount、unwantCount、votingEndsAt、phase、public）；phases 是各阶段条数。
+    处理提议（回复、改状态）仍用 tickets_get / tickets_reply，标为已解决即公开为已上线。"""
+    return await PROPOSALS(query=q(appid=await _appid(app), phase=phase, sort=sort, page=page, limit=limit))
 
 
 @server.tool(**WRITE("tickets"))

@@ -407,6 +407,10 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayAuthed.POST("/feedback", h.AppCreateFeedback)
 		appGatewayAuthed.GET("/feedback", h.AppListFeedback)
 		appGatewayAuthed.GET("/feedback/queue", h.AppFeedbackQueue)
+		// 新功能提议：公开分类下的反馈，同应用的用户都能看、能投票（docs/feedback-proposals.md）
+		appGatewayAuthed.GET("/feedback/proposals", h.AppListProposals)
+		appGatewayAuthed.GET("/feedback/proposals/:proposalId", h.AppGetProposal)
+		appGatewayAuthed.PUT("/feedback/proposals/:proposalId/vote", h.AppVoteProposal)
 		appGatewayAuthed.GET("/feedback/:feedbackId", h.AppGetFeedback)
 		appGatewayAuthed.GET("/feedback/:feedbackId/queue", h.AppFeedbackQueueStatus)
 		appGatewayAuthed.POST("/feedback/:feedbackId/replies", h.AppReplyFeedback)

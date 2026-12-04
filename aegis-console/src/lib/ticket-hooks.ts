@@ -28,6 +28,7 @@ import {
   listTicketQuickReplies,
   listTicketSLAPolicies,
   listTickets,
+  listProposals,
   replyTicket,
   retractTicketMessage,
   saveTicketCategory,
@@ -47,6 +48,7 @@ import {
   type TicketGroupPayload,
   type TicketKind,
   type TicketListParams,
+  type ProposalListParams,
   type TicketQuickReplyPayload,
   type TicketReplyPayload,
   type TicketSLAPayload,
@@ -149,6 +151,21 @@ export function useTicketsInfiniteQuery(params: Omit<TicketListParams, "page"> =
     queryFn: ({ pageParam }) =>
       listTickets(token as string, { ...params, page: pageParam as number, limit: params.limit ?? 30 }),
     getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined)
+  });
+}
+
+/**
+ * 新功能提议列表（含各阶段条数）。key 以 "tickets" 开头：在反馈台改了状态（解决、不采纳），
+ * 统一失效时这里跟着刷新，阶段马上对得上。
+ */
+export function useProposalsQuery(params: ProposalListParams = {}) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["tickets", token, "proposals", params],
+    queryFn: () => listProposals(token as string, params),
+    enabled: Boolean(token),
+    placeholderData: keepPreviousData,
+    staleTime: 15_000
   });
 }
 

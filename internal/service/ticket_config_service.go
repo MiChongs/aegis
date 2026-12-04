@@ -65,6 +65,9 @@ func (s *TicketService) SaveCategory(ctx context.Context, access *admindomain.Ac
 	if !ticketdomain.ValidKind(item.Kind) {
 		return nil, apperrors.New(40000, http.StatusBadRequest, "分类类型只能是 ticket 或 feedback")
 	}
+	if err := s.resolveCategoryProposal(ctx, &item); err != nil {
+		return nil, err
+	}
 	if err := s.requireTicketManage(ctx, access, item.AppID); err != nil {
 		return nil, err
 	}

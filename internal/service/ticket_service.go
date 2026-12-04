@@ -174,6 +174,9 @@ func (s *TicketService) Detail(ctx context.Context, access *admindomain.AccessCo
 		} else {
 			item.Reward = info
 		}
+		if err := s.attachProposalStats(ctx, item); err != nil {
+			s.log.Warn("读取提议票数失败", zap.Int64("ticketId", ticketID), zap.Error(err))
+		}
 	}
 	return item, nil
 }

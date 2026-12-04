@@ -97,7 +97,8 @@ function percent(value: number, total: number) {
 
 // ─────────────── 范围（地址栏） ───────────────
 
-function useAppScope() {
+/** 应用范围 `?app=`：统计分析与新功能提议两个页签共用，切页签时范围不变 */
+export function useAppScope() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -188,16 +189,18 @@ export function TicketAnalytics({ kind }: { kind: TicketKind }) {
 
 // ─────────────── 应用范围选择 ───────────────
 
-function AppScopePicker({
+export function AppScopePicker({
   apps,
   loading,
   value,
-  onChange
+  onChange,
+  label = "统计范围"
 }: {
   apps: TicketAppSummary[];
   loading: boolean;
   value: number | undefined;
   onChange: (next: number | undefined) => void;
+  label?: string;
 }) {
   const owned = apps.filter((app) => app.owned);
   const others = apps.filter((app) => !app.owned);
@@ -216,7 +219,7 @@ function AppScopePicker({
 
   return (
     <Select value={value === undefined ? "all" : String(value)} onValueChange={(next) => onChange(next === "all" ? undefined : Number(next))}>
-      <SelectTrigger className="h-9 w-64" aria-label="统计范围">
+      <SelectTrigger className="h-9 w-64" aria-label={label}>
         <AppWindow className="size-4 text-muted-foreground" />
         <SelectValue placeholder={loading ? "加载应用…" : "全部应用"} />
       </SelectTrigger>

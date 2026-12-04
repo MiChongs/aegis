@@ -29,6 +29,7 @@ func init() {
 		View("GET /api/admin/tickets/queue-policy", "查看排队策略", ""),
 		Write("PUT /api/admin/tickets/queue-policy", "修改排队策略", "排队策略", SeverityMedium),
 		View("GET /api/admin/tickets/queue", "查看排队队列", ""),
+		View("GET /api/admin/tickets/proposals", "查看新功能提议", ""),
 		Write("POST /api/admin/tickets/queue/claim", "从队列领取工单", "工单", SeverityLow),
 		Write("POST /api/admin/tickets/queue/dispatch", "排队立即派单", "排队队列", SeverityMedium),
 		Write("POST /api/admin/tickets/:ticketId/queue/pin", "调整工单排队置顶", "工单", SeverityLow),

@@ -689,6 +689,7 @@ GET	/api/admin/tickets/categories	AdminListTicketCategories
 GET	/api/admin/tickets/export	ExportAdminTickets
 GET	/api/admin/tickets/groups	AdminListTicketGroups
 GET	/api/admin/tickets/metadata	AdminTicketMetadata
+GET	/api/admin/tickets/proposals	AdminListProposals
 GET	/api/admin/tickets/queue	AdminTicketQueue
 GET	/api/admin/tickets/queue-policy	AdminGetTicketQueuePolicy
 GET	/api/admin/tickets/quick-replies	AdminListTicketQuickReplies
@@ -833,6 +834,8 @@ GET	/api/v1/apps/:appkey/feedback	AppListFeedback
 GET	/api/v1/apps/:appkey/feedback/:feedbackId	AppGetFeedback
 GET	/api/v1/apps/:appkey/feedback/:feedbackId/queue	AppFeedbackQueueStatus
 GET	/api/v1/apps/:appkey/feedback/categories	AppFeedbackCategories
+GET	/api/v1/apps/:appkey/feedback/proposals	AppListProposals
+GET	/api/v1/apps/:appkey/feedback/proposals/:proposalId	AppGetProposal
 GET	/api/v1/apps/:appkey/feedback/queue	AppFeedbackQueue
 GET	/api/v1/apps/:appkey/invite	AppInviteCenter
 GET	/api/v1/apps/:appkey/invite/invitees	AppInvitees
@@ -1901,6 +1904,7 @@ PUT	/api/v1/apps/:appkey/cloud/sync/device/activity	AppCloudSyncActivity
 PUT	/api/v1/apps/:appkey/cloud/sync/devices/:deviceId	AppCloudSyncRenameDevice
 PUT	/api/v1/apps/:appkey/cosmetics/me	AppEquipCosmetic
 PUT	/api/v1/apps/:appkey/cosmetics/workshop/items/:itemId	AppUpdateWorkshopItem
+PUT	/api/v1/apps/:appkey/feedback/proposals/:proposalId/vote	AppVoteProposal
 PUT	/api/v1/apps/:appkey/invite/code	AppUpdateInviteCode
 PUT	/api/v1/apps/:appkey/leaderboard/preference	AppUpdateLeaderboardPreference
 PUT	/api/v1/apps/:appkey/me/auto-sign	AppUpdateAutoSign

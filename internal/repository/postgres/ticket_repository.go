@@ -456,6 +456,12 @@ func (r *Repository) CreateTicket(ctx context.Context, cmd ticketdomain.CreateCo
 		return nil, err
 	}
 
+	if cmd.ProposalVotingEndsAt != nil {
+		if err := insertFeedbackProposal(ctx, tx, ticketID, cmd.AppID, cmd.RequesterUserID, *cmd.ProposalVotingEndsAt); err != nil {
+			return nil, err
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -1204,14 +1210,14 @@ func (r *Repository) ListTicketNotifyTargets(ctx context.Context, ticketID int64
 // ─────────────── 分类 ───────────────
 
 const ticketCategoryColumns = `id, appid, parent_id, key, name, description, default_priority,
-	default_group_id, sla_policy_id, COALESCE(form_schema, '[]'::jsonb), user_submittable, sort, enabled, created_at, updated_at, kind`
+	default_group_id, sla_policy_id, COALESCE(form_schema, '[]'::jsonb), user_submittable, sort, enabled, created_at, updated_at, kind, proposal`
 
 func scanTicketCategory(row interface{ Scan(dest ...any) error }) (*ticketdomain.Category, error) {
 	item := &ticketdomain.Category{}
 	var schemaRaw []byte
 	if err := row.Scan(&item.ID, &item.AppID, &item.ParentID, &item.Key, &item.Name, &item.Description,
 		&item.DefaultPriority, &item.DefaultGroupID, &item.SLAPolicyID, &schemaRaw,
-		&item.UserSubmittable, &item.Sort, &item.Enabled, &item.CreatedAt, &item.UpdatedAt, &item.Kind); err != nil {
+		&item.UserSubmittable, &item.Sort, &item.Enabled, &item.CreatedAt, &item.UpdatedAt, &item.Kind, &item.Proposal); err != nil {
 		return nil, err
 	}
 	item.FormSchema = []ticketdomain.FormField{}
@@ -1265,18 +1271,18 @@ func (r *Repository) UpsertTicketCategory(ctx context.Context, item ticketdomain
 			UPDATE ticket_categories
 			SET parent_id = $2, key = $3, name = $4, description = $5, default_priority = $6,
 			    default_group_id = $7, sla_policy_id = $8, form_schema = $9,
-			    user_submittable = $10, sort = $11, enabled = $12, kind = $13, updated_at = NOW()
+			    user_submittable = $10, sort = $11, enabled = $12, kind = $13, proposal = $14, updated_at = NOW()
 			WHERE id = $1 RETURNING `+ticketCategoryColumns,
 			item.ID, item.ParentID, item.Key, item.Name, item.Description, item.DefaultPriority,
-			item.DefaultGroupID, item.SLAPolicyID, schemaJSON, item.UserSubmittable, item.Sort, item.Enabled, item.Kind)
+			item.DefaultGroupID, item.SLAPolicyID, schemaJSON, item.UserSubmittable, item.Sort, item.Enabled, item.Kind, item.Proposal)
 		return scanTicketCategory(row)
 	}
 	row := r.pool.QueryRow(ctx, `
 		INSERT INTO ticket_categories (appid, parent_id, key, name, description, default_priority,
-			default_group_id, sla_policy_id, form_schema, user_submittable, sort, enabled, kind)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+ticketCategoryColumns,
+			default_group_id, sla_policy_id, form_schema, user_submittable, sort, enabled, kind, proposal)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING `+ticketCategoryColumns,
 		item.AppID, item.ParentID, item.Key, item.Name, item.Description, item.DefaultPriority,
-		item.DefaultGroupID, item.SLAPolicyID, schemaJSON, item.UserSubmittable, item.Sort, item.Enabled, item.Kind)
+		item.DefaultGroupID, item.SLAPolicyID, schemaJSON, item.UserSubmittable, item.Sort, item.Enabled, item.Kind, item.Proposal)
 	return scanTicketCategory(row)
 }
 
