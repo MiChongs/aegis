@@ -22,6 +22,10 @@ ARG NODE_VERSION=24-alpine
 FROM node:${NODE_VERSION} AS base
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
+# npm 包源镜像（如 https://registry.npmmirror.com）：境内节点连官方源很慢，留空用官方源。
+# 写进 /root/.npmrc，npm 和 bun 都读这个文件；bun.lock 里官方源的包不记地址，换源不影响锁文件。
+ARG NPM_REGISTRY=
+RUN if [ -n "${NPM_REGISTRY}" ]; then echo "registry=${NPM_REGISTRY}" > /root/.npmrc; fi
 # bun 版本的唯一事实源是 package.json 的 packageManager 字段（"bun@x.y.z"）。
 # corepack 不认 bun，这里读出那个字段原样交给 npm 装；再钉一个 BUN_VERSION
 # 就会有两处配置，而它们迟早对不上。npm 的 bun 包按平台挑二进制，含 Alpine 的 musl 版。

@@ -36,6 +36,7 @@ var Images = []ImageSpec{
 		Services: []string{"aegis-console"},
 		BuildArgs: map[string]string{
 			"AEGIS_API_BACKEND": "AEGIS_CONSOLE_API_BACKEND",
+			"NPM_REGISTRY":      "AEGIS_BUILD_NPM_REGISTRY",
 			// 构建期内联进前端产物，取 cluster.env 里的同名键
 			"NEXT_PUBLIC_AEGIS_CONSOLE_NAME":  "NEXT_PUBLIC_AEGIS_CONSOLE_NAME",
 			"NEXT_PUBLIC_AEGIS_PLATFORM_NAME": "NEXT_PUBLIC_AEGIS_PLATFORM_NAME",
@@ -73,7 +74,12 @@ var Images = []ImageSpec{
 		Name: "aegis-music-deep", Alias: []string{"music-deep", "deep"}, TagVar: "AEGIS_MUSIC_DEEP_TAG", ChartKeys: []string{"musicDeep"},
 		Dockerfile: "deploy/docker/music-deep.Dockerfile", Context: ".",
 		Services:  []string{"music-deep"},
-		BuildArgs: map[string]string{"PIP_INDEX_URL": "AEGIS_BUILD_PIP_INDEX_URL", "DEBIAN_MIRROR": "AEGIS_BUILD_DEBIAN_MIRROR"},
+		BuildArgs: map[string]string{
+			"PIP_INDEX_URL":    "AEGIS_BUILD_PIP_INDEX_URL",
+			"PYPI_MIRROR":      "AEGIS_BUILD_PYPI_MIRROR",
+			"TORCH_CPU_MIRROR": "AEGIS_BUILD_TORCH_CPU_MIRROR",
+			"DEBIAN_MIRROR":    "AEGIS_BUILD_DEBIAN_MIRROR",
+		},
 	},
 }
 

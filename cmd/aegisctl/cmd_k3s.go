@@ -769,11 +769,73 @@ func (a *App) k3sBuild(ctx context.Context, images []ImageSpec, ref, tag string,
 	a.infof("  提交 %s，标签 %s", sha, tag)
 	for _, im := range images {
 		a.step("构建 %s/%s:%s", registry, im.Name, tag)
-		script := "cd " + ShellQuote(remoteSrcDir) + "\nexport DOCKER_BUILDKIT=1\n" + BuildCommand(im, registry, tag, env, extraTags) + "\n"
-		if err := a.ex.Run(ctx, Remote{Host: a.manager(), Script: script, Stdout: a.out, Stderr: a.out}); err != nil {
+		if err := a.k3sDetachedBuild(ctx, im.Name+"-"+tag, BuildCommand(im, registry, tag, env, extraTags)); err != nil {
 			return fmt.Errorf("构建 %s 失败：%w", im.Name, err)
 		}
 	}
 	a.infof("%s 已推送 %d 个镜像，标签 %s。发布：aegisctl deploy --tag %s", a.pal.Green("完成。"), len(images), tag, tag)
 	return nil
+}
+
+// k3sBuildLogDir 节点上构建日志与退出码的目录
+const k3sBuildLogDir = "/srv/aegis/build-logs"
+
+// k3sBuildFollowRetries SSH 断开后重新跟随构建日志的次数
+const k3sBuildFollowRetries = 30
+
+// k3sDetachedBuild 在节点上脱离 SSH 会话运行构建命令，再跟随它的日志直到结束。
+// 构建进程由 setsid 启动，SSH 断开不影响它；跟随按已收到的字节数续传，断线重连后不重复输出。
+func (a *App) k3sDetachedBuild(ctx context.Context, name, command string) error {
+	base := k3sBuildLogDir + "/" + name
+	log, exit, run := ShellQuote(base+".log"), ShellQuote(base+".exit"), ShellQuote(base+".sh")
+	start := "set -e\nmkdir -p " + ShellQuote(k3sBuildLogDir) + "\nrm -f " + log + " " + exit + "\n" +
+		"cat > " + run + " <<'AEGIS_BUILD'\ncd " + ShellQuote(remoteSrcDir) + "\nexport DOCKER_BUILDKIT=1\n" + command + "\nAEGIS_BUILD\n" +
+		": > " + log + "\n" +
+		"setsid nohup sh -c 'sh " + base + ".sh > " + base + ".log 2>&1; echo $? > " + base + ".exit' < /dev/null > /dev/null 2>&1 &\n"
+	if err := a.ex.Run(ctx, Remote{Host: a.manager(), Script: start, Stdout: a.out, Stderr: a.out}); err != nil {
+		return fmt.Errorf("启动构建：%w", err)
+	}
+	counter := &countingWriter{w: a.out}
+	for attempt := 0; ; attempt++ {
+		follow := "tail -c +" + strconv.FormatInt(counter.n+1, 10) + " -f " + log + " & T=$!\n" +
+			"while [ ! -f " + exit + " ]; do sleep 2; done\nsleep 1\nkill $T 2>/dev/null\nexit $(cat " + exit + ")\n"
+		err := a.ex.Run(ctx, Remote{Host: a.manager(), Script: follow, Stdout: counter, Stderr: a.out})
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var code bytes.Buffer
+		probe := "cat " + exit + " 2>/dev/null || echo running"
+		if perr := a.ex.Run(ctx, Remote{Host: a.manager(), Script: probe, Stdout: &code, Stderr: a.out}); perr == nil {
+			if s := strings.TrimSpace(code.String()); s != "running" {
+				if s == "0" {
+					return nil
+				}
+				return fmt.Errorf("退出码 %s，完整日志在节点的 %s.log", s, base)
+			}
+		}
+		if attempt >= k3sBuildFollowRetries {
+			return fmt.Errorf("跟随构建日志失败：%w（构建仍在节点上运行，日志在 %s.log）", err, base)
+		}
+		a.infof("  连接中断，重新跟随构建日志（第 %d 次）", attempt+1)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+// countingWriter 记录已写出的字节数
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
