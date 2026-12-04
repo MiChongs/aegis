@@ -1,0 +1,114 @@
+# Aegis 统一栈的 Helm 值（docs/k3s-deploy.md）。
+#
+# 机密一律不写在这里：全部在节点上的 /etc/aegis/cluster.env（唯一真源），aegisctl 把它同步成 Secret「aegis-env」，
+# 各服务经 envFrom 读取，连接串里的口令用 $(变量) 引用。这里只放镜像标签、副本数、内存上限、数据目录与域名。
+# aegisctl deploy 在节点上保存一份 /etc/aegis/values.yaml（标签等），每次发布只改动选中的镜像标签。
+
+# 镜像仓库：节点本机的私有仓库（docker registry:2，127.0.0.1:5000）。
+# 第三方镜像也先推进这里（aegisctl images mirror），节点拉镜像不依赖境外仓库。
+registry: 127.0.0.1:5000
+
+# cluster.env 的 sha256：变了就滚动重启读它的服务（aegisctl 填）
+envChecksum: ""
+
+# 有状态数据的宿主机目录（hostPath，单节点部署；数据与 Swarm 时期 /srv/aegis 的布局一致）
+dataDir: /srv/aegis
+
+# 数据所在节点（多节点时把有状态服务钉在这台；单节点留空）
+dataNode: ""
+
+timezone: Asia/Shanghai
+
+# 对外域名。OpenResty（1Panel）在最外层终结 TLS，把这些域名转给集群内的 Traefik
+domains:
+  api: []        # aegis-api（含 /listen-together 路径，转给一起听）
+  console: []    # 管理控制台
+  website: []    # 官网
+  devPlatform: []  # 开放平台
+  temporalUi: []   # 默认不对外
+
+images:
+  server: {repository: aegis-server, tag: ""}
+  console: {repository: aegis-console, tag: ""}
+  listenTogether: {repository: aegis-listen-together, tag: ""}
+  risk: {repository: aegis-risk, tag: ""}
+  # 风控采集单独一个标签（它比决策、管理端更新得勤）；留空时随 risk
+  riskIngest: {repository: aegis-risk, tag: ""}
+  riskCep: {repository: aegis-risk-cep, tag: ""}
+  music: {repository: aegis-music, tag: ""}
+  musicDeep: {repository: aegis-music-deep, tag: ""}
+  website: {repository: voyage-website, tag: ""}
+  devPlatform: {repository: dev-platform, tag: ""}
+  # 第三方镜像：原样同步进私有仓库，版本与 Swarm 时期现网一致
+  postgres: {repository: bryanlin16899/postgres-vector-postgis, tag: "17.4"}
+  redis: {repository: redis/redis-stack-server, tag: "7.4.0-v6"}
+  nats: {repository: library/nats, tag: "2-linux"}
+  temporal: {repository: temporalio/auto-setup, tag: "1.29.7"}
+  temporalUi: {repository: temporalio/ui, tag: "2.57.0"}
+  rustfs: {repository: rustfs/rustfs, tag: "1.0.6"}
+  etcd: {repository: coreos/etcd, tag: "v3.7.3"}
+  riskRedis: {repository: library/redis, tag: "8.10.3-alpine"}
+  milvus: {repository: milvusdb/milvus, tag: "v3.0.5"}
+  nebulaMetad: {repository: vesoft/nebula-metad, tag: "v3.8.0"}
+  nebulaStoraged: {repository: vesoft/nebula-storaged, tag: "v3.8.0"}
+  nebulaGraphd: {repository: vesoft/nebula-graphd, tag: "v3.8.0"}
+  clickhouse: {repository: clickhouse/clickhouse-server, tag: "26.8"}
+  risingwave: {repository: risingwavelabs/risingwave, tag: "v3.1.1"}
+  devpPostgres: {repository: library/postgres, tag: "18"}
+
+replicas:
+  api: 2
+  worker: 2
+  console: 2
+  listenTogether: 1
+  website: 1
+  devPlatform: 1
+
+memory:
+  postgres: 8Gi
+  redis: 2Gi
+  nats: 1536Mi
+  temporal: 1Gi
+  temporalUi: 256Mi
+  aegisRustfs: 1Gi
+  migrate: 1Gi
+  api: 3Gi
+  worker: 2Gi
+  console: 768Mi
+  listenTogether: 512Mi
+  etcd: 256Mi
+  riskRedis: 384Mi
+  riskRustfs: 512Mi
+  milvus: 3Gi
+  nebulaMetad: 512Mi
+  nebulaStoraged: 1Gi
+  nebulaGraphd: 512Mi
+  clickhouse: 3Gi
+  risingwave: 9Gi
+  riskService: 512Mi
+  flinkJobmanager: 1536Mi
+  flinkTaskmanager: 2560Mi
+  musicRec: 1Gi
+  musicIngest: 384Mi
+  musicTrainer: 2Gi
+  musicDeep: 6Gi
+  website: 1Gi
+  devPlatform: 1Gi
+
+# API / Worker 的每副本数据卷（bbolt 暂存、Bleve 索引，带文件锁，副本之间不共用）
+appDataSize: 5Gi
+
+# 收到 SIGTERM 后 /readyz 先回 503、等这么久再关（与 Swarm 时期一致）
+shutdownDrainDelay: 5s
+
+# 风控流的上限与可信代理段（cluster.env 里有同名项时以 cluster.env 为准）
+riskStreamMaxBytes: 3G
+
+# 开关：没有对应镜像标签的组件不部署
+enable:
+  risk: true
+  music: true
+  listenTogether: true
+  temporalUi: true
+  website: false
+  devPlatform: false

@@ -1,0 +1,261 @@
+{{- /*
+主服务：数据库迁移任务、aegis-api、aegis-worker、管理控制台、一起听。
+
+迁移是 Helm 钩子任务：升级时（pre-upgrade）先用新镜像迁移、成功了才更新 API 与 Worker，失败则整次发布中止；
+首次安装时（post-install）在 Postgres 起来后执行，失败重试。迁移带 advisory lock，可重复执行。
+
+API / Worker 用 StatefulSet：每个副本一个独立数据卷（bbolt 暂存、Bleve 索引都带文件锁，不能共用），
+滚动时一个一个先停后起，任何时刻只少一个副本 —— 所以副本数至少 2。Pod 名（aegis-api-0）稳定，用作节点 ID。
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aegis-migrate
+  labels: {{- include "aegis.labels" (dict "name" "aegis-migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    # 失败的任务留着看日志；下次发布前删掉重建
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "aegis-migrate") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: {{ include "aegis.image" (dict "root" . "name" "server") }}
+          command: ["/usr/local/bin/aegis-server", "migrate"]
+          envFrom: [{secretRef: {name: aegis-env}}]
+          env: {{- include "aegis.appEnv" . | nindent 12 }}
+          resources:
+            limits: {memory: {{ .Values.memory.migrate }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-api
+  labels: {{- include "aegis.labels" (dict "name" "aegis-api") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: aegis-api}
+  ports: [{name: http, port: 8088}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-api-pods
+  labels: {{- include "aegis.labels" (dict "name" "aegis-api") | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/name: aegis-api}
+  ports: [{name: http, port: 8088}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: aegis-api
+  labels: {{- include "aegis.labels" (dict "name" "aegis-api") | nindent 4 }}
+spec:
+  serviceName: aegis-api-pods
+  replicas: {{ .Values.replicas.api }}
+  podManagementPolicy: Parallel
+  updateStrategy: {type: RollingUpdate}
+  selector: {matchLabels: {app.kubernetes.io/name: aegis-api}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "aegis-api") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      # 收到 SIGTERM 后 /readyz 先回 503、等 SHUTDOWN_DRAIN_DELAY，再按 SHUTDOWN_TIMEOUT 关闭、DB_DRAIN_TIMEOUT 排空连接池
+      terminationGracePeriodSeconds: 45
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector: {matchLabels: {app.kubernetes.io/name: aegis-api}}
+      containers:
+        - name: api
+          image: {{ include "aegis.image" (dict "root" . "name" "server") }}
+          command: ["/usr/local/bin/aegis-server"]
+          envFrom: [{secretRef: {name: aegis-env}}]
+          env:
+            {{- include "aegis.appEnv" . | nindent 12 }}
+            - {name: AEGIS_ROLE, value: api}
+            - {name: HTTP_PORT, value: "8088"}
+            - {name: SHUTDOWN_DRAIN_DELAY, value: {{ .Values.shutdownDrainDelay | quote }}}
+          ports: [{containerPort: 8088, name: http}]
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8088}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          startupProbe:
+            httpGet: {path: /readyz, port: 8088}
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8088}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            limits: {memory: {{ .Values.memory.api }}}
+          volumeMounts: [{name: data, mountPath: /app/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources: {requests: {storage: {{ .Values.appDataSize }}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-worker
+  labels: {{- include "aegis.labels" (dict "name" "aegis-worker") | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/name: aegis-worker}
+  ports: [{name: health, port: 8089}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: aegis-worker
+  labels: {{- include "aegis.labels" (dict "name" "aegis-worker") | nindent 4 }}
+spec:
+  serviceName: aegis-worker
+  replicas: {{ .Values.replicas.worker }}
+  podManagementPolicy: Parallel
+  updateStrategy: {type: RollingUpdate}
+  selector: {matchLabels: {app.kubernetes.io/name: aegis-worker}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "aegis-worker") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: 45
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector: {matchLabels: {app.kubernetes.io/name: aegis-worker}}
+      containers:
+        - name: worker
+          image: {{ include "aegis.image" (dict "root" . "name" "server") }}
+          command: ["/usr/local/bin/aegis-server"]
+          envFrom: [{secretRef: {name: aegis-env}}]
+          env:
+            {{- include "aegis.appEnv" . | nindent 12 }}
+            - {name: AEGIS_ROLE, value: worker}
+            - {name: WORKER_HEALTH_ADDR, value: ":8089"}
+          ports: [{containerPort: 8089, name: health}]
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8089}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          startupProbe:
+            httpGet: {path: /readyz, port: 8089}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            limits: {memory: {{ .Values.memory.worker }}}
+          volumeMounts: [{name: data, mountPath: /app/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources: {requests: {storage: {{ .Values.appDataSize }}}}
+---
+# 管理控制台：后端地址在构建期烘进产物（aegisctl build 传 AEGIS_API_BACKEND=http://aegis-api:8088）
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-console
+  labels: {{- include "aegis.labels" (dict "name" "aegis-console") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: aegis-console}
+  ports: [{name: http, port: 3000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aegis-console
+  labels: {{- include "aegis.labels" (dict "name" "aegis-console") | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas.console }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: aegis-console}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "aegis-console") | nindent 8 }}
+    spec:
+      containers:
+        - name: console
+          image: {{ include "aegis.image" (dict "root" . "name" "console") }}
+          env:
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports: [{containerPort: 3000}]
+          readinessProbe:
+            httpGet: {path: /, port: 3000}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            limits: {memory: {{ .Values.memory.console }}}
+{{- if .Values.enable.listenTogether }}
+---
+# 一起听：实例间经 Redis 共享状态、经 NATS 同步事件，可扩
+apiVersion: v1
+kind: Service
+metadata:
+  name: listen-together
+  labels: {{- include "aegis.labels" (dict "name" "listen-together") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: listen-together}
+  ports:
+    - {name: ws, port: 8090}
+    - {name: rpc, port: 8091}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: listen-together
+  labels: {{- include "aegis.labels" (dict "name" "listen-together") | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas.listenTogether }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: listen-together}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "listen-together") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: listen-together
+          image: {{ include "aegis.image" (dict "root" . "name" "listenTogether") }}
+          # cluster.env 里的 LT_* 调参项（房间容量、空闲回收等）原样带进来，下面的连接项覆盖它们
+          envFrom: [{secretRef: {name: aegis-env}}]
+          env:
+            - {name: LT_REDIS_URL, value: "redis://:$(AEGIS_REDIS_PASSWORD)@aegis-redis:6379/0"}
+            - {name: LT_NATS_URL, value: "nats://$(AEGIS_NATS_USER):$(AEGIS_NATS_PASSWORD)@aegis-nats:4222"}
+            - {name: LT_TICKET_JWKS_URL, value: "http://aegis-api:8088/api/listen-together/jwks.json"}
+            - {name: LT_INTERNAL_TOKEN, value: $(LISTEN_TOGETHER_INTERNAL_TOKEN)}
+            - {name: LT_ALLOWED_ORIGINS, value: $(LISTEN_TOGETHER_ALLOWED_ORIGINS)}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports:
+            - {containerPort: 8090}
+            - {containerPort: 8091}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8090}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            limits: {memory: {{ .Values.memory.listenTogether }}}
+{{- end }}

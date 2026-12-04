@@ -1,0 +1,507 @@
+{{- if .Values.enable.risk }}
+{{- /*
+风控平台：数据在 {{ .Values.dataDir }}/risk 下（hostPath），与 Swarm 时期的目录一致。
+
+NebulaGraph、Redis Cluster、Flink JobManager、在线决策按主机名绑定监听地址或互相通告：
+Pod 的 hostname 设成服务名（/etc/hosts 里立刻解析到自己），对应的 Service 用无头服务（clusterIP: None），
+名字解析到 Pod 自己的 IP 而不是虚拟 IP；publishNotReadyAddresses 让它们在就绪前就能互相找到。
+*/ -}}
+{{- $root := . -}}
+{{ include "aegis.service" (dict "name" "risk-etcd" "ports" (list 2379 2380)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-etcd
+  labels: {{- include "aegis.labels" (dict "name" "risk-etcd") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: risk-etcd}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "risk-etcd") | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      containers:
+        - name: etcd
+          image: {{ include "aegis.image" (dict "root" . "name" "etcd") }}
+          command: ["/usr/local/bin/etcd"]
+          args:
+            - --name=risk-etcd
+            - --data-dir=/etcd-data
+            - --listen-client-urls=http://0.0.0.0:2379
+            - --advertise-client-urls=http://risk-etcd:2379
+            - --listen-peer-urls=http://0.0.0.0:2380
+            - --initial-advertise-peer-urls=http://risk-etcd:2380
+            - --initial-cluster=risk-etcd=http://risk-etcd:2380
+            - --initial-cluster-state=new
+            - --initial-cluster-token=aegis-risk
+            - --auto-compaction-mode=revision
+            - --auto-compaction-retention=1000
+            - --quota-backend-bytes=2147483648
+            - --snapshot-count=50000
+          readinessProbe:
+            exec: {command: ["/usr/local/bin/etcdctl", "endpoint", "health"]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            limits: {memory: {{ .Values.memory.etcd }}}
+          volumeMounts: [{name: data, mountPath: /etcd-data}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "risk/etcd") | nindent 10 }}
+{{- range $i := list 1 2 3 }}
+{{- $name := printf "risk-redis-%d" $i }}
+{{- $port := add 7000 $i }}
+---
+{{ include "aegis.headless" (dict "name" $name "ports" (list $port (add $port 10000))) }}
+---
+# 风控 Redis Cluster 节点。节点之间按 IP 记住对方（nodes.conf），宿主机重启后几个节点同时换了地址会谁也连不上谁，
+# 集群一直 CLUSTERDOWN。所以每个节点自带看护：集群建成以后，只要自己不是 cluster_state:ok 或有节点 fail / 断开，
+# 就按其余节点的当前地址重新握手。节点 ID 不变，槽位与数据都保留；集群还没建时什么都不做。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aegis.labels" (dict "name" $name) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $name }}}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" $name) | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" $root | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" $root | nindent 6 }}
+      hostname: {{ $name }}
+      containers:
+        - name: redis
+          # 版本钉死：8.12 起集群模式没开 TLS 时必须显式 cluster-bus-port-protected-mode no，否则拒绝启动
+          image: {{ include "aegis.image" (dict "root" $root "name" "riskRedis") }}
+          env:
+            {{- include "aegis.secretEnv" (list "RISK_REDIS_PASSWORD") | nindent 12 }}
+            - {name: REDIS_PASSWORD, value: $(RISK_REDIS_PASSWORD)}
+            - {name: REDIS_PORT, value: {{ $port | quote }}}
+            - {name: REDIS_NAME, value: {{ $name }}}
+          command:
+            - sh
+            - -c
+            - |
+              export REDISCLI_AUTH="$REDIS_PASSWORD"
+              nodes='risk-redis-1:7001 risk-redis-2:7002 risk-redis-3:7003'
+              (
+                while sleep 10; do
+                  info=$(redis-cli -p "$REDIS_PORT" cluster info 2>/dev/null) || continue
+                  echo "$info" | grep -q 'cluster_slots_assigned:16384' || continue
+                  if echo "$info" | grep -q 'cluster_state:ok' && ! redis-cli -p "$REDIS_PORT" cluster nodes | grep -qE 'fail|disconnected'; then continue; fi
+                  for n in $nodes; do
+                    [ "$n" = "$REDIS_NAME:$REDIS_PORT" ] && continue
+                    ip=$(redis-cli -h ${n%:*} -p ${n#*:} client info 2>/dev/null | tr ' ' '\n' | sed -n 's/^laddr=\(.*\):[0-9]*$/\1/p')
+                    [ -n "$ip" ] && redis-cli -p "$REDIS_PORT" cluster meet "$ip" ${n#*:} > /dev/null && echo "cluster meet $n -> $ip"
+                  done
+                done
+              ) &
+              exec redis-server --port "$REDIS_PORT" --cluster-enabled yes --cluster-config-file /data/nodes.conf \
+                --cluster-node-timeout 5000 --appendonly yes --appendfsync everysec \
+                --requirepass "$REDIS_PASSWORD" --masterauth "$REDIS_PASSWORD" \
+                --cluster-announce-hostname "$REDIS_NAME" --cluster-preferred-endpoint-type hostname \
+                --maxmemory 300mb --maxmemory-policy noeviction
+          readinessProbe:
+            exec: {command: ["sh", "-c", "redis-cli -p $REDIS_PORT -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            limits: {memory: {{ $root.Values.memory.riskRedis }}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" $root "path" (printf "risk/redis-%d" $i)) | nindent 10 }}
+{{- end }}
+---
+# 建集群 / 节点换 IP 后重新握手（幂等）：每次安装与升级之后跑一次
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: risk-redis-init
+  labels: {{- include "aegis.labels" (dict "name" "risk-redis-init") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 12
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: {{ include "aegis.image" (dict "root" . "name" "riskRedis") }}
+          env:
+            {{- include "aegis.secretEnv" (list "RISK_REDIS_PASSWORD") | nindent 12 }}
+            - {name: REDISCLI_AUTH, value: $(RISK_REDIS_PASSWORD)}
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              nodes='risk-redis-1:7001 risk-redis-2:7002 risk-redis-3:7003'
+              for n in $nodes; do
+                redis-cli -h ${n%:*} -p ${n#*:} ping | grep -q PONG || { echo "等待 $n"; exit 1; }
+              done
+              if redis-cli -h risk-redis-1 -p 7001 cluster info | grep -q 'cluster_slots_assigned:16384'; then
+                for a in $nodes; do
+                  for b in $nodes; do
+                    [ "$a" = "$b" ] && continue
+                    ip=$(redis-cli -h ${b%:*} -p ${b#*:} client info | tr ' ' '\n' | sed -n 's/^laddr=\(.*\):[0-9]*$/\1/p')
+                    [ -n "$ip" ] && redis-cli -h ${a%:*} -p ${a#*:} cluster meet $ip ${b#*:} > /dev/null
+                  done
+                done
+              else
+                yes yes | redis-cli --cluster create risk-redis-1:7001 risk-redis-2:7002 risk-redis-3:7003 --cluster-replicas 0
+              fi
+              for i in $(seq 1 90); do
+                if redis-cli -h risk-redis-1 -p 7001 cluster info | grep -q 'cluster_state:ok'; then echo 'cluster ready'; exit 0; fi
+                sleep 1
+              done
+              exit 1
+---
+{{ include "aegis.service" (dict "name" "risk-rustfs" "ports" (list 9000 9001)) }}
+---
+# 风控对象存储（RustFS）：Milvus 的段文件（桶 a-bucket）与风控模型文件（桶 aegis-risk）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-rustfs
+  labels: {{- include "aegis.labels" (dict "name" "risk-rustfs") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: risk-rustfs}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "risk-rustfs") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      containers:
+        - name: rustfs
+          image: {{ include "aegis.image" (dict "root" . "name" "rustfs") }}
+          args: ["/data"]
+          env:
+            {{- include "aegis.secretEnv" (list "RISK_RUSTFS_ACCESS_KEY" "RISK_RUSTFS_SECRET_KEY") | nindent 12 }}
+            - {name: RUSTFS_ACCESS_KEY, value: $(RISK_RUSTFS_ACCESS_KEY)}
+            - {name: RUSTFS_SECRET_KEY, value: $(RISK_RUSTFS_SECRET_KEY)}
+            - {name: RUSTFS_ADDRESS, value: ":9000"}
+            - {name: RUSTFS_CONSOLE_ENABLE, value: "true"}
+            - {name: RUSTFS_CONSOLE_ADDRESS, value: ":9001"}
+            - {name: RUSTFS_REGION, value: us-east-1}
+            - {name: RUSTFS_OBS_LOGGER_LEVEL, value: warn}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          readinessProbe:
+            httpGet: {path: /health, port: 9000}
+            periodSeconds: 10
+          resources:
+            limits: {memory: {{ .Values.memory.riskRustfs }}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "risk/rustfs") | nindent 10 }}
+---
+{{ include "aegis.service" (dict "name" "risk-milvus" "ports" (list 19530 9091)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-milvus
+  labels: {{- include "aegis.labels" (dict "name" "risk-milvus") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: risk-milvus}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "risk-milvus") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      containers:
+        - name: milvus
+          image: {{ include "aegis.image" (dict "root" . "name" "milvus") }}
+          args: ["milvus", "run", "standalone"]
+          env:
+            {{- include "aegis.secretEnv" (list "RISK_RUSTFS_ACCESS_KEY" "RISK_RUSTFS_SECRET_KEY") | nindent 12 }}
+            - {name: ETCD_ENDPOINTS, value: "risk-etcd:2379"}
+            # Milvus 的对象存储配置项沿用 MINIO_* 这个名字，实际连的是 RustFS（S3 兼容）
+            - {name: MINIO_ADDRESS, value: "risk-rustfs:9000"}
+            - {name: MINIO_ACCESS_KEY_ID, value: $(RISK_RUSTFS_ACCESS_KEY)}
+            - {name: MINIO_SECRET_ACCESS_KEY, value: $(RISK_RUSTFS_SECRET_KEY)}
+            - {name: MINIO_REGION, value: us-east-1}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 9091}
+            periodSeconds: 15
+            timeoutSeconds: 10
+          startupProbe:
+            httpGet: {path: /healthz, port: 9091}
+            periodSeconds: 10
+            failureThreshold: 30
+          resources:
+            limits: {memory: {{ .Values.memory.milvus }}}
+          volumeMounts: [{name: data, mountPath: /var/lib/milvus}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "risk/milvus") | nindent 10 }}
+{{- range $nebula := list
+  (dict "name" "risk-nebula-metad" "image" "nebulaMetad" "port" 9559 "ws" 19559 "dir" "nebula-meta" "mount" "/data/meta" "memory" $root.Values.memory.nebulaMetad
+        "args" (list "--meta_server_addrs=risk-nebula-metad:9559" "--local_ip=risk-nebula-metad" "--ws_ip=risk-nebula-metad" "--port=9559" "--ws_http_port=19559" "--data_path=/data/meta"))
+  (dict "name" "risk-nebula-storaged" "image" "nebulaStoraged" "port" 9779 "ws" 19779 "dir" "nebula-storage" "mount" "/data/storage" "memory" $root.Values.memory.nebulaStoraged
+        "args" (list "--meta_server_addrs=risk-nebula-metad:9559" "--local_ip=risk-nebula-storaged" "--ws_ip=risk-nebula-storaged" "--port=9779" "--ws_http_port=19779" "--data_path=/data/storage"))
+  (dict "name" "risk-nebula-graphd" "image" "nebulaGraphd" "port" 9669 "ws" 19669 "dir" "" "mount" "" "memory" $root.Values.memory.nebulaGraphd
+        "args" (list "--meta_server_addrs=risk-nebula-metad:9559" "--port=9669" "--local_ip=risk-nebula-graphd" "--ws_ip=risk-nebula-graphd" "--ws_http_port=19669" "--enable_authorize=true" "--session_idle_timeout_secs=3600"))
+}}
+---
+{{ include "aegis.headless" (dict "name" $nebula.name "ports" (list $nebula.port $nebula.ws)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $nebula.name }}
+  labels: {{- include "aegis.labels" (dict "name" $nebula.name) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $nebula.name }}}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" $nebula.name) | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" $root | nindent 6 }}
+      # Nebula 启动时就要把 --local_ip 解析成本机地址：hostname 让它从 /etc/hosts 立刻解析到自己
+      hostname: {{ $nebula.name }}
+      containers:
+        - name: nebula
+          image: {{ include "aegis.image" (dict "root" $root "name" $nebula.image) }}
+          args:
+            {{- range $nebula.args }}
+            - {{ . | quote }}
+            {{- end }}
+            - --log_dir=/logs
+            - --v=0
+            - --minloglevel=0
+          readinessProbe:
+            httpGet: {path: /status, port: {{ $nebula.ws }}}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            limits: {memory: {{ $nebula.memory }}}
+          {{- if $nebula.dir }}
+          volumeMounts: [{name: data, mountPath: {{ $nebula.mount }}}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" $root "path" (printf "risk/%s" $nebula.dir)) | nindent 10 }}
+          {{- end }}
+{{- end }}
+---
+{{ include "aegis.service" (dict "name" "risk-clickhouse" "ports" (list 9000 8123)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-clickhouse
+  labels: {{- include "aegis.labels" (dict "name" "risk-clickhouse") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: risk-clickhouse}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "risk-clickhouse") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: clickhouse
+          image: {{ include "aegis.image" (dict "root" . "name" "clickhouse") }}
+          env:
+            {{- include "aegis.secretEnv" (list "RISK_CLICKHOUSE_PASSWORD") | nindent 12 }}
+            - {name: CLICKHOUSE_DB, value: aegis_risk}
+            - {name: CLICKHOUSE_USER, value: aegis}
+            - {name: CLICKHOUSE_PASSWORD, value: $(RISK_CLICKHOUSE_PASSWORD)}
+            - {name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1"}
+          readinessProbe:
+            httpGet: {path: /ping, port: 8123}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            limits: {memory: {{ .Values.memory.clickhouse }}}
+          volumeMounts: [{name: data, mountPath: /var/lib/clickhouse}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "risk/clickhouse") | nindent 10 }}
+---
+{{ include "aegis.service" (dict "name" "risk-risingwave" "ports" (list 4566)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-risingwave
+  labels: {{- include "aegis.labels" (dict "name" "risk-risingwave") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: risk-risingwave}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "risk-risingwave") | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: risingwave
+          image: {{ include "aegis.image" (dict "root" . "name" "risingwave") }}
+          args:
+            - single_node
+            - --store-directory=/risingwave/data
+            - --listen-addr=0.0.0.0:4566
+            # 单节点把总内存的 1/8 给 compactor：6 GiB（768 MiB）时启动断言失败，8 GiB（1 GiB）可以
+            - --total-memory-bytes=8589934592
+            # 免费许可证最多 4 核
+            - --parallelism=4
+          env:
+            - {name: RW_TELEMETRY_ENABLED, value: "false"}
+          readinessProbe:
+            tcpSocket: {port: 4566}
+            periodSeconds: 5
+          startupProbe:
+            tcpSocket: {port: 4566}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            limits: {memory: {{ .Values.memory.risingwave }}}
+          volumeMounts: [{name: data, mountPath: /risingwave/data}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "risk/risingwave") | nindent 10 }}
+---
+# 一次性初始化（幂等）：建库建表、图空间、向量集合、JetStream 流、流式特征。依赖没就绪时失败重试
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: risk-migrate
+  labels: {{- include "aegis.labels" (dict "name" "risk-migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "1"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: {{ include "aegis.image" (dict "root" . "name" "risk") }}
+          command: ["/usr/local/bin/risk-admin", "migrate"]
+          env: {{- include "aegis.riskEnv" . | nindent 12 }}
+{{- range $svc := list
+  (dict "name" "risk-decision-1" "cmd" "/usr/local/bin/risk-decision" "spool" "decision-1" "probe" 8892 "ports" (list 8890 8892))
+  (dict "name" "risk-decision-2" "cmd" "/usr/local/bin/risk-decision" "spool" "decision-2" "probe" 8892 "ports" (list 8890 8892))
+  (dict "name" "risk-admin" "cmd" "/usr/local/bin/risk-admin" "spool" "admin" "probe" 8891 "ports" (list 8891))
+  (dict "name" "risk-ingest" "cmd" "/usr/local/bin/risk-ingest" "spool" "" "probe" 0 "ports" (list))
+}}
+{{- if $svc.ports }}
+---
+{{ include "aegis.headless" (dict "name" $svc.name "ports" $svc.ports) }}
+{{- end }}
+---
+# 在线决策两个固定实例各用自己的暂存目录（bbolt 文件锁不能共用）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $svc.name }}
+  labels: {{- include "aegis.labels" (dict "name" $svc.name) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $svc.name }}}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" $svc.name) | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" $root | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" $root | nindent 6 }}
+      hostname: {{ $svc.name }}
+      containers:
+        - name: risk
+          image: {{ include "aegis.image" (dict "root" $root "name" (ternary "riskIngest" "risk" (eq $svc.name "risk-ingest")) "fallback" $root.Values.images.risk.tag) }}
+          command: [{{ $svc.cmd | quote }}]
+          env:
+            {{- include "aegis.riskEnv" $root | nindent 12 }}
+            {{- if hasPrefix "risk-decision" $svc.name }}
+            - {name: RISK_DECISION_ADDR, value: "0.0.0.0:8890"}
+            {{- end }}
+            {{- if eq $svc.name "risk-admin" }}
+            - {name: RISK_ADMIN_ADDR, value: "0.0.0.0:8891"}
+            {{- end }}
+          {{- if $svc.probe }}
+          readinessProbe:
+            exec: {command: ["/usr/local/bin/risk-admin", "probe", {{ printf "http://127.0.0.1:%v/readyz" $svc.probe | quote }}]}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          {{- end }}
+          resources:
+            limits: {memory: {{ $root.Values.memory.riskService }}}
+          {{- if $svc.spool }}
+          volumeMounts: [{name: spool, mountPath: /var/lib/aegis-risk}]
+      volumes:
+        - name: spool
+          {{- include "aegis.hostDir" (dict "root" $root "path" (printf "risk/spool/%s" $svc.spool)) | nindent 10 }}
+          {{- end }}
+{{- end }}
+{{- range $flink := list
+  (dict "name" "risk-flink-jobmanager" "args" (list "standalone-job" "--job-classname" "aegis.risk.cep.RiskCepJob") "memory" $root.Values.memory.flinkJobmanager
+        "props" "jobmanager.rpc.address: risk-flink-jobmanager\njobmanager.memory.process.size: 1400m\nparallelism.default: 2\nstate.backend.type: rocksdb\nexecution.checkpointing.dir: file:///flink-data/checkpoints\nexecution.checkpointing.interval: 30s\nexecution.checkpointing.mode: EXACTLY_ONCE\nrestart-strategy.type: exponential-delay\nhigh-availability.type: NONE\n")
+  (dict "name" "risk-flink-taskmanager" "args" (list "taskmanager") "memory" $root.Values.memory.flinkTaskmanager
+        "props" "jobmanager.rpc.address: risk-flink-jobmanager\ntaskmanager.memory.process.size: 2300m\ntaskmanager.numberOfTaskSlots: 2\nstate.backend.type: rocksdb\nexecution.checkpointing.dir: file:///flink-data/checkpoints\n")
+}}
+---
+{{ include "aegis.headless" (dict "name" $flink.name "ports" (list 6123 6124 8081)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $flink.name }}
+  labels: {{- include "aegis.labels" (dict "name" $flink.name) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $flink.name }}}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" $flink.name) | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" $root | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" $root | nindent 6 }}
+      # JobManager 按 jobmanager.rpc.address 绑定监听：主机名要解析到 Pod 自己
+      hostname: {{ $flink.name }}
+      containers:
+        - name: flink
+          image: {{ include "aegis.image" (dict "root" $root "name" "riskCep") }}
+          args:
+            {{- range $flink.args }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            {{- include "aegis.flinkEnv" $root | nindent 12 }}
+            - name: FLINK_PROPERTIES
+              value: {{ $flink.props | quote }}
+          resources:
+            limits: {memory: {{ $flink.memory }}}
+          volumeMounts: [{name: data, mountPath: /flink-data}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" $root "path" "risk/flink") | nindent 10 }}
+{{- end }}
+{{- end }}

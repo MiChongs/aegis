@@ -1,0 +1,299 @@
+{{- /*
+基础设施：Postgres、Redis、NATS、Temporal、主服务对象存储。
+数据在宿主机 {{ .Values.dataDir }} 下（hostPath），与 Swarm 时期的目录布局一致，迁移时整目录同步过来即可。
+单实例有状态服务一律 Recreate：同一份数据目录不能同时被新旧两个进程打开。
+服务名就是集群内的 DNS 名，与 Swarm 时期的网络别名一致，各服务的连接串不用改。
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-postgres
+  labels: {{- include "aegis.labels" (dict "name" "postgres") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: postgres}
+  ports: [{name: pg, port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels: {{- include "aegis.labels" (dict "name" "postgres") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "postgres") | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: {{ include "aegis.image" (dict "root" . "name" "postgres") }}
+          env:
+            # 只在数据目录为空、首次初始化时生效；沿用已有数据时不起作用
+            {{- include "aegis.secretEnv" (list "AEGIS_PG_USER" "AEGIS_PG_PASSWORD" "AEGIS_PG_DB") | nindent 12 }}
+            - {name: POSTGRES_USER, value: $(AEGIS_PG_USER)}
+            - {name: POSTGRES_PASSWORD, value: $(AEGIS_PG_PASSWORD)}
+            - {name: POSTGRES_DB, value: $(AEGIS_PG_DB)}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          startupProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            limits: {memory: {{ .Values.memory.postgres }}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "postgres") | nindent 10 }}
+        # 并行查询用的 /dev/shm（计入内存上限）
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-redis
+  labels: {{- include "aegis.labels" (dict "name" "redis") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: redis}
+  ports: [{name: redis, port: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  labels: {{- include "aegis.labels" (dict "name" "redis") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: redis}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "redis") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ include "aegis.image" (dict "root" . "name" "redis") }}
+          env:
+            {{- include "aegis.secretEnv" (list "AEGIS_REDIS_PASSWORD" "AEGIS_REDIS_EXTRA_ARGS") | nindent 12 }}
+            # redis-stack-server 的入口把 REDIS_ARGS 追加到 redis-server 参数后面
+            - {name: REDIS_ARGS, value: "--requirepass $(AEGIS_REDIS_PASSWORD) $(AEGIS_REDIS_EXTRA_ARGS)"}
+            # 容器内 redis-cli 自动带上密码（探针、aegisctl backup 用）
+            - {name: REDISCLI_AUTH, value: $(AEGIS_REDIS_PASSWORD)}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports: [{containerPort: 6379}]
+          readinessProbe:
+            exec: {command: ["sh", "-c", "redis-cli ping | grep -q PONG"]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            limits: {memory: {{ .Values.memory.redis }}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "redis") | nindent 10 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-nats
+  labels: {{- include "aegis.labels" (dict "name" "nats") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: nats}
+  ports:
+    - {name: client, port: 4222}
+    - {name: monitor, port: 8222}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nats
+  labels: {{- include "aegis.labels" (dict "name" "nats") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: nats}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "nats") | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      containers:
+        - name: nats
+          image: {{ include "aegis.image" (dict "root" . "name" "nats") }}
+          # 配置文件里有账户、用户、JetStream 上限与 store_dir（aegisctl init 首次生成，之后不覆盖）
+          args: ["-c", "/etc/nats/nats-server.conf"]
+          ports:
+            - {containerPort: 4222}
+            - {containerPort: 8222}
+          # 官方镜像不带 shell：经监控端口探活
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8222}
+            periodSeconds: 10
+          resources:
+            limits: {memory: {{ .Values.memory.nats }}}
+          volumeMounts:
+            - {name: conf, mountPath: /etc/nats/nats-server.conf, readOnly: true}
+            # 必须与 nats-server.conf 的 store_dir 一致（沿用 Swarm 时期的挂载点 /data）
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: conf
+          hostPath: {path: {{ printf "%s/nats/nats-server.conf" .Values.dataDir }}, type: File}
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "nats/data") | nindent 10 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-temporal
+  labels: {{- include "aegis.labels" (dict "name" "temporal") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: temporal}
+  ports: [{name: grpc, port: 7233}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal
+  labels: {{- include "aegis.labels" (dict "name" "temporal") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: temporal}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "temporal") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      containers:
+        - name: temporal
+          image: {{ include "aegis.image" (dict "root" . "name" "temporal") }}
+          env:
+            {{- include "aegis.secretEnv" (list "TEMPORAL_DB_USER" "TEMPORAL_DB_PASSWORD" "TEMPORAL_DB_NAME" "TEMPORAL_VISIBILITY_DB_NAME") | nindent 12 }}
+            - {name: DB, value: postgres12}
+            - {name: DB_PORT, value: "5432"}
+            - {name: POSTGRES_SEEDS, value: aegis-postgres}
+            - {name: POSTGRES_USER, value: $(TEMPORAL_DB_USER)}
+            - {name: POSTGRES_PWD, value: $(TEMPORAL_DB_PASSWORD)}
+            - {name: DBNAME, value: $(TEMPORAL_DB_NAME)}
+            - {name: VISIBILITY_DBNAME, value: $(TEMPORAL_VISIBILITY_DB_NAME)}
+            - {name: BIND_ON_IP, value: 0.0.0.0}
+            - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+            - {name: DYNAMIC_CONFIG_FILE_PATH, value: config/dynamicconfig/docker.yaml}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports: [{containerPort: 7233}]
+          readinessProbe:
+            tcpSocket: {port: 7233}
+            periodSeconds: 10
+          startupProbe:
+            tcpSocket: {port: 7233}
+            periodSeconds: 10
+            failureThreshold: 30
+          resources:
+            limits: {memory: {{ .Values.memory.temporal }}}
+---
+{{- if .Values.enable.temporalUi }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-ui
+  labels: {{- include "aegis.labels" (dict "name" "temporal-ui") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: temporal-ui}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-ui
+  labels: {{- include "aegis.labels" (dict "name" "temporal-ui") | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: temporal-ui}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "temporal-ui") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      containers:
+        - name: temporal-ui
+          image: {{ include "aegis.image" (dict "root" . "name" "temporalUi") }}
+          env:
+            {{- include "aegis.secretEnv" (list "TEMPORAL_UI_CORS_ORIGINS" "TEMPORAL_UI_PUBLIC_PATH?" "TEMPORAL_AUTH_ENABLED?"
+              "TEMPORAL_AUTH_PROVIDER_URL?" "TEMPORAL_AUTH_CLIENT_ID?" "TEMPORAL_AUTH_CLIENT_SECRET?" "TEMPORAL_AUTH_CALLBACK_URL?" "TEMPORAL_AUTH_SCOPES?") | nindent 12 }}
+            - {name: TEMPORAL_CORS_ORIGINS, value: $(TEMPORAL_UI_CORS_ORIGINS)}
+            - {name: TEMPORAL_ADDRESS, value: "aegis-temporal:7233"}
+            - {name: TEMPORAL_UI_PORT, value: "8080"}
+            - {name: TEMPORAL_UI_DEFAULT_LANGUAGE, value: zh}
+            - {name: TEMPORAL_DEFAULT_LANGUAGE, value: zh}
+          ports: [{containerPort: 8080}]
+          resources:
+            limits: {memory: {{ .Values.memory.temporalUi }}}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-rustfs
+  labels: {{- include "aegis.labels" (dict "name" "aegis-rustfs") | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: aegis-rustfs}
+  ports:
+    - {name: s3, port: 9000}
+    - {name: console, port: 9001}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aegis-rustfs
+  labels: {{- include "aegis.labels" (dict "name" "aegis-rustfs") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: aegis-rustfs}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "aegis-rustfs") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      # 镜像以 uid 10001（rustfs）运行，数据目录由 node-setup.sh 建并 chown 10001
+      containers:
+        - name: rustfs
+          image: {{ include "aegis.image" (dict "root" . "name" "rustfs") }}
+          args: ["/data"]
+          env:
+            {{- include "aegis.secretEnv" (list "AEGIS_RUSTFS_ACCESS_KEY" "AEGIS_RUSTFS_SECRET_KEY") | nindent 12 }}
+            - {name: RUSTFS_ACCESS_KEY, value: $(AEGIS_RUSTFS_ACCESS_KEY)}
+            - {name: RUSTFS_SECRET_KEY, value: $(AEGIS_RUSTFS_SECRET_KEY)}
+            - {name: RUSTFS_ADDRESS, value: ":9000"}
+            - {name: RUSTFS_CONSOLE_ENABLE, value: "true"}
+            - {name: RUSTFS_CONSOLE_ADDRESS, value: ":9001"}
+            - {name: RUSTFS_REGION, value: us-east-1}
+            - {name: RUSTFS_OBS_LOGGER_LEVEL, value: warn}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports:
+            - {containerPort: 9000}
+            - {containerPort: 9001}
+          readinessProbe:
+            httpGet: {path: /health, port: 9000}
+            periodSeconds: 10
+          resources:
+            limits: {memory: {{ .Values.memory.aegisRustfs }}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "rustfs") | nindent 10 }}

@@ -1,0 +1,53 @@
+{{- if .Values.enable.music }}
+{{- /* 音乐个性化：无本地数据；ClickHouse 复用 risk-clickhouse（库 aegis_music） */ -}}
+{{- $root := . -}}
+{{- range $m := list
+  (dict "name" "music-rec" "image" "music" "cmd" "/usr/local/bin/music-rec" "port" 8096 "memory" $root.Values.memory.musicRec "service" true)
+  (dict "name" "music-ingest" "image" "music" "cmd" "/usr/local/bin/music-ingest" "port" 8097 "memory" $root.Values.memory.musicIngest "service" false)
+  (dict "name" "music-trainer" "image" "music" "cmd" "/usr/local/bin/music-trainer" "port" 8097 "memory" $root.Values.memory.musicTrainer "service" false
+        "extra" (dict "MUSIC_TRAIN_WORKERS" "2"))
+  (dict "name" "music-deep" "image" "musicDeep" "cmd" "" "port" 8099 "memory" $root.Values.memory.musicDeep "service" false
+        "extra" (dict "MUSIC_DEEP_THREADS" "4"))
+}}
+{{- if $m.service }}
+---
+{{ include "aegis.service" (dict "name" $m.name "ports" (list $m.port)) }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $m.name }}
+  labels: {{- include "aegis.labels" (dict "name" $m.name) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $m.name }}}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" $m.name) | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" $root | nindent 8 }}
+    spec:
+      containers:
+        - name: music
+          image: {{ include "aegis.image" (dict "root" $root "name" $m.image) }}
+          {{- if $m.cmd }}
+          command: [{{ $m.cmd | quote }}]
+          {{- end }}
+          env:
+            {{- include "aegis.musicEnv" $root | nindent 12 }}
+            {{- range $k, $v := ($m.extra | default dict) }}
+            - {name: {{ $k }}, value: {{ $v | quote }}}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: {{ $m.port }}}
+            periodSeconds: 15
+            timeoutSeconds: 3
+          startupProbe:
+            httpGet: {path: /readyz, port: {{ $m.port }}}
+            periodSeconds: 10
+            failureThreshold: 30
+          resources:
+            limits: {memory: {{ $m.memory }}}
+{{- end }}
+{{- end }}

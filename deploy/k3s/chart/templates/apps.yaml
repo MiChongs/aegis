@@ -1,0 +1,101 @@
+{{- /*
+同集群的另外两个应用：官网（Next.js，经 Aegis 网关取数据）与开放平台（自带 Postgres）。
+它们各自的机密在节点上的 /etc/aegis/website.env、/etc/aegis/devplatform.env，aegisctl 同步成 Secret website-env、devplatform-env。
+*/ -}}
+{{- if .Values.enable.website }}
+{{ include "aegis.service" (dict "name" "website" "ports" (list 3000)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: website
+  labels: {{- include "aegis.labels" (dict "name" "website") | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas.website }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: website}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "website") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      containers:
+        - name: website
+          image: {{ include "aegis.image" (dict "root" . "name" "website") }}
+          envFrom: [{secretRef: {name: website-env}}]
+          env:
+            # 服务端取数走集群内地址，不绕公网
+            - {name: AEGIS_BASE_URL, value: "http://aegis-api:8088"}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports: [{containerPort: 3000}]
+          readinessProbe:
+            tcpSocket: {port: 3000}
+            periodSeconds: 10
+          resources:
+            limits: {memory: {{ .Values.memory.website }}}
+---
+{{- end }}
+{{- if .Values.enable.devPlatform }}
+{{ include "aegis.service" (dict "name" "devp-postgres" "ports" (list 5432)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devp-postgres
+  labels: {{- include "aegis.labels" (dict "name" "devp-postgres") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: devp-postgres}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "devp-postgres") | nindent 8 }}
+    spec:
+      {{- include "aegis.dataNode" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: {{ include "aegis.image" (dict "root" . "name" "devpPostgres") }}
+          # 开放平台的库凭据与应用共用一份 devplatform-env（POSTGRES_USERNAME / POSTGRES_PASSWORD / POSTGRES_DATABASE）
+          envFrom: [{secretRef: {name: devplatform-env}}]
+          env:
+            - {name: POSTGRES_USER, value: $(POSTGRES_USERNAME)}
+            - {name: POSTGRES_DB, value: $(POSTGRES_DATABASE)}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]}
+            periodSeconds: 5
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql}]
+      volumes:
+        - name: data
+          {{- include "aegis.hostDir" (dict "root" . "path" "devplatform/postgres") | nindent 10 }}
+---
+{{ include "aegis.service" (dict "name" "dev-platform" "ports" (list 8080)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dev-platform
+  labels: {{- include "aegis.labels" (dict "name" "dev-platform") | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas.devPlatform }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: dev-platform}}
+  template:
+    metadata:
+      labels: {{- include "aegis.labels" (dict "name" "dev-platform") | nindent 8 }}
+      annotations: {{- include "aegis.envChecksum" . | nindent 8 }}
+    spec:
+      containers:
+        - name: dev-platform
+          image: {{ include "aegis.image" (dict "root" . "name" "devPlatform") }}
+          envFrom: [{secretRef: {name: devplatform-env}}]
+          env:
+            - {name: POSTGRES_HOST, value: devp-postgres}
+            - {name: TZ, value: {{ .Values.timezone | quote }}}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 10
+          resources:
+            limits: {memory: {{ .Values.memory.devPlatform }}}
+{{- end }}

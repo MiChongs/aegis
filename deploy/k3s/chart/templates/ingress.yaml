@@ -1,0 +1,107 @@
+{{- /*
+对外入口：OpenResty（1Panel）终结 TLS 后按域名转给集群内的 Traefik（只走 HTTP 入口 web），
+Traefik 按下面的规则分到各服务。证书、HTTP 跳 HTTPS 都在 OpenResty 那一层，这里不再重复。
+/listen-together 路径去掉前缀后交给一起听（WebSocket）。
+*/ -}}
+{{- define "aegis.ingressRules" -}}
+{{- $svc := .svc }}{{- $port := .port }}
+{{- range .hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: {{ $svc }}, port: {number: {{ $port }}}}}
+{{- end }}
+{{- end -}}
+{{- if .Values.domains.api }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aegis-api
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules: {{- include "aegis.ingressRules" (dict "hosts" .Values.domains.api "svc" "aegis-api" "port" 8088) }}
+{{- if .Values.enable.listenTogether }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: listen-together-strip
+spec:
+  stripPrefix:
+    prefixes: ["/listen-together"]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: listen-together
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: {{ printf "%s-listen-together-strip@kubernetescrd" .Release.Namespace }}
+    # 比 API 的「/」更长的前缀本来就先匹配，这里再显式抬高优先级，与 Swarm 时期一致
+    traefik.ingress.kubernetes.io/router.priority: "1100"
+spec:
+  ingressClassName: traefik
+  rules:
+  {{- range .Values.domains.api }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /listen-together
+            pathType: Prefix
+            backend: {service: {name: listen-together, port: {number: 8090}}}
+  {{- end }}
+{{- end }}
+---
+{{- end }}
+{{- if .Values.domains.console }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aegis-console
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules: {{- include "aegis.ingressRules" (dict "hosts" .Values.domains.console "svc" "aegis-console" "port" 3000) }}
+---
+{{- end }}
+{{- if and .Values.enable.temporalUi .Values.domains.temporalUi }}
+# Temporal UI 对外时务必在 cluster.env 打开 TEMPORAL_AUTH_*，或在 OpenResty 加访问控制
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: temporal-ui
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules: {{- include "aegis.ingressRules" (dict "hosts" .Values.domains.temporalUi "svc" "temporal-ui" "port" 8080) }}
+---
+{{- end }}
+{{- if and .Values.enable.website .Values.domains.website }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: website
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules: {{- include "aegis.ingressRules" (dict "hosts" .Values.domains.website "svc" "website" "port" 3000) }}
+---
+{{- end }}
+{{- if and .Values.enable.devPlatform .Values.domains.devPlatform }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dev-platform
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules: {{- include "aegis.ingressRules" (dict "hosts" .Values.domains.devPlatform "svc" "dev-platform" "port" 8080) }}
+{{- end }}
