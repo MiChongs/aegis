@@ -65,6 +65,8 @@ data class AegisAIOverview(
     val maxKeysPerUser: Int = 0,
     val welcome: AegisAIWelcomeState = AegisAIWelcomeState(),
     val store: AegisAIStoreState = AegisAIStoreState(),
+    /** 免费额度加价；旧版服务端没有时为未开启。 */
+    val freeQuota: AegisAIFreeQuota = AegisAIFreeQuota(),
     /** OpenAI 兼容 SDK 的 baseURL（相对站点根）。 */
     val baseUrl: String = "/api/ai/v1",
 ) {
@@ -203,6 +205,18 @@ data class AegisAIWelcomeState(
 /** 额度商店对用户是否开放。 */
 @Serializable
 data class AegisAIStoreState(val enabled: Boolean = false)
+
+/**
+ * 免费额度加价：用每日免费、会员每日 / 每月额度与赠送的限期额度付款时按 [multiplier] 倍消耗；
+ * 买来的额度包、永久额度与余额直付按原价。[models] / [kinds] 为空表示全部，都填时同时满足。
+ */
+@Serializable
+data class AegisAIFreeQuota(
+    val enabled: Boolean = false,
+    val multiplier: String = "1",
+    val models: List<String> = emptyList(),
+    val kinds: List<String> = emptyList(),
+)
 
 /** 一组单价。token 类按每百万 token，[charPrice] 每百万字符，[minutePrice] 每分钟音频。 */
 @Serializable
@@ -523,6 +537,8 @@ data class AegisAIModelInfo(
     val factor: String = "1",
     /** 此刻对这个模型生效的时段，没有为 null。 */
     val window: AegisAITimeMatch? = null,
+    /** 用免费额度付款时按几倍消耗（1 为不加价）。 */
+    val freeQuotaMultiplier: String = "1",
     /** 后台给这个模型设的输出上限，0 表示没设。 */
     val maxOutputTokens: Int = 0,
     /** 对话模型的能力声明。 */

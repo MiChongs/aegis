@@ -361,7 +361,7 @@ var gatewayOperations = []authprotocol.Operation{
 	{Key: "aiUsage", Method: "GET", Path: "/ai/usage", Auth: true,
 		Summary: "我的用量统计：range 为 today / 24h / 7d / 30d / 90d；合计、token、按时间分桶与按模型 / 密钥 / 接口 / 来源的分布"},
 	{Key: "aiRequests", Method: "GET", Path: "/ai/requests", Auth: true,
-		Summary: "我的调用记录：用量、价格、从哪些来源扣了多少；失败的调用不扣费也会列出"},
+		Summary: "我的调用记录（对话、生图等全部种类）：用量、价格、从哪些来源扣了多少；kind 按种类筛选（chat / image / …）；失败的调用不扣费也会列出"},
 	{Key: "aiRequest", Method: "GET", Path: "/ai/requests/{requestNo}", Auth: true,
 		Summary: "一次调用的明细（requestNo 即调用响应头 X-Aegis-Request-No）"},
 	{Key: "aiCredits", Method: "GET", Path: "/ai/credits", Auth: true,

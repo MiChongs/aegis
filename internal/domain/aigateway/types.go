@@ -5,6 +5,7 @@
 package aigateway
 
 import (
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -161,6 +162,15 @@ func Kinds() []KindMeta {
 	out := make([]KindMeta, len(kindCatalog))
 	copy(out, kindCatalog)
 	return out
+}
+
+// KindEndpoints 一个种类包含的接口；不认识的种类返回 nil。
+func KindEndpoints(kind string) []string {
+	item, ok := findKind(kind)
+	if !ok {
+		return nil
+	}
+	return slices.Clone(item.Endpoints)
 }
 
 // ValidKind 种类是否登记过。
@@ -655,6 +665,7 @@ type Request struct {
 	KeyHint        string          `json:"keyHint,omitempty"`
 	AuthKind       string          `json:"authKind"`
 	Endpoint       string          `json:"endpoint"`
+	Kind           string          `json:"kind"` // 由 Endpoint 推出的模型种类（chat / image / …），不落库
 	Model          string          `json:"model"`
 	UpstreamModel  string          `json:"upstreamModel,omitempty"`
 	ConfigID       int64           `json:"configId,omitempty"`
@@ -711,6 +722,8 @@ type RequestQuery struct {
 	Model    string
 	Status   string
 	Endpoint string
+	// Kind 只看这个模型种类的接口（chat / image / …）；不认识的种类查不到任何记录。
+	Kind string
 	// Keyword 按调用编号或上游请求编号查（前缀匹配）。
 	Keyword  string
 	ConfigID int64

@@ -114,6 +114,15 @@ func TestNormalizeFreeQuota(t *testing.T) {
 	}
 }
 
+func TestKindEndpoints(t *testing.T) {
+	if got := KindEndpoints(KindImage); len(got) != 2 {
+		t.Fatalf("生图应包含生成与改图两个接口：%v", got)
+	}
+	if KindEndpoints("painting") != nil {
+		t.Fatal("不认识的种类应返回 nil")
+	}
+}
+
 func TestIsFreeQuotaLot(t *testing.T) {
 	for origin, want := range map[string]bool{LotWelcome: true, LotAdmin: true, LotGrant: true, LotPurchase: false, "": false} {
 		if IsFreeQuotaLot(origin) != want {

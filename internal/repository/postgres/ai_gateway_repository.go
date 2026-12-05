@@ -471,6 +471,7 @@ func scanAIGatewayRequest(row interface{ Scan(dest ...any) error }, extra ...any
 	if item.Charges == nil {
 		item.Charges = []aigateway.Charge{}
 	}
+	item.Kind = aigateway.EndpointKind(item.Endpoint)
 	item.Factor = decimal.RequireFromString(factor)
 	item.Estimate = aigateway.MicroToPoints(item.EstimateMicro)
 	item.Reserved = aigateway.MicroToPoints(item.ReservedMicro)
@@ -519,6 +520,13 @@ func (r *Repository) ListAIGatewayRequests(ctx context.Context, query aigateway.
 	}
 	if query.Endpoint != "" {
 		add("r.endpoint = $%d", query.Endpoint)
+	}
+	if query.Kind != "" {
+		endpoints := aigateway.KindEndpoints(query.Kind)
+		if endpoints == nil {
+			endpoints = []string{}
+		}
+		add("r.endpoint = ANY($%d)", endpoints)
 	}
 	if query.ConfigID > 0 {
 		add("r.config_id = $%d", query.ConfigID)

@@ -141,8 +141,8 @@ WHERE user_id = $1 AND source = $2`, userID, aigateway.SourceFreeDaily).Scan(&us
 
 	// ── 1. 免费额度折算后不够付：12 点每日额度只能付 4 点价格，3 张图要 15 点 ──
 	user, session, principal := newUser("free-quota", "0")
-	if _, err := image(principal, "images/generations", 3); err == nil {
-		t.Fatal("每日免费额度按 3 倍只够付 4 点，应拒绝 15 点的暂扣")
+	if _, err := image(principal, "images/generations", 3); errCode(err) != 40201 {
+		t.Fatalf("每日免费额度按 3 倍只够付 4 点，15 点的暂扣应返回余额不足 40201，得到 %v", err)
 	}
 	if used, reserved := quotaOf(user); used != 0 || reserved != 0 {
 		t.Fatalf("被拒的调用不应动额度：used %d reserved %d", used, reserved)
@@ -217,9 +217,9 @@ WHERE user_id = $1 AND source = $2`, userID, aigateway.SourceFreeDaily).Scan(&us
 	}
 	afterChat, _ := lotOf(welcomeLot)
 
-	// ── 4. 上游失败：暂扣的每日额度与批次原样放回 ──
-	if _, err := image(principal, "images/broken", 3); err == nil {
-		t.Fatal("上游 404 应返回错误")
+	// ── 4. 上游失败：暂扣的批次原样放回（2 张 10 点价格，新人礼剩余按 3 倍够付）──
+	if _, err := image(principal, "images/broken", 2); err == nil || errCode(err) == 40201 {
+		t.Fatalf("应暂扣成功后因上游 404 失败，得到 %v", err)
 	}
 	if used, reserved := quotaOf(user); used != 12*point || reserved != 0 {
 		t.Fatalf("失败调用不应动每日额度：used %d reserved %d", used, reserved)
@@ -285,5 +285,36 @@ WHERE user_id = $1 AND source = $2`, userID, aigateway.SourceFreeDaily).Scan(&us
 	}
 	if charge := chargeOf(result.Record, aigateway.SourceFreeDaily); charge.Micro != 10*point || charge.Quota != 30*point {
 		t.Fatalf("暂扣与溢出应合并成一条每日额度扣费：%+v", charge)
+	}
+
+	// ── 8. 我的调用记录：对话与生图都列出（不论从哪个来源付款），可按种类筛选，记录带种类 ──
+	listMine := func(kind string) []aigateway.Request {
+		t.Helper()
+		page, err := gw.ListMyRequests(ctx, session, aigateway.RequestQuery{Kind: kind, Page: 1, Limit: 50})
+		if err != nil {
+			t.Fatalf("查调用记录失败：%v", err)
+		}
+		return page.Items
+	}
+	all := listMine("")
+	images, chats := listMine(aigateway.KindImage), listMine(aigateway.KindChat)
+	// 生图两条：第 2 步成功后退款的一条、第 4 步上游失败的一条（第 1 步暂扣被拒，不留记录）。
+	if len(images)+len(chats) != len(all) || len(chats) != 1 || len(images) != 2 {
+		summary := make([]string, 0, len(all))
+		for _, item := range all {
+			summary = append(summary, item.Endpoint+"/"+item.Status)
+		}
+		t.Fatalf("全部 %d 条应等于生图 %d 条加对话 %d 条：%v", len(all), len(images), len(chats), summary)
+	}
+	for _, item := range images {
+		if item.Kind != aigateway.KindImage || !strings.HasPrefix(item.Endpoint, "images.") {
+			t.Fatalf("生图筛选混进了别的记录：%s %s", item.Kind, item.Endpoint)
+		}
+	}
+	if chats[0].Kind != aigateway.KindChat {
+		t.Fatalf("对话记录的种类应为 chat：%s", chats[0].Kind)
+	}
+	if none := listMine("painting"); len(none) != 0 {
+		t.Fatalf("不认识的种类不应查到记录：%d", len(none))
 	}
 }

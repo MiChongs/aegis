@@ -60,6 +60,7 @@ func aiGatewayRequestQuery(c *gin.Context) aigateway.RequestQuery {
 		Model:    strings.TrimSpace(c.Query("model")),
 		Status:   strings.TrimSpace(c.Query("status")),
 		Endpoint: strings.TrimSpace(c.Query("endpoint")),
+		Kind:     strings.TrimSpace(c.Query("kind")),
 		Page:     parsePositiveInt(c.Query("page"), 1),
 		Limit:    parsePositiveInt(c.Query("limit"), 20),
 		From:     cardKeyQueryTime(c.Query("start")),

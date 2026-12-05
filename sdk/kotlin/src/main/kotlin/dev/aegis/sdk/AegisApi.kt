@@ -2944,6 +2944,7 @@ class AegisAIGatewayApi internal constructor(private val client: AegisClient) {
     /**
      * 我的调用记录（新的在前）。[status]：`succeeded` / `aborted`（流式中途断开，按已生成的内容计费）/
      * `failed` / `expired`（这两种不扣费）/ `refunded` / `reserved`（进行中）。[start] / [end] 为 RFC 3339。
+     * [kind] 按模型种类筛选（`chat` / `image` / …），每条记录也带 `kind`。不论从哪个来源付款，每次调用都在这里。
      */
     @Throws(IOException::class)
     @JvmOverloads
@@ -2955,6 +2956,7 @@ class AegisAIGatewayApi internal constructor(private val client: AegisClient) {
         end: String? = null,
         page: Int = 1,
         limit: Int = 20,
+        kind: String? = null,
     ): JsonElement = client.call(
         "GET", "/ai/requests",
         query = buildQuery(
@@ -2965,6 +2967,7 @@ class AegisAIGatewayApi internal constructor(private val client: AegisClient) {
             "end" to end,
             "page" to page.toString(),
             "limit" to limit.toString(),
+            "kind" to kind,
         ),
         requireAuth = true,
     )
