@@ -410,31 +410,45 @@ func TestRegisterIPIntegration(t *testing.T) {
 		}
 	})
 
-	t.Run("设备：并发的新设备不超额", func(t *testing.T) {
+	// farmRound 20 台新设备并发从同一个地址注册，返回放行与拒绝数
+	farmRound := func(ip string) (ok, limited int64) {
 		reset()
 		p := regip.DefaultPolicy()
 		p.Penalty.Enabled = false
 		p.Rules = []regip.Rule{{ID: "farm", Enabled: true, Scope: regip.ScopeIPDevices, WindowSeconds: 3600, Limit: 4, Action: regip.ActionReject}}
 		savePolicy(p)
-		var ok, limited atomic.Int64
+		var okN, limitedN atomic.Int64
 		var wg sync.WaitGroup
 		for i := 0; i < 20; i++ {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				switch code := codeOf(registerWith(ctx, "60.0.0.1", fmt.Sprintf("farm-%04d-%08x", i, i*2654435761))); code {
+				switch code := codeOf(registerWith(ctx, ip, fmt.Sprintf("farm-%04d-%08x", i, i*2654435761))); code {
 				case 0:
-					ok.Add(1)
+					okN.Add(1)
 				case errCodeRegisterIPLimited:
-					limited.Add(1)
+					limitedN.Add(1)
 				default:
 					t.Errorf("意外的错误码 %d", code)
 				}
 			}(i)
 		}
 		wg.Wait()
-		if ok.Load() != 4 || limited.Load() != 16 {
-			t.Fatalf("地址下最多 4 台设备：放行 %d、拒绝 %d", ok.Load(), limited.Load())
+		return okN.Load(), limitedN.Load()
+	}
+
+	t.Run("设备：并发的新设备不超额", func(t *testing.T) {
+		// 198.51.100.0/24 是文档保留地址，不属于任何国内运营商
+		if ok, limited := farmRound("198.51.100.7"); ok != 4 || limited != 16 {
+			t.Fatalf("地址下最多 4 台设备：放行 %d、拒绝 %d", ok, limited)
+		}
+	})
+
+	t.Run("设备：运营商共享出口上地址规则让给设备规则", func(t *testing.T) {
+		// 60.0.0.1 是联通的 IPv4（运营商级 NAT）：同一出口后面本来就有成百上千台互不相关的手机，
+		// 带了有效设备标识时「地址下的设备数」不参与，由设备一侧的规则统计（regip.Address.CountsByDevice）
+		if ok, limited := farmRound("60.0.0.1"); ok != 20 || limited != 0 {
+			t.Fatalf("运营商出口上不该按地址下的设备数拒绝：放行 %d、拒绝 %d", ok, limited)
 		}
 	})
 
