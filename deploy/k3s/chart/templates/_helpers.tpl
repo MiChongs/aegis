@@ -30,7 +30,11 @@ aegis.dev/env-checksum: {{ .Values.envChecksum | quote }}
 口令用 $(变量) 引用 envFrom 读进来的 cluster.env，不在清单里写明文。
 */}}
 {{- define "aegis.appEnv" -}}
+# 业务连接用 AEGIS_PG_APP_*（最小权限角色 aegis_app；没单独配时 aegisctl 填成属主），
+# 迁移与命令行任务用属主（docs/database.md「连接角色」）
 - name: POSTGRES_DSN
+  value: "postgres://$(AEGIS_PG_APP_USER):$(AEGIS_PG_APP_PASSWORD)@aegis-postgres:5432/$(AEGIS_PG_DB)?$(AEGIS_PG_DSN_PARAMS)"
+- name: POSTGRES_MAINTENANCE_DSN
   value: "postgres://$(AEGIS_PG_USER):$(AEGIS_PG_PASSWORD)@aegis-postgres:5432/$(AEGIS_PG_DB)?$(AEGIS_PG_DSN_PARAMS)"
 - name: REDIS_ADDR
   value: aegis-redis:6379

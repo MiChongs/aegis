@@ -28,6 +28,22 @@ func TestK3sSecretEnvFillsReferencedDefaults(t *testing.T) {
 	if strings.Count(out, "RISK_PROXY_CIDRS=") != 1 {
 		t.Fatalf("RISK_PROXY_CIDRS 不应重复：\n%s", out)
 	}
+	// 业务连接账号没单独配：沿用属主
+	if !strings.Contains(out, "AEGIS_PG_APP_USER=aegis\n") || !strings.Contains(out, "AEGIS_PG_APP_PASSWORD=\n") {
+		t.Fatalf("业务连接账号应回退到属主：\n%s", out)
+	}
+}
+
+func TestK3sSecretEnvKeepsAppRole(t *testing.T) {
+	env, problems := ParseEnv("AEGIS_PG_USER=owner\nAEGIS_PG_PASSWORD=ownerpw\nAEGIS_PG_APP_USER=aegis_app\nAEGIS_PG_APP_PASSWORD=apppw\n")
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	out := K3sSecretEnv(env)
+	if strings.Count(out, "AEGIS_PG_APP_USER=") != 1 || !strings.Contains(out, "AEGIS_PG_APP_USER=aegis_app\n") ||
+		strings.Count(out, "AEGIS_PG_APP_PASSWORD=") != 1 || !strings.Contains(out, "AEGIS_PG_APP_PASSWORD=apppw\n") {
+		t.Fatalf("配了业务角色就用它，不该被属主覆盖或重复：\n%s", out)
+	}
 }
 
 func TestK3sReleaseRoundTrip(t *testing.T) {

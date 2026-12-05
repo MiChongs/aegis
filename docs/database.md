@@ -71,9 +71,20 @@
 
 切换步骤：
 
-1. 以属主执行 `app-role.sql`（可重复执行），再 `\password aegis_app` 设口令。
-2. `POSTGRES_MAINTENANCE_DSN` 填原来的属主连接串，`POSTGRES_DSN` 换成 `aegis_app`，发布。
+1. 以属主执行 `app-role.sql`（可重复执行），再给 `aegis_app` 设口令（只用字母数字，要拼进连接串）。
+2. 业务连接换成 `aegis_app`，属主只留给迁移与命令行任务（`POSTGRES_MAINTENANCE_DSN`），发布。
 3. 启动日志没有「数据库连接安全体检」告警、管理端「连接安全」页全绿之后，设 `POSTGRES_REFUSE_SUPERUSER=true`：此后业务连接一旦又被配成超级用户，进程拒绝启动。
+
+k3s 上 chart 已经把两条连接串分开拼：`POSTGRES_DSN` 用 `AEGIS_PG_APP_USER` / `AEGIS_PG_APP_PASSWORD`，`POSTGRES_MAINTENANCE_DSN` 用属主 `AEGIS_PG_USER` / `AEGIS_PG_PASSWORD`。
+cluster.env 没写 `AEGIS_PG_APP_*` 时 aegisctl 同步 Secret 会填成属主（`k3sEnvFallbacks`），所以第 2 步就是：
+
+```bash
+aegisctl config set AEGIS_PG_APP_USER=aegis_app
+aegisctl config set AEGIS_PG_APP_PASSWORD -     # 从标准输入读，不进命令行与历史
+aegisctl deploy --tag <当前标签> --images server
+```
+
+Postgres 容器的初始化、风控与音乐仍用属主连接各自的库。
 
 连接串不在内网（`privateHost`：本机、私网地址、不带点的集群服务名）时必须加密，否则体检告警；跨公网的连接串用 `sslmode=verify-full`。
 

@@ -59,7 +59,14 @@ var k3sEnvDefaults = []struct{ Key, Value string }{
 	{"LISTEN_TOGETHER_ALLOWED_ORIGINS", "*"},
 }
 
-// K3sSecretEnv 同步进 Secret 的内容：cluster.env 原文，再补上缺的默认键。
+// k3sEnvFallbacks 缺了就取另一个键的值。业务连接的账号（chart 的 POSTGRES_DSN）没单独配时沿用库的属主，
+// 配了最小权限角色 aegis_app 后（docs/database.md「连接角色」）属主只给迁移与命令行任务用（POSTGRES_MAINTENANCE_DSN）
+var k3sEnvFallbacks = []struct{ Key, From string }{
+	{"AEGIS_PG_APP_USER", "AEGIS_PG_USER"},
+	{"AEGIS_PG_APP_PASSWORD", "AEGIS_PG_PASSWORD"},
+}
+
+// K3sSecretEnv 同步进 Secret 的内容：cluster.env 原文，再补上缺的默认键与回退键。
 func K3sSecretEnv(env *EnvFile) string {
 	var b strings.Builder
 	b.WriteString(env.String())
@@ -70,6 +77,11 @@ func K3sSecretEnv(env *EnvFile) string {
 	for _, d := range k3sEnvDefaults {
 		if _, ok := m[d.Key]; !ok {
 			fmt.Fprintf(&b, "%s=%s\n", d.Key, d.Value)
+		}
+	}
+	for _, f := range k3sEnvFallbacks {
+		if _, ok := m[f.Key]; !ok {
+			fmt.Fprintf(&b, "%s=%s\n", f.Key, m[f.From])
 		}
 	}
 	return b.String()
