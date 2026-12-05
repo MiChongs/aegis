@@ -6,11 +6,11 @@
 {{- $root := . -}}
 {{- range $m := list
   (dict "name" "music-rec" "image" "music" "cmd" "/usr/local/bin/music-rec" "port" 8096 "memory" $root.Values.memory.musicRec "service" true)
-  (dict "name" "music-ingest" "image" "music" "cmd" "/usr/local/bin/music-ingest" "port" 8097 "memory" $root.Values.memory.musicIngest "service" false)
+  (dict "name" "music-ingest" "image" "music" "cmd" "/usr/local/bin/music-ingest" "port" 8097 "memory" $root.Values.memory.musicIngest "service" false "recreate" true)
   (dict "name" "music-trainer" "image" "music" "cmd" "/usr/local/bin/music-trainer" "port" 8097 "memory" $root.Values.memory.musicTrainer "service" false
-        "extra" (dict "MUSIC_TRAIN_WORKERS" "2"))
+        "extra" (dict "MUSIC_TRAIN_WORKERS" "2") "recreate" true)
   (dict "name" "music-deep" "image" "musicDeep" "cmd" "" "port" 8099 "memory" $root.Values.memory.musicDeep "service" false
-        "extra" (dict "MUSIC_DEEP_THREADS" "4"))
+        "extra" (dict "MUSIC_DEEP_THREADS" "4") "recreate" true)
 }}
 {{- if $m.service }}
 ---
@@ -24,7 +24,12 @@ metadata:
   labels: {{- include "aegis.labels" (dict "name" $m.name) | nindent 4 }}
 spec:
   replicas: 1
+  {{- if $m.recreate }}
+  # 后台任务先停后起：滚动更新会让新旧两份同时占着内存请求（music-deep 一份 6Gi），单节点上把 ClickHouse、主服务挤到调度不上
+  strategy: {type: Recreate}
+  {{- else }}
   strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  {{- end }}
   selector: {matchLabels: {app.kubernetes.io/name: {{ $m.name }}}}
   template:
     metadata:
