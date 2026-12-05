@@ -65,8 +65,8 @@ replicas:
   devPlatform: 1
 
 memory:
-  # deploy/docker/postgres/tuning.sql 按 shared_buffers 4GB、max_connections 200 估算，8Gi 放不下
-  postgres: 16Gi
+  # 内存请求等于上限：单节点上各服务的请求合计已占约 83%，调大前先看 kubectl describe node 的 Allocated resources
+  postgres: 8Gi
   redis: 2Gi
   nats: 1536Mi
   temporal: 1Gi
