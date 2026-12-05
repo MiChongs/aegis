@@ -405,6 +405,11 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 		Member:     &member,
 		Pricing:    &breakdown,
 	}
+	// 免费额度加价：周期额度与赠送批次能付的价格按倍率折算（见 aigateway/free_quota.go），倍率同样快照下来。
+	freeQuota := settings.FreeQuotaMultiplier(in.Model.Model, in.Model.Kind)
+	if freeQuota.GreaterThan(decimal.NewFromInt(1)) {
+		snapshot.FreeQuotaMultiplier = freeQuota
+	}
 
 	available := make([]aigateway.Availability, 0, len(settings.Sources))
 	var totalAvailable int64
@@ -424,7 +429,7 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 			if err != nil {
 				return nil, err
 			}
-			item.Micro = max(limit-used-reserved, 0)
+			item.Micro = aigateway.FreeQuotaCapacity(max(limit-used-reserved, 0), freeQuota)
 		case aigateway.SourcePack:
 			lots, err := lockUsableAIGatewayLotsTx(ctx, tx, in.AppID, in.UserID, now)
 			if err != nil {
@@ -432,7 +437,7 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 			}
 			packLots = lots
 			for _, lot := range lots {
-				item.Micro = saturatingAdd(item.Micro, lot.remaining)
+				item.Micro = saturatingAdd(item.Micro, aigateway.FreeQuotaCapacity(lot.remaining, lot.multiplier(freeQuota)))
 			}
 		case aigateway.SourceCredit:
 			item.Micro = ledger.account.Credit
@@ -489,25 +494,29 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 		hold := &holds[i]
 		switch hold.Source {
 		case aigateway.SourceFreeDaily, aigateway.SourceVipDaily, aigateway.SourceVipMonthly:
-			if err := adjustAIGatewayQuotaTx(ctx, tx, in.AppID, in.UserID, hold.Source, hold.Period, 0, hold.Micro); err != nil {
+			if quota := aigateway.FreeQuotaUnits(hold.Micro, freeQuota); quota != hold.Micro {
+				hold.Quota = quota
+			}
+			if err := adjustAIGatewayQuotaTx(ctx, tx, in.AppID, in.UserID, hold.Source, hold.Period, 0, hold.QuotaMicro()); err != nil {
 				return nil, err
 			}
 		case aigateway.SourcePack:
 			// 先到期的批次先用：按锁住时的顺序从 remaining 移进 frozen，拆分记在暂扣上。
+			// 赠送的批次按免费额度倍率折算：付同样的价格要移走更多额度。
 			left := hold.Micro
 			for _, lot := range packLots {
 				if left == 0 {
 					break
 				}
-				take := min(lot.remaining, left)
-				if take <= 0 {
+				paid, take := aigateway.LotTake(lot.remaining, left, lot.multiplier(freeQuota))
+				if paid <= 0 {
 					continue
 				}
 				if err := adjustAIGatewayLotTx(ctx, tx, lot.id, -take, take); err != nil {
 					return nil, err
 				}
-				hold.Lots = append(hold.Lots, aigateway.LotPart{LotID: lot.id, Micro: take})
-				left -= take
+				hold.Lots = append(hold.Lots, lotPart(lot.id, take, paid))
+				left -= paid
 			}
 			if left > 0 {
 				return nil, fmt.Errorf("ai gateway: pack hold short by %d", left)
@@ -604,11 +613,63 @@ func (b *chargeBook) add(source, period string, micro int64, lots ...aigateway.L
 			continue
 		}
 		if index := slices.IndexFunc(item.Lots, func(p aigateway.LotPart) bool { return p.LotID == part.LotID }); index >= 0 {
-			item.Lots[index].Micro += part.Micro
+			existing := item.Lots[index]
+			item.Lots[index] = lotPart(part.LotID, existing.Micro+part.Micro, existing.PriceMicro()+part.PriceMicro())
 		} else {
 			item.Lots = append(item.Lots, part)
 		}
 	}
+}
+
+// addQuota 周期额度来源的扣费：price 是承担的价格，quota 是实际用掉的额度（免费额度加价时大于 price）。
+func (b *chargeBook) addQuota(source, period string, price, quota int64) {
+	if price <= 0 {
+		return
+	}
+	key := source + "|" + period
+	var previous int64
+	if item, ok := b.items[key]; ok {
+		previous = item.QuotaMicro()
+	}
+	b.add(source, period, price)
+	item := b.items[key]
+	total := previous + quota
+	item.Quota = 0
+	if total != item.Micro {
+		item.Quota = total
+	}
+}
+
+// lotMicro 某个来源在各批次上实际移走的额度合计（额度包流水记这个数）。
+func (b *chargeBook) lotMicro(source string) int64 {
+	var total int64
+	for _, key := range b.order {
+		if b.items[key].Source != source {
+			continue
+		}
+		for _, part := range b.items[key].Lots {
+			total += part.Micro
+		}
+	}
+	return total
+}
+
+// unrestoredLotPrice 一个批次拆分里没能退回批次的那部分承担的价格（按比例，向下取整）。
+func unrestoredLotPrice(part aigateway.LotPart, restored int64) int64 {
+	left := part.Micro - restored
+	if part.Price <= 0 {
+		return left
+	}
+	return decimal.NewFromInt(part.Price).Mul(decimal.NewFromInt(left)).Div(decimal.NewFromInt(part.Micro)).Floor().IntPart()
+}
+
+// lotPart 一个批次上的拆分；价格与移走的额度相同（没有加价）时不单独记价格。
+func lotPart(lotID, micro, price int64) aigateway.LotPart {
+	part := aigateway.LotPart{LotID: lotID, Micro: micro}
+	if price != micro {
+		part.Price = price
+	}
+	return part
 }
 
 // sourceMicro 某个来源（不分周期）合计承担的微点。
@@ -715,26 +776,39 @@ func (r *Repository) SettleAIGatewayRequest(ctx context.Context, in aigateway.Se
 
 	cost := aigateway.CostMicro(req.Price, in.Meters, req.Factor)
 	consumed, overflow := aigateway.AllocateCost(holds, cost)
+	freeQuota := snapshot.FreeQuotaMultiplierOf()
 	book := newChargeBook()
 	var integralHeld, walletHeld int64
 	for i, hold := range holds {
 		used := consumed[i]
 		switch hold.Source {
 		case aigateway.SourceFreeDaily, aigateway.SourceVipDaily, aigateway.SourceVipMonthly:
-			if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, hold.Source, hold.Period, used, -hold.Micro); err != nil {
+			// 加价的暂扣按同一倍率折算用掉的额度；FreeQuotaUnits 单调，不会超过暂扣移走的额度。
+			quota := used
+			if hold.Quota > 0 {
+				quota = min(aigateway.FreeQuotaUnits(used, freeQuota), hold.Quota)
+			}
+			if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, hold.Source, hold.Period, quota, -hold.QuotaMicro()); err != nil {
 				return nil, err
 			}
+			book.addQuota(hold.Source, hold.Period, used, quota)
+			continue
 		case aigateway.SourcePack:
 			// 按暂扣时的批次顺序承担：前面的批次先用满，没用完的放回 remaining（批次此后过期也照扣，暂扣那一刻它有效）。
+			// 加价的批次（记了 Price）按同一倍率把承担的价格折回要移走的额度。
 			left := used
 			parts := make([]aigateway.LotPart, 0, len(hold.Lots))
 			for _, part := range hold.Lots {
-				take := min(part.Micro, left)
-				left -= take
+				paid := min(part.PriceMicro(), left)
+				left -= paid
+				take := paid
+				if part.Price > 0 {
+					take = min(aigateway.FreeQuotaUnits(paid, freeQuota), part.Micro)
+				}
 				if err := adjustAIGatewayLotTx(ctx, tx, part.LotID, part.Micro-take, -part.Micro); err != nil {
 					return nil, err
 				}
-				parts = append(parts, aigateway.LotPart{LotID: part.LotID, Micro: take})
+				parts = append(parts, lotPart(part.LotID, take, paid))
 			}
 			book.add(hold.Source, hold.Period, used, parts...)
 			continue
@@ -778,9 +852,19 @@ func (r *Repository) SettleAIGatewayRequest(ctx context.Context, in aigateway.Se
 				if err != nil {
 					return nil, err
 				}
-				available = max(limit-used-reserved, 0)
+				take := min(aigateway.FreeQuotaCapacity(max(limit-used-reserved, 0), freeQuota), overflow)
+				if take <= 0 {
+					continue
+				}
+				quota := aigateway.FreeQuotaUnits(take, freeQuota)
+				if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, source, period, quota, 0); err != nil {
+					return nil, err
+				}
+				book.addQuota(source, period, take, quota)
+				overflow -= take
+				continue
 			case aigateway.SourcePack:
-				// 溢出从此刻仍有效的批次补（先到期的先用），逐个批次扣、记拆分。
+				// 溢出从此刻仍有效的批次补（先到期的先用），逐个批次扣、记拆分；赠送的批次同样按倍率折算。
 				lots, err := lockUsableAIGatewayLotsTx(ctx, tx, req.AppID, req.UserID, now)
 				if err != nil {
 					return nil, err
@@ -791,15 +875,15 @@ func (r *Repository) SettleAIGatewayRequest(ctx context.Context, in aigateway.Se
 					if overflow-taken == 0 {
 						break
 					}
-					take := min(lot.remaining, overflow-taken)
-					if take <= 0 {
+					paid, take := aigateway.LotTake(lot.remaining, overflow-taken, lot.multiplier(freeQuota))
+					if paid <= 0 {
 						continue
 					}
 					if err := adjustAIGatewayLotTx(ctx, tx, lot.id, -take, 0); err != nil {
 						return nil, err
 					}
-					parts = append(parts, aigateway.LotPart{LotID: lot.id, Micro: take})
-					taken += take
+					parts = append(parts, lotPart(lot.id, take, paid))
+					taken += paid
 				}
 				book.add(source, "", taken, parts...)
 				overflow -= taken
@@ -817,12 +901,7 @@ func (r *Repository) SettleAIGatewayRequest(ctx context.Context, in aigateway.Se
 			if take <= 0 {
 				continue
 			}
-			switch source {
-			case aigateway.SourceFreeDaily, aigateway.SourceVipDaily, aigateway.SourceVipMonthly:
-				if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, source, period, take, 0); err != nil {
-					return nil, err
-				}
-			case aigateway.SourceCredit:
+			if source == aigateway.SourceCredit {
 				ledger.account.Credit -= take
 			}
 			book.add(source, period, take)
@@ -896,7 +975,8 @@ func (r *Repository) SettleAIGatewayRequest(ctx context.Context, in aigateway.Se
 		if len(charge.Lots) > 0 {
 			lotID = charge.Lots[0].LotID
 		}
-		if err := ledger.insertLedger(ctx, aigateway.CreditConsume, aigateway.BucketPack, -book.sourceMicro(aigateway.SourcePack),
+		// 流水记批次上实际移走的额度：赠送批次加价时比承担的价格多。
+		if err := ledger.insertLedger(ctx, aigateway.CreditConsume, aigateway.BucketPack, -book.lotMicro(aigateway.SourcePack),
 			lotID, "ai_request", req.RequestNo, description, "", ""); err != nil {
 			return nil, err
 		}
@@ -996,7 +1076,7 @@ func (r *Repository) ReleaseAIGatewayRequest(ctx context.Context, in aigateway.R
 	for _, hold := range req.Holds {
 		switch hold.Source {
 		case aigateway.SourceFreeDaily, aigateway.SourceVipDaily, aigateway.SourceVipMonthly:
-			if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, hold.Source, hold.Period, 0, -hold.Micro); err != nil {
+			if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, hold.Source, hold.Period, 0, -hold.QuotaMicro()); err != nil {
 				return nil, err
 			}
 		case aigateway.SourcePack:
@@ -1115,8 +1195,9 @@ func (r *Repository) RefundAIGatewayRequest(ctx context.Context, in aigateway.Re
 	for _, charge := range req.Charges {
 		switch charge.Source {
 		case aigateway.SourceFreeDaily, aigateway.SourceVipDaily, aigateway.SourceVipMonthly:
+			// 还在同一周期就把用掉的额度（含加价部分）原样还回去；周期已过则按价格退为永久额度。
 			if aigateway.PeriodKey(charge.Source, now, loc) == charge.Period {
-				if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, charge.Source, charge.Period, -charge.Micro, 0); err != nil {
+				if err := adjustAIGatewayQuotaTx(ctx, tx, req.AppID, req.UserID, charge.Source, charge.Period, -charge.QuotaMicro(), 0); err != nil {
 					return nil, err
 				}
 			} else {
@@ -1124,6 +1205,7 @@ func (r *Repository) RefundAIGatewayRequest(ctx context.Context, in aigateway.Re
 			}
 		case aigateway.SourcePack:
 			// 批次还有效就退回原批次（不超过它被用掉的部分），已过期或作废的退为永久额度。
+			// 退不回批次的部分按它承担的价格折算成永久额度（加价的赠送批次不按移走的额度退）。
 			var packRefund int64
 			var firstLot int64
 			for _, part := range charge.Lots {
@@ -1135,7 +1217,9 @@ func (r *Repository) RefundAIGatewayRequest(ctx context.Context, in aigateway.Re
 					firstLot = part.LotID
 				}
 				packRefund += restored
-				creditRefund += part.Micro - restored
+				if part.Micro > 0 && restored < part.Micro {
+					creditRefund += unrestoredLotPrice(part, restored)
+				}
 			}
 			if packRefund > 0 {
 				if err := ledger.insertLedger(ctx, aigateway.CreditRefund, aigateway.BucketPack, packRefund, firstLot,

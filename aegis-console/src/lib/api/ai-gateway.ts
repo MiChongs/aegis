@@ -158,6 +158,20 @@ export type AIGatewayPricingPreview = {
   price?: AIGatewayPrice | null;
 };
 
+/**
+ * 免费额度加价（docs/ai-billing.md「免费额度加价」）：每日免费额度、会员每日 / 每月额度，
+ * 以及新人礼、管理员发放、活动发放的限期批次按 multiplier 倍消耗；买来的额度包、永久额度与余额直付不受影响。
+ */
+export type AIGatewayFreeQuota = {
+  enabled: boolean;
+  /** 1–100，最多两位小数。 */
+  multiplier: string;
+  /** 对外模型名，空表示全部。 */
+  models: string[];
+  /** 模型种类，空表示全部；与模型同时填时两者都要满足。 */
+  kinds: string[];
+};
+
 export type AIGatewaySettings = {
   enabled: boolean;
   allowSessionToken: boolean;
@@ -182,6 +196,8 @@ export type AIGatewaySettings = {
   /** 会员档位优惠（按优先级）。 */
   memberTiers?: AIGatewayMemberTier[];
   timePricing?: AIGatewayTimePricing;
+  /** 免费额度加价：用周期额度与赠送批次付款时按倍率消耗。 */
+  freeQuota?: AIGatewayFreeQuota;
   welcome?: AIGatewayWelcome;
   store?: AIGatewayStoreSettings;
   /** 通用会员买额度包的折扣（0.85 = 85 折）与多送比例（0.1 = 多送 10%）。 */

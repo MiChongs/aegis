@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Calculator, Clock3, Crown, Loader2, RotateCcw, Save } from "lucide-react";
+import { Calculator, Clock3, Crown, Gift, Loader2, RotateCcw, Save } from "lucide-react";
 import { toast } from "sonner";
 import {
   DECIMAL_RE,
@@ -12,6 +12,7 @@ import {
   useNow,
   zonedNow
 } from "@/components/apps/ai-gateway/ai-gateway-billing-kit";
+import { FreeQuotaSection, freeQuotaDraft, validateFreeQuota } from "@/components/apps/ai-gateway/ai-gateway-free-quota";
 import {
   MemberTiersSection,
   type GeneralVipDraft,
@@ -29,22 +30,23 @@ import {
   useSaveAIGatewaySettingsMutation
 } from "@/lib/ai-gateway-hooks";
 import { ApiError } from "@/lib/api/client";
-import type { AIGatewaySettings, AIGatewayTimePricing } from "@/lib/api/ai-gateway";
+import type { AIGatewayFreeQuota, AIGatewaySettings, AIGatewayTimePricing } from "@/lib/api/ai-gateway";
 import { formatDateTime } from "@/lib/datetime";
 import { useAdminVipTiersQuery } from "@/lib/vip-hooks";
 import { cn } from "@/lib/utils";
 
 /**
- * 计费方案（docs/ai-billing.md「价格怎么算」）：时段价格、会员档位优惠与价格模拟放在一个视图里，
+ * 计费方案（docs/ai-billing.md「价格怎么算」）：时段价格、会员档位优惠、免费额度加价与价格模拟放在一个视图里，
  * 共用一份草稿 —— 模拟器按草稿算，改完时段立刻能看到某个档位的会员此刻付多少。
  *
- * 设置接口是整份 PUT：保存时以服务端当前设置为底，只换掉这里管的字段（时段、档位、通用会员），
+ * 设置接口是整份 PUT：保存时以服务端当前设置为底，只换掉这里管的字段（时段、档位、通用会员、免费额度加价），
  * 「设置」视图里的其他字段原样带回去。
  */
 
 const TABS = [
   { key: "time", label: "时段价格", icon: Clock3 },
   { key: "member", label: "会员优惠", icon: Crown },
+  { key: "free", label: "免费额度", icon: Gift },
   { key: "simulate", label: "价格模拟", icon: Calculator }
 ] as const;
 
@@ -55,6 +57,7 @@ type PricingDraft = {
   timePricing: AIGatewayTimePricing;
   tiers: MemberTierDraft[];
   general: GeneralVipDraft;
+  freeQuota: AIGatewayFreeQuota;
 };
 
 function seedDraft(scope: string, settings?: AIGatewaySettings): PricingDraft {
@@ -93,7 +96,8 @@ function seedDraft(scope: string, settings?: AIGatewaySettings): PricingDraft {
       vipMonthly: trimDecimal(settings?.vipMonthly),
       vipPackDiscount: trimDecimal(settings?.vipPackDiscount, "1"),
       vipPackBonusRate: trimDecimal(settings?.vipPackBonusRate)
-    }
+    },
+    freeQuota: freeQuotaDraft(settings?.freeQuota)
   };
 }
 
@@ -101,7 +105,8 @@ function serialize(draft: PricingDraft) {
   return JSON.stringify({
     timePricing: draft.timePricing,
     tiers: draft.tiers.map(({ uid: _uid, ...rest }) => rest),
-    general: draft.general
+    general: draft.general,
+    freeQuota: draft.freeQuota
   });
 }
 
@@ -136,7 +141,13 @@ function buildSettings(settings: AIGatewaySettings, draft: PricingDraft): AIGate
     vipDaily: draft.general.vipDaily.trim() || "0",
     vipMonthly: draft.general.vipMonthly.trim() || "0",
     vipPackDiscount: draft.general.vipPackDiscount.trim() || "1",
-    vipPackBonusRate: draft.general.vipPackBonusRate.trim() || "0"
+    vipPackBonusRate: draft.general.vipPackBonusRate.trim() || "0",
+    freeQuota: {
+      enabled: draft.freeQuota.enabled,
+      multiplier: draft.freeQuota.multiplier.trim() || "1",
+      models: draft.freeQuota.models,
+      kinds: draft.freeQuota.kinds
+    }
   };
 }
 
@@ -172,7 +183,7 @@ function validate(draft: PricingDraft, tierName: (id: number) => string): string
   }
   const discount = Number(general.vipPackDiscount);
   if (!DECIMAL_RE.test(general.vipPackDiscount.trim()) || discount <= 0 || discount > 1) return "通用会员的额度包折扣需在 0–1 之间";
-  return null;
+  return validateFreeQuota(draft.freeQuota);
 }
 
 export function AIGatewayPricingPanel({ appKey }: { appKey: string }) {
@@ -258,6 +269,10 @@ export function AIGatewayPricingPanel({ appKey }: { appKey: string }) {
           </span>
           <span>{current.timePricing.windows.length} 个时段{current.timePricing.enabled ? "" : "（未开启）"}</span>
           <span>{current.tiers.length} 个档位优惠</span>
+          <span>
+            免费额度
+            {current.freeQuota.enabled && Number(current.freeQuota.multiplier) > 1 ? ` ×${current.freeQuota.multiplier}` : " 原价"}
+          </span>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <span className="hidden text-[11px] text-muted-foreground md:inline">
@@ -294,6 +309,9 @@ export function AIGatewayPricingPanel({ appKey }: { appKey: string }) {
           appRpm={settings?.rpm ?? 0}
           appConcurrent={settings?.maxConcurrent ?? 0}
         />
+      ) : null}
+      {tab === "free" ? (
+        <FreeQuotaSection value={current.freeQuota} onChange={(freeQuota) => patch({ freeQuota })} models={models} kinds={kinds} />
       ) : null}
       {tab === "simulate" && draftSettings ? (
         <PriceSimulator appKey={appKey} settings={draftSettings} models={models} kinds={kinds} tiers={tiers} />

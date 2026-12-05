@@ -662,6 +662,11 @@ func normalizeBillingPlan(out *Settings) error {
 		return err
 	}
 	out.TimePricing = pricing
+	freeQuota, err := normalizeFreeQuota(out.FreeQuota)
+	if err != nil {
+		return err
+	}
+	out.FreeQuota = freeQuota
 	if out.Welcome.Amount.Sign() < 0 || out.Welcome.Amount.GreaterThan(decimal.NewFromInt(100_000_000)) {
 		return invalid("新人礼额度应在 0-100000000 点之间")
 	}

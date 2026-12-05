@@ -230,6 +230,8 @@ type Settings struct {
 	MemberTiers []MemberTier `json:"memberTiers"`
 	// TimePricing 时段价格。
 	TimePricing TimePricing `json:"timePricing"`
+	// FreeQuota 用免费额度（周期额度与赠送的限期批次）付款时按倍率消耗，见 free_quota.go。
+	FreeQuota FreeQuotaPricing `json:"freeQuota"`
 	// Welcome 新人礼；Store 额度商店。
 	Welcome WelcomeGift   `json:"welcome"`
 	Store   StoreSettings `json:"store"`
@@ -273,6 +275,7 @@ func DefaultSettings() Settings {
 		VipPackBonusRate:  decimal.Zero,
 		MemberTiers:       []MemberTier{},
 		TimePricing:       TimePricing{Stacking: StackMultiply, Windows: []TimeWindow{}},
+		FreeQuota:         FreeQuotaPricing{Multiplier: decimal.NewFromInt(1), Models: []string{}, Kinds: []string{}},
 		Welcome:           WelcomeGift{Amount: decimal.Zero, ValidityDays: 30},
 		Store:             StoreSettings{Enabled: true},
 		WalletRate:        decimal.RequireFromString("0.001"),
@@ -469,10 +472,12 @@ type UserModel struct {
 	Available bool `json:"available"`
 	Price
 	// BasePrice 不含时段倍率的单价；Factor 此刻的合计倍率；Window 此刻对这个模型生效的时段（没有为 null）。
-	BasePrice       Price           `json:"basePrice"`
-	Factor          decimal.Decimal `json:"factor"`
-	Window          *TimeMatch      `json:"window"`
-	MaxOutputTokens int             `json:"maxOutputTokens,omitempty"`
+	BasePrice Price           `json:"basePrice"`
+	Factor    decimal.Decimal `json:"factor"`
+	Window    *TimeMatch      `json:"window"`
+	// FreeQuotaMultiplier 用免费额度付款时按几倍消耗（1 为不加价）。
+	FreeQuotaMultiplier decimal.Decimal `json:"freeQuotaMultiplier"`
+	MaxOutputTokens     int             `json:"maxOutputTokens,omitempty"`
 	// Capabilities 只有对话模型带。
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
 }
@@ -581,26 +586,32 @@ const (
 // Hold 一个来源上的暂扣。
 type Hold struct {
 	Source string `json:"source"`
-	// Micro 这个来源承担的点数（微点）。
+	// Micro 这个来源承担的价格（微点）。
 	Micro int64 `json:"micro"`
 	// Units 实际从账上移走的整数单位：积分为积分，余额为分。额度类来源为 0。
-	Units  int64  `json:"units,omitempty"`
+	Units int64 `json:"units,omitempty"`
+	// Quota 周期额度来源实际移走的额度（微点）：免费额度加价时大于 Micro，没有加价时为 0（等于 Micro）。
+	Quota  int64  `json:"quota,omitempty"`
 	Period string `json:"period,omitempty"`
 	// Lots 额度包来源在各批次上的拆分（按扣费顺序）。
 	Lots []LotPart `json:"lots,omitempty"`
 }
 
-// LotPart 一个额度批次承担的微点。
+// LotPart 一个额度批次上的拆分。
 type LotPart struct {
 	LotID int64 `json:"lotId"`
+	// Micro 从这个批次移走的额度（微点）。
 	Micro int64 `json:"micro"`
+	// Price 这些额度承担的价格（微点）：免费额度加价时小于 Micro，没有加价时为 0（等于 Micro）。
+	Price int64 `json:"price,omitempty"`
 }
 
-// Charge 一个来源上的实际扣费。
+// Charge 一个来源上的实际扣费。Micro 是价格，Quota 与 Lots 的语义同 Hold。
 type Charge struct {
 	Source string    `json:"source"`
 	Micro  int64     `json:"micro"`
 	Units  int64     `json:"units,omitempty"`
+	Quota  int64     `json:"quota,omitempty"`
 	Period string    `json:"period,omitempty"`
 	TxnNo  string    `json:"txnNo,omitempty"`
 	Lots   []LotPart `json:"lots,omitempty"`
@@ -621,6 +632,8 @@ type BillingSnapshot struct {
 	// Member / Pricing 暂扣时生效的会员优惠与倍率分解（时段、叠加方式），结算与退款不再重算。
 	Member  *MemberBenefit   `json:"member,omitempty"`
 	Pricing *FactorBreakdown `json:"pricing,omitempty"`
+	// FreeQuotaMultiplier 这一笔里免费额度的消耗倍率；没有加价（含旧记录）时为 0，按 1 算。
+	FreeQuotaMultiplier decimal.Decimal `json:"freeQuotaMultiplier"`
 }
 
 // Location 快照里的时区。
@@ -827,6 +840,8 @@ type Overview struct {
 	MaxKeysPerUser  int             `json:"maxKeysPerUser"`
 	Welcome         WelcomeView     `json:"welcome"`
 	Store           StoreView       `json:"store"`
+	// FreeQuota 免费额度加价（未开启时 enabled=false）。
+	FreeQuota FreeQuotaPricing `json:"freeQuota"`
 	// BaseURL OpenAI SDK 的 baseURL 应填的路径（相对站点根）。
 	BaseURL string `json:"baseUrl"`
 }

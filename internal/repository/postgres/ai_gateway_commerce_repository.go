@@ -45,11 +45,20 @@ func (e *AIGatewayUnavailableError) Error() string { return "ai gateway: package
 type aiGatewayLot struct {
 	id        int64
 	remaining int64
+	origin    string
+}
+
+// multiplier 这个批次在本次调用里的消耗倍率：赠送的批次按免费额度倍率，买来的为 1。
+func (l aiGatewayLot) multiplier(freeQuota decimal.Decimal) decimal.Decimal {
+	if aigateway.IsFreeQuotaLot(l.origin) {
+		return freeQuota
+	}
+	return decimal.NewFromInt(1)
 }
 
 // lockUsableAIGatewayLotsTx 锁住用户此刻可用的批次：先到期的在前，永久的最后，同时到期按 id。
 func lockUsableAIGatewayLotsTx(ctx context.Context, tx pgx.Tx, appID, userID int64, now time.Time) ([]aiGatewayLot, error) {
-	rows, err := tx.Query(ctx, `SELECT id, remaining FROM ai_gateway_credit_lots
+	rows, err := tx.Query(ctx, `SELECT id, remaining, origin FROM ai_gateway_credit_lots
 WHERE user_id = $1 AND appid = $2 AND status = 'active' AND remaining > 0 AND (expires_at IS NULL OR expires_at > $3)
 ORDER BY expires_at ASC NULLS LAST, id ASC FOR UPDATE`, userID, appID, now)
 	if err != nil {
@@ -59,7 +68,7 @@ ORDER BY expires_at ASC NULLS LAST, id ASC FOR UPDATE`, userID, appID, now)
 	out := []aiGatewayLot{}
 	for rows.Next() {
 		var lot aiGatewayLot
-		if err := rows.Scan(&lot.id, &lot.remaining); err != nil {
+		if err := rows.Scan(&lot.id, &lot.remaining, &lot.origin); err != nil {
 			return nil, err
 		}
 		out = append(out, lot)

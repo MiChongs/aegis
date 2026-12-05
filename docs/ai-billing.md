@@ -82,6 +82,35 @@ AI 中转（[ai-gateway.md](ai-gateway.md)）的收费面。2026-11-26 起 **AI 
 
 `levelMultipliers` 不变：取用户等级满足的最高一档。
 
+### 免费额度加价
+
+`settings.freeQuota`：用免费或赠送的额度付款时，这些额度按倍率消耗。
+
+```json
+{"enabled": true, "multiplier": "3", "models": [], "kinds": ["image"]}
+```
+
+- **免费额度**：`free_daily`、`vip_daily`、`vip_monthly` 三个周期来源，以及来源为 `welcome`（新人礼）、`admin`（管理员发放）、
+  `grant`（发放规则 / 活动）的额度批次。买来的批次（`purchase`）、永久额度 `credit` 与余额直付 `wallet` 按原价。
+- `multiplier` 1–100，最多两位小数；`models`（对外模型名）、`kinds`（模型种类）为空表示全部，都填时同时满足。
+- 本次价格（调用记录的 `estimate` / `cost` / `charged`、每日消费上限、密钥消费上限）与付款来源无关，仍按「价格怎么算」计算；
+  加价只发生在来源这一层，与余额直付按 `walletRate` 换成分是同一种做法：
+
+```
+免费额度能付的价格         = ⌊剩余 × 100 ÷ (倍率 × 100)⌋
+付 p 价格要移走的免费额度  = ⌈p × (倍率 × 100) ÷ 100⌉
+```
+
+  两步都是整数运算，所以「按能力取」再「按价格移走」永远不超过剩余，结算用掉的价格不超过暂扣时移走的额度也不超过暂扣时。
+- 倍率在暂扣那一刻定下并快照进 `billing.freeQuotaMultiplier`（没有加价时为 0，按 1 算），结算、溢出补扣、放回与退款都按它。
+- 记录：周期来源的 `holds[]` / `charges[]` 多一个 `quota`（实际移走的额度，加价时才有，没有时等于 `micro`）；
+  额度批次拆分 `lots[]` 的 `micro` 是从批次移走的额度，加价时多一个 `price`（这些额度承担的价格）。
+  额度包消费流水记批次上实际移走的额度。
+- 退款：同一周期内的周期额度按 `quota` 原样还回；周期已过时按价格 `micro` 退为永久额度。批次还有效就把移走的额度退回原批次，
+  退不回的部分按它承担的价格（`price × 未退回 ÷ micro`，向下取整）退为永久额度。
+- 用户端：`GET /ai/overview` 带 `freeQuota`，`GET /ai/models` 每个模型带 `freeQuotaMultiplier`（1 为不加价）。
+- 控制台：计费方案的「免费额度」页签。
+
 ## 额度包
 
 管理员在控制台上架额度包（`ai_gateway_packages`），用户用**钱包余额**购买，得到一个**额度批次**（`ai_gateway_credit_lots`）。
@@ -274,7 +303,7 @@ unitPrice    = finalPrice / totalPoints × 10000                              �
 | 接口 | 说明 |
 |---|---|
 | `GET /catalog` | 新增 `vipTiers: [{id, name}]`、`tones`、`packageTones` |
-| `GET/PUT /settings` | 新增 `memberTiers`、`timePricing`、`welcome`、`store`、`vipPackDiscount`、`vipPackBonusRate` |
+| `GET/PUT /settings` | 新增 `memberTiers`、`timePricing`、`freeQuota`、`welcome`、`store`、`vipPackDiscount`、`vipPackBonusRate` |
 | `POST /pricing/preview` | 价格模拟：body `{settings?, model?, kind?, tierId?, isVip?, level?, at?}`（`settings` 为草稿，不传用已保存的）→ `{breakdown, member, timeline, nextChangeAt, price?}` |
 | `GET /packages` | 全部额度包，另带 `orders`、`buyers`、`revenue` |
 | `POST /packages`、`PUT /packages/{id}`、`DELETE /packages/{id}` | 增改删；有订单的包不能删（40234，请下架） |
@@ -318,7 +347,7 @@ unitPrice    = finalPrice / totalPoints × 10000                              �
 
 ## 代码位置
 
-领域纯函数 `internal/domain/aigateway/billing_plan.go`（时段、会员、报价、时间轴）；事务
+领域纯函数 `internal/domain/aigateway/billing_plan.go`（时段、会员、报价、时间轴）与 `free_quota.go`（免费额度加价的换算）；事务
 `internal/repository/postgres/ai_gateway_billing_repository.go`（暂扣 / 结算 / 退款里的 `pack`）与
 `ai_gateway_commerce_repository.go`（额度包、订单、批次、新人礼、到期清理、统计）；服务 `service/ai_gateway_commerce.go`；
 迁移 `000172_ai_gateway_commerce`。

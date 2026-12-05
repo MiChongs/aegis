@@ -492,8 +492,9 @@ func buildAIGatewayOverview(settings aigateway.Settings, facts aigateway.Account
 			Claimable: settings.Enabled && settings.Welcome.Enabled && settings.Welcome.Amount.Sign() > 0 && facts.WelcomeClaimedAt == nil,
 			ClaimedAt: facts.WelcomeClaimedAt,
 		},
-		Store:   aigateway.StoreView{Enabled: settings.Enabled && settings.Store.Enabled},
-		BaseURL: RelayBasePath,
+		Store:     aigateway.StoreView{Enabled: settings.Enabled && settings.Store.Enabled},
+		FreeQuota: settings.FreeQuota,
+		BaseURL:   RelayBasePath,
 	}
 	if facts.ExpiringMicro > 0 && facts.ExpiringAt != nil {
 		out.Expiring = &aigateway.ExpiringCredit{Amount: aigateway.MicroToPoints(facts.ExpiringMicro), At: *facts.ExpiringAt}
@@ -576,6 +577,7 @@ func (s *AIGatewayService) Models(ctx context.Context, session *authdomain.Sessi
 			VipOnly: model.VipOnly, Available: !model.VipOnly || facts.Profile.IsVip,
 			Price: model.Price.Scaled(pricing.Total), BasePrice: model.Price.Scaled(base), Factor: pricing.Total,
 			Window: pricing.Window, MaxOutputTokens: model.MaxOutputTokens,
+			FreeQuotaMultiplier: settings.FreeQuotaMultiplier(model.Model, model.Kind),
 		}
 		if model.Kind == aigateway.KindChat {
 			capabilities := model.Capabilities
