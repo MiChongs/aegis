@@ -101,6 +101,10 @@ func TestDirtySessionIsDiscarded(t *testing.T) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1)`); err != nil {
 		t.Fatal(err)
 	}
+	// 抽奖事务的写法：事务内 set_config 加共享 xact 锁
+	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true), pg_advisory_xact_lock_shared($2, $3::int)`, "3s", int32(7), 1); err != nil {
+		t.Fatal(err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

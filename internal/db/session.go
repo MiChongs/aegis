@@ -48,11 +48,63 @@ func sessionStateChange(sql string) string {
 		if containsFold(sql, "pg_advisory_lock") || containsFold(sql, "pg_try_advisory_lock") {
 			return "advisory lock"
 		}
-		if containsFold(sql, "set_config") {
+		if sessionSetConfig(sql) {
 			return "set_config"
 		}
 	}
 	return ""
+}
+
+// sessionSetConfig 语句里有没有会话级的 set_config：第三个参数是字面量 true 的只在本事务内生效（抽奖事务每次都这样设等锁时长），
+// 其余（false、占位符、表达式）都按会话级算
+func sessionSetConfig(sql string) bool {
+	const name = "set_config"
+	for i := 0; i+len(name) <= len(sql); i++ {
+		if !strings.EqualFold(sql[i:i+len(name)], name) {
+			continue
+		}
+		j := i + len(name)
+		for j < len(sql) && (sql[j] == ' ' || sql[j] == '\t' || sql[j] == '\n' || sql[j] == '\r') {
+			j++
+		}
+		if j >= len(sql) || sql[j] != '(' {
+			continue
+		}
+		args, end := callArgs(sql, j+1)
+		if len(args) != 3 || !strings.EqualFold(strings.TrimSpace(args[2]), "true") {
+			return true
+		}
+		i = end
+	}
+	return false
+}
+
+// callArgs 从左括号后的位置读出一次调用的顶层参数（跳过引号里的逗号与括号），返回参数与右括号的位置
+func callArgs(sql string, start int) ([]string, int) {
+	var args []string
+	depth, quoted, from := 0, false, start
+	for k := start; k < len(sql); k++ {
+		c := sql[k]
+		switch {
+		case quoted:
+			if c == '\'' {
+				quoted = false
+			}
+		case c == '\'':
+			quoted = true
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth == 0 {
+				return append(args, sql[from:k]), k
+			}
+			depth--
+		case c == ',' && depth == 0:
+			args = append(args, sql[from:k])
+			from = k + 1
+		}
+	}
+	return append(args, sql[from:]), len(sql)
 }
 
 // leadingKeyword 跳过开头的空白与注释，返回第一个关键字（小写）

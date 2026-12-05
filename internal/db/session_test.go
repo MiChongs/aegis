@@ -42,6 +42,12 @@ func TestSessionStateChange(t *testing.T) {
 		{"SELECT PG_TRY_ADVISORY_LOCK(1)", "advisory lock"},
 		{"SELECT pg_advisory_lock_shared(1)", "advisory lock"},
 		{"SELECT set_config('search_path', 'x', false)", "set_config"},
+		{"SELECT set_config('lock_timeout', $1, $2)", "set_config"},
+		{"SELECT set_config('a', 'x,y)', true), set_config('b', 'z', false)", "set_config"},
+		// 事务内的 set_config（第三个参数 true）不算：抽奖事务的两种写法
+		{"SELECT set_config('lock_timeout', $1, true), pg_advisory_xact_lock_shared($2, $3::int)", ""},
+		{"SELECT set_config('statement_timeout', '0', true), pg_advisory_xact_lock(hashtextextended($1, 0))", ""},
+		{"SELECT SET_CONFIG ( 'work_mem', '(64MB)', TRUE )", ""},
 	}
 	for _, c := range cases {
 		if got := sessionStateChange(c.sql); got != c.want {
