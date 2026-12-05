@@ -19,6 +19,10 @@ public class RiskEvent implements Serializable {
     public String account = "";
     public String ip = "";
     @JsonProperty("ip_subnet") public String ipSubnet = "";
+    /** 以 IP 分组时的主体：国内运营商共享出口上带了设备码时是「地址#d:设备码」，否则为空（按 ip）。见 Go 侧 events.FillNetwork */
+    @JsonProperty("ip_key") public String ipKey = "";
+    /** 国内运营商的 IPv4 共享出口（运营商级 NAT） */
+    @JsonProperty("ip_shared") public boolean ipShared;
     @JsonProperty("device_id") public String deviceId = "";
     public String country = "";
     public String province = "";
@@ -49,6 +53,8 @@ public class RiskEvent implements Serializable {
             case "account" -> account;
             case "ip" -> ip;
             case "ip_subnet" -> ipSubnet;
+            case "ip_key" -> ipKey;
+            case "ip_shared" -> ipShared ? "true" : "false";
             case "device_id" -> deviceId;
             case "country" -> country;
             case "province" -> province;
@@ -73,7 +79,7 @@ public class RiskEvent implements Serializable {
         String v = switch (keyBy) {
             case "user" -> userId > 0 ? Long.toString(userId) : "";
             case "device" -> deviceId == null ? "" : deviceId;
-            case "ip" -> ip == null ? "" : ip;
+            case "ip" -> nz(ipKey).isEmpty() ? nz(ip) : ipKey;
             case "account" -> accountKey();
             default -> "";
         };

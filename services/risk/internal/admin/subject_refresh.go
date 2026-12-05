@@ -280,7 +280,7 @@ func (s *Server) refreshAfterDelete(ctx context.Context, nb *neighborhood) (remo
 				drop = append(drop, vid)
 				continue
 			}
-			keep(s.Graph().SetIPUsers(vid, int64(len(rest)), len(rest) >= proxyip.SharedUsers))
+			keep(s.Graph().SetIPUsers(vid, int64(len(rest)), proxyip.IsShared(ip, int64(len(rest)))))
 		default:
 			// 登录名、手机号、邮箱、第三方身份、付款账号、通行密钥：没有别的用户就删
 			rest, err := s.Graph().NeighborUsers(vid, nb.userVIDs, 1)

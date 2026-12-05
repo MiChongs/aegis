@@ -49,7 +49,7 @@ func (s *AuthService) AuthenticatePasswordForOAuth2(ctx context.Context, appID i
 	if err := s.enforceLoginConsistency(ctx, app, user, deviceID, ip); err != nil {
 		return nil, err
 	}
-	s.afterPasswordLoginSuccess(appID, user, account, ip)
+	s.afterPasswordLoginSuccess(appID, user, account, ip, deviceID)
 	s.recordOAuth2Login(appID, user.ID, "password", deviceID, ip, userAgent)
 	return &OAuth2Authentication{User: user, AMR: []string{"pwd"}}, nil
 }
@@ -79,7 +79,7 @@ func (s *AuthService) VerifySecondFactorForOAuth2(ctx context.Context, appID int
 	if err := s.enforceLoginConsistency(ctx, app, user, challenge.DeviceID, challenge.IP); err != nil {
 		return nil, err
 	}
-	s.afterPasswordLoginSuccess(appID, user, user.Account, challenge.IP)
+	s.afterPasswordLoginSuccess(appID, user, user.Account, challenge.IP, challenge.DeviceID)
 	s.recordOAuth2Login(appID, user.ID, "password+mfa", challenge.DeviceID, challenge.IP, challenge.UserAgent)
 	method := "otp"
 	if strings.TrimSpace(recoveryCode) != "" {

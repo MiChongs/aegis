@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"aegis/services/risk/internal/bundle"
+	"aegis/services/risk/netclass"
 )
 
 // ListHit 一次名单命中
@@ -71,21 +72,34 @@ const AccountPrefix = bundle.AccountKeyPrefix
 
 // CounterValue 计数（滑窗、流式特征）里主体的取值。
 // 登录名、邮箱、手机号可能都绑在同一个账号上：账号确认存在时一律按账号 ID 归成一个主体（#<ID>），
-// 否则才用输入的登录名（这时滑窗只读，见 RecordsVelocity）。其余主体同 EntityValue。
+// 否则才用输入的登录名（这时滑窗只读，见 RecordsVelocity）。
+// 地址是国内运营商共享出口时按「地址 + 设备」计（netclass.Key，与事件的 ip_key 同一个取法），
+// 网段不计：同一个出口、同一个 /24 后面是整片基站或小区里互不相关的用户。其余主体同 EntityValue。
 func CounterValue(env *Env, entity string) string {
-	if entity == bundle.EntityAccount {
+	switch entity {
+	case bundle.EntityAccount:
 		if id := ConfirmedAccount(env); id > 0 {
 			return AccountPrefix + itoa(id)
 		}
 		return bundle.LoginNameKey(env.Account)
+	case bundle.EntityIP:
+		return netclass.Key(env.IP, env.DeviceID)
+	case bundle.EntityIPSubnet:
+		if env.Net.Shared {
+			return ""
+		}
 	}
 	return EntityValue(env, entity)
 }
 
-// counterSubjectTag 计数主体的索引标签：确认的账号挂在用户标签下，删号、解除时整条计数一起处理
+// counterSubjectTag 计数主体的索引标签：确认的账号挂在用户标签下，删号、解除时整条计数一起处理；
+// 共享出口上按设备分开的地址计数仍挂在地址本身的标签下，解除一个地址时它名下各台设备的计数一起清掉
 func counterSubjectTag(entity string, env *Env, value string) string {
-	if entity == bundle.EntityAccount && strings.HasPrefix(value, AccountPrefix) {
+	switch {
+	case entity == bundle.EntityAccount && strings.HasPrefix(value, AccountPrefix):
 		return CounterTag(bundle.EntityUser, env.AppID, value[len(AccountPrefix):])
+	case entity == bundle.EntityIP:
+		return CounterTag(entity, env.AppID, env.IP)
 	}
 	return CounterTag(entity, env.AppID, value)
 }

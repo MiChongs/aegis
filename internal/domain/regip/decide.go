@@ -365,6 +365,8 @@ func skipReason(scope string, facts Facts) string {
 	switch {
 	case scope == ScopeCity:
 		return "属地未知，无从统计"
+	case IPScope(scope) && facts.Address.CountsByDevice(facts.Device):
+		return "运营商共享出口：同一地址后面是很多互不相关的用户，改由设备规则统计"
 	case DeviceScope(scope) && !facts.Device.Valid, scope == ScopeIPDevices && !facts.Device.Valid:
 		return "没有有效设备标识，无从统计"
 	case !facts.Address.Valid():

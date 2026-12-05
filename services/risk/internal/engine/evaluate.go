@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aegis/services/risk/internal/bundle"
+	"aegis/services/risk/netclass"
 
 	"github.com/expr-lang/expr"
 	"github.com/gorules/zen-go"
@@ -578,13 +579,14 @@ func (p *Program) runPolicy(ctx context.Context, input map[string]any) (map[stri
 	return d, commands, nil
 }
 
-// commands 最终为 ban 时按场景的处置对象出命令；策略给的命令一并带上
+// commands 最终为 ban 时按场景的处置对象出命令；策略给的命令一并带上。
+// 国内运营商共享出口不拉黑、不封禁（地址后面是整片基站或小区的用户），只处置设备与账号。
 func (p *Program) commands(decisionID string, env *Env, action string, extra []any) []Command {
 	var out []Command
 	enf := p.Bundle.Scene.Enforcement
 	reason := "风控自动处置（场景 " + p.Bundle.Scene.Key + "）"
 	add := func(kind, target, value string, duration int64) {
-		if value == "" {
+		if value == "" || target == "ip" && netclass.Shared(value) {
 			return
 		}
 		c := Command{ID: decisionID + ":" + kind + ":" + target, Kind: kind, Target: target, Value: value, DurationSeconds: duration, Reason: reason, AppID: env.AppID}
@@ -627,7 +629,7 @@ func (p *Program) commands(decisionID string, env *Env, action string, extra []a
 		d, _ := dur.Int64()
 		switch kind {
 		case CmdListAdd, CmdAccountBan, CmdFirewallBan, CmdRevokeSessions:
-			if value != "" {
+			if value != "" && !(target == "ip" && netclass.Shared(value)) {
 				c := Command{ID: fmt.Sprintf("%s:policy:%d", decisionID, i), Kind: kind, Target: target, Value: value, DurationSeconds: d, AppID: env.AppID}
 				c.Reason, _ = m["reason"].(string)
 				if c.Reason == "" {

@@ -34,7 +34,8 @@ import (
 // columns 事件里可用于过滤与聚合的列
 var columns = map[string]string{
 	"id": "varchar", "type": "varchar", "scene": "varchar", "ts": "bigint", "app_id": "bigint", "user_id": "bigint",
-	"account": "varchar", "ip": "varchar", "ip_subnet": "varchar", "device_id": "varchar", "country": "varchar",
+	"account": "varchar", "ip": "varchar", "ip_subnet": "varchar", "ip_key": "varchar", "ip_shared": "boolean",
+	"device_id": "varchar", "country": "varchar",
 	"province": "varchar", "city": "varchar", "isp": "varchar", "asn": "bigint", "phone": "varchar", "phone_prefix": "varchar",
 	"email_domain": "varchar", "amount": "double precision", "target_user_id": "bigint", "action": "varchar",
 	"level": "varchar", "score": "int", "shadow": "boolean",
@@ -63,9 +64,11 @@ func entityExpr(entity string) (expr, notEmpty string, err error) {
 	case bundle.EntityDevice:
 		return "device_id", "device_id <> ''", nil
 	case bundle.EntityIP:
-		return "ip", "ip <> ''", nil
+		// 国内运营商共享出口上按「地址 + 设备」计（事件的 ip_key，取法同 engine.CounterValue），其余按地址
+		return "coalesce(nullif(ip_key, ''), ip)", "ip <> ''", nil
 	case bundle.EntityIPSubnet:
-		return "ip_subnet", "ip_subnet <> ''", nil
+		// 共享出口的网段里是整片基站或小区的用户，不按网段计
+		return "ip_subnet", "ip_subnet <> '' AND NOT coalesce(ip_shared, false)", nil
 	case bundle.EntityPhone:
 		return "phone", "phone <> ''", nil
 	case bundle.EntityEmailDomain:
@@ -164,9 +167,13 @@ func (o Object) Sink() string   { return o.Base + "_sink" }
 func ObjectFor(f bundle.Feature) Object {
 	// V 生成规则的版本：规则一变（2 = 反连接遗忘表），所有特征的对象都要重建
 	// A 登录名主体的取法版本（1 = 按账号 ID 归并）。只放在登录名主体的特征里，其余特征的对象名不变、不用重建
-	a := 0
-	if f.Entity == bundle.EntityAccount {
+	// N 地址与网段主体的取法版本（1 = 国内运营商共享出口按地址 + 设备、网段不计）。同样只放在这两种主体的特征里
+	a, n := 0, 0
+	switch f.Entity {
+	case bundle.EntityAccount:
 		a = 1
+	case bundle.EntityIP, bundle.EntityIPSubnet:
+		n = 1
 	}
 	raw, _ := json.Marshal(struct {
 		E string
@@ -174,7 +181,8 @@ func ObjectFor(f bundle.Feature) Object {
 		S *bundle.StreamDef
 		V int
 		A int `json:",omitempty"`
-	}{f.Entity, f.Global, f.Stream, 2, a})
+		N int `json:",omitempty"`
+	}{f.Entity, f.Global, f.Stream, 2, a, n})
 	sum := sha256.Sum256(raw)
 	return Object{Feature: f.Key, Base: "rf_" + f.Key + "_" + hex.EncodeToString(sum[:])[:10]}
 }

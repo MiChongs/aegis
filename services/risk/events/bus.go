@@ -160,6 +160,7 @@ func (b *Bus) PublishEvent(ctx context.Context, e Event) error {
 	if e.TS == 0 {
 		e.TS = time.Now().UnixMilli()
 	}
+	e.FillNetwork()
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return err

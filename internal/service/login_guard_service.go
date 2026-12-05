@@ -2,10 +2,12 @@ package service
 
 import (
 	"aegis/internal/config"
+	devicedomain "aegis/internal/domain/device"
 	pgrepo "aegis/internal/repository/postgres"
 	redisrepo "aegis/internal/repository/redis"
 	apperrors "aegis/pkg/errors"
 	riskevents "aegis/services/risk/events"
+	"aegis/services/risk/netclass"
 	"context"
 	"fmt"
 	"net/http"
@@ -40,6 +42,21 @@ func LoginGuardAccountKey(account string, userID int64) string {
 	return v
 }
 
+// LoginGuardIPKey IP 维度的计数主体。
+//
+// 国内运营商的 IPv4 共享出口（运营商级 NAT）后面是整片基站或小区里互不相关的用户：按地址计失败次数，
+// 别人输错几次密码就会把同一出口上的所有人一起锁在外面。所以这类地址上带了设备码时按「地址#d:设备码」计，
+// 与风控平台以 IP 为主体的计数同一个取法（netclass.Key）；其余地址、没带设备码时按地址本身计。
+func LoginGuardIPKey(ip, deviceID string) string {
+	return netclass.Key(ip, devicedomain.NormalizeID(deviceID))
+}
+
+// loginGuardIPOf 从 IP 维度主体里取回地址本身（日志与上报风控用）
+func loginGuardIPOf(subject string) string {
+	ip, _, _ := strings.Cut(subject, netclass.KeyDeviceSep)
+	return ip
+}
+
 // loginGuardUserID 从 #<ID> 主体里取回账号 ID；不是这种写法返回 0
 func loginGuardUserID(subject string) int64 {
 	rest, ok := strings.CutPrefix(subject, "#")
@@ -57,6 +74,7 @@ func loginGuardUserID(subject string) int64 {
 const SceneLoginBruteforce = "login_bruteforce"
 
 // LoginGuardService 登录防爆破：账号 + IP 双维度失败计数与指数退避锁定。
+// 各方法的 account 是账号维度主体（LoginGuardAccountKey），ip 是 IP 维度主体（LoginGuardIPKey），空串表示不计这个维度。
 //
 // 语义：
 //   - 失败计数在滑动窗口（默认 15m）内累计；登录成功清零
@@ -131,7 +149,7 @@ func (s *LoginGuardService) RegisterFailure(ctx context.Context, appID int64, ac
 			if err != nil {
 				s.log.Warn("login guard 账号失败计数失败", zap.Error(err))
 			} else if cnt >= int64(s.cfg.AccountThreshold) {
-				s.lock(ctx, loginGuardKindAccount, appID, account, account, ip, cnt)
+				s.lock(ctx, loginGuardKindAccount, appID, account, account, loginGuardIPOf(ip), cnt)
 			}
 			return nil
 		})
@@ -142,7 +160,7 @@ func (s *LoginGuardService) RegisterFailure(ctx context.Context, appID int64, ac
 			if err != nil {
 				s.log.Warn("login guard IP 失败计数失败", zap.Error(err))
 			} else if cnt >= int64(s.cfg.IPThreshold) {
-				s.lock(ctx, loginGuardKindIP, appID, ip, account, ip, cnt)
+				s.lock(ctx, loginGuardKindIP, appID, ip, account, loginGuardIPOf(ip), cnt)
 			}
 			return nil
 		})
@@ -177,12 +195,18 @@ func (s *LoginGuardService) ResetAccount(ctx context.Context, appID int64, accou
 	}
 }
 
-// ResetIP 清掉一个地址的失败计数、锁定与退避级别（解除风控时用）
-func (s *LoginGuardService) ResetIP(ctx context.Context, appID int64, ip string) {
+// ResetIP 清掉一个地址的失败计数、锁定与退避级别（解除风控时用）。
+// 共享出口上按设备分开的主体要给出设备码才找得到，devices 是这次一并解除的设备
+func (s *LoginGuardService) ResetIP(ctx context.Context, appID int64, ip string, devices ...string) {
 	if s == nil || s.redis == nil || strings.TrimSpace(ip) == "" {
 		return
 	}
 	_ = s.redis.ResetSubject(ctx, loginGuardKindIP, appID, ip)
+	for _, d := range devices {
+		if k := LoginGuardIPKey(ip, d); k != ip {
+			_ = s.redis.ResetSubject(ctx, loginGuardKindIP, appID, k)
+		}
+	}
 }
 
 // lock 触发一次锁定：指数退避定时长、清空计数、记录风控评估。
@@ -208,6 +232,7 @@ func (s *LoginGuardService) lock(ctx context.Context, kind string, appID int64, 
 		zap.Int64("app_id", appID),
 		zap.String("account", account),
 		zap.String("ip", ip),
+		zap.String("subject", subject),
 		zap.Int64("fail_count", failCount),
 		zap.Int64("level", lvl),
 		zap.Duration("duration", duration),

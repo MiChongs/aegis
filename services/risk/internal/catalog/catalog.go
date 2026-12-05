@@ -42,8 +42,26 @@ func derived(key, name, expr string) store.Feature {
 	return store.Feature{Feature: bundle.Feature{Key: key, Name: name, Kind: bundle.FeatureDerived, Expr: expr}}
 }
 
+// ipCountingNote 以 IP、网段为主体的计数特征的口径说明（engine.CounterValue、stream.entityExpr）
+const ipCountingNote = "国内运营商的 IPv4 共享出口（运营商级 NAT，多人共用一个地址）上，以 IP 为主体的按「地址 + 设备」计，没带设备码时按地址；以网段为主体的不计这类地址"
+
 // Features 起步特征
 func Features() []store.Feature {
+	out := features()
+	for i := range out {
+		f := &out[i]
+		if (f.Kind == bundle.FeatureVelocity || f.Kind == bundle.FeatureStream) && (f.Entity == bundle.EntityIP || f.Entity == bundle.EntityIPSubnet) {
+			if f.Description == "" {
+				f.Description = ipCountingNote
+			} else {
+				f.Description += "。" + ipCountingNote
+			}
+		}
+	}
+	return out
+}
+
+func features() []store.Feature {
 	blocked := bundle.Condition{Field: "action", Op: "in", Value: []any{"block", "ban"}}
 	return []store.Feature{
 		vel("ip_scene_1m", "IP 1 分钟请求数", bundle.EntityIP, 60),

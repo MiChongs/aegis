@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"aegis/services/risk/internal/bundle"
+	"aegis/services/risk/netclass"
 
 	uaparser "github.com/mileusna/useragent"
 )
@@ -106,6 +107,10 @@ type NetEnv struct {
 	IPv6       bool   `expr:"ipv6" json:"ipv6"`
 	Private    bool   `expr:"private" json:"private"`
 	Subnet     string `expr:"subnet" json:"subnet"`
+	// Operator 国内运营商（chinanet / cmcc / unicom / cernet / cstnet / drpeng），不在国内运营商地址段里为空
+	Operator string `expr:"operator" json:"operator"`
+	// Shared 国内运营商的 IPv4 共享出口（运营商级 NAT，多人共用一个地址），见 netclass
+	Shared bool `expr:"shared" json:"shared"`
 }
 
 // ListEnv 表达式里的 list.*
@@ -173,6 +178,8 @@ func Variables() []Variable {
 		{"net.isp", "string", "运营商"}, {"net.asn", "int", "ASN"}, {"net.proxy", "bool", "代理"}, {"net.vpn", "bool", "VPN"},
 		{"net.tor", "bool", "Tor"}, {"net.datacenter", "bool", "机房 IP"}, {"net.score", "int", "IP 情报分"},
 		{"net.ipv6", "bool", "IPv6"}, {"net.private", "bool", "内网地址"}, {"net.subnet", "string", "网段（/24 或 /64）"},
+		{"net.operator", "string", "国内运营商（chinanet 电信 / cmcc 移动 / unicom 联通 / cernet 教育网 / cstnet 科技网 / drpeng 鹏博士，其余为空）"},
+		{"net.shared", "bool", "运营商共享出口（国内运营商的 IPv4，多人共用一个地址；以 IP 为主体的计数改按地址 + 设备）"},
 		{"list.block", "bool", "命中黑名单"}, {"list.allow", "bool", "命中白名单"}, {"list.watch", "bool", "命中观察名单"},
 		{"list.types", "[]string", "命中的名单类型"},
 		{"extra", "map", "场景入参（extra.<字段>）"}, {"F", "map", "特征（F.<键>）"}, {"M", "map", "模型分（M.<键>）"},
@@ -297,7 +304,7 @@ func BuildEnv(r Request) Env {
 		Net: NetEnv{
 			Country: r.Geo.Country, Province: r.Geo.Province, City: r.Geo.City, ISP: r.Geo.ISP, ASN: r.Geo.ASN,
 			Proxy: r.Geo.Proxy, VPN: r.Geo.VPN, Tor: r.Geo.Tor, Datacenter: r.Geo.Datacenter, Score: r.Geo.IPScore,
-			Subnet: Subnet(r.IP),
+			Subnet: Subnet(r.IP), Operator: string(netclass.Classify(r.IP)),
 		},
 		Extra: r.Extra,
 		F:     map[string]float64{},
@@ -311,6 +318,7 @@ func BuildEnv(r Request) Env {
 		env.Net.IPv6 = addr.Is6()
 		env.Net.Private = addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast()
 	}
+	env.Net.Shared = env.Net.Operator != ""
 	return env
 }
 
@@ -364,6 +372,7 @@ func (env *Env) asMap() map[string]any {
 			"country": env.Net.Country, "province": env.Net.Province, "city": env.Net.City, "isp": env.Net.ISP, "asn": env.Net.ASN,
 			"proxy": env.Net.Proxy, "vpn": env.Net.VPN, "tor": env.Net.Tor, "datacenter": env.Net.Datacenter, "score": env.Net.Score,
 			"ipv6": env.Net.IPv6, "private": env.Net.Private, "subnet": env.Net.Subnet,
+			"operator": env.Net.Operator, "shared": env.Net.Shared,
 		},
 		"list":  map[string]any{"block": env.List.Block, "allow": env.List.Allow, "watch": env.List.Watch, "types": types},
 		"extra": plainValue(env.Extra),

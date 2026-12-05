@@ -77,6 +77,30 @@ PostgreSQL（独立库 `aegis_risk`）是配置与名单的权威存储；NATS J
 之后：处置命令（名单立即写 Redis、持久化与封号走 `risk.command.*`），决策事件同步发 JetStream（NATS 不可用时
 落本地 bbolt 待发队列，恢复后补发，`Nats-Msg-Id` 去重）。
 
+### 国内运营商共享出口
+
+国内移动网络与大部分家庭宽带的 IPv4 都经过运营商级 NAT：成百上千个互不相关的用户共用一个公网地址（例如中国移动的 `223.104.196.131`），
+同一个人几分钟后又会换到另一个出口地址。按单个 IPv4 数「出现了多少个账号」「注册了多少个」「失败了多少次」，数到的是同一基站、同一小区里的陌生人。
+
+`services/risk/netclass` 用 [gaoyifan/china-operator-ip](https://github.com/gaoyifan/china-operator-ip)（MIT，按 BGP 宣告把前缀归到运营商）判断地址是不是电信、移动、联通、教育网、科技网、鹏博士的 IPv4，
+数据随代码嵌入（`netclass/cidr`），用 `scripts/update-china-operator-ip.sh` 从作者的国内镜像刷新。这类地址（共享出口）在各处的处理一致：
+
+| 位置 | 处理 |
+| --- | --- |
+| 滑窗计数、流式特征、CEP（以 IP 为主体） | 带了设备码时主体是「地址#d:设备码」（`netclass.Key`），各台设备各算各的；没带设备码时按地址。滑窗的索引标签仍是 `i:<地址>`，解除一个地址时它名下各台设备的计数一起清掉 |
+| 以网段为主体的计数 | 不计 |
+| 去重成员（例如「账号 1 天用过的 IP 数」） | 仍是地址本身 |
+| 表达式 | `net.operator`（运营商代号）、`net.shared`（是不是共享出口），规则可以按网络类型另设阈值 |
+| 自动处置 | 场景处置对象与策略命令里的 IP 拉黑、防火墙封禁都跳过，CEP 告警也不拉黑这类地址；只处置设备与账号。控制台上管理员手动封禁不受限 |
+| 关系图 | IP 点写入时当场标 `shared`（以前要等每日回灌数到 5 个用户），「同 IP 其他账号」「两跳内被封账号」与账号处置的关联查找都不经它 |
+| 主服务注册准入、登录防爆破 | 见 [register-ip.md](register-ip.md)；登录防爆破的 IP 维度同样按「地址#d:设备码」计（`LoginGuardIPKey`） |
+
+IPv6 运营商给每户一整段 /64（关系图按 /64 建点），本来就能区分到户，不在此列。电信、联通的机房地址段也由运营商自己宣告，会被当成共享出口；
+机房出口仍由 `hosting` 标记、IP 情报的 `datacenter` 与「高危网络」规则识别。
+
+事件在 `Bus.PublishEvent` 里统一补 `ip_key`（共享出口上带设备码时才有值）与 `ip_shared`；RisingWave 以 IP 为主体的视图按 `coalesce(nullif(ip_key, ''), ip)` 分组，
+以网段为主体的视图排除 `ip_shared`。这两类特征的对象名带取法版本 `N=1`，部署后 risk-admin 启动时（`SyncStreamsOnStart`）重建并从事件流回填 7 天，其余特征不重建。
+
 ### 计数可回退（解除风控、删除账号或设备时）
 
 解除或删除一个对象时，计数只减掉它的那一份，别人的不动，也不扫全集群找键。
@@ -125,6 +149,8 @@ JetStream 流 `RISK`（subjects `risk.event.>`、`risk.decision.>`、`risk.cep.a
  "asn":4134,"phone_prefix":"1380013","email_domain":"qq.com","amount":0,"target_user_id":0,
  "action":"","score":0,"props":{}}
 ```
+
+`ip_key`、`ip_shared` 由 `Bus.PublishEvent` 按地址与设备码补齐（见「国内运营商共享出口」），发送方不用填。
 
 ## 主服务接入
 

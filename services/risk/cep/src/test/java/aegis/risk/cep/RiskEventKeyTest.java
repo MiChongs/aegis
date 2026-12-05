@@ -25,4 +25,22 @@ class RiskEventKeyTest {
         assertEquals("7:##42", ev(0, "#42").key("account"));
         assertEquals("", ev(0, "").key("account"));
     }
+
+    @Test
+    void ipKeySplitsSharedEgressByDevice() {
+        // 国内运营商共享出口：事件带了 ip_key（地址#d:设备码），按它分组
+        RiskEvent shared = ev(0, "");
+        shared.ip = "223.104.196.131";
+        shared.ipKey = "223.104.196.131#d:dev-a";
+        shared.ipShared = true;
+        assertEquals("7:223.104.196.131#d:dev-a", shared.key("ip"));
+        assertEquals("true", shared.field("ip_shared"));
+        // 没有 ip_key（普通地址、没带设备码、旧事件）：按地址
+        RiskEvent plain = ev(0, "");
+        plain.ip = "203.0.113.7";
+        assertEquals("7:203.0.113.7", plain.key("ip"));
+        plain.ipKey = null;
+        assertEquals("7:203.0.113.7", plain.key("ip"));
+        assertEquals("", ev(0, "").key("ip"));
+    }
 }

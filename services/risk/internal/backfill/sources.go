@@ -541,7 +541,7 @@ func srcFinalize(ctx context.Context, _ *pgx.Conn, r *Runner) (int64, error) {
 		}
 		users := int64(len(info.users))
 		hosting := proxyip.IsHosting(info.isp, info.asn) || info.proxy || info.vpn || info.tor || info.dc
-		shared := users >= proxyip.SharedUsers
+		shared := proxyip.IsShared(ip, users)
 		sets = append(sets, graph.SetInt("users", users), graph.SetBool("hosting", hosting), graph.SetBool("shared", shared))
 		if hosting {
 			r.prog.HostingIPs++

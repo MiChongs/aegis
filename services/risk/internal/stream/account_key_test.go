@@ -14,7 +14,7 @@ import (
 func TestAccountEntityMergesByUserID(t *testing.T) {
 	def := &bundle.StreamDef{Events: []string{"login.fail"}, Agg: bundle.AggCount, WindowSeconds: 3600}
 	acct := bundle.Feature{Key: "account_login_fail_1h", Kind: bundle.FeatureStream, Entity: bundle.EntityAccount, Stream: def}
-	ip := bundle.Feature{Key: "ip_login_fail_1h", Kind: bundle.FeatureStream, Entity: bundle.EntityIP, Stream: def}
+	dev := bundle.Feature{Key: "device_login_fail_1h", Kind: bundle.FeatureStream, Entity: bundle.EntityDevice, Stream: def}
 
 	sql, err := SQL(acct, Target{})
 	if err != nil {
@@ -34,8 +34,8 @@ func TestAccountEntityMergesByUserID(t *testing.T) {
 		sum := sha256.Sum256(raw)
 		return "rf_" + f.Key + "_" + hex.EncodeToString(sum[:])[:10]
 	}
-	if ObjectFor(ip).Base != old(ip) {
-		t.Fatal("非登录名主体的对象名不该变")
+	if ObjectFor(dev).Base != old(dev) {
+		t.Fatal("设备主体的对象名不该变")
 	}
 	if ObjectFor(acct).Base == old(acct) {
 		t.Fatal("登录名主体的对象名要变，部署后才会按新写法重建")

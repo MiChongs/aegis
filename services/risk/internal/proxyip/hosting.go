@@ -1,9 +1,19 @@
 package proxyip
 
-import "strings"
+import (
+	"strings"
 
-// SharedUsers 一个 IP 被这么多（及以上）个不同用户用过，就当作共享出口（运营商级 NAT、校园网、公司出口……）
+	"aegis/services/risk/netclass"
+)
+
+// SharedUsers 一个 IP 被这么多（及以上）个不同用户用过，就当作共享出口（公司出口、境外运营商的 NAT……）
 const SharedUsers = 5
+
+// IsShared 共享出口：国内运营商的 IPv4（运营商级 NAT，一看地址就知道，见 netclass），
+// 或者被 SharedUsers 个以上不同用户用过。ip 是关系图里 IP 点的地址（IPv6 是 /64 网段，不会是国内运营商共享出口）
+func IsShared(ip string, users int64) bool {
+	return users >= SharedUsers || netclass.Shared(ip)
+}
 
 // hostingKeywords 运营商名里出现这些词，基本是机房 / 云主机 / 代理服务的出口，而不是家庭或手机网络
 var hostingKeywords = []string{

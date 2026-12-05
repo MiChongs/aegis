@@ -126,7 +126,8 @@ func (c *AccountCounters) Release(ctx context.Context, appID int64, userIDs []in
 			}
 		}
 		for _, ip := range ips {
-			c.loginGuard.ResetIP(ctx, appID, ip)
+			// 共享出口上的锁按「地址 + 设备」记，带上这些账号用过的设备一起清
+			c.loginGuard.ResetIP(ctx, appID, ip, devices...)
 			out.LoginGuards++
 		}
 	}

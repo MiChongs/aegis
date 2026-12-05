@@ -22,6 +22,7 @@ import (
 	"aegis/services/risk/internal/lists"
 	"aegis/services/risk/internal/store"
 	"aegis/services/risk/internal/vector"
+	"aegis/services/risk/netclass"
 
 	"github.com/nats-io/nats.go/jetstream"
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -293,7 +294,10 @@ func (w *Worker) handleAlerts(ctx context.Context, msgs []jetstream.Msg) error {
 				case "device":
 					listType, value = bundle.ListDevice, a.DeviceID
 				case "ip":
-					listType, value = bundle.ListIP, a.IP
+					// 国内运营商的共享出口不拉黑：地址后面是整片基站或小区的用户（netclass）
+					if !netclass.Shared(a.IP) {
+						listType, value = bundle.ListIP, a.IP
+					}
 				case "user":
 					if a.UserID > 0 {
 						listType, value, appID = bundle.ListUser, strconv.FormatInt(a.UserID, 10), a.AppID
