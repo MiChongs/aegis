@@ -2,65 +2,161 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"aegis/internal/config"
 	"aegis/pkg/timeutil"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/multitracer"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
-// Postgres 带生命周期治理的连接池句柄。
-//
-// 相比裸 *pgxpool.Pool 多出三件事：
-//  1. 会话级超时（statement / idle_in_transaction / lock）在每条连接建立时就写死，
-//     不依赖调用方自觉——这是「一条慢 SQL 拖垮整个池」的结构性防线；
-//  2. 借出/归还/建连/执行全链路挂了观测装置，泄漏可定位到代码行；
-//  3. Close 走排空流程，而不是把在途查询直接掐断。
+// Profile 连接池的用途。用途决定会话参数与池的大小，同一个进程里两种用途各开各的池。
+type Profile string
+
+const (
+	// ProfileApp 业务请求与后台任务：语句、锁、空闲事务都有上限，一条慢 SQL 拖不垮整个池
+	ProfileApp Profile = "app"
+	// ProfileMaintenance 迁移与命令行任务：建索引、改表、回填可能要很久，语句不限时，等锁等得更久；
+	// 可以用单独的 DSN（表的属主），业务连接因此可以换成最小权限角色
+	ProfileMaintenance Profile = "maintenance"
+)
+
+// Options 打开一个连接池
+type Options struct {
+	Postgres config.PostgresConfig
+	// Database 监测配置；零值时只做计数，不抓借出现场
+	Database config.DatabaseConfig
+	Profile  Profile
+	Log      *zap.Logger
+	// Tracing 给每条语句建 OpenTelemetry span（不带参数值）
+	Tracing bool
+}
+
+// Postgres 一个连接池及其监测与安全体检结果
 type Postgres struct {
-	Pool       *pgxpool.Pool
-	Instrument *PoolInstrument
-	cfg        config.PostgresConfig
-	dbCfg      config.DatabaseConfig
-	log        *zap.Logger
+	Pool    *pgxpool.Pool
+	Monitor *Monitor
+	Profile Profile
+	// Posture 打开时的安全体检（当前角色、TLS、连接余量），见 posture.go
+	Posture Posture
+
+	cfg   config.PostgresConfig
+	dbCfg config.DatabaseConfig
+	log   *zap.Logger
+
+	// release 共享池的引用计数（见 SharedPostgres）；nil = 独占
+	release   func() bool
+	closeOnce sync.Once
 }
 
-// NewPostgres 兼容旧签名：只建池，不带观测。
-// 迁移期保留给仅需连接的场景（CLI 命令、一次性任务）。
-func NewPostgres(ctx context.Context, cfg config.PostgresConfig) (*pgxpool.Pool, error) {
-	handle, err := NewPostgresWithLifecycle(ctx, cfg, config.DatabaseConfig{}, nil)
-	if err != nil {
-		return nil, err
-	}
-	return handle.Pool, nil
-}
+// ErrSuperuser 业务连接是超级用户而配置要求拒绝
+var ErrSuperuser = errors.New("db: 业务连接以超级用户登录（POSTGRES_REFUSE_SUPERUSER=true）")
 
-// NewPostgresWithLifecycle 建池并挂载完整生命周期治理。
-func NewPostgresWithLifecycle(ctx context.Context, cfg config.PostgresConfig, dbCfg config.DatabaseConfig, log *zap.Logger) (*Postgres, error) {
+// OpenPostgres 建池：会话参数、池容量、监测、链路追踪、安全体检、预热
+func OpenPostgres(ctx context.Context, opts Options) (*Postgres, error) {
+	log := opts.Log
 	if log == nil {
 		log = zap.NewNop()
 	}
-	poolCfg, err := pgxpool.ParseConfig(cfg.DSN)
+	profile := opts.Profile
+	if profile == "" {
+		profile = ProfileApp
+	}
+	cfg := opts.Postgres
+	poolCfg, err := poolConfig(cfg, profile)
 	if err != nil {
 		return nil, err
 	}
+	dbCfg := opts.Database
+	if profile == ProfileMaintenance {
+		// 维护任务短命、并发低：只计数，不抓借出现场
+		dbCfg.TrackAcquireStack = false
+	}
+	monitor := NewMonitor(log.Named("db"), dbCfg)
+	monitor.attach(poolCfg)
+	poolCfg.ConnConfig.Tracer = newTracer(monitor, opts.Tracing)
+
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return nil, err
+	}
+	p := &Postgres{Pool: pool, Monitor: monitor, Profile: profile, cfg: cfg, dbCfg: dbCfg, log: log}
+
+	postureCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	p.Posture, err = inspectPosture(postureCtx, pool, profile, poolCfg)
+	cancel()
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("连接数据库失败：%w", err)
+	}
+	for _, w := range p.Posture.Warnings {
+		log.Warn("数据库连接安全体检", zap.String("profile", string(profile)), zap.String("warning", w))
+	}
+	if profile == ProfileApp && cfg.RefuseSuperuser && p.Posture.Superuser {
+		pool.Close()
+		return nil, ErrSuperuser
+	}
+
+	if profile == ProfileApp && opts.Database.WarmupOnStart {
+		if err := p.Warmup(ctx); err != nil {
+			// 预热失败不阻断启动：连接会在首次请求时按需建立
+			log.Warn("数据库连接池预热未完成", zap.Error(err))
+		}
+	}
+	log.Info("数据库连接池已就绪",
+		zap.String("profile", string(profile)),
+		zap.String("role", p.Posture.CurrentUser),
+		zap.Bool("tls", p.Posture.TLS),
+		zap.Int32("maxConns", poolCfg.MaxConns),
+		zap.Int32("minConns", poolCfg.MinConns),
+		zap.String("statementTimeout", poolCfg.ConnConfig.RuntimeParams["statement_timeout"]),
+	)
+	return p, nil
+}
+
+// poolConfig 按用途生成池配置
+func poolConfig(cfg config.PostgresConfig, profile Profile) (*pgxpool.Config, error) {
+	dsn := cfg.DSN
+	if profile == ProfileMaintenance && strings.TrimSpace(cfg.MaintenanceDSN) != "" {
+		dsn = cfg.MaintenanceDSN
+	}
+	if strings.TrimSpace(dsn) == "" {
+		return nil, errors.New("db: 没有配置 POSTGRES_DSN")
+	}
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		// pgx 的解析错误会把整个连接串（含密码）带出来，这里只说是哪一项
+		return nil, fmt.Errorf("db: 连接串格式不对（%s）", redactDSNError(err))
+	}
 
 	// ── 池容量与连接寿命 ──
-	poolCfg.MaxConns = cfg.MaxConns
-	poolCfg.MinConns = cfg.MinConns
-	poolCfg.MaxConnLifetime = cfg.MaxConnLifetime
+	switch profile {
+	case ProfileMaintenance:
+		poolCfg.MaxConns = max(cfg.MaintenanceMaxConns, 1)
+		poolCfg.MinConns = 0
+	default:
+		poolCfg.MaxConns = max(cfg.MaxConns, 1)
+		poolCfg.MinConns = min(max(cfg.MinConns, 0), poolCfg.MaxConns)
+	}
+	if cfg.MaxConnLifetime > 0 {
+		poolCfg.MaxConnLifetime = cfg.MaxConnLifetime
+	}
 	if cfg.MaxConnLifetimeJitter > 0 {
-		// 抖动让同批建立的连接错峰到期，避免整池同时重连造成周期性抖动
+		// 抖动让同批建立的连接错峰到期，避免整池同时重连
 		poolCfg.MaxConnLifetimeJitter = cfg.MaxConnLifetimeJitter
 	}
+	poolCfg.MaxConnIdleTime = 5 * time.Minute
 	if cfg.MaxConnIdleTime > 0 {
 		poolCfg.MaxConnIdleTime = cfg.MaxConnIdleTime
-	} else {
-		poolCfg.MaxConnIdleTime = 5 * time.Minute
 	}
 	if cfg.HealthCheckPeriod > 0 {
 		poolCfg.HealthCheckPeriod = cfg.HealthCheckPeriod
@@ -68,99 +164,86 @@ func NewPostgresWithLifecycle(ctx context.Context, cfg config.PostgresConfig, db
 	if cfg.ConnectTimeout > 0 {
 		poolCfg.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
 	}
+	// 连接放了一会儿再借出时先 ping：探测超时给足一秒，不让一条半死的连接卡住请求
+	poolCfg.PingTimeout = time.Second
 
-	// ── 会话级参数：在连接建立时随启动包下发，对该连接上的所有语句生效 ──
-	if poolCfg.ConnConfig.RuntimeParams == nil {
-		poolCfg.ConnConfig.RuntimeParams = map[string]string{}
+	// ── 会话参数：随启动包下发，对这条连接上的所有语句生效 ──
+	params := poolCfg.ConnConfig.RuntimeParams
+	if params == nil {
+		params = map[string]string{}
+		poolCfg.ConnConfig.RuntimeParams = params
 	}
-	sessionTimezone := strings.TrimSpace(cfg.SessionTimezone)
-	if sessionTimezone == "" {
-		sessionTimezone = "UTC"
+	tz := strings.TrimSpace(cfg.SessionTimezone)
+	if tz == "" {
+		tz = "UTC"
 	}
-	if loc, err := timeutil.LoadLocation(sessionTimezone); err == nil {
-		sessionTimezone = loc.String()
+	if loc, err := timeutil.LoadLocation(tz); err == nil {
+		tz = loc.String()
 	}
-	poolCfg.ConnConfig.RuntimeParams["timezone"] = sessionTimezone
-	if name := strings.TrimSpace(cfg.ApplicationName); name != "" {
-		// application_name 会出现在 pg_stat_activity，库侧排障时能一眼分清来源
-		poolCfg.ConnConfig.RuntimeParams["application_name"] = name
+	params["timezone"] = tz
+	name := strings.TrimSpace(cfg.ApplicationName)
+	if name == "" {
+		name = "aegis"
 	}
-	if cfg.StatementTimeout > 0 {
-		poolCfg.ConnConfig.RuntimeParams["statement_timeout"] = millis(cfg.StatementTimeout)
+	statement, lock, idleTx := cfg.StatementTimeout, cfg.LockTimeout, cfg.IdleInTxTimeout
+	if profile == ProfileMaintenance {
+		name += "-maintenance"
+		statement, lock = cfg.MaintenanceStatementTimeout, cfg.MaintenanceLockTimeout
+		// 迁移在事务里逐条执行，语句之间不会空等；仍然给一个上限，免得命令行进程挂住时事务一直开着
+		idleTx = max(idleTx, 10*time.Minute)
 	}
-	if cfg.IdleInTxTimeout > 0 {
-		poolCfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = millis(cfg.IdleInTxTimeout)
-	}
-	if cfg.LockTimeout > 0 {
-		poolCfg.ConnConfig.RuntimeParams["lock_timeout"] = millis(cfg.LockTimeout)
-	}
-
-	instrument := NewPoolInstrument(log, dbCfg)
-	attachInstrument(poolCfg, instrument)
-
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		return nil, err
-	}
-	handle := &Postgres{Pool: pool, Instrument: instrument, cfg: cfg, dbCfg: dbCfg, log: log}
-
-	if dbCfg.WarmupOnStart {
-		if err := handle.Warmup(ctx); err != nil {
-			// 预热失败不阻断启动：连接会在首次请求时按需建立
-			log.Warn("数据库连接池预热未完成", zap.Error(err))
-		}
-	}
-	log.Info("数据库连接池已就绪",
-		zap.Int32("maxConns", poolCfg.MaxConns),
-		zap.Int32("minConns", poolCfg.MinConns),
-		zap.Duration("maxConnLifetime", poolCfg.MaxConnLifetime),
-		zap.Duration("maxConnIdleTime", poolCfg.MaxConnIdleTime),
-		zap.Duration("statementTimeout", cfg.StatementTimeout),
-		zap.Duration("idleInTxTimeout", cfg.IdleInTxTimeout),
-	)
-	return handle, nil
+	// application_name 出现在 pg_stat_activity，库侧一眼能分清是哪种连接
+	params["application_name"] = name
+	params["statement_timeout"] = millis(statement)
+	params["lock_timeout"] = millis(lock)
+	params["idle_in_transaction_session_timeout"] = millis(idleTx)
+	return poolCfg, nil
 }
 
-// Warmup 预热到 MinConns：把建连成本从「首个用户请求」挪到启动阶段。
+// newTracer 监测与 OpenTelemetry 两个追踪器合在一起（pgx 自带的 multitracer）
+func newTracer(monitor *Monitor, tracing bool) pgx.QueryTracer {
+	if !tracing {
+		return monitor
+	}
+	// 不带参数值：参数里有密码摘要、手机号、验证码；span 名只取 SQL 的第一个关键字，避免基数爆炸；
+	// 借出连接不单独建 span（每个请求都有，只会淹没真正的语句）
+	otel := otelpgx.NewTracer(otelpgx.WithTrimSQLInSpanName(), otelpgx.WithDisableQuerySpanNamePrefix(), otelpgx.WithDisableAcquireTracer())
+	return multitracer.New(monitor, otel)
+}
+
+// Warmup 预热到 MinConns：把建连成本从「首个用户请求」挪到启动阶段
 func (p *Postgres) Warmup(ctx context.Context) error {
-	target := int(p.cfg.MinConns)
+	target := int(p.Pool.Config().MinConns)
 	if target <= 0 {
 		return nil
 	}
 	warmCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-
 	conns := make([]*pgxpool.Conn, 0, target)
 	defer func() {
-		for _, conn := range conns {
-			conn.Release()
+		for _, c := range conns {
+			c.Release()
 		}
 	}()
 	for i := 0; i < target; i++ {
-		conn, err := p.Pool.Acquire(warmCtx)
+		c, err := p.Pool.Acquire(warmCtx)
 		if err != nil {
-			return fmt.Errorf("预热第 %d 条连接失败: %w", i+1, err)
+			return fmt.Errorf("预热第 %d 条连接失败：%w", i+1, err)
 		}
-		if err := conn.Ping(warmCtx); err != nil {
-			return fmt.Errorf("预热第 %d 条连接 Ping 失败: %w", i+1, err)
-		}
-		conns = append(conns, conn)
+		conns = append(conns, c)
 	}
 	p.log.Info("数据库连接池预热完成", zap.Int("conns", len(conns)))
 	return nil
 }
 
-// Ping 健康探测，返回往返耗时。
+// Ping 健康探测，返回往返耗时
 func (p *Postgres) Ping(ctx context.Context) (time.Duration, error) {
 	start := time.Now()
 	err := p.Pool.Ping(ctx)
 	return time.Since(start), err
 }
 
-// Drain 优雅排空：等待在途语句自然结束，超时后再强制关闭。
-//
-// 直接 Close 会切断在途查询，导致收尾阶段出现本可避免的错误日志与半完成写入；
-// 先排空能让绝大多数请求跑完，剩下的才承担被中断的代价。
+// Drain 等在途语句与借出的连接自然结束，超时后返回（随后 Close 会切断剩下的）
 func (p *Postgres) Drain(ctx context.Context) {
 	timeout := p.dbCfg.DrainTimeout
 	if timeout <= 0 {
@@ -169,19 +252,17 @@ func (p *Postgres) Drain(ctx context.Context) {
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
-
 	for {
-		stats := p.Instrument.Stats()
-		if stats.InFlightQueries == 0 && p.Pool.Stat().AcquiredConns() == 0 {
-			p.log.Info("数据库连接池已排空")
+		if p.Pool.Stat().AcquiredConns() == 0 {
+			p.log.Info("数据库连接池已排空", zap.String("profile", string(p.Profile)))
 			return
 		}
 		if time.Now().After(deadline) {
+			stats := p.Monitor.Stats()
 			p.log.Warn("数据库连接池排空超时，强制关闭",
 				zap.Int64("inFlightQueries", stats.InFlightQueries),
 				zap.Int32("acquiredConns", p.Pool.Stat().AcquiredConns()),
-				zap.Duration("timeout", timeout),
-			)
+				zap.Duration("timeout", timeout))
 			return
 		}
 		select {
@@ -192,42 +273,95 @@ func (p *Postgres) Drain(ctx context.Context) {
 	}
 }
 
-// Close 排空后关闭连接池。
+// Close 排空后关闭。共享池（SharedPostgres）只在最后一个使用者关闭时才真正关
 func (p *Postgres) Close(ctx context.Context) {
-	p.Drain(ctx)
-	p.Pool.Close()
-}
-
-// AcquireWithTimeout 带超时的连接获取。
-//
-// 供确实需要长时间独占连接的场景（如 advisory lock、COPY）显式使用，
-// 强制调用方给出上界，避免无限等待把 goroutine 堆起来。
-func (p *Postgres) AcquireWithTimeout(ctx context.Context, timeout time.Duration) (*pgxpool.Conn, error) {
-	if timeout <= 0 {
-		timeout = 5 * time.Second
+	if p == nil {
+		return
 	}
-	acquireCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return p.Pool.Acquire(acquireCtx)
+	if p.release != nil && !p.release() {
+		return
+	}
+	p.closeOnce.Do(func() {
+		p.Drain(ctx)
+		p.Pool.Close()
+	})
 }
 
-// SessionSettings 返回实际下发到每条连接的会话参数，供管理端展示「当前生效值」。
+// SessionSettings 实际下发到每条连接的会话参数（管理端展示「当前生效值」）
 func (p *Postgres) SessionSettings() map[string]string {
-	settings := map[string]string{}
-	for key, value := range p.Pool.Config().ConnConfig.RuntimeParams {
-		settings[key] = value
+	out := map[string]string{}
+	for k, v := range p.Pool.Config().ConnConfig.RuntimeParams {
+		out[k] = v
 	}
-	return settings
-}
-
-// ExplainConn 便于诊断：返回连接在服务端的 backend PID。
-func ExplainConn(conn *pgx.Conn) uint32 {
-	if conn == nil || conn.PgConn() == nil {
-		return 0
-	}
-	return conn.PgConn().PID()
+	return out
 }
 
 func millis(d time.Duration) string {
-	return fmt.Sprintf("%d", d.Milliseconds())
+	if d <= 0 {
+		return "0"
+	}
+	return strconv.FormatInt(d.Milliseconds(), 10)
+}
+
+// redactDSNError 连接串解析错误只保留出错的那一项，不回显连接串
+func redactDSNError(err error) string {
+	msg := err.Error()
+	if i := strings.LastIndex(msg, ": "); i >= 0 {
+		msg = msg[i+2:]
+	}
+	if strings.Contains(msg, "@") || strings.Contains(msg, "password") {
+		return "无法解析"
+	}
+	return msg
+}
+
+// ── 进程内共享 ──
+//
+// unified 模式下 API 与 Worker 在同一个进程里，各自装配时都会要一个业务池、一个 Redis 客户端。
+// 以前各开各的，连接数直接翻倍；现在按用途与连接串共享同一个，引用计数，最后一个使用者关闭时才真正关。
+
+var shared = struct {
+	mu sync.Mutex
+	pg map[string]*sharedPG
+}{pg: map[string]*sharedPG{}}
+
+type sharedPG struct {
+	handle *Postgres
+	refs   int
+}
+
+// SharedPostgres 同用途、同连接串的池在进程内只开一个；每次调用都要对应一次 Close
+func SharedPostgres(ctx context.Context, opts Options) (*Postgres, error) {
+	profile := opts.Profile
+	if profile == "" {
+		profile = ProfileApp
+	}
+	dsn := opts.Postgres.DSN
+	if profile == ProfileMaintenance && opts.Postgres.MaintenanceDSN != "" {
+		dsn = opts.Postgres.MaintenanceDSN
+	}
+	key := string(profile) + "\x00" + dsn
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	if s, ok := shared.pg[key]; ok {
+		s.refs++
+		return s.handle, nil
+	}
+	h, err := OpenPostgres(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	s := &sharedPG{handle: h, refs: 1}
+	h.release = func() bool {
+		shared.mu.Lock()
+		defer shared.mu.Unlock()
+		s.refs--
+		if s.refs > 0 {
+			return false
+		}
+		delete(shared.pg, key)
+		return true
+	}
+	shared.pg[key] = s
+	return h, nil
 }

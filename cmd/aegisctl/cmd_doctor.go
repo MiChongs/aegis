@@ -133,7 +133,8 @@ func ConnBudget(env map[string]string, maxConnections int) Check {
 		}
 		return def
 	}
-	per := atoi("POSTGRES_MAX_CONNS", 40)
+	// 没配时按 config.DefaultPostgresMaxConns 的上限算（每核 2 条，8–16 之间；节点不会小于 8 核）
+	per := atoi("POSTGRES_MAX_CONNS", 16)
 	inst := atoi("AEGIS_API_REPLICAS", 2) + atoi("AEGIS_WORKER_REPLICAS", 2) + 2
 	need := inst * per
 	// 风控、音乐、Temporal 也连这个库，留 40 条余量

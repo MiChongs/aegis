@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"aegis/internal/config"
-	"aegis/internal/db"
 	pgrepo "aegis/internal/repository/postgres"
 	"aegis/pkg/progressutil"
 	"aegis/pkg/timeutil"
@@ -95,7 +94,7 @@ func RunGenerateMockUsers(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	pool, err := db.NewPostgres(ctx, cfg.Postgres)
+	pool, err := maintenancePool(ctx, cfg, nil)
 	if err != nil {
 		return err
 	}

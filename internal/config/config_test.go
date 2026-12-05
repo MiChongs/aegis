@@ -129,7 +129,7 @@ func TestLoadWithViperParsesTrustedProxies(t *testing.T) {
 }
 
 func TestDefaultPostgresMaxConns(t *testing.T) {
-	for procs, want := range map[int]int32{1: 16, 4: 16, 8: 32, 10: 40, 64: 40} {
+	for procs, want := range map[int]int32{1: 8, 4: 8, 6: 12, 8: 16, 56: 16} {
 		if got := DefaultPostgresMaxConns(procs); got != want {
 			t.Fatalf("%d 核：期望 %d，得到 %d", procs, want, got)
 		}

@@ -193,6 +193,11 @@ func analyzeDBLeaks(metric DatabaseMetrics, suspects []db.ConnLeakSuspect, cfg c
 				break
 			}
 			entry := fmt.Sprintf("PID %d 已持有 %.1fs", suspect.PID, float64(suspect.HeldMs)/1000)
+			if suspect.Query != "" {
+				entry += "，正在执行：" + suspect.Query
+			} else {
+				entry += "，没有在执行语句（拿着连接在做别的事）"
+			}
 			if suspect.Stack != "" {
 				entry += "\n" + suspect.Stack
 			}
@@ -212,6 +217,19 @@ func analyzeDBLeaks(metric DatabaseMetrics, suspects []db.ConnLeakSuspect, cfg c
 			Detail: fmt.Sprintf("%d 条连接持有时长超过阈值 %s，池上限 %d。持续下去会耗尽连接池并让新请求全部排队。",
 				len(suspects), cfg.ConnHoldThreshold, metric.Pool.MaxConns),
 			Count: int64(len(suspects)), Evidence: evidence, Advice: advice, DetectedAt: now,
+		})
+	}
+
+	// 会话污染：有代码在池化连接上留下了会话级状态，连接层已在归还时销毁这些连接（不会串到别的请求）
+	if n := metric.Instrument.DirtyDiscards; n > 0 {
+		findings = append(findings, DBLeakFinding{
+			Kind: LeakKindPool, Severity: LeakSeverityInfo,
+			Title: "有语句在连接上留下了会话级状态",
+			Detail: fmt.Sprintf("启动以来 %d 条连接因此在归还时被销毁，最近一次的原因：%s。状态没有串到别的请求，但每次都要多建一条连接。",
+				n, metric.Instrument.LastDirtyReason),
+			Count:      n,
+			Advice:     "改成事务内的 SET LOCAL、pg_advisory_xact_lock，或用 cluster.WithAdvisoryLock 这类专门的辅助函数；一次性的迁移与启动任务可以忽略。",
+			DetectedAt: now,
 		})
 	}
 

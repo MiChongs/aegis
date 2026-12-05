@@ -184,7 +184,8 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		zap.Int("rules", len(cfg.Egress.Rules)),
 		zap.Bool("owner", ownsEgress),
 	)
-	pgHandle, err := db.NewPostgresWithLifecycle(ctx, cfg.Postgres, cfg.Database, log)
+	// 业务连接池：unified 模式下与 Worker 共用同一个（db.SharedPostgres）
+	pgHandle, err := db.SharedPostgres(ctx, db.Options{Postgres: cfg.Postgres, Database: cfg.Database, Profile: db.ProfileApp, Log: log, Tracing: cfg.Tracing.Enabled})
 	if err != nil {
 		return nil, err
 	}
@@ -193,14 +194,15 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 自动执行数据库迁移。集群部署设 MIGRATE_ON_BOOT=false，由发布前的 migrate 任务负责；
 	// 即便多个副本都开着它也是安全的：迁移在 advisory lock 下排队、按版本表跳过。
 	if cfg.Cluster.MigrateOnBoot {
-		if err := autoMigrate(ctx, postgres, log); err != nil {
+		if err := autoMigrate(ctx, cfg, log); err != nil {
 			log.Warn("自动迁移失败", zap.Error(err))
 		}
 	} else {
 		log.Info("已关闭启动时自动迁移（MIGRATE_ON_BOOT=false），由发布流程执行 migrate")
 	}
-	redisClient := db.NewRedis(ctx, cfg.Redis)
-	if err := redisClient.Ping(ctx).Err(); err != nil {
+	redisClient, err := db.OpenRedis(ctx, cfg.Redis, cfg.Tracing.Enabled)
+	if err != nil {
+		pgHandle.Close(ctx)
 		return nil, err
 	}
 	natsConn, js, err := db.NewNATS(ctx, cfg.NATS)
@@ -236,7 +238,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	sessions := redisrepo.NewSessionRepository(redisClient, cfg.Redis.KeyPrefix)
@@ -249,7 +251,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	appService := service.NewAppService(log, pg, sessions)
@@ -276,7 +278,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	// 广播接上之后，任一实例改了角色/策略，其余实例立刻重载。
@@ -291,7 +293,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	adminService.SetSecurityService(securityService)
@@ -314,7 +316,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	realtimeService.SetAdminService(adminService)
@@ -402,7 +404,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	// 默认封禁响应模式以防火墙当前生效的设置为准（控制台改的存在库里），不是环境变量：
@@ -454,7 +456,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	if err := egressService.Initialize(ctx); err != nil {
@@ -466,7 +468,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	// 内置插件：流量管理的配置在这里加载完，服务开始监听前请求链路就已按规则整形
@@ -854,7 +856,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 	// 客户端 IP 判定器要在路由之前建好：配置写错时应当**启动即失败**，
@@ -867,7 +869,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, fmt.Errorf("客户端 IP 判定配置无效: %w", err)
 	}
 	logClientIPResolution(log, clientIPResolver)
@@ -999,7 +1001,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
-		postgres.Close()
+		pgHandle.Close(context.Background())
 		return nil, err
 	}
 

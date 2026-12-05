@@ -43,6 +43,9 @@ export type InstrumentStats = {
   oldestCheckoutMs: number;
   oldestInFlightMs: number;
   trackAcquireStack: boolean;
+  /** 因语句留下会话级状态（SET、会话锁……）在归还时被销毁的连接数 */
+  dirtyDiscards: number;
+  lastDirtyReason?: string;
 };
 
 /** 服务端（PostgreSQL）视角的聚合指标 */
@@ -165,7 +168,30 @@ export type ConnLeakSuspect = {
   heldMs: number;
   since: string;
   stack?: string;
+  /** 借出期间正在执行的语句（空 = 拿着连接在做别的事） */
+  query?: string;
   reported: boolean;
+};
+
+/** 连接池打开时的安全体检 */
+export type DatabasePosture = {
+  profile: string;
+  currentUser: string;
+  superuser: boolean;
+  createRole: boolean;
+  bypassRls: boolean;
+  readAllStats: boolean;
+  signalOthers: boolean;
+  tls: boolean;
+  tlsVersion?: string;
+  host: string;
+  privateHost: boolean;
+  serverMaxConnections: number;
+  reservedConnections: number;
+  poolMaxConns: number;
+  statementTimeoutMs: number;
+  serverVersion: string;
+  warnings: string[] | null;
 };
 
 export type DatabaseAlert = {
@@ -207,6 +233,7 @@ export type DatabaseSnapshot = {
   inFlight: InFlightQuery[];
   leakSuspects: ConnLeakSuspect[];
   lifecycle: DatabaseLifecycleView;
+  posture?: DatabasePosture;
 };
 
 export type DBSession = {

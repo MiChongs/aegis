@@ -655,6 +655,18 @@ type PostgresConfig struct {
 	LockTimeout time.Duration
 	// ApplicationName 写入 pg_stat_activity.application_name，便于在库侧区分来源
 	ApplicationName string
+
+	// 维护用途（迁移、命令行导入、分区维护之外的一次性任务）的连接，见 db.ProfileMaintenance。
+	// MaintenanceDSN 为空时用 DSN。业务连接改用最小权限角色后，这里填表的属主（docs/database.md「连接角色」）。
+	MaintenanceDSN string
+	// MaintenanceMaxConns 维护连接池上限（迁移逐个文件执行，几条就够）
+	MaintenanceMaxConns int32
+	// MaintenanceStatementTimeout 维护连接的 statement_timeout，0 = 不限制（建大表索引、回填可能要几十分钟）
+	MaintenanceStatementTimeout time.Duration
+	// MaintenanceLockTimeout 维护连接的 lock_timeout：改表要等业务事务放锁，比业务连接等得久
+	MaintenanceLockTimeout time.Duration
+	// RefuseSuperuser 业务连接以超级用户登录时拒绝启动（切到最小权限角色之后打开）
+	RefuseSuperuser bool
 }
 
 // DatabaseConfig 数据库可观测性与泄漏治理配置。
@@ -710,6 +722,27 @@ type RedisConfig struct {
 	Password  string
 	DB        int
 	KeyPrefix string
+	// Username Redis 6+ 的 ACL 用户名（空 = default 用户，只用密码）
+	Username string
+	// TLS 连接走 TLS（托管 Redis、跨机房）；TLSServerName 为空时按 Addr 的主机名校验证书
+	TLS           bool
+	TLSServerName string
+	// PoolSize 每个进程的连接上限（go-redis 默认每核 10 条，56 核就是 560 条）；0 = DefaultRedisPoolSize
+	PoolSize     int
+	MinIdleConns int
+	// 建连、读、写、等池里连接的超时
+	DialTimeout  time.Duration
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	PoolTimeout  time.Duration
+	// ConnMaxIdleTime 空闲连接回收时间
+	ConnMaxIdleTime time.Duration
+}
+
+// DefaultRedisPoolSize 没配 REDIS_POOL_SIZE 时的连接上限：每核 4 条，16–64 之间。
+// Redis 单线程处理命令，连接再多也不会更快，只会多占文件描述符和服务端内存。
+func DefaultRedisPoolSize(procs int) int {
+	return min(max(4*procs, 16), 64)
 }
 
 // PaymentReceiptConfig 支付凭证（收据 / 账单 / 退款凭证）导出配置。
@@ -1120,6 +1153,12 @@ func loadWithViper(v *viper.Viper) (Config, error) {
 			IdleInTxTimeout:       getDuration(v, "POSTGRES_IDLE_IN_TX_TIMEOUT", 60*time.Second),
 			LockTimeout:           getDuration(v, "POSTGRES_LOCK_TIMEOUT", 10*time.Second),
 			ApplicationName:       firstNonEmptyStr(v.GetString("POSTGRES_APPLICATION_NAME"), "aegis"),
+
+			MaintenanceDSN:              v.GetString("POSTGRES_MAINTENANCE_DSN"),
+			MaintenanceMaxConns:         int32(v.GetInt("POSTGRES_MAINTENANCE_MAX_CONNS")),
+			MaintenanceStatementTimeout: getDuration(v, "POSTGRES_MAINTENANCE_STATEMENT_TIMEOUT", 0),
+			MaintenanceLockTimeout:      getDuration(v, "POSTGRES_MAINTENANCE_LOCK_TIMEOUT", time.Minute),
+			RefuseSuperuser:             getBool(v, "POSTGRES_REFUSE_SUPERUSER", false),
 		},
 		Database: DatabaseConfig{
 			MonitorEnabled:         getBool(v, "DB_MONITOR_ENABLED", true),
@@ -1149,6 +1188,17 @@ func loadWithViper(v *viper.Viper) (Config, error) {
 			Password:  v.GetString("REDIS_PASSWORD"),
 			DB:        v.GetInt("REDIS_DB"),
 			KeyPrefix: v.GetString("REDIS_KEY_PREFIX"),
+
+			Username:        v.GetString("REDIS_USERNAME"),
+			TLS:             getBool(v, "REDIS_TLS", false),
+			TLSServerName:   v.GetString("REDIS_TLS_SERVER_NAME"),
+			PoolSize:        v.GetInt("REDIS_POOL_SIZE"),
+			MinIdleConns:    v.GetInt("REDIS_MIN_IDLE_CONNS"),
+			DialTimeout:     getDuration(v, "REDIS_DIAL_TIMEOUT", 3*time.Second),
+			ReadTimeout:     getDuration(v, "REDIS_READ_TIMEOUT", 2*time.Second),
+			WriteTimeout:    getDuration(v, "REDIS_WRITE_TIMEOUT", 2*time.Second),
+			PoolTimeout:     getDuration(v, "REDIS_POOL_TIMEOUT", 3*time.Second),
+			ConnMaxIdleTime: getDuration(v, "REDIS_CONN_MAX_IDLE_TIME", 5*time.Minute),
 		},
 		PaymentReceipt: PaymentReceiptConfig{
 			RootDir:               v.GetString("PAYMENT_RECEIPT_ROOT_DIR"),
@@ -1698,7 +1748,16 @@ func setDefaults(cfg *Config) {
 		cfg.Postgres.MaxConns = DefaultPostgresMaxConns(runtime.GOMAXPROCS(0))
 	}
 	if cfg.Postgres.MinConns == 0 {
-		cfg.Postgres.MinConns = 4
+		cfg.Postgres.MinConns = 2
+	}
+	if cfg.Postgres.MaintenanceMaxConns <= 0 {
+		cfg.Postgres.MaintenanceMaxConns = DefaultPostgresMaintenanceMaxConns
+	}
+	if cfg.Redis.PoolSize <= 0 {
+		cfg.Redis.PoolSize = DefaultRedisPoolSize(runtime.GOMAXPROCS(0))
+	}
+	if cfg.Redis.MinIdleConns < 0 || cfg.Redis.MinIdleConns > cfg.Redis.PoolSize {
+		cfg.Redis.MinIdleConns = 0
 	}
 	if cfg.Postgres.MaxConnLifetime == 0 {
 		cfg.Postgres.MaxConnLifetime = 30 * time.Minute
@@ -1996,11 +2055,16 @@ func parseFloatEnv(raw string, fallback float64) float64 {
 	return fallback
 }
 
-// DefaultPostgresMaxConns 没配 POSTGRES_MAX_CONNS 时的连接池上限：每核 4 条，16–40 之间。
+// DefaultPostgresMaxConns 没配 POSTGRES_MAX_CONNS 时每个实例的连接池上限：每核 2 条，8–16 之间。
 //
-// 以前固定 10 条，整站所有功能共用：一个人并发抽奖、每个请求都在库里等锁时，10 条一下就被占满，
-// 别的请求全在池外排队超时（2026-11-08）。上限 40 是给滚动发布留的：新旧两个实例同时在线时是 80 条，
-// 仍在 Postgres 默认 max_connections=100 之内。库侧调大 max_connections 之后可以用环境变量再往上调。
+// 上限按「整个库能给出多少条」来定，不按本机核数往上涨：库的 max_connections 是所有实例、Temporal、
+// 风控与运维连接共用的。2026-12-05 湖北节点 56 核，旧公式（每核 4 条、封顶 40）让 2 个 API 加 2 个 Worker
+// 理论上要 160 条，加上 Temporal 把 max_connections=100 占满，新连接全被拒。
+// 16 条在一台机器上并发够用：Postgres 的吞吐在活跃连接数约为库机核数两倍时就饱和，再多只会排队抢锁。
+// 部署 N 个实例时，N × 本值加上其它客户端要小于 max_connections 减去保留连接。
 func DefaultPostgresMaxConns(procs int) int32 {
-	return int32(min(max(4*procs, 16), 40))
+	return int32(min(max(2*procs, 8), 16))
 }
+
+// DefaultPostgresMaintenanceMaxConns 维护连接池默认上限
+const DefaultPostgresMaintenanceMaxConns = 4

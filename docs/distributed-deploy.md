@@ -216,7 +216,7 @@ aegisctl scale aegis-console=1 --no-persist     # 只改运行中的，下次 de
 
 可扩缩的只有 aegis-api、aegis-worker、aegis-console、listen-together；默认同时写回 cluster.env 的 `AEGIS_*_REPLICAS`，下次 deploy 保持。aegis-api、aegis-worker 的副本数不要低于 2：它们按槽位先停后起，只有 1 个副本时发布期间会短暂中断。`AEGIS_API_MAX_PER_NODE` 限制单节点上的副本数，单节点集群要不小于副本数。
 
-扩副本前算一下 Postgres 连接：`(api + worker + 2) × POSTGRES_MAX_CONNS`，再加风控、音乐、Temporal 约 40 条，要小于 `max_connections`（tuning.sql 是 200）。`aegisctl doctor` 会按线上的 max_connections 算。
+扩副本前算一下 Postgres 连接：`(api + worker + 2) × POSTGRES_MAX_CONNS`（不配时 16），再加风控、音乐、Temporal 约 40 条，要小于 `max_connections`（tuning.sql 是 200）。`aegisctl doctor` 会按线上的 max_connections 算。
 
 ## 9. 看状态
 

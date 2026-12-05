@@ -25,7 +25,8 @@ func WithAdvisoryLock(ctx context.Context, pool *pgxpool.Pool, key string, fn fu
 		return fmt.Errorf("cluster: 获取 advisory lock %q 失败: %w", key, err)
 	}
 	defer func() {
-		// 用独立的 ctx 解锁：调用方 ctx 已取消时也要把锁还掉，否则这条连接回池后锁还挂着。
+		// 用独立的 ctx 解锁，让排队的实例尽快拿到锁。解锁失败也不会把锁带回池里：连接层把执行过会话级
+		// advisory lock 的连接视为被污染，归还时销毁，服务端随会话结束释放全部会话锁（internal/db/session.go）。
 		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key)
 	}()
 	return fn(ctx, conn)

@@ -17,12 +17,71 @@
 
 ## 连接池
 
-- `POSTGRES_MAX_CONNS` 不配时按每核 4 条，16–40 之间（`config.DefaultPostgresMaxConns`）；`POSTGRES_MIN_CONNS` 默认 4。
-  上限 40 是给滚动发布留的：新旧两个实例同时在线是 80 条，库的 `max_connections` 要大于它（见「库侧参数」）。
-- 会话级超时在建连时写死（`internal/db/postgres.go`）：语句 30 秒、事务里发呆 60 秒、等锁 10 秒。
-  抽奖事务把等锁压到 3 秒（`set_config('lock_timeout', '3s', true)`）。
+连接层在 `internal/db`：`OpenPostgres` 按用途建池，`Monitor` 看住每条连接，`posture.go` 在建池时做安全体检。
+
+**两种用途**（`db.Profile`），同一进程里各开各的池：
+
+| 用途 | 谁用 | 会话参数 | 容量 |
+| --- | --- | --- | --- |
+| `app` | 业务请求与后台任务 | 语句 30 秒、等锁 10 秒、事务里发呆 60 秒 | `POSTGRES_MAX_CONNS`，不配时每核 2 条、8–16 之间 |
+| `maintenance` | 迁移、`aegis-server` 的命令行任务、启动时的自动迁移 | 语句不限时、等锁 1 分钟、事务里发呆 10 分钟 | `POSTGRES_MAINTENANCE_MAX_CONNS`，默认 4 |
+
+维护连接用 `POSTGRES_MAINTENANCE_DSN`（不配时同 `POSTGRES_DSN`），`application_name` 是 `aegis-maintenance`。
+以前迁移和业务共用一套参数，建大表索引、改表会被 30 秒语句超时与 10 秒等锁中途打断。
+抽奖事务把等锁压到 3 秒（`set_config('lock_timeout', '3s', true)`）。
+
+- **上限按整个库能给多少定**：库的 `max_connections` 是所有实例、Temporal、风控、运维共用的。
+  部署 N 个实例时 N × `POSTGRES_MAX_CONNS` 加上其它客户端要小于 `max_connections` 减保留连接；建池时的体检超过一半会告警，`aegisctl doctor` 按线上值核算。
+  2026-12-05 湖北节点 56 核，旧公式（每核 4 条、封顶 40）让 4 个实例理论上要 160 条，加 Temporal 把 `max_connections=100` 占满。
+- **unified 模式共用一个池**：API 与 Worker 在同一进程时，`db.SharedPostgres` 按用途与连接串只开一个，引用计数，最后一个使用者关闭时才关。
 - **持有一条连接时不能再从同一个池借第二条**：池满时每个持有者都在等第二条，整个池死锁。
   `TestLotteryScaleIntegration` 用只有 4 条连接的池并发抽限量奖品，专门守这一条。
+
+### 会话污染
+
+池化连接轮流借给不同请求。一条 `SET statement_timeout = 0`、一把会话级 advisory lock、一次 `LISTEN`、一张临时表、
+一次 `DISCARD ALL`，都会跟着连接回到池里，下一个请求拿到的连接就没了超时保护、撞上别人没放的锁、或者预备语句缓存失效。
+`Monitor` 在每条语句开始时判断（`session.go`），留下会话状态的连接**归还时销毁**，由池补一条新连接；
+事务内的 `SET LOCAL`、`pg_advisory_xact_lock` 随事务结束失效，不算。管理端「数据库」页的「会话污染销毁」与泄漏检测里能看到次数和最近的原因。
+`cluster.WithAdvisoryLock` 用会话锁给迁移排队，用完那条连接就会被销毁，解锁语句失败也不会把锁留在池里。
+
+### 监测的开销
+
+`Monitor` 按连接存现场：连接表只在建连与销毁时写，借出、归还、每条语句只读表加一把没人争的连接级锁。
+借出现场（`DB_TRACK_ACQUIRE_STACK`，默认开）只用 `runtime.Callers` 记程序计数器，报告泄漏时才解析成函数与行号。
+同一组压测（16 条连接并发 `SELECT 1`，`BenchmarkParallelSelect`）：
+
+| | 每次查询 | 分配 |
+| --- | --- | --- |
+| 旧实现，抓借出现场 | 18.6 µs | 19.7 KB / 23 次 |
+| 旧实现，不抓 | 6 µs | 941 B / 16 次 |
+| 现实现，抓借出现场 | 7.3 µs | 637 B / 11 次 |
+
+开着链路追踪（`TRACING_ENABLED`）时每条语句另有一个 OpenTelemetry span（`otelpgx`，不带参数值，借出连接不建 span）；Redis 同样接了 `redisotel`，只记命令名。
+
+## 连接角色
+
+建池时查一次当前角色、是否加密、库侧连接余量（`posture.go`），有问题时启动日志逐条告警，管理端「数据库 → 连接安全」页展示。
+
+**业务连接不能是超级用户**：超级用户下一处 SQL 注入就能 `COPY ... TO PROGRAM` 在数据库主机上执行命令、读写任意文件。
+`deploy/docker/postgres/app-role.sql` 建最小权限角色 `aegis_app`：读写全部业务表与序列、调用函数、看全部会话（`pg_read_all_stats`）、
+结束非超级用户会话（`pg_signal_backend`）；不能建表、改表、删表、建角色、读写服务器文件。之后迁移新建的表靠默认权限自动授予。
+运行时要建表、删表的只有登录地理的月分区，交给以属主身份执行的 `ensure_login_geo_partition`、`drop_login_geo_partitions_before`（迁移 000190，search_path 固定、收回了 PUBLIC 的调用权）。
+`TestAppRoleLeastPrivilege` 在新库里按这个顺序准备，再以 `aegis_app` 逐项核对能做什么、不能做什么。
+
+切换步骤：
+
+1. 以属主执行 `app-role.sql`（可重复执行），再 `\password aegis_app` 设口令。
+2. `POSTGRES_MAINTENANCE_DSN` 填原来的属主连接串，`POSTGRES_DSN` 换成 `aegis_app`，发布。
+3. 启动日志没有「数据库连接安全体检」告警、管理端「连接安全」页全绿之后，设 `POSTGRES_REFUSE_SUPERUSER=true`：此后业务连接一旦又被配成超级用户，进程拒绝启动。
+
+连接串不在内网（`privateHost`：本机、私网地址、不带点的集群服务名）时必须加密，否则体检告警；跨公网的连接串用 `sslmode=verify-full`。
+
+## Redis 客户端
+
+`db.OpenRedis`：每个进程的连接上限 `REDIS_POOL_SIZE`（不配时每核 4 条、16–64 之间；go-redis 自己的默认是每核 10 条，56 核就是 560 条），
+`ContextTimeoutEnabled` 让请求的截止时间同样约束 Redis 读写，支持 ACL 用户名（`REDIS_USERNAME`）与 TLS（`REDIS_TLS`，最低 1.2）。
+超时：建连 3 秒、读写 2 秒、等池里的连接 3 秒，分别可用 `REDIS_DIAL_TIMEOUT`、`REDIS_READ_TIMEOUT`、`REDIS_WRITE_TIMEOUT`、`REDIS_POOL_TIMEOUT` 调。
 
 ## 行锁纪律
 
@@ -75,7 +134,7 @@ JetStream 默认每 2 分钟把文件存储刷一次盘（`sync_interval`），�
 
 ## 容量
 
-单机（本机 Docker Postgres 17、连接池 40 条）的抽奖压测：单抽约 2300–3400 次/秒、十连抽约 3300–5300 次/秒，
+单机（本机 Docker Postgres 17、连接池 40 条，2026-11 的测量）的抽奖压测：单抽约 2300–3400 次/秒、十连抽约 3300–5300 次/秒，
 比改造前快 1.5–1.9 倍（`TestLotteryLoad`，与改造前的代码在同一时段交替跑，见 docs/lottery.md）。
 抽奖事务里互不依赖的读都走 pgx 的批量管道（`repository/postgres/pgpipe.go`），单抽 7 次往返。
 「200 万人」指的是用户规模：抽奖、风控留痕的每一步开销都与用户数和历史记录数无关（计数 O(1)、分片无热点），

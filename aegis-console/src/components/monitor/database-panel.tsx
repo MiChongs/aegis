@@ -12,6 +12,7 @@ import {
   Loader2,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Timer,
   Wrench,
   XCircle,
@@ -20,6 +21,7 @@ import {
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api-client";
 import type {
+  DatabasePosture,
   DBLeakFinding,
   DBSession,
   LeakSeverity,
@@ -167,6 +169,11 @@ export function DatabasePanel() {
             <Badge variant="success" size="sm">无泄漏迹象</Badge>
           )
         )}
+        {snapshot?.posture && (snapshot.posture.warnings?.length ?? 0) > 0 && (
+          <Badge variant={snapshot.posture.superuser ? "danger" : "warning"} size="sm">
+            连接安全 {snapshot.posture.warnings?.length} 项告警
+          </Badge>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <Switch checked={autoRefresh} onCheckedChange={setAutoRefresh} aria-label="自动刷新" />
@@ -227,6 +234,10 @@ export function DatabasePanel() {
             <Gauge className="size-4" />
             生命周期
           </TabsTrigger>
+          <TabsTrigger value="posture">
+            <ShieldCheck className="size-4" />
+            连接安全
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="leak">
@@ -243,6 +254,9 @@ export function DatabasePanel() {
         </TabsContent>
         <TabsContent value="lifecycle">
           <LifecycleSection snapshot={snapshot} />
+        </TabsContent>
+        <TabsContent value="posture">
+          <PostureSection posture={snapshot?.posture} />
         </TabsContent>
       </Tabs>
     </section>
@@ -304,6 +318,11 @@ function MetricGrid({ snapshot }: { snapshot?: import("@/lib/api/database").Data
       value: String(instrument.slowQueries),
       hint: `极慢 ${instrument.verySlowQueries} · 平均 ${instrument.avgQueryMs}ms`,
       warn: instrument.verySlowQueries > 0
+    },
+    {
+      label: "会话污染销毁",
+      value: String(instrument.dirtyDiscards ?? 0),
+      hint: instrument.lastDirtyReason ? `最近：${instrument.lastDirtyReason}` : "没有连接带着会话状态回池"
     },
     {
       label: "库大小",
@@ -781,6 +800,65 @@ function LifecycleSection({ snapshot }: { snapshot?: import("@/lib/api/database"
             </div>
           ))}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function PostureSection({ posture }: { posture?: DatabasePosture }) {
+  if (!posture) {
+    return (
+      <div className="rounded-lg border border-dashed py-10 text-center text-xs text-muted-foreground">
+        暂无连接安全体检结果
+      </div>
+    );
+  }
+  const warnings = posture.warnings ?? [];
+  const yes = (on: boolean) => (on ? "是" : "否");
+  const rows: Array<[string, string, boolean]> = [
+    ["登录角色", posture.currentUser, false],
+    ["超级用户", yes(posture.superuser), posture.superuser],
+    ["可创建角色", yes(posture.createRole), posture.createRole],
+    ["可绕过行级安全", yes(posture.bypassRls), posture.bypassRls],
+    ["可读全部会话", yes(posture.readAllStats), false],
+    ["可结束其他会话", yes(posture.signalOthers), false],
+    ["加密传输", posture.tls ? `是（${posture.tlsVersion ?? "TLS"}）` : posture.privateHost ? "否（内网）" : "否", !posture.tls && !posture.privateHost],
+    ["数据库地址", posture.host || "本机套接字", false],
+    ["语句超时", posture.statementTimeoutMs > 0 ? formatMs(posture.statementTimeoutMs) : "不限", posture.statementTimeoutMs === 0],
+    ["本池上限 / 库可用连接", `${posture.poolMaxConns} / ${posture.serverMaxConnections - posture.reservedConnections}`, false],
+    ["数据库版本", posture.serverVersion, false]
+  ];
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      <div className="rounded-lg border">
+        <div className="border-b px-3 py-2 text-[11px] font-medium text-muted-foreground">业务连接体检</div>
+        <div className="divide-y">
+          {rows.map(([label, value, bad]) => (
+            <div key={label} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+              <span className="text-muted-foreground">{label}</span>
+              <span className={`ml-auto font-mono text-[11px] ${bad ? "text-destructive" : ""}`}>{value}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="rounded-lg border">
+        <div className="border-b px-3 py-2 text-[11px] font-medium text-muted-foreground">告警</div>
+        {warnings.length === 0 ? (
+          <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
+            <CheckCircle2 className="size-4 text-emerald-500" />
+            业务连接使用最小权限角色，传输与连接余量都没有问题
+          </div>
+        ) : (
+          <ul className="divide-y">
+            {warnings.map((warning) => (
+              <li key={warning} className="flex gap-2 px-3 py-2 text-xs leading-relaxed">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-500" />
+                <span>{warning}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );

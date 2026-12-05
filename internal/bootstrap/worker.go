@@ -128,20 +128,20 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 	if err != nil {
 		return nil, fmt.Errorf("出海网关初始化失败: %w", err)
 	}
-	// Worker 同样走带生命周期治理的连接池：会话超时、慢查询追踪、排空关闭一并生效
-	pgHandle, err := db.NewPostgresWithLifecycle(ctx, cfg.Postgres, cfg.Database, log)
+	// 业务连接池：unified 模式下与 API 共用同一个（db.SharedPostgres），Close 按引用计数
+	pgHandle, err := db.SharedPostgres(ctx, db.Options{Postgres: cfg.Postgres, Database: cfg.Database, Profile: db.ProfileApp, Log: log, Tracing: cfg.Tracing.Enabled})
 	if err != nil {
 		return nil, err
 	}
 	postgres := pgHandle.Pool
-	redisClient := db.NewRedis(ctx, cfg.Redis)
-	if err := redisClient.Ping(ctx).Err(); err != nil {
-		postgres.Close()
+	redisClient, err := db.OpenRedis(ctx, cfg.Redis, cfg.Tracing.Enabled)
+	if err != nil {
+		pgHandle.Close(ctx)
 		return nil, err
 	}
 	natsConn, js, err := db.NewNATS(ctx, cfg.NATS)
 	if err != nil {
-		postgres.Close()
+		pgHandle.Close(ctx)
 		_ = redisClient.Close()
 		return nil, err
 	}

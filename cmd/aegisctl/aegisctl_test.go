@@ -875,6 +875,13 @@ func TestCatalogAndScripts(t *testing.T) {
 	if c := ConnBudget(map[string]string{"POSTGRES_MAX_CONNS": "20"}, 200); c.Level != "ok" {
 		t.Fatalf("budget = %+v", c)
 	}
+	// 没配上限时按默认 16 条算：6 个实例 96 条，加 40 超过出厂的 100，在 tuning.sql 的 200 之内
+	if c := ConnBudget(map[string]string{}, 100); c.Level != "warn" {
+		t.Fatalf("默认上限在 max_connections=100 下应提醒：%+v", c)
+	}
+	if c := ConnBudget(map[string]string{}, 200); c.Level != "ok" {
+		t.Fatalf("默认上限在 max_connections=200 下够用：%+v", c)
+	}
 	if displayWidth("中文ab") != 6 || displayWidth("\x1b[31mok\x1b[0m") != 2 {
 		t.Fatal("displayWidth")
 	}

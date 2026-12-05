@@ -25,8 +25,24 @@ import (
 	"go.uber.org/zap"
 )
 
+// maintenancePool 迁移与命令行任务用的连接池（db.ProfileMaintenance）：语句不限时、等锁等得更久，
+// 配了 POSTGRES_MAINTENANCE_DSN 时用表的属主连接。调用方用完 Close。
+func maintenancePool(ctx context.Context, cfg config.Config, log *zap.Logger) (*pgxpool.Pool, error) {
+	handle, err := db.OpenPostgres(ctx, db.Options{Postgres: cfg.Postgres, Profile: db.ProfileMaintenance, Log: log})
+	if err != nil {
+		return nil, err
+	}
+	return handle.Pool, nil
+}
+
 // autoMigrate 启动时执行尚未应用的迁移（失败不阻塞启动）。规则见 migrator.go。
-func autoMigrate(ctx context.Context, pool *pgxpool.Pool, log *zap.Logger) error {
+// 迁移走单独的维护连接：业务连接的 30 秒语句超时与 10 秒等锁会让建索引、改表半途失败。
+func autoMigrate(ctx context.Context, cfg config.Config, log *zap.Logger) error {
+	pool, err := maintenancePool(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
 	report, err := applyMigrations(ctx, pool, log, false, nil)
 	if err != nil {
 		return err
@@ -48,7 +64,7 @@ func RunMigrations(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pool, err := db.NewPostgres(ctx, cfg.Postgres)
+	pool, err := maintenancePool(ctx, cfg, nil)
 	if err != nil {
 		return err
 	}
@@ -327,7 +343,7 @@ func newMigrationService(ctx context.Context) (*service.MigrationService, func()
 	if err != nil {
 		return nil, nil, err
 	}
-	postgres, err := db.NewPostgres(ctx, cfg.Postgres)
+	postgres, err := maintenancePool(ctx, cfg, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -407,7 +423,7 @@ func RunImportDump(ctx context.Context, args []string) error {
 		return err
 	}
 	defer func() { _ = log.Sync() }()
-	postgres, err := db.NewPostgres(ctx, cfg.Postgres)
+	postgres, err := maintenancePool(ctx, cfg, nil)
 	if err != nil {
 		return err
 	}
@@ -553,7 +569,7 @@ func RunPromoteSystemAdmin(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	postgres, err := db.NewPostgres(ctx, cfg.Postgres)
+	postgres, err := maintenancePool(ctx, cfg, nil)
 	if err != nil {
 		return err
 	}

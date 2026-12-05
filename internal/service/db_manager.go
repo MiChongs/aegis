@@ -49,13 +49,13 @@ type RedisPoolMetrics struct {
 
 // DatabaseMetrics 一次采样的完整指标
 type DatabaseMetrics struct {
-	Timestamp  time.Time          `json:"timestamp"`
-	Healthy    bool               `json:"healthy"`
-	PingMs     int64              `json:"pingMs"`
-	Pool       PoolMetrics        `json:"pool"`
-	Instrument db.InstrumentStats `json:"instrument"`
-	Server     ServerMetrics      `json:"server"`
-	Redis      *RedisPoolMetrics  `json:"redis,omitempty"`
+	Timestamp  time.Time         `json:"timestamp"`
+	Healthy    bool              `json:"healthy"`
+	PingMs     int64             `json:"pingMs"`
+	Pool       PoolMetrics       `json:"pool"`
+	Instrument db.MonitorStats   `json:"instrument"`
+	Server     ServerMetrics     `json:"server"`
+	Redis      *RedisPoolMetrics `json:"redis,omitempty"`
 }
 
 // DatabaseAlert 告警条目
@@ -100,6 +100,8 @@ type DatabaseSnapshot struct {
 	InFlight     []db.InFlightQuery    `json:"inFlight"`
 	LeakSuspects []db.ConnLeakSuspect  `json:"leakSuspects"`
 	Lifecycle    DatabaseLifecycleView `json:"lifecycle"`
+	// Posture 连接池打开时的安全体检（当前角色、超级用户、加密、库侧连接余量与告警）
+	Posture *db.Posture `json:"posture,omitempty"`
 }
 
 // DatabaseManager 数据库生命周期与泄漏监控的统一入口。
@@ -232,10 +234,12 @@ func (m *DatabaseManager) Snapshot() DatabaseSnapshot {
 	snapshot.Alerts = append(snapshot.Alerts, m.alerts...)
 	m.mu.RUnlock()
 
-	instrument := m.handle.Instrument
-	snapshot.SlowQueries = instrument.SlowQuerySamples()
-	snapshot.InFlight = instrument.InFlightQueries(20)
-	snapshot.LeakSuspects = instrument.LeakSuspects(20)
+	monitor := m.handle.Monitor
+	snapshot.SlowQueries = monitor.SlowQuerySamples()
+	snapshot.InFlight = monitor.InFlightQueries(20)
+	snapshot.LeakSuspects = monitor.LeakSuspects(20)
+	posture := m.handle.Posture
+	snapshot.Posture = &posture
 	return snapshot
 }
 
@@ -421,7 +425,7 @@ func (m *DatabaseManager) collect(ctx context.Context) DatabaseMetrics {
 		metric.Pool.UsagePct = float64(stat.AcquiredConns()) / float64(stat.MaxConns()) * 100
 	}
 
-	metric.Instrument = m.handle.Instrument.Stats()
+	metric.Instrument = m.handle.Monitor.Stats()
 	if metric.Healthy {
 		metric.Server = collectServerMetrics(ctx, m.handle.Pool)
 	}
@@ -437,7 +441,7 @@ func (m *DatabaseManager) collect(ctx context.Context) DatabaseMetrics {
 
 func (m *DatabaseManager) store(ctx context.Context, metric DatabaseMetrics) {
 	// 先做一次泄漏扫描：把新出现的连接泄漏现场打进日志（每条只报一次）
-	m.handle.Instrument.SweepLeaks()
+	m.handle.Monitor.SweepLeaks()
 
 	report := m.buildLeakReport(metric)
 
@@ -478,7 +482,7 @@ func (m *DatabaseManager) buildLeakReport(metric DatabaseMetrics) *DBLeakReport 
 		return nil
 	}
 	now := time.Now().UTC()
-	suspects := m.handle.Instrument.LeakSuspects(20)
+	suspects := m.handle.Monitor.LeakSuspects(20)
 	findings := analyzeDBLeaks(metric, suspects, m.cfg, now)
 
 	var trends []LeakIndicator

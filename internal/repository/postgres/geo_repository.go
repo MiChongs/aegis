@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -504,49 +503,25 @@ func (r *Repository) EnsureLoginGeoPartitions(ctx context.Context) error {
 	return err
 }
 
-var loginGeoPartitionPattern = regexp.MustCompile(`^login_geo_events_(\d{6})$`)
-
-// DropLoginGeoPartitionsBefore 删除保留期之外的月分区（DROP 替代 DELETE，瞬时完成）。
-// 返回删除的分区名。
+// DropLoginGeoPartitionsBefore 删除保留期之外的月分区（DROP 替代 DELETE，瞬时完成），返回删除的分区名。
+// 删表由以属主身份执行的 drop_login_geo_partitions_before 完成（迁移 000190）：业务连接是最小权限角色，自己删不了表。
 func (r *Repository) DropLoginGeoPartitionsBefore(ctx context.Context, retainMonths int) ([]string, error) {
 	if retainMonths < 1 {
 		retainMonths = 6
 	}
-	rows, err := r.pool.Query(ctx, `
-		SELECT c.relname
-		  FROM pg_inherits i
-		  JOIN pg_class c ON c.oid = i.inhrelid
-		  JOIN pg_class p ON p.oid = i.inhparent
-		 WHERE p.relname = 'login_geo_events'`)
+	cutoff := time.Now().UTC().AddDate(0, -retainMonths, 0).Format("200601")
+	rows, err := r.pool.Query(ctx, `SELECT drop_login_geo_partitions_before($1)`, cutoff)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	defer rows.Close()
+	var dropped []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	cutoff := time.Now().UTC().AddDate(0, -retainMonths, 0).Format("200601")
-	var dropped []string
-	for _, name := range names {
-		m := loginGeoPartitionPattern.FindStringSubmatch(name)
-		if m == nil || m[1] >= cutoff {
-			continue
-		}
-		// 分区名来自系统目录且匹配固定模式，可安全拼接标识符
-		if _, err := r.pool.Exec(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS %s`, name)); err != nil {
 			return dropped, err
 		}
 		dropped = append(dropped, name)
 	}
-	return dropped, nil
+	return dropped, rows.Err()
 }

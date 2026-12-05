@@ -218,7 +218,16 @@ CREATE TABLE IF NOT EXISTS cluster_leases (
     expires_at  TIMESTAMPTZ NOT NULL
 )`
 
+// ensure 租约表由迁移 000155 建好；只在表不存在时（没跑迁移的开发库）才建。
+// 先查再建：最小权限角色没有在 public 下建表的权限，CREATE TABLE IF NOT EXISTS 即使表已存在也会先报权限错误。
 func (s *pgLeaseStore) ensure(ctx context.Context) error {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('cluster_leases') IS NOT NULL`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
 	_, err := s.pool.Exec(ctx, leaseTableDDL)
 	return err
 }
