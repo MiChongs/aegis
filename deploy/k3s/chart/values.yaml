@@ -65,7 +65,8 @@ replicas:
   devPlatform: 1
 
 memory:
-  postgres: 8Gi
+  # deploy/docker/postgres/tuning.sql 按 shared_buffers 4GB、max_connections 200 估算，8Gi 放不下
+  postgres: 16Gi
   redis: 2Gi
   nats: 1536Mi
   temporal: 1Gi

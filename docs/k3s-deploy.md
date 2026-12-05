@@ -103,5 +103,9 @@ aegisctl deploy --tag sha-xxxxxxx
 2. 把 `/srv/aegis/backups/k3s-migrate` 传到新节点（境外直连很慢时经运维本机中转），`sha256sum -c SHA256SUMS`。
 3. 在第一次 `aegisctl deploy` 之前，新节点上执行 `data-migrate.sh restore`：它用与 chart 相同的镜像、相同的数据目录起一个临时 Postgres 容器恢复，
    恢复完停掉；然后 `aegisctl deploy`，chart 里的 Postgres 接着用这份数据（先装 chart 的话迁移钩子会在空库里建表，恢复就撞上了）。
-4. 证书：旧 Traefik 的 acme.json 里有现成的 Let's Encrypt 证书，可以先搬过来用，到期前在 1Panel 里改为自动续期。
-5. 改 DNS 指向新节点。
+4. 库侧参数：`deploy/docker/postgres/tuning.sql` 用 `ALTER SYSTEM` 写进数据目录的 `postgresql.auto.conf`，逻辑备份恢复不会带过来
+   （漏了就是默认的 `max_connections=100`，56 核节点上 API 与 Worker 的连接池加上 Temporal 很快占满）。首次部署后执行一次：
+   `kubectl -n aegis exec -i deploy/postgres -- psql -U <用户> -d postgres < deploy/docker/postgres/tuning.sql`，
+   再 `kubectl -n aegis rollout restart deploy/postgres`。chart 给 Postgres 的内存上限（`memory.postgres`，16Gi）是按这份参数留的。
+5. 证书：旧 Traefik 的 acme.json 里有现成的 Let's Encrypt 证书，可以先搬过来用，到期前在 1Panel 里改为自动续期。
+6. 改 DNS 指向新节点。
