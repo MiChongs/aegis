@@ -65,6 +65,7 @@ export function NumberInventorySection({ appKey, canWrite }: { appKey: string; c
     { id: "reserved", header: "保留", align: "right", cell: (row) => <Num value={row.reserved} /> },
     { id: "frozen", header: "冻结", align: "right", cell: (row) => <Num value={row.frozen} /> },
     { id: "candidate", header: "候选", align: "right", hideBelow: "md", cell: (row) => <Num value={row.candidate} /> },
+    { id: "applied", header: "申请中", align: "right", hideBelow: "md", cell: (row) => <Num value={row.applied ?? 0} /> },
     {
       id: "space",
       header: "总空间",

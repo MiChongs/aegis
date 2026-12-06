@@ -114,7 +114,8 @@ export const SOURCE_LABEL: Record<string, string> = {
 export const HOLD_KIND_META: Record<NumberHoldKind, { label: string; variant: "info" | "warning" | "secondary" }> = {
   reserved: { label: "保留号", variant: "info" },
   frozen: { label: "冻结号", variant: "warning" },
-  candidate: { label: "摇号候选", variant: "secondary" }
+  candidate: { label: "摇号候选", variant: "secondary" },
+  apply: { label: "申请审核中", variant: "warning" }
 };
 
 export const HOLD_KIND_OPTIONS = (Object.keys(HOLD_KIND_META) as NumberHoldKind[]).map((key) => ({

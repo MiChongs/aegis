@@ -233,7 +233,24 @@ export type NumberShortPolicy = {
   grant: boolean;
   /** 各位数配额：下标 0 是 1 位，依此类推；0 不限 */
   quotas: number[];
+  /** 短号申请（用户提交、管理员审核发放）；老后端没有 */
+  apply?: NumberShortApplyPolicy;
 };
+
+/** 短号申请的设置（与 short.enabled / lengths 互相独立） */
+export type NumberShortApplyPolicy = {
+  enabled: boolean;
+  /** 开放申请的位数（1–4） */
+  lengths: number[];
+  /** 提交后号码锁定几天（1–30），到期没处理自动过期 */
+  holdDays: number;
+  /** 不发放后隔几小时才能再申请（0–720，0 不限） */
+  rejectCooldownHours: number;
+};
+
+export function defaultShortApplyPolicy(): NumberShortApplyPolicy {
+  return { enabled: false, lengths: [1, 2, 3, 4], holdDays: 7, rejectCooldownHours: 24 };
+}
 
 /** 判定号码规则用的会员事实 */
 export type NumberMembership = {
@@ -323,12 +340,12 @@ export function hasLeadingZero(number: string | null | undefined): boolean {
 }
 
 export function defaultShortPolicy(): NumberShortPolicy {
-  return { enabled: false, lengths: [], grant: false, quotas: [0, 0, 0, 0] };
+  return { enabled: false, lengths: [], grant: false, quotas: [0, 0, 0, 0], apply: defaultShortApplyPolicy() };
 }
 
 // ── 总览 ──
 
-export type NumberHoldKind = "reserved" | "frozen" | "candidate";
+export type NumberHoldKind = "reserved" | "frozen" | "candidate" | "apply";
 
 export type NumberOverview = {
   users: number;
@@ -608,6 +625,8 @@ export type NumberInventoryRow = {
   reserved: number;
   frozen: number;
   candidate: number;
+  /** 短号申请审核中锁住的；老后端没有 */
+  applied?: number;
   /** 这个位数的号码总数（首位可以是 0 时是 10 的位数次方） */
   space: number;
   /** 在用的号码里首位为 0 的个数；老后端没有 */
@@ -800,4 +819,107 @@ export function resetNumberCooldown(token: string, appKey: string, userId: numbe
 /** 当前号码脱离规则，不再受保留策略约束（改为永久持有） */
 export function exemptNumberRetention(token: string, appKey: string, userId: number) {
   return apiRequest<null>(`${base(appKey)}/users/${userId}/retention/exempt`, { method: "POST", token });
+}
+
+// ── 短号申请（docs/user-number.md「短号申请」） ──
+
+export type NumberApplicationStatus = "pending" | "approved" | "rejected" | "withdrawn" | "expired";
+
+/** 审核列表的一行：申请本身 + 申请人的资料与历史 */
+export type NumberApplication = {
+  id: number;
+  appid: number;
+  /** 申请人（注销或删除后为 0） */
+  userId: number;
+  number: string;
+  tier: number;
+  tierName: string;
+  /** 提交时的号码 */
+  fromNumber: string;
+  reason: string;
+  status: NumberApplicationStatus;
+  statusText: string;
+  /** 不发放的原因或发放时的备注 */
+  decisionNote?: string;
+  decidedBy?: string;
+  decidedAt?: string | null;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+  account: string;
+  nickname: string;
+  avatar?: string;
+  /** 申请人此刻的号码与等级 */
+  currentNumber: string;
+  currentTier: number;
+  currentTierName: string;
+  enabled: boolean;
+  registeredAt?: string | null;
+  level: number;
+  /** 名下仍生效的会员档位 */
+  tiers: NumberAudience[] | null;
+  lifetime: boolean;
+  /** 在本应用的申请总数、发放过几次、没发放过几次（含本条） */
+  applied: number;
+  approved: number;
+  rejected: number;
+  /** 封禁记录条数（含已解除）与此刻是否封禁中 */
+  bans: number;
+  activeBan: boolean;
+  /** 与他用过同一台设备的其他账号里，有几个人有待审核的申请 */
+  sameDevicePending: number;
+};
+
+export type NumberApplicationPage = {
+  items: NumberApplication[] | null;
+  total: number;
+  page: number;
+  limit: number;
+  counts: Partial<Record<NumberApplicationStatus, number>>;
+  statuses: Array<{ key: NumberApplicationStatus; label: string }> | null;
+  policy: NumberShortApplyPolicy;
+};
+
+export type NumberApplicationListParams = {
+  status?: NumberApplicationStatus | "";
+  q?: string;
+  page?: number;
+  limit?: number;
+};
+
+export type NumberApplicationBatchResult = {
+  done: number[] | null;
+  failed: Array<{ id: number; message: string }> | null;
+};
+
+/** 审核列表：不带状态时待审核的排前面、按提交先后 */
+export function listNumberApplications(token: string, appKey: string, params: NumberApplicationListParams) {
+  return apiRequest<NumberApplicationPage>(`${base(appKey)}/applications${buildQuery(params)}`, { token });
+}
+
+/** 发放：换上申请的号（不扣权益、不看冷却，旧号冻结给本人），发站内信 */
+export function approveNumberApplication(token: string, appKey: string, id: number, note = "") {
+  return apiRequest<NumberApplication>(`${base(appKey)}/applications/${id}/approve`, {
+    method: "POST",
+    token,
+    body: JSON.stringify({ note })
+  });
+}
+
+/** 不发放：原因必填并写进站内信，号码放出 */
+export function rejectNumberApplication(token: string, appKey: string, id: number, note: string) {
+  return apiRequest<NumberApplication>(`${base(appKey)}/applications/${id}/reject`, {
+    method: "POST",
+    token,
+    body: JSON.stringify({ note })
+  });
+}
+
+/** 批量发放或不发放（最多 100 条，逐条处理） */
+export function batchNumberApplications(token: string, appKey: string, payload: { ids: number[]; action: "approve" | "reject"; note?: string }) {
+  return apiRequest<NumberApplicationBatchResult>(`${base(appKey)}/applications/batch`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload)
+  });
 }

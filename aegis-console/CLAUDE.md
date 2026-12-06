@@ -1541,6 +1541,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `service-desk/use-desk-actions.ts` | 对一条的全部写操作，胶囊 / 菜单 / 快捷键三处入口共用 |
 | `service-desk/desk-create-dialog.tsx` | 新建（应用按「我创建的 → 其他 → 平台内部」分组，分类按 kind 过滤） |
 | `service-desk/desk-kit.tsx` | `PropertyMenu`（属性胶囊）、`Facts`/`Fact`、分类色点 |
+| `service-desk/desk-number-applications.tsx` | 意见反馈的「短号申请」页签（`?tab=numbers&nstatus=&nq=&npage=`，应用范围 `?app=` 共用；接口按应用分开，没选应用时落在列表第一个）：每行申请人资料与风险提示、申请的号码与理由、发放 / 不发放（原因必填，带常用原因）、勾选后批量处理。审核接口与号码模块同一套 hooks（`lib/user-number-hooks.ts`），写操作后号码相关查询一起失效；开关在应用配置「用户号码 › 设置」的短号卡里（后端 `docs/user-number.md`「短号申请」） |
 | `service-desk/desk-proposals.tsx` | 意见反馈的「新功能提议」页签（`?tab=proposals&phase=&psort=&ppage=`，应用范围 `?app=` 与统计分析共用）；`VotePanel` 在资料栏「详情」的提议区块复用 |
 | `tickets/ticket-analytics.tsx` | 统计分析（两页共用，`kind` 必传；趋势与处理人绩效也按 kind 分开） |
 | `tickets/ticket-settings-panel.tsx` + `tickets/settings/` | 工单配置：配置范围（`?scope=`，我创建的应用在前）+ 分类 / 处理组 / SLA / 快捷回复 / 反馈奖励 / 排队（`?section=`） |

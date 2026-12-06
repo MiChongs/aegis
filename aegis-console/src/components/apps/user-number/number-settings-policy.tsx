@@ -1,17 +1,19 @@
 "use client";
 
-import { Archive, Gift, Plus, Timer, Trash2, Users, Zap } from "lucide-react";
+import { Archive, Gift, Inbox, Plus, Timer, Trash2, Users, Zap } from "lucide-react";
 import { FieldGroup, NumberField, SectionCard, SwitchRow } from "@/components/apps/app-config-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
+  defaultShortApplyPolicy,
   defaultShortPolicy,
   NUMBER_LIMITS,
   type NumberAudience,
   type NumberProfile,
   type NumberRetention,
+  type NumberShortApplyPolicy,
   type NumberShortPolicy
 } from "@/lib/api/user-number";
 import { audienceKey, AudienceSelect, ChipMultiSelect, nextAudience } from "./number-rule-shared";
@@ -23,6 +25,8 @@ import { audienceKey, AudienceSelect, ChipMultiSelect, nextAudience } from "./nu
 
 const MAX_PROFILES = 20;
 const MAX_SHORT_QUOTA = 100000;
+const MAX_APPLY_HOLD_DAYS = 30;
+const MAX_APPLY_REJECT_COOLDOWN = 720;
 
 const toInt = (value: string) => {
   const parsed = Number.parseInt(value, 10);
@@ -87,8 +91,69 @@ export function ShortPolicyCard({
             ))}
           </div>
         </FieldGroup>
+        <ShortApplyFields value={policy.apply} lengths={lengths} disabled={disabled} onChange={(apply) => patch({ apply })} />
       </div>
     </SectionCard>
+  );
+}
+
+/**
+ * 短号申请：用户在号码页提交、管理员在意见反馈的「短号申请」页签里发放。与上面的「对用户开放」互相独立，
+ * 只开申请时用户自选与摇号仍拿不到短号。
+ */
+function ShortApplyFields({
+  value,
+  lengths,
+  disabled,
+  onChange
+}: {
+  value?: NumberShortApplyPolicy;
+  lengths: number[];
+  disabled: boolean;
+  onChange: (next: NumberShortApplyPolicy) => void;
+}) {
+  const apply = value ?? defaultShortApplyPolicy();
+  const patch = (next: Partial<NumberShortApplyPolicy>) => onChange({ ...apply, ...next });
+  return (
+    <div className="space-y-4 border-t pt-4">
+      <SwitchRow
+        label="开放短号申请"
+        icon={<Inbox className="size-3.5" />}
+        checked={apply.enabled}
+        disabled={disabled}
+        onChange={(enabled) => patch({ enabled })}
+      />
+      <FieldGroup label="可申请的位数">
+        <ChipMultiSelect
+          options={lengths.map((length) => ({ value: length, label: `${length} 位` }))}
+          value={apply.lengths ?? []}
+          disabled={disabled || !apply.enabled}
+          onChange={(next) => patch({ lengths: next })}
+        />
+      </FieldGroup>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <NumberField
+          label="号码锁定"
+          unit="天"
+          min={1}
+          max={MAX_APPLY_HOLD_DAYS}
+          value={String(apply.holdDays)}
+          hint="到期没处理自动过期，号码放出"
+          disabled={disabled || !apply.enabled}
+          onChange={(raw) => patch({ holdDays: toInt(raw) })}
+        />
+        <NumberField
+          label="未发放后再次申请"
+          unit="小时"
+          min={0}
+          max={MAX_APPLY_REJECT_COOLDOWN}
+          value={String(apply.rejectCooldownHours)}
+          hint="0 不限"
+          disabled={disabled || !apply.enabled}
+          onChange={(raw) => patch({ rejectCooldownHours: Math.max(0, toInt(raw)) })}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -240,6 +305,14 @@ export function validatePolicy(s: {
   retention?: NumberRetention;
 }): string | null {
   if ((s.short?.quotas ?? []).some((q) => q > MAX_SHORT_QUOTA)) return `短号配额每个位数不超过 ${MAX_SHORT_QUOTA}`;
+  const apply = s.short?.apply;
+  if (apply) {
+    if (apply.holdDays < 1 || apply.holdDays > MAX_APPLY_HOLD_DAYS) return `短号申请的锁定天数须在 1–${MAX_APPLY_HOLD_DAYS} 天之间`;
+    if (apply.rejectCooldownHours < 0 || apply.rejectCooldownHours > MAX_APPLY_REJECT_COOLDOWN) {
+      return `不发放后再次申请的间隔须在 0–${MAX_APPLY_REJECT_COOLDOWN} 小时之间`;
+    }
+    if (apply.enabled && (apply.lengths ?? []).length === 0) return "开放短号申请时至少要选一种位数";
+  }
   const profiles = s.profiles ?? [];
   if (profiles.length > MAX_PROFILES) return `档位方案最多 ${MAX_PROFILES} 条`;
   const seen = new Set<string>();

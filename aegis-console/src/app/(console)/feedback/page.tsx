@@ -2,9 +2,10 @@
 
 import { Suspense } from "react";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
-import { Inbox, Lightbulb, Settings2, TrendingUp } from "lucide-react";
+import { Hash, Inbox, Lightbulb, Settings2, TrendingUp } from "lucide-react";
 import { LoadingState } from "@/components/ui/data-state";
 import { WidgetBoundary } from "@/components/ui/error-boundary";
+import { DeskNumberApplications } from "@/components/service-desk/desk-number-applications";
 import { DeskPage } from "@/components/service-desk/desk-page";
 import { DeskProposals } from "@/components/service-desk/desk-proposals";
 import { TicketAnalytics } from "@/components/tickets/ticket-analytics";
@@ -17,6 +18,7 @@ import { TicketAnalytics } from "@/components/tickets/ticket-analytics";
 //   /feedback?own=true                  只看我创建的应用
 //   /feedback?view=open&assignee=me     这类链接可以直接发给同事
 //   /feedback?tab=proposals&phase=planned  新功能提议里待做的那些
+//   /feedback?tab=numbers&app=12           这个应用待审核的短号申请（nstatus / nq / npage 筛选与翻页）
 // 分类、处理组、SLA 与快捷回复在工单中心的「工单配置」里，按应用分开配。
 
 export default function FeedbackPage() {
@@ -30,6 +32,7 @@ export default function FeedbackPage() {
             tabs={[
               { value: "desk", label: "反馈台", icon: Inbox },
               { value: "proposals", label: "新功能提议", icon: Lightbulb, content: <DeskProposals /> },
+              { value: "numbers", label: "短号申请", icon: Hash, content: <DeskNumberApplications /> },
               { value: "analytics", label: "统计分析", icon: TrendingUp, content: <TicketAnalytics kind="feedback" /> },
               { value: "settings", label: "分类与快捷回复", icon: Settings2, href: "/tickets?tab=settings" }
             ]}

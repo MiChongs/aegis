@@ -3,8 +3,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   adjustNumberRight,
+  approveNumberApplication,
   assignNumber,
+  batchNumberApplications,
   bulkReserveNumbers,
+  listNumberApplications,
+  rejectNumberApplication,
+  type NumberApplicationListParams,
   exemptNumberRetention,
   getNumberCatalog,
   getNumberInventory,
@@ -57,7 +62,8 @@ const KEY = {
   preview: "admin-number-preview",
   log: "admin-number-settings-log",
   ruleStats: "admin-number-rule-stats",
-  inventory: "admin-number-inventory"
+  inventory: "admin-number-inventory",
+  applications: "admin-number-applications"
 } as const;
 
 const ALL_KEYS = Object.values(KEY);
@@ -204,6 +210,44 @@ export function useNumberInventoryQuery(appKey: string | null | undefined) {
     queryKey: [KEY.inventory, token, appKey],
     queryFn: () => getNumberInventory(token as string, appKey as string),
     enabled: Boolean(token && appKey)
+  });
+}
+
+/** 短号申请的审核列表（意见反馈的「短号申请」页签）；应用用数字 ID 或 appKey 都行 */
+export function useNumberApplicationsQuery(appKey: string | null | undefined, params: NumberApplicationListParams) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: [KEY.applications, token, appKey, params.status ?? "", params.q ?? "", params.page ?? 1, params.limit ?? 20],
+    queryFn: () => listNumberApplications(token as string, appKey as string, params),
+    enabled: Boolean(token && appKey),
+    placeholderData: keepPreviousData
+  });
+}
+
+export function useApproveNumberApplicationMutation(appKey: string) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: (payload: { id: number; note?: string }) => approveNumberApplication(token as string, appKey, payload.id, payload.note ?? ""),
+    onSuccess: invalidate
+  });
+}
+
+export function useRejectNumberApplicationMutation(appKey: string) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: (payload: { id: number; note: string }) => rejectNumberApplication(token as string, appKey, payload.id, payload.note),
+    onSuccess: invalidate
+  });
+}
+
+export function useBatchNumberApplicationsMutation(appKey: string) {
+  const token = useAdminToken();
+  const invalidate = useInvalidateNumbers();
+  return useMutation({
+    mutationFn: (payload: { ids: number[]; action: "approve" | "reject"; note?: string }) => batchNumberApplications(token as string, appKey, payload),
+    onSuccess: invalidate
   });
 }
 
