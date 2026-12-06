@@ -1008,7 +1008,7 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 	auditmiddleware.SetAuditFailure(c, err)
 
 	if appErr, ok := errors.AsType[*apperrors.AppError](err); ok {
-		response.ErrorData(c, appErr.HTTPStatus, appErr.Code, appErr.Message, appErr.Data)
+		response.AppError(c, appErr)
 		return
 	}
 	// 客户端先断开了（连点取消、超时离开）：请求上下文被取消，事务已回滚。不是服务端错误，回 499
@@ -1025,7 +1025,12 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusServiceUnavailable, errCodeDatabaseBusy, "服务繁忙，请稍后重试")
 		return
 	}
-	// 直接输出摘要信息（绕过 sanitizeMessage 对 500 的脱敏）
+	// 终端用户的请求（应用网关、用户接口）只给正式文案，真实错误已记进访问日志；
+	// 管理端直接输出摘要信息（绕过 sanitizeMessage 对 500 的脱敏），方便在控制台上排查
+	if !isAdminRequest(c) {
+		response.Error(c, http.StatusInternalServerError, 50000, "")
+		return
+	}
 	summary := err.Error()
 	if len(summary) > 200 {
 		summary = summary[:200]
@@ -1035,6 +1040,12 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		"code":    50000,
 		"message": summary,
 	})
+}
+
+// isAdminRequest 管理端接口（控制台与 MCP）：错误摘要可以原样给到管理员。
+func isAdminRequest(c *gin.Context) bool {
+	return c != nil && c.Request != nil && c.Request.URL != nil &&
+		strings.HasPrefix(c.Request.URL.Path, "/api/admin")
 }
 
 func middlewareBearer(header string) string {

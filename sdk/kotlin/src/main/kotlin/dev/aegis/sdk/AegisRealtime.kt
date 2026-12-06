@@ -115,7 +115,7 @@ class AegisRealtimeApi internal constructor(
         maxReconnectDelaySeconds: Long = 60,
     ): AegisRealtimeConnection {
         val token = client.tokens.accessToken()
-            ?: throw AegisException.fromCode(40100, "尚未登录：实时连接需要访问令牌")
+            ?: throw AegisException.fromCode(40100, "请先登录")
         val connection = ReconnectingConnection(
             listener = listener,
             autoReconnect = autoReconnect,

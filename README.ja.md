@@ -744,7 +744,7 @@ Gin の Handler シグネチャは型を消してしまうため、これを肩�
 | トピック | ドキュメント |
 | --- | --- |
 | 接続とプロトコル | [app-integration](docs/app-integration.md)、[user-auth-and-app-transport-encryption](docs/user-auth-and-app-transport-encryption.md)、[client-ip](docs/client-ip.md)、[http3](docs/http3.md) |
-| アイデンティティとアカウント | [passkey](docs/passkey.md)、[oauth2-provider](docs/oauth2-provider.md)、[account-setup](docs/account-setup.md)、[register-ip](docs/register-ip.md)、[device-limit](docs/device-limit.md)、[account-deletion](docs/account-deletion.md)、[user-public-id](docs/user-public-id.md) |
+| アイデンティティとアカウント | [session-errors](docs/session-errors.md)、[passkey](docs/passkey.md)、[oauth2-provider](docs/oauth2-provider.md)、[account-setup](docs/account-setup.md)、[register-ip](docs/register-ip.md)、[device-limit](docs/device-limit.md)、[account-deletion](docs/account-deletion.md)、[user-public-id](docs/user-public-id.md) |
 | リスク管理とセキュリティ | [risk-platform](docs/risk-platform.md)、[risk-deploy-hk](docs/risk-deploy-hk.md)、[traffic-management](docs/traffic-management.md)、[platform-governance](docs/platform-governance.md)、[egress-gateway](docs/egress-gateway.md) |
 | 成長と運用 | [levels](docs/levels.md)、[growth-control](docs/growth-control.md)、[auto-sign](docs/auto-sign.md)、[leaderboard](docs/leaderboard.md)、[invite](docs/invite.md)、[promo](docs/promo.md)、[lottery](docs/lottery.md)、[points-store](docs/points-store.md)、[item-grant](docs/item-grant.md)、[rewarded-ads](docs/rewarded-ads.md)、[ad-policy](docs/ad-policy.md) |
 | 取引と会員 | [vip-tiers](docs/vip-tiers.md)、[vip-conversion](docs/vip-conversion.md)、[card-key](docs/card-key.md)、[payment-receipt](docs/payment-receipt.md)、[payment-review](docs/payment-review.md) |

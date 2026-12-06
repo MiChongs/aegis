@@ -1,7 +1,11 @@
 package service
 
 import (
+	"errors"
+	"net/http"
+
 	authprotocol "aegis/internal/domain/authprotocol"
+	apperrors "aegis/pkg/errors"
 )
 
 // 接入目录 —— /config 下发给客户端的「这个命名空间里有什么」。
@@ -605,41 +609,90 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 	{Code: 42920, Name: "APPEAL_LIMIT_REACHED", Message: "申诉次数已用完", Recovery: authprotocol.RecoveryNone},
 	{Code: 42921, Name: "APPEAL_COOLDOWN", Message: "请稍后再提交申诉", Recovery: authprotocol.RecoveryNone, Hint: "data.nextAllowedAt 是下次可申诉的时间"},
 	{Code: 45100, Name: "PLATFORM_SUSPENDED", Message: "这个邮箱、手机号或第三方账号已被全站封禁，不能注册", Recovery: authprotocol.RecoveryNone},
-	{Code: 40071, Name: "TIMESTAMP_INVALID", Message: "请求时间戳无效或已过期",
+	// ── 接入网关：签名、加密与防重放（docs/user-auth-and-app-transport-encryption.md）──
+	// 对外文案只说用户能做什么；格式、算法上的细节写在 hint 里，服务端日志另记原始原因。
+	{Code: 40070, Name: "TRANSPORT_KEY_ID_INVALID", Message: MsgRequestRejected,
+		Recovery: authprotocol.RecoveryRefreshConfig, Hint: "sealed 档请求要带 X-Aegis-Key-Id，取 /config 的 activeKeyId"},
+	{Code: 40071, Name: "TIMESTAMP_INVALID", Message: MsgClockSkewed,
 		Recovery: authprotocol.RecoverySyncClock,
-		Hint:     "用 /config 的 serverTime 算出与服务端的偏移量，之后的请求带校准后的时间戳"},
-	{Code: 40072, Name: "NONCE_INVALID", Message: "请求 nonce 无效",
+		Hint:     "用 /config 的 serverTime 或被拒响应的 Date 头算出与服务端的偏移量，之后的请求带校准后的时间戳；窗口 ±300 秒"},
+	{Code: 40072, Name: "NONCE_INVALID", Message: MsgRequestRejected,
 		Recovery: authprotocol.RecoveryNewNonce,
 		Hint:     "signed 档 8–128 字符；sealed 档必须是 24 字节随机值的 base64url"},
-	{Code: 40073, Name: "CLIENT_KEY_INVALID", Message: "客户端临时公钥无效",
+	{Code: 40073, Name: "CLIENT_KEY_INVALID", Message: MsgRequestRejected,
 		Recovery: authprotocol.RecoveryNone, Hint: "X25519 公钥必须是 32 字节的 base64url"},
-	{Code: 40074, Name: "TRANSPORT_KEY_UNUSABLE", Message: "传输密钥不存在、已撤销或已过期",
+	{Code: 40074, Name: "TRANSPORT_KEY_UNUSABLE", Message: "安全连接已更新，请重试",
 		Recovery: authprotocol.RecoveryRefreshConfig,
-		Hint:     "重新拉 /config 取 activeKeyId，最多自动重试一次"},
-	{Code: 40075, Name: "KEY_AGREEMENT_FAILED", Message: "密钥协商失败", Recovery: authprotocol.RecoveryNone},
-	{Code: 40076, Name: "PAYLOAD_MALFORMED", Message: "加密载荷格式无效",
+		Hint:     "传输密钥不存在、已撤销或已过期：重新拉 /config 取 activeKeyId，最多自动重试一次"},
+	{Code: 40075, Name: "KEY_AGREEMENT_FAILED", Message: MsgRequestRejected, Recovery: authprotocol.RecoveryNone,
+		Hint: "X25519 协商结果为全零：换一把客户端临时密钥"},
+	{Code: 40076, Name: "PAYLOAD_MALFORMED", Message: MsgRequestRejected,
 		Recovery: authprotocol.RecoveryNone, Hint: "密文必须是无 padding 的 base64url"},
-	{Code: 40077, Name: "PAYLOAD_AUTH_FAILED", Message: "加密载荷认证失败",
-		Recovery: authprotocol.RecoveryNone, Hint: "核对 AAD 七行拼接与 HKDF 盐"},
-	{Code: 40078, Name: "PAYLOAD_INVALID", Message: "载荷无效或超过限制",
+	{Code: 40077, Name: "PAYLOAD_AUTH_FAILED", Message: MsgRequestRejected,
+		Recovery: authprotocol.RecoveryNone, Hint: "AEAD 校验失败：核对 AAD 七行拼接与 HKDF 盐"},
+	{Code: 40078, Name: "PAYLOAD_INVALID", Message: "请求内容无效或过大",
 		Recovery: authprotocol.RecoveryNone,
-		Hint:     "无请求体的方法要把密文放在 " + authprotocol.SealedPayloadParam + " 查询参数里"},
-	{Code: 40084, Name: "APP_KEY_MISMATCH", Message: "AppKey 与路由不一致",
-		Recovery: authprotocol.RecoveryNone, Hint: "去掉头/字段，或改成与路径一致"},
-	{Code: 40100, Name: "UNAUTHENTICATED", Message: "缺少或无效的访问令牌",
-		Recovery: authprotocol.RecoveryRefreshToken},
+		Hint:     "请求体读取失败、超过大小限制或解密后不是合法 JSON / query；无请求体的方法要把密文放在 " + authprotocol.SealedPayloadParam + " 查询参数里"},
+	{Code: 40079, Name: "APP_KEY_MISSING", Message: "应用不存在或已停用",
+		Recovery: authprotocol.RecoveryNone, Hint: "路径 /api/v1/apps/{appKey}/ 里缺少 appKey"},
+	{Code: 40084, Name: "APP_KEY_MISMATCH", Message: MsgRequestRejected,
+		Recovery: authprotocol.RecoveryNone, Hint: "X-Aegis-App-Key 头、query 或请求体里的 appid 与路径上的应用不一致：去掉它们，或改成与路径一致"},
+	{Code: 40471, Name: "TRANSPORT_KEY_NOT_FOUND", Message: MsgRequestRejected,
+		Recovery: authprotocol.RecoveryRefreshConfig, Hint: "传输密钥标识不存在：重新拉 /config"},
+	{Code: 50370, Name: "GATEWAY_UNAVAILABLE", Message: "服务暂时不可用，请稍后再试",
+		Recovery: authprotocol.RecoveryNone, Hint: "网关依赖的应用目录或防重放存储暂不可用；退避后重试"},
+
+	// ── 会话：登录、刷新令牌与访问令牌（docs/session-errors.md）──
+	{Code: ErrCodeSignInRequired, Name: "UNAUTHENTICATED", Message: MsgSignInRequired,
+		Recovery: authprotocol.RecoveryRefreshToken,
+		Hint:     "没带访问令牌，或访问令牌已过期、已失效（message 为「" + MsgSessionEnded + "」）：有刷新令牌就调 /auth/refresh 换一次再重发，没有就回登录页"},
+	{Code: ErrCodeCredentialsInvalid, Name: "CREDENTIALS_INVALID", Message: MsgCredentialsInvalid,
+		Recovery: authprotocol.RecoveryNone, Hint: "账号不存在与密码错误同一个答复，防止账号枚举；连续失败会触发 42923 / 42924 临时锁定"},
+	{Code: ErrCodeLoginAccountLocked, Name: "LOGIN_ACCOUNT_LOCKED", Message: "登录失败次数过多，该账号已被临时锁定",
+		Recovery: authprotocol.RecoveryNone, Hint: "message 带剩余锁定时长，原样展示；锁定期内不再核对密码"},
+	{Code: ErrCodeLoginNetworkLocked, Name: "LOGIN_NETWORK_LOCKED", Message: "当前网络环境登录异常，已被临时限制",
+		Recovery: authprotocol.RecoveryNone, Hint: "同一 IP 或设备登录失败过多；message 带剩余时长"},
+	// ── 图形验证码与短信验证码 ──
+	{Code: errCodeRiskCaptchaRequired, Name: "CAPTCHA_REQUIRED", Message: "请先完成图形验证码",
+		Recovery: authprotocol.RecoveryNone, Hint: "按 /config 的 auth.captcha 先调 /captcha 取图，带 captchaId / captchaAnswer 重发；风控加验时同样报这个码"},
+	{Code: 40016, Name: "CAPTCHA_INVALID", Message: "验证码不正确",
+		Recovery: authprotocol.RecoveryNone, Hint: "图形验证码一次性：答错后重新取一张"},
+	{Code: 40020, Name: "CAPTCHA_EXPIRED", Message: "验证码已失效，请重新获取", Recovery: authprotocol.RecoveryNone},
+	{Code: 40021, Name: "SMS_CODE_EXPIRED", Message: "短信验证码已失效，请重新获取", Recovery: authprotocol.RecoveryNone},
+	{Code: 40023, Name: "SMS_CAPTCHA_REQUIRED", Message: "请先完成图形验证",
+		Recovery: authprotocol.RecoveryNone, Hint: "平台要求发短信前先过图形验证码：/auth/sms/code 带 captchaId / captchaAnswer"},
+	{Code: 50371, Name: "CAPTCHA_UNAVAILABLE", Message: "验证服务暂时不可用，请稍后再试", Recovery: authprotocol.RecoveryNone},
+	{Code: ErrCodeSessionInvalid, Name: "SESSION_INVALID", Message: MsgSessionEnded,
+		Recovery: authprotocol.RecoveryReauth, Hint: "刷新令牌格式错误、被篡改、签发密钥已停用，或请求里没带刷新令牌：清掉本地登录态回到登录页"},
+	{Code: ErrCodeSessionAccountUnavailable, Name: "SESSION_ACCOUNT_UNAVAILABLE", Message: MsgSessionAccountUnavailable,
+		Recovery: authprotocol.RecoveryReauth, Hint: "登录对应的账号已不存在（已注销或被删除）"},
+	{Code: ErrCodeSessionRevoked, Name: "SESSION_REVOKED", Message: MsgSessionEnded,
+		Recovery: authprotocol.RecoveryReauth,
+		Hint:     "刷新令牌已被换发且超出重放宽限期（疑似盗用，整条登录链已吊销）、登录已被退出或改密吊销，或换了设备：不要再刷新，回到登录页"},
+	{Code: ErrCodeSessionExpired, Name: "SESSION_EXPIRED", Message: MsgSessionExpired,
+		Recovery: authprotocol.RecoveryReauth, Hint: "服务端已没有这份登录记录（刷新令牌过期）：回到登录页"},
+	{Code: ErrCodeCurrentPasswordIncorrect, Name: "CURRENT_PASSWORD_INCORRECT", Message: MsgCurrentPasswordIncorrect,
+		Recovery: authprotocol.RecoveryNone},
+	{Code: ErrCodeSessionServiceUnavailable, Name: "SESSION_SERVICE_UNAVAILABLE", Message: MsgSessionServiceUnavailable,
+		Recovery: authprotocol.RecoveryNone,
+		Hint:     "会话存储或签发密钥暂不可用：保留本地登录态，退避后重试，不要据此回登录页；扫码登录、两步验证、找回密码的存储故障同用此码，message 各自说明"},
+	{Code: 40024, Name: "LOGIN_DEVICE_ID_REQUIRED", Message: MsgDeviceUnrecognized,
+		Recovery: authprotocol.RecoveryNone,
+		Hint:     "应用开启了登录设备检查：登录与注册请求要带稳定的设备标识（请求体 deviceId 或 Header X-Device-Id），全零等占位值不算"},
+	{Code: 40026, Name: "LOGIN_DEVICE_NAME_REQUIRED", Message: MsgDeviceUnrecognized,
+		Recovery: authprotocol.RecoveryNone, Hint: "应用开启了登录设备检查：请求体 device 或 Header X-Device-Name 带上设备名"},
 	// ── 登录设备数（docs/device-limit.md）──
-	{Code: 40130, Name: "DEVICE_LIMIT_SIGNED_OUT", Message: "账号已在其他设备登录，当前设备已退出登录",
+	{Code: 40130, Name: "DEVICE_LIMIT_SIGNED_OUT", Message: MsgDeviceLimitSignedOut,
 		Recovery: authprotocol.RecoveryReauth,
 		Hint:     "登录设备数超出上限，本机被自动下线；访问令牌与刷新令牌都已失效，不要再刷新，清掉本地登录态并提示用户"},
-	{Code: 40131, Name: "DEVICE_REMOVED", Message: "当前设备已在设备管理中被移除",
+	{Code: 40131, Name: "DEVICE_REMOVED", Message: MsgDeviceRemoved,
 		Recovery: authprotocol.RecoveryReauth, Hint: "用户在别的设备上或管理员把本机下线了，清掉本地登录态回到登录页"},
 	{Code: 40997, Name: "DEVICE_LIMIT_REACHED", Message: "同时登录的设备已达上限",
 		Recovery: authprotocol.RecoveryNone,
 		Hint:     "应用设置为拒绝超出的登录；提示用户先在已登录的设备上退出，或到设备管理里下线其他设备"},
 	{Code: 40998, Name: "NEW_DEVICE_LIMITED", Message: "近期在新设备上登录的次数已达上限",
 		Recovery: authprotocol.RecoveryNone, Hint: "引导用户在常用设备上登录，或等统计窗口过去"},
-	{Code: 40496, Name: "DEVICE_LIMIT_TICKET_INVALID", Message: "设备选择已失效",
+	{Code: 40496, Name: "DEVICE_LIMIT_TICKET_INVALID", Message: "设备选择已失效，请重新登录",
 		Recovery: authprotocol.RecoveryReauth, Hint: "选择页凭证 5 分钟有效、用过即作废，回到登录页重新登录"},
 	// ── 注册 IP 控制（docs/register-ip.md）──
 	// 四条建号路径（密码、短信、第三方、卡密）共用；需要验证码时报 40015，带上图形验证码重试即可
@@ -659,17 +712,19 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 		Recovery: authprotocol.RecoveryNone, Hint: "注册请求带上 X-Device-Id（或请求体 deviceId）；Kotlin SDK 默认会带"},
 	{Code: errCodeRegisterDeviceInvalid, Name: "REGISTER_DEVICE_INVALID", Message: "当前设备标识无效",
 		Recovery: authprotocol.RecoveryNone, Hint: "设备标识过短、字符过于单一或含不可见字符；改用稳定的随机标识（UUID 等）"},
-	{Code: 40174, Name: "SIGNATURE_MALFORMED", Message: "请求签名格式无效",
-		Recovery: authprotocol.RecoveryNone, Hint: "必须是 v2= 加 64 位十六进制"},
-	{Code: 40175, Name: "SIGNATURE_MISMATCH", Message: "请求签名校验失败",
+	{Code: 40174, Name: "SIGNATURE_MALFORMED", Message: MsgRequestRejected,
+		Recovery: authprotocol.RecoveryNone, Hint: "签名必须是 v2= 加 64 位十六进制"},
+	{Code: 40175, Name: "SIGNATURE_MISMATCH", Message: MsgRequestRejected,
 		Recovery: authprotocol.RecoveryNone,
-		Hint:     "核对 canonical 的换行与字段顺序，确认用的是最新 appSecret"},
-	{Code: 40176, Name: "SIGNATURE_VERSION_TOO_LOW", Message: "带 query 的请求必须使用 v2 签名",
-		Recovery: authprotocol.RecoveryNone, Hint: "待签名字符串在 path 之后加一行原样 query"},
-	{Code: 40370, Name: "METHOD_DISABLED", Message: "当前应用未启用该认证方式",
-		Recovery: authprotocol.RecoveryRefreshConfig},
-	{Code: 40372, Name: "TOKEN_APP_MISMATCH", Message: "访问令牌不属于该应用",
-		Recovery: authprotocol.RecoveryReauth, Hint: "用本应用的登录结果换取令牌"},
+		Hint:     "签名不符：核对 canonical 的换行与字段顺序，确认用的是最新 appSecret"},
+	{Code: 40176, Name: "SIGNATURE_VERSION_TOO_LOW", Message: MsgRequestRejected,
+		Recovery: authprotocol.RecoveryNone, Hint: "带 query 的请求必须使用 v2 签名：待签名字符串在 path 之后加一行原样 query"},
+	{Code: 40370, Name: "METHOD_DISABLED", Message: "当前应用未开放该登录方式",
+		Recovery: authprotocol.RecoveryRefreshConfig, Hint: "message 写明是哪种方式；重新拉 /config 按 loginMethods / registerMethods 刷新登录页"},
+	{Code: 40372, Name: "TOKEN_APP_MISMATCH", Message: MsgSessionEnded,
+		Recovery: authprotocol.RecoveryReauth, Hint: "访问令牌不属于路径上的应用：用本应用的登录结果换取令牌"},
+	{Code: 40087, Name: "OAUTH_METHOD_MISPLACED", Message: "请通过第三方账号授权完成登录",
+		Recovery: authprotocol.RecoveryNone, Hint: "第三方登录不走 /auth/login：网页跳转用 /auth/oauth/url，原生 SDK 用 /auth/oauth/exchange"},
 	{Code: 40391, Name: "OAUTH_BIND_ONLY", Message: "该渠道仅开放绑定，未开放直接登录",
 		Recovery: authprotocol.RecoveryNone},
 	{Code: 40393, Name: "OAUTH_NOT_BOUND", Message: "第三方账号未绑定且渠道未开放自动注册",
@@ -1062,7 +1117,8 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 		Recovery: authprotocol.RecoveryNone, Hint: "票据两分钟有效"},
 	{Code: 40484, Name: "TRIAL_NOT_AVAILABLE", Message: "当前应用未开放试用",
 		Recovery: authprotocol.RecoveryNone, Hint: "管理员没有配置启用中的试用套餐，入口应当整个隐藏"},
-	{Code: 40970, Name: "NONCE_REPLAYED", Message: "请求 nonce 已使用", Recovery: authprotocol.RecoveryNewNonce},
+	{Code: 40970, Name: "NONCE_REPLAYED", Message: MsgRequestDuplicate, Recovery: authprotocol.RecoveryNewNonce,
+		Hint: "nonce 已被用过：服务端没有执行这次请求，换一个 nonce 重发是安全的"},
 	// 版本管控（docs/client-control.md）
 	{Code: 40329, Name: "CLIENT_BLOCKED", Message: "当前客户端已停用", Recovery: authprotocol.RecoveryNone,
 		Hint: "服务端已停用这个包名或版本；客户端应立即调 /client-control/check 取签名裁决并展示停用页"},
@@ -1073,10 +1129,11 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 		Hint:     "强制刷新 /config 取新的 clientControl.boxKey，用新密钥重新加密后重试一次"},
 	{Code: 50391, Name: "CLIENT_CONTROL_UNAVAILABLE", Message: "版本管控未启用", Recovery: authprotocol.RecoveryNone,
 		Hint: "服务端未部署版本管控；客户端沿用已保存的裁决"},
-	{Code: 42670, Name: "UPGRADE_REQUIRED", Message: "该应用要求使用加密载荷",
-		Recovery: authprotocol.RecoveryRefreshConfig, Hint: "应用已升到 sealed 档，不能再发明文"},
-	{Code: 50372, Name: "SIGNING_SECRET_MISSING", Message: "尚未签发应用密钥",
-		Recovery: authprotocol.RecoveryNone, Hint: "让管理员在控制台轮换一次应用密钥"},
+	{Code: 42670, Name: "UPGRADE_REQUIRED", Message: "当前版本过旧，请更新应用后重试",
+		Recovery: authprotocol.RecoveryRefreshConfig,
+		Hint:     "应用已升到 sealed 档不能再发明文（重新拉 /config 按新档位包装），或已关闭旧 /api/auth/* 接口（改用 /api/v1/apps/{appKey}/auth/*）"},
+	{Code: 50372, Name: "SIGNING_SECRET_MISSING", Message: "服务暂时不可用，请稍后再试",
+		Recovery: authprotocol.RecoveryNone, Hint: "应用尚未签发签名密钥：让管理员在控制台轮换一次应用密钥"},
 	// ── 一起听（docs/listen-together.md）──没有权益沿用 40230 FEATURE_NOT_GRANTED
 	{Code: errCodeListenNotEnabled, Name: "LISTEN_TOGETHER_NOT_ENABLED", Message: "一起听服务尚未开通",
 		Recovery: authprotocol.RecoveryNone, Hint: "服务端没有配置 LISTEN_TOGETHER_ENDPOINTS；客户端隐藏一起听入口"},
@@ -1089,6 +1146,39 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 		Recovery: authprotocol.RecoveryNone, Hint: "上报整批稍后重传（事件 ID 去重）；推荐稍后重试"},
 	{Code: errCodeMusicRateLimited, Name: "MUSIC_RATE_LIMITED", Message: "上报过于频繁",
 		Recovery: authprotocol.RecoveryNone, Hint: "退避后重传；每人每分钟 600 条、每天 20000 条"},
+}
+
+// 接入层（签名、加密载荷、密钥、防重放）的统一对外文案：用户能做的只有校准时间、重试或更新应用，
+// 哪一项不对由错误码区分，原始原因记在服务端日志里。
+const (
+	MsgRequestRejected  = "请求校验未通过，请更新应用后重试"
+	MsgClockSkewed      = "设备时间与标准时间相差过大，请校准时间后重试"
+	MsgRequestDuplicate = "请求重复，请重试"
+)
+
+// GatewayErrorMessage 错误目录里该码的对外文案；目录里没有这个码时 ok 为 false。
+func GatewayErrorMessage(code int) (string, bool) {
+	for _, item := range gatewayErrors {
+		if item.Code == code {
+			return item.Message, true
+		}
+	}
+	return "", false
+}
+
+// PublicGatewayError 接入网关拦下请求时的对外错误：码与状态码不变，文案取错误目录里那一条。
+// 目录里没有的码原样返回；不是业务错误的（依赖故障）报 50370。
+func PublicGatewayError(err error) *apperrors.AppError {
+	var appErr *apperrors.AppError
+	if !errors.As(err, &appErr) {
+		message, _ := GatewayErrorMessage(50370)
+		return apperrors.NewPublic(50370, http.StatusServiceUnavailable, message)
+	}
+	message, ok := GatewayErrorMessage(appErr.Code)
+	if !ok {
+		return appErr
+	}
+	return &apperrors.AppError{Code: appErr.Code, HTTPStatus: appErr.HTTPStatus, Message: message, Data: appErr.Data, Public: true}
 }
 
 // GatewayOperations 供 transport 层做「目录与路由是否一致」的漂移检查。

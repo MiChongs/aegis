@@ -330,7 +330,7 @@ func (h *Handler) AdminPaymentEpayInit(c *gin.Context) {
 func (h *Handler) CreatePaymentOrder(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req CreatePaymentOrderRequest
@@ -359,7 +359,7 @@ func (h *Handler) CreatePaymentOrder(c *gin.Context) {
 func (h *Handler) UserPaymentMethods(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query PaymentMethodsQuery
@@ -378,7 +378,7 @@ func (h *Handler) UserPaymentMethods(c *gin.Context) {
 func (h *Handler) PaymentOrders(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query UserPaymentOrdersQuery
@@ -398,7 +398,7 @@ func (h *Handler) PaymentOrders(c *gin.Context) {
 func (h *Handler) PaymentOrderDetail(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	order, err := h.payment.GetUserOrderView(c.Request.Context(), session, c.Param("orderNo"), receiptOptions(c, PaymentBillExportRequest{}))
@@ -413,7 +413,7 @@ func (h *Handler) PaymentOrderDetail(c *gin.Context) {
 func (h *Handler) ExportPaymentBill(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentBillExportRequest
@@ -430,7 +430,7 @@ func (h *Handler) ExportPaymentBill(c *gin.Context) {
 func (h *Handler) DownloadPaymentBill(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	data, filename, err := h.payment.DownloadUserOrderReceipt(c.Request.Context(), session, c.Param("billId"))
@@ -446,7 +446,7 @@ func (h *Handler) DownloadPaymentBill(c *gin.Context) {
 func (h *Handler) DownloadPaymentReceipt(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentBillExportRequest
@@ -466,7 +466,7 @@ func (h *Handler) DownloadPaymentReceipt(c *gin.Context) {
 func (h *Handler) EmailPaymentReceipt(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentBillExportRequest
@@ -560,7 +560,7 @@ func writePDF(c *gin.Context, filename string, data []byte) {
 func (h *Handler) QueryEpayOrder(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if _, err := h.payment.GetUserOrder(c.Request.Context(), session, c.Param("orderNo")); err != nil {

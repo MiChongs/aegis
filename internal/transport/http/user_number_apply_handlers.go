@@ -24,7 +24,7 @@ type UserNumberApplyRequest struct {
 func (h *Handler) AppUserNumberApply(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -42,7 +42,7 @@ func (h *Handler) AppUserNumberApply(c *gin.Context) {
 func (h *Handler) AppCheckUserNumberApply(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -60,7 +60,7 @@ func (h *Handler) AppCheckUserNumberApply(c *gin.Context) {
 func (h *Handler) AppFreeUserNumberApply(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -79,7 +79,7 @@ func (h *Handler) AppFreeUserNumberApply(c *gin.Context) {
 func (h *Handler) AppSubmitUserNumberApply(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -102,7 +102,7 @@ func (h *Handler) AppSubmitUserNumberApply(c *gin.Context) {
 func (h *Handler) AppWithdrawUserNumberApply(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {

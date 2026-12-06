@@ -9,6 +9,7 @@ import (
 	"time"
 
 	redisrepo "aegis/internal/repository/redis"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/bsm/redislock"
@@ -245,8 +246,8 @@ func (m *IdempotencyManager) replay(c *gin.Context, record redisrepo.Idempotency
 	// 静默回放旧结果会让"我明明改了参数却拿到上一次的结果"变成一个
 	// 完全无从下手的问题，所以这里必须显式报错。
 	if record.RequestHash != "" && requestHash != "" && record.RequestHash != requestHash {
-		response.Error(c, http.StatusUnprocessableEntity, 40384,
-			"该幂等键已用于另一份请求内容，请更换 Idempotency-Key")
+		// 该幂等键已用于另一份请求内容：客户端复用了 Idempotency-Key
+		response.Error(c, http.StatusUnprocessableEntity, 40384, service.MsgRequestRejected)
 		c.Abort()
 		return true
 	}
@@ -255,8 +256,8 @@ func (m *IdempotencyManager) replay(c *gin.Context, record redisrepo.Idempotency
 	// 不能编一个空响应回去。
 	if len(record.Body) == 0 && record.Status != http.StatusNoContent {
 		c.Header("Retry-After", "1")
-		response.Error(c, http.StatusConflict, 40385,
-			"该请求已处理完成，但响应体过大未被缓存，请改用查询接口获取结果")
+		// 首次的响应体过大未被缓存：调用方改用查询接口获取结果
+		response.Error(c, http.StatusConflict, 40385, "该请求已处理完成，请刷新后查看结果")
 		c.Abort()
 		return true
 	}
@@ -274,8 +275,7 @@ func (m *IdempotencyManager) replay(c *gin.Context, record redisrepo.Idempotency
 
 func (m *IdempotencyManager) rejectInFlight(c *gin.Context) bool {
 	c.Header("Retry-After", "1")
-	response.Error(c, http.StatusConflict, 40386,
-		"相同幂等键的请求正在处理中，请稍后重试")
+	response.Error(c, http.StatusConflict, 40386, "相同的请求正在处理中，请稍后重试")
 	c.Abort()
 	return true
 }

@@ -10,7 +10,7 @@ import (
 func BuildSMSProviderConfig(appID int64, purpose captchadomain.Purpose, smsCfg captchadomain.CaptchaSMSConfig) (*captchadomain.SMSProviderConfig, error) {
 	provider := captchadomain.SMSProviderType(strings.ToLower(strings.TrimSpace(smsCfg.Provider)))
 	if provider == "" {
-		return nil, apperrors.New(40461, http.StatusNotFound, "未配置短信服务商")
+		return nil, smsNotConfiguredError()
 	}
 
 	template := selectSMSTemplateForPurpose(smsCfg.Templates, purpose)
@@ -30,17 +30,15 @@ func BuildSMSProviderConfig(appID int64, purpose captchadomain.Purpose, smsCfg c
 		}
 	}
 
-	if signName == "" {
-		return nil, apperrors.New(40000, http.StatusBadRequest, "短信签名不能为空")
-	}
-	if templateID == "" {
-		return nil, apperrors.New(40000, http.StatusBadRequest, "短信模板不能为空")
+	// 签名或模板没配：应用的短信配置不完整，对用户来说就是短信验证还不能用
+	if signName == "" || templateID == "" {
+		return nil, smsNotConfiguredError()
 	}
 	if codeParamKey == "" {
 		codeParamKey = "code"
 	}
 	if provider == captchadomain.SMSProviderTencent && strings.TrimSpace(smsCfg.SDKAppID) == "" {
-		return nil, apperrors.New(40000, http.StatusBadRequest, "腾讯云短信配置缺少 SDKAppID")
+		return nil, smsNotConfiguredError()
 	}
 
 	return &captchadomain.SMSProviderConfig{
@@ -56,6 +54,12 @@ func BuildSMSProviderConfig(appID int64, purpose captchadomain.Purpose, smsCfg c
 		CodeParamKey: codeParamKey,
 		SDKAppID:     strings.TrimSpace(smsCfg.SDKAppID),
 	}, nil
+}
+
+// smsNotConfiguredError 应用的短信配置缺服务商、签名、模板或腾讯云 SDKAppID。
+// 缺哪一项由控制台的配置校验告诉管理员；终端用户只需知道短信验证暂不能用。
+func smsNotConfiguredError() error {
+	return apperrors.New(40461, http.StatusNotFound, "短信验证暂未开放")
 }
 
 func selectSMSTemplateForPurpose(templates []captchadomain.CaptchaSMSTemplateConfig, purpose captchadomain.Purpose) *captchadomain.CaptchaSMSTemplateConfig {

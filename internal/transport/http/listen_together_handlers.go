@@ -20,7 +20,7 @@ import (
 func (h *Handler) AppListenTogetherTicket(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.listenTogether == nil {

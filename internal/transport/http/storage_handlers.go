@@ -172,7 +172,7 @@ func (h *Handler) adminStorageConfigTest(c *gin.Context, scope string) {
 func (h *Handler) StorageUpload(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	file, err := c.FormFile("file")
@@ -217,7 +217,7 @@ func (h *Handler) StorageUpload(c *gin.Context) {
 func (h *Handler) StorageObjectLink(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req StorageObjectLinkRequest

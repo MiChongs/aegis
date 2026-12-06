@@ -21,13 +21,17 @@ func Auth(authService *service.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := bearerToken(c.GetHeader("Authorization"))
 		if token == "" {
-			response.Error(c, http.StatusUnauthorized, 40100, "缺少 Authorization Bearer Token")
+			response.AppError(c, service.SignInRequiredError())
 			c.Abort()
 			return
 		}
 		session, err := authService.ValidateAccessToken(c.Request.Context(), token)
 		if err != nil {
-			response.Error(c, http.StatusUnauthorized, authFailureCode(err), err.Error())
+			// 基础设施故障（会话存储连不上等）记进访问日志，对外只给正式文案
+			if _, isAppErr := errors.AsType[*apperrors.AppError](err); !isAppErr {
+				_ = c.Error(err)
+			}
+			response.AppError(c, service.AccessTokenFailure(err))
 			c.Abort()
 			return
 		}
@@ -72,15 +76,4 @@ func bearerToken(header string) string {
 		return ""
 	}
 	return header[len(prefix):]
-}
-
-// authFailureCode 令牌失效一律报 40100（客户端据此刷新令牌），只有「被设备数控制挤下线」与
-// 「被设备管理移除」原样透出：这两种情况刷新令牌也一并失效了，客户端要据此提示用户并回到登录页，
-// 而不是先刷新、失败、再报一句笼统的「登录已过期」（docs/device-limit.md）。
-func authFailureCode(err error) int {
-	var appErr *apperrors.AppError
-	if errors.As(err, &appErr) && (appErr.Code == 40130 || appErr.Code == 40131) {
-		return appErr.Code
-	}
-	return 40100
 }

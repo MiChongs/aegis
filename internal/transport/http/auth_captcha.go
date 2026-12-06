@@ -31,9 +31,15 @@ import (
 //   5. 所有失败分支都会完成 response.Error 写入，调用方 return 即可
 
 const (
-	errCodeCaptchaRequired = 40015 // 需要先获取验证码
-	errCodeCaptchaInvalid  = 40016 // 验证码错误
+	errCodeCaptchaRequired    = 40015 // 需要先获取验证码
+	errCodeCaptchaInvalid     = 40016 // 验证码错误
+	errCodeCaptchaUnavailable = 50371 // 验证码服务未就绪
 )
+
+// captchaUnavailableError 需要验证码而验证码服务未就绪。
+func captchaUnavailableError() *apperrors.AppError {
+	return apperrors.NewPublic(errCodeCaptchaUnavailable, http.StatusServiceUnavailable, "验证服务暂时不可用，请稍后再试")
+}
 
 // verifyAppCaptcha 对应用侧请求强制执行验证码校验
 //
@@ -69,7 +75,7 @@ func (h *Handler) enforceCaptcha(c *gin.Context, appID int64, captchaID, answer 
 	if h.captcha == nil {
 		// 判定结果是「需要验证码」，却没有验证码服务可用。此时放行等于让一处
 		// 已经打开的防护静默失效，因此如实报错而不是当作没配置过。
-		response.Error(c, http.StatusServiceUnavailable, 50371, "验证码服务不可用")
+		response.AppError(c, captchaUnavailableError())
 		return false
 	}
 
@@ -96,14 +102,14 @@ func (h *Handler) enforceCaptcha(c *gin.Context, appID int64, captchaID, answer 
 	if verr != nil {
 		var appErr *apperrors.AppError
 		if errors.As(verr, &appErr) {
-			response.Error(c, appErr.HTTPStatus, appErr.Code, appErr.Message)
+			response.AppError(c, appErr)
 			return false
 		}
 		response.Error(c, http.StatusInternalServerError, 50012, "验证码校验失败")
 		return false
 	}
 	if !valid {
-		response.Error(c, http.StatusBadRequest, errCodeCaptchaInvalid, "验证码错误")
+		response.Error(c, http.StatusBadRequest, errCodeCaptchaInvalid, "验证码不正确")
 		return false
 	}
 	// 风控据此把「需要验证码」的处置放行，否则用户会在同一个关卡上无限循环

@@ -104,7 +104,7 @@ type QRLoginPollResult struct {
 // CreateQRLogin 签发一张扫码登录票据。
 func (s *AuthService) CreateQRLogin(ctx context.Context, input QRLoginCreateInput) (*QRLoginCreateResult, error) {
 	if s.sessions == nil {
-		return nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, SessionServiceUnavailableError()
 	}
 	if s.app != nil {
 		app, err := s.app.EnsureLoginAllowed(ctx, input.AppID)
@@ -159,7 +159,7 @@ func (s *AuthService) CreateQRLogin(ctx context.Context, input QRLoginCreateInpu
 // pollToken 不匹配则按「票据不存在」报错，不透露票据是否存在。
 func (s *AuthService) PollQRLogin(ctx context.Context, appID int64, ticketID, pollToken, ip, userAgent string) (*QRLoginPollResult, error) {
 	if s.sessions == nil {
-		return nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, SessionServiceUnavailableError()
 	}
 	if !qrLoginTicketPattern.MatchString(ticketID) || strings.TrimSpace(pollToken) == "" {
 		return nil, qrLoginInvalidError()
@@ -270,10 +270,10 @@ func (s *AuthService) CancelQRLogin(ctx context.Context, session *authdomain.Ses
 
 func (s *AuthService) transitionQRLogin(ctx context.Context, session *authdomain.Session, ticketID, op string, scanner QRLoginScanner) error {
 	if s.sessions == nil {
-		return apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return SessionServiceUnavailableError()
 	}
 	if session == nil {
-		return apperrors.New(40100, http.StatusUnauthorized, "未认证")
+		return SignInRequiredError()
 	}
 	if !qrLoginTicketPattern.MatchString(ticketID) {
 		return qrLoginInvalidError()
@@ -308,7 +308,7 @@ func (s *AuthService) transitionQRLogin(ctx context.Context, session *authdomain
 // issueQRLoginSession 为确认过的扫码人签发一份网页会话，设备信息取自发起端。
 func (s *AuthService) issueQRLoginSession(ctx context.Context, appID int64, ticket *redisrepo.QRLoginTicket, ip, userAgent string) (*authdomain.LoginResult, error) {
 	if s.pg == nil {
-		return nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, SessionServiceUnavailableError()
 	}
 	if s.app != nil {
 		if _, err := s.app.EnsureLoginAllowed(ctx, appID); err != nil {
@@ -320,7 +320,7 @@ func (s *AuthService) issueQRLoginSession(ctx context.Context, appID int64, tick
 		return nil, err
 	}
 	if user == nil || user.AppID != appID {
-		return nil, apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+		return nil, sessionAccountUnavailableError()
 	}
 	if err := s.ensureUserLoginState(ctx, user); err != nil {
 		return nil, err

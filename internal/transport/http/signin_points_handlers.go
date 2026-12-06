@@ -23,7 +23,7 @@ import (
 func (h *Handler) SignInStatus(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	status, err := h.signin.GetStatus(c.Request.Context(), session)
@@ -37,7 +37,7 @@ func (h *Handler) SignInStatus(c *gin.Context) {
 func (h *Handler) SignInHistory(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query PaginationQuery
@@ -53,7 +53,7 @@ func (h *Handler) SignInHistory(c *gin.Context) {
 func (h *Handler) ExportUserSignInHistory(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query PaginationQuery
@@ -101,7 +101,7 @@ func (h *Handler) ExportUserSignInHistory(c *gin.Context) {
 func (h *Handler) SignIn(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SignInRequest
@@ -125,7 +125,7 @@ func (h *Handler) SignIn(c *gin.Context) {
 func (h *Handler) PointsOverview(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	overview, err := h.points.GetOverview(c.Request.Context(), session)
@@ -139,7 +139,7 @@ func (h *Handler) PointsOverview(c *gin.Context) {
 func (h *Handler) PointsLevels(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	levels, err := h.points.ListLevels(c.Request.Context(), session.AppID, session.UserID)
@@ -167,7 +167,7 @@ func (h *Handler) LegacyLevelConfig(c *gin.Context) {
 func (h *Handler) MyLevel(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	level, err := h.points.GetMyLevel(c.Request.Context(), session)
@@ -193,7 +193,7 @@ func (h *Handler) ExperienceTransactions(c *gin.Context) {
 func (h *Handler) PointsRankings(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query RankingQuery
@@ -209,7 +209,7 @@ func (h *Handler) PointsRankings(c *gin.Context) {
 func (h *Handler) LegacyMyLevel(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req LegacyRankingRequest
@@ -233,7 +233,7 @@ func (h *Handler) LegacyMyLevel(c *gin.Context) {
 func (h *Handler) LegacyLevelRanking(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req LegacyRankingRequest
@@ -252,7 +252,7 @@ func (h *Handler) LegacyLevelRanking(c *gin.Context) {
 func (h *Handler) LegacyDailyRank(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req LegacyRankingRequest
@@ -276,7 +276,7 @@ func (h *Handler) LegacyDailyRank(c *gin.Context) {
 func (h *Handler) LegacyIntegralRank(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req LegacyRankingRequest
@@ -295,7 +295,7 @@ func (h *Handler) LegacyIntegralRank(c *gin.Context) {
 func (h *Handler) LegacyDailySign(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SignInRequest

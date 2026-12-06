@@ -146,7 +146,8 @@ bun run lint        # ESLint
 
 ## 全局规范
 
-- **错误响应**：统一使用 `pkg/response` 的 `response.Error()` / `response.OK()`，禁止裸 `c.JSON`
+- **错误响应**：统一使用 `pkg/response` 的 `response.Error()` / `response.AppError()` / `response.OK()`，禁止裸 `c.JSON`
+- **对外文案**：终端用户能看到的 `message` 是正式文案，不出现令牌、会话、签名、字段名、服务商名与内部错误原文；写给用户的 429 / 5xx 文案用 `apperrors.NewPublic`。会话流程的码与文案见 `docs/session-errors.md`
 - **日志**：`go.uber.org/zap` 结构化日志，生产代码禁用 `fmt.Println`
 - **分层严格性**：handler → service → repository，handler 禁止直接调用 repository
 - **配置注入**：所有配置通过 `internal/config.Config` 传入，禁止业务代码调用 `os.Getenv`

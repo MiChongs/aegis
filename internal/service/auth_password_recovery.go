@@ -183,7 +183,7 @@ func (s *AuthService) SetPasswordRecovery(email *EmailService, captcha *CaptchaS
 
 func (s *AuthService) ensureRecoveryReady() error {
 	if s.sessions == nil || s.security == nil {
-		return apperrors.New(50320, http.StatusServiceUnavailable, "找回密码服务暂不可用")
+		return apperrors.NewPublic(ErrCodeSessionServiceUnavailable, http.StatusServiceUnavailable, "找回密码服务暂时不可用，请稍后再试")
 	}
 	return nil
 }
@@ -410,7 +410,7 @@ func (s *AuthService) recoverySMSUsable(ctx context.Context, appID int64) bool {
 
 func (s *AuthService) recoverySMSProvider(ctx context.Context, appID int64) (*captchadomain.SMSProviderConfig, error) {
 	if s.recoveryCaptcha == nil || !s.recoveryCaptcha.SMSAvailable() || s.app == nil {
-		return nil, apperrors.New(50310, http.StatusServiceUnavailable, "短信验证服务暂不可用")
+		return nil, apperrors.NewPublic(50310, http.StatusServiceUnavailable, "短信验证服务暂时不可用，请稍后再试")
 	}
 	cfg, err := s.app.GetCaptchaConfig(ctx, appID)
 	if err != nil {
@@ -480,7 +480,7 @@ func (s *AuthService) SendPasswordRecoveryCode(ctx context.Context, input Passwo
 	}
 	channel = strings.ToLower(strings.TrimSpace(channel))
 	if channel != recoveryFactorEmail && channel != recoveryFactorPhone {
-		return nil, apperrors.New(errCodeRecoveryFactorInvalid, http.StatusBadRequest, "channel 只能是 email 或 phone")
+		return nil, apperrors.New(errCodeRecoveryFactorInvalid, http.StatusBadRequest, "请选择通过邮箱或手机号验证")
 	}
 	_, hash, err := s.loadRecoveryFlow(ctx, input)
 	if err != nil {
@@ -509,11 +509,11 @@ func (s *AuthService) SendPasswordRecoveryCode(ctx context.Context, input Passwo
 		}
 		if item.LastSentAt != nil && now.Sub(*item.LastSentAt) < passwordRecoveryResendInterval {
 			wait := passwordRecoveryResendInterval - now.Sub(*item.LastSentAt)
-			return true, 0, apperrors.New(errCodeRecoveryResendTooSoon, http.StatusTooManyRequests,
+			return true, 0, apperrors.NewPublic(errCodeRecoveryResendTooSoon, http.StatusTooManyRequests,
 				fmt.Sprintf("发送过于频繁，请 %d 秒后再试", int(wait.Seconds())+1))
 		}
 		if item.Sends >= passwordRecoveryMaxSends {
-			return true, 0, apperrors.New(errCodeRecoveryResendTooSoon, http.StatusTooManyRequests, "本次找回发送次数已达上限，请重新开始")
+			return true, 0, apperrors.NewPublic(errCodeRecoveryResendTooSoon, http.StatusTooManyRequests, "本次找回发送次数已达上限，请重新开始")
 		}
 		previousSent = item.LastSentAt
 		item.Sends++
@@ -535,7 +535,7 @@ func (s *AuthService) SendPasswordRecoveryCode(ctx context.Context, input Passwo
 	switch channel {
 	case recoveryFactorEmail:
 		if s.recoveryEmail == nil {
-			sendErr = apperrors.New(50310, http.StatusServiceUnavailable, "邮箱验证服务暂不可用")
+			sendErr = apperrors.NewPublic(50310, http.StatusServiceUnavailable, "邮箱验证服务暂时不可用，请稍后再试")
 		} else {
 			sendErr = s.recoveryEmail.SendRecoveryCode(ctx, flow.AppID, reserved.Value, code, int(passwordRecoveryCodeTTL/time.Minute))
 		}
@@ -602,7 +602,7 @@ func (s *AuthService) VerifyPasswordRecoveryFactor(ctx context.Context, input Pa
 			return nil, apperrors.New(errCodeRecoveryCodeMissing, http.StatusBadRequest, "请先获取短信验证码")
 		}
 		if s.recoveryCaptcha == nil {
-			return nil, apperrors.New(50310, http.StatusServiceUnavailable, "短信验证服务暂不可用")
+			return nil, apperrors.NewPublic(50310, http.StatusServiceUnavailable, "短信验证服务暂时不可用，请稍后再试")
 		}
 		valid, err := s.recoveryCaptcha.VerifySMSCode(ctx, captchadomain.SMSVerifyRequest{
 			AppID: current.AppID, Phone: item.Value, Code: code, Purpose: captchadomain.PurposeResetPassword,
@@ -618,7 +618,7 @@ func (s *AuthService) VerifyPasswordRecoveryFactor(ctx context.Context, input Pa
 	case recoveryFactorRecovery:
 		external = s.security.verifyUserSecondFactor(ctx, current.AppID, current.UserID, "", code)
 	default:
-		return nil, apperrors.New(errCodeRecoveryFactorInvalid, http.StatusBadRequest, "factor 只能是 email、phone、totp 或 recovery")
+		return nil, apperrors.New(errCodeRecoveryFactorInvalid, http.StatusBadRequest, "不支持该验证方式")
 	}
 	if external != nil && !countsAsRecoveryFailure(external) {
 		// 服务不可用之类不是猜错，不记失败
@@ -910,7 +910,7 @@ func (s *AuthService) hitRecoveryLimit(ctx context.Context, scope, subject strin
 		return nil
 	}
 	if n > limit {
-		return apperrors.New(errCodeRecoveryDailyLimit, http.StatusTooManyRequests, message)
+		return apperrors.NewPublic(errCodeRecoveryDailyLimit, http.StatusTooManyRequests, message)
 	}
 	return nil
 }
@@ -919,7 +919,7 @@ func (s *AuthService) hitRecoveryLimit(ctx context.Context, scope, subject strin
 func recordRecoveryFailure(flow *redisrepo.PasswordRecoveryFlow, cause error) (bool, time.Duration, error) {
 	flow.Failures++
 	if flow.Failures >= passwordRecoveryMaxFailures {
-		return false, 0, apperrors.New(errCodeRecoveryTooManyFailure, http.StatusTooManyRequests, "验证失败次数过多，本次找回已作废")
+		return false, 0, apperrors.NewPublic(errCodeRecoveryTooManyFailure, http.StatusTooManyRequests, "验证失败次数过多，本次找回已作废")
 	}
 	return true, 0, cause
 }

@@ -116,7 +116,7 @@ func (s *LoginGuardService) Check(ctx context.Context, appID int64, account, ip 
 			if err != nil {
 				s.log.Warn("login guard 账号锁查询失败（fail-open）", zap.Error(err))
 			} else if rem > 0 {
-				acctErr = apperrors.New(42901, http.StatusTooManyRequests,
+				acctErr = apperrors.NewPublic(ErrCodeLoginAccountLocked, http.StatusTooManyRequests,
 					fmt.Sprintf("登录失败次数过多，该账号已被临时锁定，请 %s 后重试", humanizeLockDuration(rem)))
 			}
 			return nil
@@ -128,7 +128,7 @@ func (s *LoginGuardService) Check(ctx context.Context, appID int64, account, ip 
 			if err != nil {
 				s.log.Warn("login guard IP 锁查询失败（fail-open）", zap.Error(err))
 			} else if rem > 0 {
-				ipErr = apperrors.New(42902, http.StatusTooManyRequests,
+				ipErr = apperrors.NewPublic(ErrCodeLoginNetworkLocked, http.StatusTooManyRequests,
 					fmt.Sprintf("当前网络环境登录异常已被临时限制，请 %s 后重试", humanizeLockDuration(rem)))
 			}
 			return nil

@@ -280,7 +280,7 @@ func (s *AppService) ValidatePasswordWithAppPolicyContext(ctx context.Context, a
 	if check.IsValid {
 		return nil
 	}
-	return apperrors.New(40007, http.StatusBadRequest, strings.Join(check.Violations, "; "))
+	return apperrors.New(40007, http.StatusBadRequest, strings.Join(check.Violations, "；"))
 }
 
 func defaultPasswordPolicy() appdomain.PasswordPolicy {

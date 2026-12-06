@@ -143,17 +143,18 @@ func (s *RealtimeService) SetAdminService(admin *AdminService) {
 
 func (s *RealtimeService) AuthenticateRequest(ctx context.Context, req *http.Request) (*authdomain.Session, string, error) {
 	if s == nil || s.auth == nil {
-		return nil, "", apperrors.New(50300, http.StatusServiceUnavailable, "实时服务暂不可用")
+		return nil, "", apperrors.NewPublic(50300, http.StatusServiceUnavailable, "消息推送服务暂时不可用，请稍后再试")
 	}
 	token := extractRealtimeToken(req)
 	if token == "" {
-		return nil, "", apperrors.New(40100, http.StatusUnauthorized, "访问请求未获授权")
+		return nil, "", SignInRequiredError()
 	}
 	// 优先尝试用户 token
 	session, err := s.auth.ValidateAccessToken(ctx, token)
 	if err == nil && session != nil {
 		return session, token, nil
 	}
+	userFailure := AccessTokenFailure(err)
 	// 用户 token 失败 → 尝试管理员 token（appID=0, userID=adminID）
 	if s.admin != nil {
 		access, adminErr := s.admin.ValidateAccessToken(ctx, token)
@@ -166,7 +167,9 @@ func (s *RealtimeService) AuthenticateRequest(ctx context.Context, req *http.Req
 			}, token, nil
 		}
 	}
-	return nil, "", apperrors.New(40100, http.StatusUnauthorized, "访问请求未获授权")
+	// 用户令牌的失败原样交给客户端：被挤下线（40130）、被移除（40131）要据此回登录页，
+	// 会话存储故障（50320）不该让客户端以为登录失效
+	return nil, "", userFailure
 }
 
 func (s *RealtimeService) PublishUserEvent(ctx context.Context, appID int64, userID int64, eventType string, data map[string]any) error {

@@ -134,26 +134,25 @@ func Paginated(c *gin.Context, list interface{}, total int64, page, pageSize int
 
 // Error 向后兼容的错误响应；按内容协商返回 JSON 或 HTML。
 func Error(c *gin.Context, httpStatus int, code int, message string) {
-	publicMessage := sanitizeMessage(httpStatus, message)
-	c.Header("Cache-Control", "no-store")
-
-	if wantsHTML(c) {
-		renderHTMLPage(c, httpStatus, publicMessage)
-		c.Abort()
-		return
-	}
-
-	writeJSON(c, httpStatus, Envelope{Code: code, Message: publicMessage})
-	c.Abort()
+	writeError(c, httpStatus, code, sanitizeMessage(httpStatus, message), nil)
 }
 
 // ErrorData 错误响应带 data（例如封禁详情）；data 为 nil 时与 Error 相同。
 func ErrorData(c *gin.Context, httpStatus int, code int, message string, data any) {
-	if data == nil {
-		Error(c, httpStatus, code, message)
-		return
+	writeError(c, httpStatus, code, sanitizeMessage(httpStatus, message), data)
+}
+
+// AppError 写出 *apperrors.AppError：状态码、业务码与 data 原样使用；
+// 标了 Public 的正式文案不再按状态码改写，其余消息照常经过 sanitizeMessage。
+func AppError(c *gin.Context, ae *apperrors.AppError) {
+	message := ae.Message
+	if !ae.Public || strings.TrimSpace(message) == "" {
+		message = sanitizeMessage(ae.HTTPStatus, message)
 	}
-	publicMessage := sanitizeMessage(httpStatus, message)
+	writeError(c, ae.HTTPStatus, ae.Code, message, ae.Data)
+}
+
+func writeError(c *gin.Context, httpStatus int, code int, publicMessage string, data any) {
 	c.Header("Cache-Control", "no-store")
 	if wantsHTML(c) {
 		renderHTMLPage(c, httpStatus, publicMessage)
@@ -171,7 +170,7 @@ func ErrorE(c *gin.Context, err error) bool {
 		return false
 	}
 	if ae, ok := err.(*apperrors.AppError); ok {
-		ErrorData(c, ae.HTTPStatus, ae.Code, ae.Message, ae.Data)
+		AppError(c, ae)
 		return true
 	}
 	Error(c, http.StatusInternalServerError, codeInternalError, err.Error())

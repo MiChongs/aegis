@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	authprotocol "aegis/internal/domain/authprotocol"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/gin-gonic/gin"
@@ -41,7 +42,8 @@ func (h *Handler) injectGatewayAppID(c *gin.Context) bool {
 		query := c.Request.URL.Query()
 		if existing := strings.TrimSpace(query.Get("appid")); existing != "" {
 			if existing != strconv.FormatInt(appID, 10) {
-				response.Error(c, http.StatusBadRequest, 40084, "查询参数 appid 与路径上的应用不一致")
+				// 查询参数 appid 与路径上的应用不一致
+				response.Error(c, http.StatusBadRequest, 40084, service.MsgRequestRejected)
 				return false
 			}
 			return true
@@ -53,20 +55,21 @@ func (h *Handler) injectGatewayAppID(c *gin.Context) bool {
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "请求体读取失败")
+		response.Error(c, http.StatusBadRequest, 40000, "请求参数错误")
 		return false
 	}
 	payload := map[string]json.RawMessage{}
 	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
 		if err := json.Unmarshal(trimmed, &payload); err != nil {
-			response.Error(c, http.StatusBadRequest, 40000, "请求体必须是 JSON 对象")
+			response.Error(c, http.StatusBadRequest, 40000, "请求参数格式错误")
 			return false
 		}
 	}
 	if raw, exists := payload["appid"]; exists {
 		var declared int64
 		if err := json.Unmarshal(raw, &declared); err != nil || declared != appID {
-			response.Error(c, http.StatusBadRequest, 40084, "请求体中的 appid 与路径上的应用不一致")
+			// 请求体中的 appid 与路径上的应用不一致
+			response.Error(c, http.StatusBadRequest, 40084, service.MsgRequestRejected)
 			return false
 		}
 	} else {

@@ -373,7 +373,7 @@ func (s *AuthService) authenticatePassword(ctx context.Context, appID int64, acc
 			if !hookResult.Allow {
 				msg := hookResult.Message
 				if msg == "" {
-					msg = "插件拒绝了此登录请求"
+					msg = "当前登录请求未通过安全校验，请稍后重试"
 				}
 				hookErr = apperrors.New(40399, http.StatusForbidden, msg)
 				return hookErr
@@ -428,7 +428,7 @@ func (s *AuthService) authenticatePassword(ctx context.Context, appID int64, acc
 			if s.loginGuard != nil {
 				s.loginGuard.RegisterFailure(ctx, appID, LoginGuardAccountKey(account, 0), LoginGuardIPKey(ip, deviceID))
 			}
-			return nil, nil, "", apperrors.New(40101, http.StatusUnauthorized, "账号或密码错误")
+			return nil, nil, "", credentialsInvalidError()
 		}
 		if err := s.ensureUserLoginState(ctx, user); err != nil {
 			return nil, nil, "", err
@@ -444,7 +444,7 @@ func (s *AuthService) authenticatePassword(ctx context.Context, appID int64, acc
 		if s.loginGuard != nil {
 			s.loginGuard.RegisterFailure(ctx, appID, LoginGuardAccountKey(account, 0), LoginGuardIPKey(ip, deviceID))
 		}
-		return nil, nil, "", apperrors.New(40101, http.StatusUnauthorized, "账号或密码错误")
+		return nil, nil, "", credentialsInvalidError()
 	}
 	// 账号维度按账号 ID 锁：换用同一账号的邮箱、手机号登录也躲不开。放在核对密码之前，锁定期内不透露密码对错
 	if s.loginGuard != nil {
@@ -473,7 +473,7 @@ func (s *AuthService) authenticatePassword(ctx context.Context, appID int64, acc
 				s.plugin.ExecuteHook(actx, HookAuthLoginFailed, map[string]any{"account": account, "accountName": accountName, "appId": appID, "ip": ip, "userId": userID, "deviceId": deviceID}, plugindomain.HookMetadata{IP: ip, AppID: &appID, UserID: &userID})
 			})
 		}
-		return nil, nil, "", apperrors.New(40101, http.StatusUnauthorized, "账号或密码错误")
+		return nil, nil, "", credentialsInvalidError()
 	}
 	return app, user, account, nil
 }
@@ -500,7 +500,7 @@ func (s *AuthService) RegisterWithPassword(ctx context.Context, input PasswordRe
 			s.app.ResolvePasswordPolicy(loaded),
 			registerPasswordContext(input, loaded),
 		); !check.IsValid {
-			return nil, apperrors.New(40007, http.StatusBadRequest, strings.Join(check.Violations, "; "))
+			return nil, apperrors.New(40007, http.StatusBadRequest, strings.Join(check.Violations, "；"))
 		}
 		// 注册后即进入登录态，设备检查策略同步适用（纯内存校验）
 		if err := s.validateLoginPolicy(loaded, input.DeviceID, input.Device); err != nil {
@@ -742,7 +742,7 @@ type OAuthCallbackOutcome struct {
 func (s *AuthService) resolveOAuthProvider(ctx context.Context, appID int64, provider string) (*OAuthProvider, *oauthdomain.Resolved, error) {
 	slug := strings.TrimSpace(strings.ToLower(provider))
 	if slug == "" {
-		return nil, nil, apperrors.New(40001, http.StatusBadRequest, "不支持的 OAuth2 提供商")
+		return nil, nil, apperrors.New(40001, http.StatusBadRequest, msgOAuthProviderUnsupported)
 	}
 	if s.appOAuth != nil {
 		resolved, err := s.appOAuth.Resolve(ctx, appID, slug)
@@ -753,7 +753,7 @@ func (s *AuthService) resolveOAuthProvider(ctx context.Context, appID int64, pro
 	}
 	p, ok := s.providers[slug]
 	if !ok {
-		return nil, nil, apperrors.New(40001, http.StatusBadRequest, "不支持的 OAuth2 提供商")
+		return nil, nil, apperrors.New(40001, http.StatusBadRequest, msgOAuthProviderUnsupported)
 	}
 	return p, &oauthdomain.Resolved{
 		Provider: slug, Kind: p.cfg.Kind, DisplayName: slug,
@@ -781,7 +781,7 @@ func (s *AuthService) BuildOAuthAuthURL(ctx context.Context, provider string, ap
 		}
 	}
 	if p.cfg.ClientID == "" || p.cfg.RedirectURL == "" {
-		return "", apperrors.New(40010, http.StatusBadRequest, "OAuth2 提供商未完成配置")
+		return "", apperrors.New(40010, http.StatusBadRequest, msgOAuthProviderUnavailable)
 	}
 	return s.issueOAuthState(ctx, p, resolved.Provider, appID, 0, deviceID, oauthPurposeLogin)
 }
@@ -790,7 +790,7 @@ func (s *AuthService) BuildOAuthAuthURL(ctx context.Context, provider string, ap
 // state 中额外携带 user_id，回调阶段据此把第三方身份挂到当前账号上。
 func (s *AuthService) BuildOAuthBindURL(ctx context.Context, appID, userID int64, provider, deviceID string) (string, error) {
 	if userID <= 0 {
-		return "", apperrors.New(40100, http.StatusUnauthorized, "请先登录")
+		return "", SignInRequiredError()
 	}
 	p, resolved, err := s.resolveOAuthProvider(ctx, appID, provider)
 	if err != nil {
@@ -800,7 +800,7 @@ func (s *AuthService) BuildOAuthBindURL(ctx context.Context, appID, userID int64
 		return "", apperrors.New(40392, http.StatusForbidden, "该渠道未开放账号绑定")
 	}
 	if p.cfg.ClientID == "" || p.cfg.RedirectURL == "" {
-		return "", apperrors.New(40010, http.StatusBadRequest, "OAuth2 提供商未完成配置")
+		return "", apperrors.New(40010, http.StatusBadRequest, msgOAuthProviderUnavailable)
 	}
 	return s.issueOAuthState(ctx, p, resolved.Provider, appID, userID, deviceID, oauthPurposeBind)
 }
@@ -825,18 +825,18 @@ func (s *AuthService) issueOAuthState(ctx context.Context, p *OAuthProvider, pro
 func (s *AuthService) HandleOAuthCallback(ctx context.Context, provider, code, state, ip, userAgent string) (*OAuthCallbackOutcome, error) {
 	provider = strings.TrimSpace(strings.ToLower(provider))
 	if provider == "" || strings.TrimSpace(code) == "" || strings.TrimSpace(state) == "" {
-		return nil, apperrors.New(40013, http.StatusBadRequest, "OAuth2 回调参数不完整")
+		return nil, apperrors.New(40013, http.StatusBadRequest, msgOAuthAuthorizationIncomplete)
 	}
 	payload, err := s.sessions.ConsumeOAuthState(ctx, state)
 	if err != nil {
 		return nil, err
 	}
 	if payload == nil || payload["provider"] != provider {
-		return nil, apperrors.New(40002, http.StatusBadRequest, "OAuth2 状态无效或已过期")
+		return nil, apperrors.New(40002, http.StatusBadRequest, msgOAuthAuthorizationExpired)
 	}
 	appID, err := parseInt64(payload["appid"])
 	if err != nil {
-		return nil, apperrors.New(40003, http.StatusBadRequest, "无效的应用标识")
+		return nil, apperrors.New(40003, http.StatusBadRequest, msgOAuthAuthorizationExpired)
 	}
 	p, resolved, err := s.resolveOAuthProvider(ctx, appID, provider)
 	if err != nil {
@@ -851,7 +851,7 @@ func (s *AuthService) HandleOAuthCallback(ctx context.Context, provider, code, s
 	if purpose == oauthPurposeBind {
 		userID, err := parseInt64(payload["user_id"])
 		if err != nil || userID <= 0 {
-			return nil, apperrors.New(40002, http.StatusBadRequest, "OAuth2 状态无效或已过期")
+			return nil, apperrors.New(40002, http.StatusBadRequest, msgOAuthAuthorizationExpired)
 		}
 		if !resolved.AllowBind {
 			return nil, apperrors.New(40392, http.StatusForbidden, "该渠道未开放账号绑定")
@@ -960,22 +960,29 @@ func (s *AuthService) Refresh(ctx context.Context, token, deviceID, ip, userAgen
 	// （客户端换了设备码生成方式，见 devicedomain.HeaderPreviousID）。后者顺带迁移旧码下的绑定。
 	if !devicedomain.Continues(ctx, refreshSession.DeviceID, deviceID) {
 		s.handleRefreshReuse(ctx, refreshSession)
-		return nil, apperrors.New(40104, http.StatusUnauthorized, "刷新令牌设备绑定校验失败")
+		return nil, sessionRevokedError()
 	}
 	migrateFrom := ""
 	if stored := devicedomain.NormalizeID(refreshSession.DeviceID); stored != "" && stored != deviceID {
 		migrateFrom = stored
 	}
+	// 换发过的刷新令牌再次出现：宽限期内按「上一次的响应没送到」处理，在同一条登录链上再换发一份；
+	// 超出宽限期视为令牌被盗用，吊销整条登录链。
 	if refreshSession.UsedAt != nil || strings.TrimSpace(refreshSession.ReplacedByToken) != "" {
-		s.handleRefreshReuse(ctx, refreshSession)
-		return nil, apperrors.New(40104, http.StatusUnauthorized, "刷新令牌已失效")
+		if !refreshReuseWithinGrace(refreshSession, timeutil.NowUTC(), s.cfg.JWT.RefreshReuseGrace) {
+			s.handleRefreshReuse(ctx, refreshSession)
+			return nil, sessionRevokedError()
+		}
+		s.log.Info("refresh token replayed within grace window",
+			zap.Int64("appid", refreshSession.AppID), zap.Int64("userId", refreshSession.UserID),
+			zap.String("family", refreshSession.FamilyID))
 	}
 	user, err := s.pg.GetUserByID(ctx, refreshSession.UserID)
 	if err != nil {
 		return nil, err
 	}
 	if user == nil {
-		return nil, apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+		return nil, sessionAccountUnavailableError()
 	}
 	// 刷新是延续已有会话，按会话档判定：仅登录的封禁不打断已登录的设备
 	if err := s.ensureUserSessionState(ctx, user); err != nil {
@@ -1012,7 +1019,10 @@ func (s *AuthService) Refresh(ctx context.Context, token, deviceID, ip, userAgen
 		})
 	}
 	now := timeutil.NowUTC()
-	refreshSession.UsedAt = &now
+	// 宽限期从第一次换发算起：宽限期内的重放不顺延它
+	if refreshSession.UsedAt == nil {
+		refreshSession.UsedAt = &now
+	}
 	refreshSession.RotatedAt = &now
 	refreshSession.ReplacedByToken = bundle.RefreshSession.TokenID
 	if err := s.sessions.UpdateRefreshSession(ctx, token, *refreshSession, time.Until(refreshSession.ExpiresAt)); err != nil {
@@ -1043,7 +1053,7 @@ func (s *AuthService) VerifyCurrentPassword(ctx context.Context, session *authdo
 		return apperrors.New(40401, http.StatusNotFound, "用户不存在")
 	}
 	if !verifyPassword(user.PasswordHash, password) {
-		return apperrors.New(40106, http.StatusUnauthorized, "当前密码错误")
+		return currentPasswordIncorrectError()
 	}
 	return nil
 }
@@ -1068,7 +1078,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, session *authdomain.Se
 		return err
 	}
 	if user.PasswordHash != "" && !verifyPassword(user.PasswordHash, currentPassword) {
-		return apperrors.New(40106, http.StatusUnauthorized, "当前密码错误")
+		return currentPasswordIncorrectError()
 	}
 	if user.PasswordHash != "" && verifyPassword(user.PasswordHash, newPassword) {
 		return apperrors.New(40006, http.StatusBadRequest, "新密码不能与当前密码相同")
@@ -1130,14 +1140,14 @@ func (s *AuthService) ValidateAccessToken(ctx context.Context, token string) (*a
 		return nil, err
 	}
 	if blacklisted {
-		return nil, revokedTokenError(reason, "Token 已失效")
+		return nil, revokedTokenError(reason)
 	}
 	session, err := s.sessions.GetSession(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 	if session == nil {
-		return nil, apperrors.New(40105, http.StatusUnauthorized, "会话不存在或已过期")
+		return nil, sessionExpiredError()
 	}
 	// 平台治理：应用被冻结 / 封禁后，已签发的会话必须当场失效。
 	// 只在登录入口拦截是不够的 —— 已经登录的人可以拿着令牌一直用到过期。
@@ -1160,49 +1170,50 @@ func (s *AuthService) validateRefreshToken(ctx context.Context, token string) (*
 		return nil, err
 	}
 	if blacklisted {
-		return nil, revokedTokenError(reason, "刷新令牌已失效")
+		return nil, revokedTokenError(reason)
 	}
 	session, err := s.sessions.GetRefreshSession(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 	if session == nil {
-		return nil, apperrors.New(40105, http.StatusUnauthorized, "刷新会话不存在或已过期")
+		return nil, sessionExpiredError()
 	}
 	if session.TokenID != tokenID {
-		return nil, apperrors.New(40102, http.StatusUnauthorized, "刷新令牌无效")
+		return nil, sessionInvalidError()
 	}
 	reason, revoked, err := s.sessions.RefreshFamilyRevokedReason(ctx, session.AppID, session.UserID, session.FamilyID)
 	if err != nil {
 		return nil, err
 	}
 	if revoked {
-		return nil, revokedTokenError(reason, "刷新令牌族已失效")
+		return nil, revokedTokenError(reason)
 	}
 	return session, nil
 }
 
 // revokedTokenError 按失效原因给出错误：被设备数控制挤下线、被设备管理下线的各有专门的码，
 // 客户端据此提示「账号已在其他设备登录」而不是笼统的「登录已过期」。
-func revokedTokenError(reason, fallback string) error {
+func revokedTokenError(reason string) error {
 	switch reason {
 	case redisrepo.RevokeReasonDeviceLimit:
-		return apperrors.New(errCodeDeviceLimitKicked, http.StatusUnauthorized, "账号已在其他设备登录，当前设备已退出登录")
+		return deviceLimitSignedOutError()
 	case redisrepo.RevokeReasonRemoved:
-		return apperrors.New(errCodeDeviceRemoved, http.StatusUnauthorized, "当前设备已在设备管理中被移除，请重新登录")
+		return deviceRemovedError()
 	}
-	return apperrors.New(40104, http.StatusUnauthorized, fallback)
+	return sessionRevokedError()
 }
 
 // parseTokenClaims 校验令牌（PASETO v4.local；过渡期内也接受旧 HS256 JWT）并要求种类一致。
 func (s *AuthService) parseTokenClaims(token string, expectedType string) (*sessiontoken.Claims, error) {
 	codec, err := s.tokenCodec()
 	if err != nil {
-		return nil, apperrors.New(50000, http.StatusInternalServerError, "登录令牌密钥未配置")
+		s.log.Error("session token codec unavailable", zap.Error(err))
+		return nil, SessionServiceUnavailableError()
 	}
 	claims, err := codec.Parse(token, expectedType)
 	if err != nil {
-		return nil, apperrors.New(40102, http.StatusUnauthorized, "Token 无效")
+		return nil, sessionInvalidError()
 	}
 	return claims, nil
 }
@@ -1332,7 +1343,7 @@ func (s *AuthService) finalizeLogin(ctx context.Context, app *appdomain.App, use
 
 func (s *AuthService) VerifySecondFactor(ctx context.Context, challengeID string, code string, recoveryCode string) (*authdomain.LoginResult, error) {
 	if s.security == nil {
-		return nil, apperrors.New(50321, http.StatusServiceUnavailable, "双因子认证模块未启用")
+		return nil, secureServiceUnavailableError()
 	}
 	user, challenge, err := s.security.VerifySecondFactorChallenge(ctx, challengeID, code, recoveryCode)
 	if err != nil {
@@ -1355,7 +1366,7 @@ func (s *AuthService) VerifySecondFactor(ctx context.Context, challengeID string
 
 func (s *AuthService) BeginPasskeyLogin(ctx context.Context, appID int64, deviceID string) (*securitydomain.PasskeyLoginSession, *protocol.CredentialAssertion, error) {
 	if s.security == nil {
-		return nil, nil, apperrors.New(50321, http.StatusServiceUnavailable, "Passkey 模块未启用")
+		return nil, nil, secureServiceUnavailableError()
 	}
 	if s.app != nil {
 		app, err := s.app.EnsureLoginAllowed(ctx, appID)
@@ -1372,7 +1383,7 @@ func (s *AuthService) BeginPasskeyLogin(ctx context.Context, appID int64, device
 
 func (s *AuthService) VerifyPasskeyLogin(ctx context.Context, appID int64, challengeID string, payload []byte, deviceID, ip, userAgent string) (*authdomain.LoginResult, error) {
 	if s.security == nil {
-		return nil, apperrors.New(50321, http.StatusServiceUnavailable, "Passkey 模块未启用")
+		return nil, secureServiceUnavailableError()
 	}
 	// 先做廉价的应用状态校验（命中缓存），再执行 WebAuthn 签名验证；app 同时供签发复用
 	var app *appdomain.App
@@ -1401,7 +1412,7 @@ func (s *AuthService) VerifyPasskeyLogin(ctx context.Context, appID int64, chall
 // ensureUserLoginState 换取新会话前的账号状态关卡：任何生效中的封禁都拦。
 func (s *AuthService) ensureUserLoginState(ctx context.Context, user *userdomain.User) error {
 	if user == nil {
-		return apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+		return sessionAccountUnavailableError()
 	}
 	return enforceAccountBan(ctx, s.pg, s.log, user, userdomain.AccountBanCheckpointSignIn)
 }
@@ -1409,7 +1420,7 @@ func (s *AuthService) ensureUserLoginState(ctx context.Context, user *userdomain
 // ensureUserSessionState 延续已有会话（刷新令牌）时的账号状态关卡：只有全部访问的封禁拦。
 func (s *AuthService) ensureUserSessionState(ctx context.Context, user *userdomain.User) error {
 	if user == nil {
-		return apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+		return sessionAccountUnavailableError()
 	}
 	return enforceAccountBan(ctx, s.pg, s.log, user, userdomain.AccountBanCheckpointSession)
 }
@@ -1485,7 +1496,7 @@ func (s *AuthService) ResolveDeviceLimitChallenge(ctx context.Context, appID int
 		return nil, err
 	}
 	if user == nil || user.AppID != appID {
-		return nil, apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+		return nil, sessionAccountUnavailableError()
 	}
 	if err := s.ensureUserLoginState(ctx, user); err != nil {
 		return nil, err
@@ -1687,10 +1698,10 @@ func (s *AuthService) validateLoginPolicy(app *appdomain.App, deviceID, device s
 		return nil
 	}
 	if strings.TrimSpace(deviceID) == "" {
-		return apperrors.New(40024, http.StatusBadRequest, "当前应用开启登录设备检查，必须提供 deviceId")
+		return apperrors.New(40024, http.StatusBadRequest, MsgDeviceUnrecognized)
 	}
 	if strings.TrimSpace(device) == "" {
-		return apperrors.New(40026, http.StatusBadRequest, "当前应用开启登录设备检查，必须提供 device")
+		return apperrors.New(40026, http.StatusBadRequest, MsgDeviceUnrecognized)
 	}
 	return nil
 }
@@ -1708,7 +1719,7 @@ func (s *AuthService) validateLoginDeviceID(app *appdomain.App, deviceID string)
 		return nil
 	}
 	if strings.TrimSpace(deviceID) == "" {
-		return apperrors.New(40024, http.StatusBadRequest, "当前应用开启登录设备检查，必须提供 deviceId")
+		return apperrors.New(40024, http.StatusBadRequest, MsgDeviceUnrecognized)
 	}
 	return nil
 }
@@ -1755,6 +1766,18 @@ func (s *AuthService) admitRegister(ctx context.Context, app *appdomain.App, met
 	return s.registerIP.Admit(ctx, RegisterIPRequest{
 		AppID: app.ID, App: app, IP: ip, Method: method, Account: account, DeviceID: deviceID, UserAgent: userAgent,
 	})
+}
+
+// refreshReuseWithinGrace 换发过的刷新令牌是否还在重放宽限期内。
+//
+// 刷新请求送达、服务端已换发，响应却在路上丢了（弱网、进程被杀、超时后放弃），客户端手里仍是旧令牌；
+// 下一次刷新带着它来，不能当成盗用把整条登录链吊销。宽限期从第一次换发算起，期内的重放各自拿到一份新令牌。
+func refreshReuseWithinGrace(session *authdomain.RefreshSession, now time.Time, grace time.Duration) bool {
+	if session == nil || session.UsedAt == nil || grace <= 0 {
+		return false
+	}
+	elapsed := now.Sub(*session.UsedAt)
+	return elapsed >= 0 && elapsed <= grace
 }
 
 func (s *AuthService) handleRefreshReuse(ctx context.Context, session *authdomain.RefreshSession) {

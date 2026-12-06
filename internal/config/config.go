@@ -227,10 +227,13 @@ type CORSConfig struct {
 }
 
 type JWTConfig struct {
-	Secret     string
-	Issuer     string
+	Secret string
+	Issuer string
+	// TTL 访问令牌有效期；RefreshTTL 刷新令牌有效期，每次刷新重新计起，必须长于 TTL（见 NormalizeSessionLifetimes）。
 	TTL        time.Duration
 	RefreshTTL time.Duration
+	// RefreshReuseGrace 换发过的刷新令牌在这段时间内再次出现时按「上一次的响应没送到」处理，不吊销登录链；0 表示关闭。
+	RefreshReuseGrace time.Duration
 	// 终端用户登录令牌是 PASETO v4.local（pkg/sessiontoken），以下三项只管它；管理员令牌仍用 Secret 签 HS256。
 	// SessionTokenKey 当前加密密钥（32 字节，十六进制或 base64）；为空时由 Secret 派生。
 	SessionTokenKey string
@@ -1091,6 +1094,8 @@ func loadWithViper(v *viper.Viper) (Config, error) {
 			Issuer:     v.GetString("JWT_ISSUER"),
 			TTL:        v.GetDuration("JWT_TTL"),
 			RefreshTTL: v.GetDuration("JWT_REFRESH_TTL"),
+			// 未设置时取默认 60 秒；显式设为 0 关闭宽限
+			RefreshReuseGrace: durationOr(v, "JWT_REFRESH_REUSE_GRACE", DefaultRefreshReuseGrace),
 
 			SessionTokenKey:          strings.TrimSpace(v.GetString("SESSION_TOKEN_KEY")),
 			SessionTokenPreviousKeys: csvList(v.GetString("SESSION_TOKEN_PREVIOUS_KEYS")),
@@ -1733,12 +1738,7 @@ func setDefaults(cfg *Config) {
 	if cfg.JWT.Issuer == "" {
 		cfg.JWT.Issuer = cfg.AppName
 	}
-	if cfg.JWT.TTL == 0 {
-		cfg.JWT.TTL = 30 * 24 * time.Hour
-	}
-	if cfg.JWT.RefreshTTL == 0 {
-		cfg.JWT.RefreshTTL = 7 * 24 * time.Hour
-	}
+	cfg.JWT = NormalizeSessionLifetimes(cfg.JWT)
 	if strings.TrimSpace(cfg.DefaultTimezone) == "" {
 		cfg.DefaultTimezone = "Asia/Shanghai"
 	}
@@ -1958,6 +1958,42 @@ func getDuration(v *viper.Viper, key string, fallback time.Duration) time.Durati
 		return fallback
 	}
 	return d
+}
+
+// durationOr 与 getDuration 的差别：显式设为 0 时取 0（用于「0 表示关闭」的开关型时长），负数按 0 处理。
+func durationOr(v *viper.Viper, key string, fallback time.Duration) time.Duration {
+	if !v.IsSet(key) {
+		return fallback
+	}
+	return max(v.GetDuration(key), 0)
+}
+
+// 登录令牌的默认有效期与刷新重放宽限。
+const (
+	DefaultAccessTokenTTL    = 24 * time.Hour
+	DefaultRefreshTokenTTL   = 30 * 24 * time.Hour
+	DefaultRefreshReuseGrace = 60 * time.Second
+)
+
+// NormalizeSessionLifetimes 补齐登录令牌有效期并保证刷新令牌长于访问令牌。
+//
+// 客户端在访问令牌过期后才拿刷新令牌换新的；刷新令牌若不长于访问令牌，到那时它早已过期，
+// 用户无论多活跃都会在访问令牌到期时被迫重新登录。配置成 RefreshTTL ≤ TTL 时，
+// 把 RefreshTTL 理解为「访问令牌过期后还能续期的时长」，实际有效期取 TTL + RefreshTTL。
+func NormalizeSessionLifetimes(jwt JWTConfig) JWTConfig {
+	if jwt.TTL <= 0 {
+		jwt.TTL = DefaultAccessTokenTTL
+	}
+	if jwt.RefreshTTL <= 0 {
+		jwt.RefreshTTL = DefaultRefreshTokenTTL
+	}
+	if jwt.RefreshTTL <= jwt.TTL {
+		jwt.RefreshTTL += jwt.TTL
+	}
+	if jwt.RefreshReuseGrace < 0 {
+		jwt.RefreshReuseGrace = 0
+	}
+	return jwt
 }
 
 // csvInts 解析逗号分隔的整数列表，忽略解析不了的项。

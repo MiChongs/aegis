@@ -111,7 +111,7 @@ type AdminVipRevokeRequest struct {
 func (h *Handler) MyWallet(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	w, err := h.wallet.GetMyWallet(c.Request.Context(), session)
@@ -130,7 +130,7 @@ func (h *Handler) MyWallet(c *gin.Context) {
 func (h *Handler) MyWalletTransactions(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query WalletTransactionsQuery
@@ -149,7 +149,7 @@ func (h *Handler) MyWalletTransactions(c *gin.Context) {
 func (h *Handler) WalletConsume(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req WalletConsumeRequest
@@ -180,7 +180,7 @@ func (h *Handler) WalletConsume(c *gin.Context) {
 func (h *Handler) VipPlans(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	plans, err := h.vip.ListActivePlans(c.Request.Context(), session)
@@ -200,7 +200,7 @@ func (h *Handler) VipPlans(c *gin.Context) {
 func (h *Handler) MyVipStatus(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	entitlement, err := h.vip.MyEntitlement(c.Request.Context(), session)
@@ -218,7 +218,7 @@ func (h *Handler) MyVipStatus(c *gin.Context) {
 func (h *Handler) VipFeatures(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	features, err := h.vip.ListVisibleFeatures(c.Request.Context(), session)
@@ -236,7 +236,7 @@ func (h *Handler) VipFeatures(c *gin.Context) {
 func (h *Handler) VipFeatureTicket(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	app, _, ok := h.resolveGatewayApp(c)
@@ -281,7 +281,7 @@ func (h *Handler) VipFeatureTicket(c *gin.Context) {
 func (h *Handler) ClaimVipTrial(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.vip.ClaimTrial(c.Request.Context(), session, c.ClientIP())
@@ -300,7 +300,7 @@ func (h *Handler) ClaimVipTrial(c *gin.Context) {
 func (h *Handler) MyVipTransactions(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -319,7 +319,7 @@ func (h *Handler) MyVipTransactions(c *gin.Context) {
 func (h *Handler) MyVipConversions(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -338,7 +338,7 @@ func (h *Handler) MyVipConversions(c *gin.Context) {
 func (h *Handler) PurchaseVip(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req VipPurchaseRequest

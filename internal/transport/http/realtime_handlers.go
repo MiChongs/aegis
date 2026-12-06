@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aegis/internal/service"
 	apperrors "aegis/pkg/errors"
 	"aegis/pkg/response"
 	"github.com/gin-gonic/gin"
@@ -20,11 +21,12 @@ func (h *Handler) WebSocket(c *gin.Context) {
 	if err != nil {
 		var appErr *apperrors.AppError
 		if stderrors.As(err, &appErr) {
-			response.Error(c, appErr.HTTPStatus, appErr.Code, appErr.Message)
+			response.AppError(c, appErr)
 			return
 		}
-		// 透传真实错误信息（非 AppError 需要暴露原始错误用于排查）
-		response.Error(c, http.StatusUnauthorized, 40100, err.Error())
+		// 意外错误只记进访问日志，对外给正式文案
+		_ = c.Error(err)
+		response.AppError(c, service.SessionServiceUnavailableError())
 		return
 	}
 	if err := h.realtime.Upgrade(c.Writer, c.Request, session, c.ClientIP(), c.Request.UserAgent()); err != nil {

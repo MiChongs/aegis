@@ -120,7 +120,7 @@ type googleIDTokenClaims struct {
 // fetchGoogleProfile 按凭据形状选择核验方式：三段式的是 ID Token，其余当 access token。
 func (p *OAuthProvider) fetchGoogleProfile(ctx context.Context, client *http.Client, profile authdomain.ProviderProfile, credential string) (authdomain.ProviderProfile, error) {
 	if strings.TrimSpace(p.cfg.ClientID) == "" {
-		return profile, apperrors.New(40012, http.StatusBadRequest, "Google 渠道未配置 Web 客户端 ID")
+		return profile, apperrors.New(40012, http.StatusBadRequest, msgOAuthProviderUnavailable)
 	}
 	if strings.Count(credential, ".") == 2 {
 		return p.verifyGoogleIDToken(ctx, client, profile, credential)
@@ -146,7 +146,7 @@ func (p *OAuthProvider) verifyGoogleIDToken(ctx context.Context, client *http.Cl
 	if err != nil {
 		if keyErr != nil && !strings.Contains(keyErr.Error(), "not found") {
 			// 连不上 Google 取公钥不是令牌的错，别让用户以为是自己授权有问题
-			return profile, apperrors.New(50203, http.StatusBadGateway, "Google 身份校验失败，请稍后重试")
+			return profile, apperrors.NewPublic(50203, http.StatusBadGateway, "Google 身份校验失败，请稍后重试")
 		}
 		return profile, fmt.Errorf("google id token rejected: %w", err)
 	}

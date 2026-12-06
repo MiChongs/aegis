@@ -431,7 +431,7 @@ func (h *Handler) AdminCancelLevelJob(c *gin.Context) {
 func (h *Handler) MyLevelRewards(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.level.MyRewards(c.Request.Context(), session, c.Query("status"))
@@ -442,7 +442,7 @@ func (h *Handler) MyLevelRewards(c *gin.Context) {
 func (h *Handler) ClaimLevelReward(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	rewardID, ok := cardKeyPathID(c, "rewardId")
@@ -457,7 +457,7 @@ func (h *Handler) ClaimLevelReward(c *gin.Context) {
 func (h *Handler) MyLevelHistory(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.level.MyHistory(c.Request.Context(), session, parsePositiveInt(c.Query("page"), 1), parsePositiveInt(c.Query("limit"), 20))

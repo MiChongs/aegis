@@ -3,13 +3,13 @@ package middleware
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
 
 	appdomain "aegis/internal/domain/app"
 	authprotocol "aegis/internal/domain/authprotocol"
+	"aegis/internal/service"
 	apperrors "aegis/pkg/errors"
 	"aegis/pkg/response"
 
@@ -55,8 +55,7 @@ func AppGateway(service appGatewayService) gin.HandlerFunc {
 		}
 		appKey := appKeyFromGatewayPath(c.Request.URL.Path)
 		if appKey == "" {
-			response.Error(c, http.StatusBadRequest, 40079, "缺少 appKey")
-			c.Abort()
+			rejectGatewayRequest(c, http.StatusBadRequest, 40079, "缺少 appKey")
 			return
 		}
 		// 两条路径必须免包装放行：
@@ -76,8 +75,7 @@ func AppGateway(service appGatewayService) gin.HandlerFunc {
 			return
 		}
 		if headerApp := strings.TrimSpace(c.GetHeader(gwHeaderAppKey)); headerApp != "" && headerApp != appKey {
-			response.Error(c, http.StatusBadRequest, 40084, "Header AppKey 与路由不一致")
-			c.Abort()
+			rejectGatewayRequest(c, http.StatusBadRequest, 40084, "Header AppKey 与路由不一致")
 			return
 		}
 
@@ -91,8 +89,7 @@ func AppGateway(service appGatewayService) gin.HandlerFunc {
 		limit := gatewayBodyLimit(c.Request)
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
 		if err != nil || int64(len(body)) > limit {
-			response.Error(c, http.StatusBadRequest, 40078, "请求体读取失败或超过限制")
-			c.Abort()
+			rejectGatewayRequest(c, http.StatusBadRequest, 40078, "请求体读取失败或超过限制")
 			return
 		}
 
@@ -121,8 +118,7 @@ func AppGateway(service appGatewayService) gin.HandlerFunc {
 		}
 
 		if strings.TrimSpace(c.GetHeader(gwHeaderProtocol)) != authprotocol.TransportV2 {
-			response.Error(c, http.StatusUpgradeRequired, 42670, "该应用要求使用 Aegis Transport v2 加密载荷")
-			c.Abort()
+			rejectGatewayRequest(c, http.StatusUpgradeRequired, 42670, "该应用要求使用 Aegis Transport v2 加密载荷")
 			return
 		}
 		ciphertext, ok := sealedCiphertext(c, body)
@@ -201,16 +197,14 @@ func sealedCiphertext(c *gin.Context, body []byte) ([]byte, bool) {
 		// 用标准库读，不走 gin 的 queryCache —— 稍后要把 RawQuery 整个换掉。
 		payload := strings.TrimSpace(c.Request.URL.Query().Get(authprotocol.SealedPayloadParam))
 		if payload == "" {
-			response.Error(c, http.StatusBadRequest, 40078,
+			rejectGatewayRequest(c, http.StatusBadRequest, 40078,
 				"缺少加密载荷：无请求体的方法需把密文放在 "+authprotocol.SealedPayloadParam+" 查询参数里")
-			c.Abort()
 			return nil, false
 		}
 		return []byte(payload), true
 	}
 	if len(body) == 0 {
-		response.Error(c, http.StatusBadRequest, 40078, "加密载荷为空")
-		c.Abort()
+		rejectGatewayRequest(c, http.StatusBadRequest, 40078, "加密载荷为空")
 		return nil, false
 	}
 	return body, true
@@ -247,25 +241,17 @@ func restoreRequestBody(c *gin.Context, body []byte, contentType string) {
 	}
 }
 
+// writeAppGatewayError 网关拦下请求时的答复：码与状态码照实给，文案取 /config 错误目录里那一条（正式文案）。
+// 原始原因（签名格式错还是算错、哪段载荷解不开）记进访问日志，接入调试看日志与错误目录的 hint。
 func writeAppGatewayError(c *gin.Context, err error) {
-	var appErr *apperrors.AppError
-	if !errors.As(err, &appErr) {
-		response.Error(c, http.StatusServiceUnavailable, 50370, "接入网关暂不可用")
-		return
-	}
-	switch appErr.HTTPStatus {
-	case http.StatusNotFound:
-		response.Error(c, http.StatusNotFound, appErr.Code, "应用不存在或已停用")
-	case http.StatusUnauthorized:
-		// 签名类失败原样透出：接入调试期最需要知道到底是格式错还是算错了。
-		response.Error(c, http.StatusUnauthorized, appErr.Code, appErr.Message)
-	case http.StatusConflict:
-		response.Error(c, http.StatusConflict, appErr.Code, "请求已被使用")
-	case http.StatusServiceUnavailable:
-		response.Error(c, http.StatusServiceUnavailable, appErr.Code, appErr.Message)
-	default:
-		response.Error(c, http.StatusBadRequest, appErr.Code, appErr.Message)
-	}
+	_ = c.Error(err)
+	response.AppError(c, service.PublicGatewayError(err))
+}
+
+// rejectGatewayRequest 网关自己判出的拒绝（缺 appKey、载荷超限等）：文案同样取错误目录。
+func rejectGatewayRequest(c *gin.Context, status, code int, detail string) {
+	writeAppGatewayError(c, apperrors.New(code, status, detail))
+	c.Abort()
 }
 
 // gatewayUnwrappedSuffixes 见 AppGateway 中的说明：这两条路径在任何安全等级下

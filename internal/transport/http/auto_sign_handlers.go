@@ -53,7 +53,7 @@ type AdminAutoSignPolicyRequest struct {
 func (h *Handler) AppAutoSignStatus(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.autoSign == nil {
@@ -72,7 +72,7 @@ func (h *Handler) AppAutoSignStatus(c *gin.Context) {
 func (h *Handler) AppUpdateAutoSign(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.autoSign == nil {

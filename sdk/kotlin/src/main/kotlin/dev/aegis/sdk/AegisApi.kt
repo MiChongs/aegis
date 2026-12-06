@@ -137,8 +137,9 @@ class AegisAuthApi internal constructor(private val client: AegisClient) {
     /** 用保存的 refreshToken 换一对新令牌，并写回 tokenStore。 */
     @Throws(IOException::class)
     fun refresh(): AegisSession {
+        // 本地没有刷新令牌：与服务端报「登录凭据无法识别」同一个结论（40102，回登录页）
         val refreshToken = client.tokens.refreshToken()
-            ?: throw AegisException.fromCode(40100, "没有可用的 refreshToken，请重新登录")
+            ?: throw AegisException.fromCode(40102, "登录状态已失效，请重新登录")
         return login(mapOf("refreshToken" to refreshToken), path = "/auth/refresh")
     }
 
@@ -170,10 +171,19 @@ class AegisAuthApi internal constructor(private val client: AegisClient) {
         path = "/auth/device-limit/resolve",
     )
 
+    /**
+     * 退出登录：通知服务端吊销这份登录（访问令牌与整条刷新令牌链），再清掉本地令牌。
+     *
+     * 服务端那一步失败（断网、登录早已失效）也照样清本地：用户要求退出，不能因为一次请求失败留在已登录状态。
+     * 失败仍会抛给调用方，便于记日志；服务端那份登录随有效期自然失效。
+     */
     @Throws(IOException::class)
     fun logout() {
-        client.call("POST", "/auth/logout", requireAuth = true)
-        client.tokens.clear()
+        try {
+            client.call("POST", "/auth/logout", requireAuth = true)
+        } finally {
+            client.tokens.clear()
+        }
     }
 
     // ── 第三方登录 ──

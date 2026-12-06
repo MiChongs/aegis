@@ -755,7 +755,7 @@ func (s *CaptchaService) VerifyClick(ctx context.Context, captchaID string, clic
 		return false, err
 	}
 	if record == nil {
-		return false, apperrors.New(40011, http.StatusBadRequest, "验证码不存在或已过期")
+		return false, apperrors.New(40011, http.StatusBadRequest, "验证码已失效，请重新获取")
 	}
 
 	if record.Attempts >= 5 {

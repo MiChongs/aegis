@@ -26,7 +26,7 @@ type FeatureTimeSettleRequest struct {
 func (h *Handler) AppFeatureTimeStatus(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.featureTime == nil {
@@ -45,7 +45,7 @@ func (h *Handler) AppFeatureTimeStatus(c *gin.Context) {
 func (h *Handler) AppLeaseFeatureTime(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.featureTime == nil {
@@ -69,7 +69,7 @@ func (h *Handler) AppLeaseFeatureTime(c *gin.Context) {
 func (h *Handler) AppSettleFeatureTimeLease(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.featureTime == nil {

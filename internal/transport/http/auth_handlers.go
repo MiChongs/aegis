@@ -191,7 +191,7 @@ func (h *Handler) Logout(c *gin.Context) {
 func (h *Handler) VerifyPassword(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req VerifyPasswordRequest
@@ -209,7 +209,7 @@ func (h *Handler) VerifyPassword(c *gin.Context) {
 func (h *Handler) ChangePassword(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req ChangePasswordRequest
@@ -231,7 +231,7 @@ func (h *Handler) ChangePassword(c *gin.Context) {
 func (h *Handler) My(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	view, err := h.user.GetMy(c.Request.Context(), session)

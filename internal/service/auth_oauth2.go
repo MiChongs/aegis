@@ -58,14 +58,14 @@ func (s *AuthService) AuthenticatePasswordForOAuth2(ctx context.Context, appID i
 // 否则一个应用的登录页可以拿另一个应用的挑战来认人。
 func (s *AuthService) VerifySecondFactorForOAuth2(ctx context.Context, appID int64, challengeID, code, recoveryCode string) (*OAuth2Authentication, error) {
 	if s.security == nil {
-		return nil, apperrors.New(50321, http.StatusServiceUnavailable, "双因子认证模块未启用")
+		return nil, secureServiceUnavailableError()
 	}
 	user, challenge, err := s.security.VerifySecondFactorChallenge(ctx, challengeID, code, recoveryCode)
 	if err != nil {
 		return nil, err
 	}
 	if user.AppID != appID || challenge.LoginType != oauth2LoginType {
-		return nil, apperrors.New(40056, http.StatusBadRequest, "二次认证挑战不存在或已过期")
+		return nil, apperrors.New(40056, http.StatusBadRequest, msgSecondFactorExpired)
 	}
 	if err := s.ensureUserLoginState(ctx, user); err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func (s *AuthService) VerifySecondFactorForOAuth2(ctx context.Context, appID int
 func (s *AuthService) ResolveOAuth2Subject(ctx context.Context, appID int64, subject string, refresh bool) (*userdomain.User, error) {
 	number, err := strconv.ParseInt(strings.TrimSpace(subject), 10, 64)
 	if err != nil || number <= 0 {
-		return nil, apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+		return nil, sessionAccountUnavailableError()
 	}
 	userID := number
 	if number >= userPublicIDMin {
@@ -110,7 +110,7 @@ func (s *AuthService) ResolveOAuth2Subject(ctx context.Context, appID int64, sub
 			return nil, err
 		}
 		if userID == 0 {
-			return nil, apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+			return nil, sessionAccountUnavailableError()
 		}
 	}
 	user, err := s.pg.GetUserByID(ctx, userID)
@@ -118,7 +118,7 @@ func (s *AuthService) ResolveOAuth2Subject(ctx context.Context, appID int64, sub
 		return nil, err
 	}
 	if user == nil || user.AppID != appID {
-		return nil, apperrors.New(40103, http.StatusUnauthorized, "会话用户不存在")
+		return nil, sessionAccountUnavailableError()
 	}
 	ensureState := s.ensureUserLoginState
 	if refresh {

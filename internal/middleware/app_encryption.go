@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	appdomain "aegis/internal/domain/app"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 	"aegis/pkg/sessiontoken"
 	"github.com/gin-gonic/gin"
@@ -32,7 +33,7 @@ const (
 	appEncryptionHeaderPlainContentType = "X-Aegis-Plain-Content-Type"
 	appEncryptionQueryPayload           = "_payload"
 	appEncryptionAlgorithm              = "XChaCha20Poly1305"
-	appEncryptionPlaintextMessage       = "当前应用已开启加密通信"
+	appEncryptionPlaintextMessage       = "当前版本过旧，请更新应用后重试"
 	appEncryptionSniffBodyLimit         = 2 << 20
 )
 
@@ -77,11 +78,11 @@ func AppEncryption(appService appEncryptionAppService) gin.HandlerFunc {
 		runtimeConfig := loadAppEncryptionRuntimeConfig(appItem)
 		algorithm := normalizeAppEncryptionAlgorithm(c.GetHeader(appEncryptionHeaderAlgorithm))
 		if !IsSupportedAlgorithm(algorithm) {
-			rejectEncryptedRequest(c, 40062, "不支持的加密算法")
+			rejectEncryptedRequest(c, 40062, service.MsgRequestRejected)
 			return
 		}
 		if !runtimeConfig.allowsAlgorithm(algorithm) {
-			rejectEncryptedRequest(c, 40063, "当前应用不允许使用该加密算法")
+			rejectEncryptedRequest(c, 40063, service.MsgRequestRejected)
 			return
 		}
 
@@ -95,12 +96,14 @@ func AppEncryption(appService appEncryptionAppService) gin.HandlerFunc {
 			c.GetHeader(appEncryptionHeaderKey),
 		)
 		if err != nil {
-			rejectEncryptedRequest(c, 40064, "加密请求无效")
+			_ = c.Error(err)
+			rejectEncryptedRequest(c, 40064, service.MsgRequestRejected)
 			return
 		}
 
 		if err := decryptIncomingRequest(c, cryptoContext); err != nil {
-			rejectEncryptedRequest(c, 40064, "加密请求无效")
+			_ = c.Error(err)
+			rejectEncryptedRequest(c, 40064, service.MsgRequestRejected)
 			return
 		}
 		// 防火墙的 WAF 段排在这之后：看到的是解开的明文，事件标成 legacy。

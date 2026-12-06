@@ -36,7 +36,7 @@ func (h *Handler) musicGatewayContext(c *gin.Context) (*gin.Context, bool) {
 func (h *Handler) AppMusicEvents(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if _, ok := h.musicGatewayContext(c); !ok {
@@ -73,7 +73,7 @@ func (h *Handler) AppMusicEvents(c *gin.Context) {
 func (h *Handler) AppMusicRecommendations(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if _, ok := h.musicGatewayContext(c); !ok {
@@ -125,7 +125,7 @@ func (h *Handler) AppMusicRecommendations(c *gin.Context) {
 func (h *Handler) musicUserOp(c *gin.Context, op string, params map[string]any, okMsg string) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if _, ok := h.musicGatewayContext(c); !ok {
@@ -236,7 +236,7 @@ func (h *Handler) AppMusicExport(c *gin.Context) {
 func (h *Handler) AppMusicProfile(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if _, ok := h.musicGatewayContext(c); !ok {
@@ -265,7 +265,7 @@ func (h *Handler) AppMusicProfile(c *gin.Context) {
 func (h *Handler) AppMusicClearProfile(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if _, ok := h.musicGatewayContext(c); !ok {

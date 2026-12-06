@@ -45,6 +45,13 @@ class AegisException private constructor(
     /** 拿 refreshToken 换一次新令牌就能继续。 */
     val isRetryableWithRefresh: Boolean get() = recovery == AegisRecovery.REFRESH_TOKEN
 
+    /**
+     * 这份登录已无法延续：刷新令牌失效、过期或被吊销（40102–40105），或被挤下线、被移除（40130 / 40131）。
+     * 换令牌解决不了，应当回到登录页。自动刷新时撞上这类失败，SDK 已清掉本地令牌并回调
+     * [AegisClient.Builder.onSessionExpired]（被挤下线、被移除走 [AegisClient.Builder.onSignedOut]）。
+     */
+    val isSessionEnded: Boolean get() = kind == Kind.AUTH && recovery == AegisRecovery.REAUTH
+
     /** 重新拉 /config 后重试一次即可（典型场景：传输密钥刚轮换过）。 */
     val isRetryableAfterConfigRefresh: Boolean get() = recovery == AegisRecovery.REFRESH_CONFIG
 
@@ -75,6 +82,12 @@ class AegisException private constructor(
         /** 本机登录被收回，见 [isSignedOut]。 */
         internal val SIGNED_OUT_CODES = setOf(40130, 40131)
 
+        /**
+         * 刷新令牌换不出新令牌：无法识别（40102）、账号已不存在（40103）、已被吊销（40104）、已过期（40105）。
+         * 服务端错误目录给的恢复动作是 reauth；旧服务端的目录里没有这几条，这里按同样的结论归类。
+         */
+        internal val SESSION_ENDED_CODES = setOf(40102, 40103, 40104, 40105)
+
         @JvmStatic
         fun transport(message: String, cause: Throwable? = null): AegisException =
             AegisException(Kind.TRANSPORT, 0, message, cause = cause)
@@ -102,16 +115,16 @@ class AegisException private constructor(
             data: JsonElement? = null,
         ): AegisException {
             val kind = when (code) {
-                in AUTH_CODES, in SIGNED_OUT_CODES -> Kind.AUTH
+                in AUTH_CODES, in SIGNED_OUT_CODES, in SESSION_ENDED_CODES -> Kind.AUTH
                 in TRANSPORT_CODES -> Kind.TRANSPORT
                 else -> Kind.BUSINESS
             }
             return AegisException(
                 kind = kind,
                 code = code,
-                message = message.ifEmpty { descriptor?.message ?: "请求失败" },
+                message = message.ifEmpty { descriptor?.message ?: "请求未能完成，请稍后重试" },
                 recovery = descriptor?.recovery
-                    ?: if (code in SIGNED_OUT_CODES) AegisRecovery.REAUTH else defaultRecovery(kind),
+                    ?: if (code in SIGNED_OUT_CODES || code in SESSION_ENDED_CODES) AegisRecovery.REAUTH else defaultRecovery(kind),
                 hint = descriptor?.hint.orEmpty(),
                 data = data?.takeUnless { it is JsonNull },
             )
@@ -123,14 +136,14 @@ class AegisException private constructor(
          */
         internal fun relay(code: Int, message: String, httpStatus: Int, data: JsonElement? = null): AegisException {
             val kind = when (code) {
-                in AUTH_CODES, in SIGNED_OUT_CODES -> Kind.AUTH
+                in AUTH_CODES, in SIGNED_OUT_CODES, in SESSION_ENDED_CODES -> Kind.AUTH
                 else -> Kind.BUSINESS
             }
             return AegisException(
                 kind = kind,
                 code = code,
-                message = message.ifEmpty { "AI 调用失败（HTTP $httpStatus）" },
-                recovery = if (code in SIGNED_OUT_CODES) AegisRecovery.REAUTH else defaultRecovery(kind),
+                message = message.ifEmpty { "AI 服务暂时不可用，请稍后重试" },
+                recovery = if (code in SIGNED_OUT_CODES || code in SESSION_ENDED_CODES) AegisRecovery.REAUTH else defaultRecovery(kind),
                 httpStatus = httpStatus,
                 data = data,
             )

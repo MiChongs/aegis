@@ -52,7 +52,7 @@ func (h *Handler) userNumberReady(c *gin.Context) bool {
 func (h *Handler) AppUserNumber(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -70,7 +70,7 @@ func (h *Handler) AppUserNumber(c *gin.Context) {
 func (h *Handler) AppCheckUserNumber(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -88,7 +88,7 @@ func (h *Handler) AppCheckUserNumber(c *gin.Context) {
 func (h *Handler) AppSuggestUserNumbers(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -113,7 +113,7 @@ func (h *Handler) AppSuggestUserNumbers(c *gin.Context) {
 func (h *Handler) AppDrawUserNumbers(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -131,7 +131,7 @@ func (h *Handler) AppDrawUserNumbers(c *gin.Context) {
 func (h *Handler) AppDiscardUserNumberDraw(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -153,7 +153,7 @@ func (h *Handler) AppDiscardUserNumberDraw(c *gin.Context) {
 func (h *Handler) AppChangeUserNumber(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -176,7 +176,7 @@ func (h *Handler) AppChangeUserNumber(c *gin.Context) {
 func (h *Handler) AppBoostUserNumberCooldown(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -203,7 +203,7 @@ func (h *Handler) AppBoostUserNumberCooldown(c *gin.Context) {
 func (h *Handler) AppUserNumberHistory(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {
@@ -222,7 +222,7 @@ func (h *Handler) AppUserNumberHistory(c *gin.Context) {
 func (h *Handler) AppUserNumberLedger(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if !h.userNumberReady(c) {

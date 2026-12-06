@@ -7,6 +7,7 @@ import (
 
 	appdomain "aegis/internal/domain/app"
 	oauthdomain "aegis/internal/domain/oauth"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/gin-gonic/gin"
@@ -17,7 +18,7 @@ import (
 // AppOAuthPublicProviders 登录页拉取该应用可用的第三方登录渠道（不含任何凭据）。
 func (h *Handler) AppOAuthPublicProviders(c *gin.Context) {
 	if h.appOAuth == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50390, "第三方登录服务不可用")
+		response.AppError(c, service.OAuthServiceUnavailableError())
 		return
 	}
 	var query OAuthProvidersQuery
@@ -38,7 +39,7 @@ func (h *Handler) AppOAuthPublicProviders(c *gin.Context) {
 func (h *Handler) OAuthBindURL(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req OAuthBindURLRequest
@@ -59,7 +60,7 @@ func (h *Handler) OAuthBindURL(c *gin.Context) {
 func (h *Handler) OAuthLinkBind(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req OAuthLinkBindRequest
@@ -80,7 +81,7 @@ func (h *Handler) OAuthLinkBind(c *gin.Context) {
 func (h *Handler) OAuthBindToken(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req OAuthBindTokenRequest
@@ -111,12 +112,12 @@ func (h *Handler) decorateOAuthBinding(c *gin.Context, binding *oauthdomain.Bind
 // ListMyOAuthBindings 当前登录用户已绑定的第三方账号。
 func (h *Handler) ListMyOAuthBindings(c *gin.Context) {
 	if h.appOAuth == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50390, "第三方登录服务不可用")
+		response.AppError(c, service.OAuthServiceUnavailableError())
 		return
 	}
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	items, err := h.appOAuth.ListUserBindings(c.Request.Context(), session.AppID, session.UserID)
@@ -132,12 +133,12 @@ func (h *Handler) ListMyOAuthBindings(c *gin.Context) {
 // 解绑最后一个登录方式会被拒绝（防止把自己锁在门外）。
 func (h *Handler) UnbindMyOAuthProvider(c *gin.Context) {
 	if h.appOAuth == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50390, "第三方登录服务不可用")
+		response.AppError(c, service.OAuthServiceUnavailableError())
 		return
 	}
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if err := h.appOAuth.Unbind(c.Request.Context(), session.AppID, session.UserID, c.Param("provider"), false); err != nil {

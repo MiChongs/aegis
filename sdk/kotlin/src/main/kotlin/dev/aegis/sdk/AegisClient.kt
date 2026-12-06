@@ -77,6 +77,7 @@ class AegisClient private constructor(
      */
     val lines: AegisLineSelector,
     private val signedOutListener: ((AegisException) -> Unit)? = null,
+    private val sessionExpiredListener: ((AegisException) -> Unit)? = null,
 ) {
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -405,7 +406,7 @@ class AegisClient private constructor(
         while (true) {
             val token = when {
                 requireAuth -> tokens.accessToken()
-                    ?: throw AegisException.fromCode(40100, "尚未登录：没有可用的访问令牌")
+                    ?: throw AegisException.fromCode(40100, "请先登录")
                 optionalAuth -> tokens.accessToken()
                 else -> null
             }
@@ -488,8 +489,29 @@ class AegisClient private constructor(
         synchronized(refreshLock) {
             val current = tokens.accessToken()
             if (current != null && current != staleAccessToken) return
-            auth.refresh()
+            val used = tokens.refreshToken()
+            try {
+                auth.refresh()
+            } catch (failure: AegisException) {
+                endSessionIfDead(failure, used)
+                throw failure
+            }
         }
+    }
+
+    /**
+     * 刷新令牌换不出新令牌（[AegisException.isSessionEnded]）：本地这份登录已经用不了，清掉并通知一次。
+     *
+     * 不清的话，之后每个请求都带着失效的令牌先撞 40100、再撞一次刷新失败，界面上一直显示「已登录」。
+     * 网络失败与服务端暂时不可用不在此列：那时令牌可能还是好的。被挤下线、被移除的情况
+     * 已在 [execute] 里清过并走了 [signedOutListener]。只在刷新令牌仍是刚才用的那一份时才清，
+     * 免得把同一时刻新登录写进来的令牌一并清掉。
+     */
+    private fun endSessionIfDead(failure: AegisException, usedRefreshToken: String?) {
+        if (!failure.isSessionEnded || failure.isSignedOut) return
+        if (usedRefreshToken == null || tokens.refreshToken() != usedRefreshToken) return
+        tokens.clear()
+        sessionExpiredListener?.let { listener -> runCatching { listener(failure) } }
     }
 
     /** 一次往返：只负责把字节变成信封，以及把「不是信封的响应」归成网络失败。 */
@@ -510,8 +532,10 @@ class AegisClient private constructor(
                 // CDN 的 502 / 504 错误页、运营商或防火墙的拦截页、被截断的响应都会走到这里。
                 // 它们说明的是「这条路此刻不通」，不是服务端的业务结论，按网络失败处理才会被重试。
                 if (envelope == null || (envelope.code == 0 && envelope.message.isEmpty() && envelope.data == null)) {
+                    // 状态码在 httpStatus 里，空响应还是非信封响应由 cause 区分，日志看 toString 即可
                     throw AegisException.network(
-                        if (text.isBlank()) "HTTP ${response.code}：响应为空" else "HTTP ${response.code}：响应不是平台信封",
+                        "服务暂时不可用，请稍后重试",
+                        cause = IOException(if (text.isBlank()) "HTTP ${response.code}: empty body" else "HTTP ${response.code}: not a platform envelope"),
                         reason = AegisNetworkReason.HTTP,
                         httpStatus = response.code,
                     )
@@ -521,7 +545,8 @@ class AegisClient private constructor(
         } catch (error: AegisException) {
             throw error
         } catch (error: IOException) {
-            throw AegisException.network("请求失败：${error.message ?: error.javaClass.simpleName}", error)
+            // 底层原因留在 cause 与 networkReason 里供日志与界面分层提示，message 只给正式文案
+            throw AegisException.network("网络连接失败，请检查网络后重试", error)
         }
     }
 
@@ -546,6 +571,7 @@ class AegisClient private constructor(
         private var engine: okhttp3.Interceptor? = null
         private var deviceLimitChoice = false
         private var signedOutListener: ((AegisException) -> Unit)? = null
+        private var sessionExpiredListener: ((AegisException) -> Unit)? = null
         private var lineSelector: AegisLineSelector? = null
         private val clock = AegisClock()
 
@@ -621,6 +647,13 @@ class AegisClient private constructor(
         fun onSignedOut(listener: ((AegisException) -> Unit)?) = apply { this.signedOutListener = listener }
 
         /**
+         * 自动刷新令牌时发现这份登录已无法延续时回调一次（[AegisException.isSessionEnded]：刷新令牌过期、
+         * 被吊销、无法识别，或账号已不存在）。回调前 SDK 已清掉本地令牌；在回调里把界面切回未登录状态。
+         * 被挤下线、被移除走 [onSignedOut]，不会到这里。回调在发起请求的线程上执行。
+         */
+        fun onSessionExpired(listener: ((AegisException) -> Unit)?) = apply { this.sessionExpiredListener = listener }
+
+        /**
          * 多线路。[selector] 的线路里必须有一条与 baseUrl 同源（通常是第一条）：请求按 baseUrl 构造，
          * 再换到当前线路。同一个选择器可以交给多个客户端共用，线路状态随之共享。
          * 不设置时只有 baseUrl 一条线路。
@@ -662,7 +695,10 @@ class AegisClient private constructor(
                 .apply { engine?.let(::addInterceptor) }
                 .build()
             lines.attach(AegisLineProber(base, buildDns(base, withFallback = false)), pool)
-            return AegisClient(normalizedBase, appKey, client, tokenStore, clock, configHolder, retryPolicy, lines, signedOutListener)
+            return AegisClient(
+                normalizedBase, appKey, client, tokenStore, clock, configHolder, retryPolicy, lines,
+                signedOutListener, sessionExpiredListener,
+            )
         }
 
         private fun buildDns(base: OkHttpClient, withFallback: Boolean = true): okhttp3.Dns {

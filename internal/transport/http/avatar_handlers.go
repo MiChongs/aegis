@@ -99,7 +99,7 @@ func avatarCacheControl(image *service.AvatarImage, requested string) string {
 func (h *Handler) UploadUserAvatar(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	file, err := c.FormFile("file")
@@ -136,7 +136,7 @@ func (h *Handler) UploadUserAvatar(c *gin.Context) {
 func (h *Handler) RemoveUserAvatar(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	profile, view, err := h.avatar.RemoveUserAvatar(c.Request.Context(), requestBaseURL(c.Request), session)
@@ -151,7 +151,7 @@ func (h *Handler) RemoveUserAvatar(c *gin.Context) {
 func (h *Handler) ListUserAvatarHistory(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	limit, _ := strconv.Atoi(strings.TrimSpace(c.Query("limit")))
@@ -167,7 +167,7 @@ func (h *Handler) ListUserAvatarHistory(c *gin.Context) {
 func (h *Handler) RestoreUserAvatar(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req AvatarRestoreRequest

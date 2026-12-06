@@ -320,7 +320,7 @@ func (s *SecurityService) BeginTOTPEnrollment(ctx context.Context, session *auth
 		return nil, err
 	}
 	if existing != nil && existing.Enabled {
-		return nil, apperrors.New(40920, http.StatusConflict, "双因子认证已启用")
+		return nil, apperrors.New(40920, http.StatusConflict, msgSecondFactorEnabled)
 	}
 
 	accountName := s.resolveTOTPAccountName(user, profile)
@@ -347,7 +347,7 @@ func (s *SecurityService) BeginTOTPEnrollment(ctx context.Context, session *auth
 		ExpiresAt:    expiresAt,
 	}
 	if s.sessions == nil {
-		return nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, secureServiceUnavailableError()
 	}
 	if err := s.sessions.SetTOTPEnrollmentState(ctx, state, time.Until(expiresAt)); err != nil {
 		return nil, err
@@ -369,14 +369,14 @@ func (s *SecurityService) EnableTOTP(ctx context.Context, session *authdomain.Se
 		return nil, nil, err
 	}
 	if s.sessions == nil {
-		return nil, nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, nil, secureServiceUnavailableError()
 	}
 	state, err := s.sessions.GetTOTPEnrollmentState(ctx, strings.TrimSpace(enrollmentID))
 	if err != nil {
 		return nil, nil, err
 	}
 	if state == nil || state.AppID != session.AppID || state.UserID != session.UserID || state.ExpiresAt.Before(time.Now().UTC()) {
-		return nil, nil, apperrors.New(40050, http.StatusBadRequest, "双因子认证配置已失效")
+		return nil, nil, apperrors.New(40050, http.StatusBadRequest, msgSecondFactorSetupExpire)
 	}
 	if err := s.verifyTOTPSecret(state.Secret, code); err != nil {
 		return nil, nil, err
@@ -426,7 +426,7 @@ func (s *SecurityService) DisableTOTP(ctx context.Context, session *authdomain.S
 		return nil, err
 	}
 	if record == nil || !record.Enabled {
-		return nil, apperrors.New(40051, http.StatusBadRequest, "双因子认证未启用")
+		return nil, apperrors.New(40051, http.StatusBadRequest, msgSecondFactorDisabled)
 	}
 	if err := s.verifyUserSecondFactor(ctx, session.AppID, session.UserID, code, recoveryCode); err != nil {
 		return nil, err
@@ -464,7 +464,7 @@ func (s *SecurityService) BeginPasskeyRegistration(ctx context.Context, session 
 		return nil, nil, err
 	}
 	if s.sessions == nil {
-		return nil, nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, nil, secureServiceUnavailableError()
 	}
 	cfg := s.currentConfig()
 	webauthn, err := s.webAuthnForAppRequest(ctx, session.AppID)
@@ -509,14 +509,14 @@ func (s *SecurityService) FinishPasskeyRegistration(ctx context.Context, session
 		return nil, err
 	}
 	if s.sessions == nil {
-		return nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, secureServiceUnavailableError()
 	}
 	state, err := s.sessions.GetPasskeyRegistrationState(ctx, strings.TrimSpace(challengeID))
 	if err != nil {
 		return nil, err
 	}
 	if state == nil || state.AppID != session.AppID || state.UserID != session.UserID || state.ExpiresAt.Before(time.Now().UTC()) {
-		return nil, apperrors.New(40052, http.StatusBadRequest, "Passkey 注册会话已失效")
+		return nil, apperrors.New(40052, http.StatusBadRequest, msgPasskeySetupExpired)
 	}
 	var sessionData webauthnlib.SessionData
 	if err := gojson.Unmarshal(state.SessionData, &sessionData); err != nil {
@@ -528,7 +528,7 @@ func (s *SecurityService) FinishPasskeyRegistration(ctx context.Context, session
 	}
 	req, err := buildJSONRequest(ctx, payload)
 	if err != nil {
-		return nil, apperrors.New(40053, http.StatusBadRequest, "Passkey 凭证数据不能为空")
+		return nil, apperrors.New(40053, http.StatusBadRequest, msgPasskeyResultMissing)
 	}
 	webauthn, err := s.webAuthnForAppCeremony(ctx, session.AppID, sessionData.RelyingPartyID)
 	if err != nil {
@@ -538,7 +538,7 @@ func (s *SecurityService) FinishPasskeyRegistration(ctx context.Context, session
 	if err != nil {
 		s.log.Info("passkey registration rejected", zap.Int64("appid", session.AppID), zap.Int64("userId", session.UserID),
 			zap.String("rpId", sessionData.RelyingPartyID), zap.String("detail", passkeyFailureDetail(err)))
-		return nil, apperrors.New(40054, http.StatusBadRequest, "Passkey 注册校验失败")
+		return nil, apperrors.New(40054, http.StatusBadRequest, msgPasskeySetupFailed)
 	}
 	rawCredential, err := gojson.Marshal(credential)
 	if err != nil {
@@ -588,14 +588,14 @@ func (s *SecurityService) RemovePasskey(ctx context.Context, session *authdomain
 	}
 	rawID, err := credentialIDFromString(credentialID)
 	if err != nil {
-		return apperrors.New(40055, http.StatusBadRequest, "Passkey 标识无效")
+		return apperrors.New(40055, http.StatusBadRequest, msgPasskeyNotFound)
 	}
 	deleted, err := s.pg.DeleteUserPasskey(ctx, session.AppID, session.UserID, rawID)
 	if err != nil {
 		return err
 	}
 	if deleted == 0 {
-		return apperrors.New(40421, http.StatusNotFound, "Passkey 不存在")
+		return apperrors.New(40421, http.StatusNotFound, msgPasskeyNotFound)
 	}
 	if err := s.syncPasskeyFlag(ctx, session.AppID, session.UserID); err != nil {
 		return err
@@ -621,7 +621,7 @@ func (s *SecurityService) MaybeCreateSecondFactorChallenge(ctx context.Context, 
 		return nil, nil
 	}
 	if s.sessions == nil {
-		return nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, secureServiceUnavailableError()
 	}
 	cfg := s.currentConfig()
 	methods := []string{"totp"}
@@ -675,14 +675,14 @@ func (s *SecurityService) MaybeCreateSecondFactorChallenge(ctx context.Context, 
 
 func (s *SecurityService) VerifySecondFactorChallenge(ctx context.Context, challengeID string, code string, recoveryCode string) (*userdomain.User, *securitydomain.LoginChallenge, error) {
 	if s.sessions == nil {
-		return nil, nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, nil, secureServiceUnavailableError()
 	}
 	challenge, err := s.sessions.GetTwoFactorChallenge(ctx, strings.TrimSpace(challengeID))
 	if err != nil {
 		return nil, nil, err
 	}
 	if challenge == nil || challenge.ExpiresAt.Before(time.Now().UTC()) {
-		return nil, nil, apperrors.New(40056, http.StatusBadRequest, "二次认证挑战不存在或已过期")
+		return nil, nil, apperrors.New(40056, http.StatusBadRequest, msgSecondFactorExpired)
 	}
 	if err := s.verifyUserSecondFactor(ctx, challenge.AppID, challenge.UserID, code, recoveryCode); err != nil {
 		return nil, nil, err
@@ -703,7 +703,7 @@ func (s *SecurityService) BeginPasskeyLogin(ctx context.Context, appID int64) (*
 		return nil, nil, err
 	}
 	if s.sessions == nil {
-		return nil, nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, nil, secureServiceUnavailableError()
 	}
 	if s.app != nil {
 		if _, err := s.app.EnsureLoginAllowed(ctx, appID); err != nil {
@@ -740,14 +740,14 @@ func (s *SecurityService) VerifyPasskeyLogin(ctx context.Context, appID int64, c
 		return nil, err
 	}
 	if s.sessions == nil {
-		return nil, apperrors.New(50320, http.StatusServiceUnavailable, "安全会话服务不可用")
+		return nil, secureServiceUnavailableError()
 	}
 	state, err := s.sessions.GetPasskeyLoginState(ctx, strings.TrimSpace(challengeID))
 	if err != nil {
 		return nil, err
 	}
 	if state == nil || state.AppID != appID || state.ExpiresAt.Before(time.Now().UTC()) {
-		return nil, apperrors.New(40057, http.StatusBadRequest, "Passkey 登录会话已失效")
+		return nil, apperrors.New(40057, http.StatusBadRequest, msgPasskeyLoginExpired)
 	}
 	var sessionData webauthnlib.SessionData
 	if err := gojson.Unmarshal(state.SessionData, &sessionData); err != nil {
@@ -760,7 +760,7 @@ func (s *SecurityService) VerifyPasskeyLogin(ctx context.Context, appID int64, c
 	}
 	req, err := buildJSONRequest(ctx, payload)
 	if err != nil {
-		return nil, apperrors.New(40053, http.StatusBadRequest, "Passkey 凭证数据不能为空")
+		return nil, apperrors.New(40053, http.StatusBadRequest, msgPasskeyResultMissing)
 	}
 	validatedUser, credential, err := webauthn.FinishPasskeyLogin(func(rawID []byte, userHandle []byte) (webauthnlib.User, error) {
 		return s.lookupPasskeyLoginUser(ctx, appID, rawID, userHandle)
@@ -772,11 +772,11 @@ func (s *SecurityService) VerifyPasskeyLogin(ctx context.Context, appID int64, c
 		}
 		s.log.Info("passkey login rejected", zap.Int64("appid", appID),
 			zap.String("rpId", sessionData.RelyingPartyID), zap.String("detail", passkeyFailureDetail(err)))
-		return nil, apperrors.New(40107, http.StatusUnauthorized, "Passkey 登录校验失败")
+		return nil, apperrors.New(40107, http.StatusUnauthorized, msgPasskeyLoginFailed)
 	}
 	adapter, ok := validatedUser.(*webAuthnUser)
 	if !ok || adapter.user == nil {
-		return nil, apperrors.New(40107, http.StatusUnauthorized, "Passkey 登录校验失败")
+		return nil, apperrors.New(40107, http.StatusUnauthorized, msgPasskeyLoginFailed)
 	}
 	rawCredential, err := gojson.Marshal(credential)
 	if err != nil {
@@ -799,7 +799,7 @@ func (s *SecurityService) rotateRecoveryCodes(ctx context.Context, session *auth
 		return nil, err
 	}
 	if record == nil || !record.Enabled {
-		return nil, apperrors.New(40058, http.StatusBadRequest, "双因子认证未启用")
+		return nil, apperrors.New(40058, http.StatusBadRequest, msgSecondFactorDisabled)
 	}
 	if err := s.verifyUserSecondFactor(ctx, session.AppID, session.UserID, code, recoveryCode); err != nil {
 		return nil, err
@@ -863,12 +863,12 @@ func (s *SecurityService) verifyUserSecondFactor(ctx context.Context, appID int6
 		if ok {
 			return nil
 		}
-		return apperrors.New(40108, http.StatusUnauthorized, "恢复码无效")
+		return apperrors.New(40108, http.StatusUnauthorized, msgRecoveryCodeInvalid)
 	}
 	if record != nil && record.Enabled {
-		return apperrors.New(40059, http.StatusBadRequest, "请输入双因子认证验证码")
+		return apperrors.New(40059, http.StatusBadRequest, msgSecondFactorCodeMissing)
 	}
-	return apperrors.New(40060, http.StatusBadRequest, "缺少可用的验证方式")
+	return apperrors.New(40060, http.StatusBadRequest, msgSecondFactorNoMethod)
 }
 
 func (s *SecurityService) verifyTOTPRecord(ctx context.Context, record *securitydomain.TOTPSecretRecord, code string) error {
@@ -899,7 +899,7 @@ func (s *SecurityService) verifyTOTPSecret(secret string, code string) error {
 		return err
 	}
 	if !valid {
-		return apperrors.New(40109, http.StatusUnauthorized, "双因子认证验证码无效")
+		return apperrors.New(40109, http.StatusUnauthorized, msgSecondFactorCodeInvalid)
 	}
 	return nil
 }
@@ -1026,14 +1026,14 @@ func (s *SecurityService) lookupPasskeyLoginUser(ctx context.Context, appID int6
 		return nil, err
 	}
 	if record == nil {
-		return nil, apperrors.New(40110, http.StatusUnauthorized, "Passkey 凭证不存在")
+		return nil, apperrors.New(40110, http.StatusUnauthorized, msgPasskeyUnknown)
 	}
 	adapter, err := s.makeWebAuthnUser(ctx, appID, record.UserID)
 	if err != nil {
 		return nil, err
 	}
 	if len(userHandle) > 0 && string(userHandle) != string(adapter.WebAuthnID()) {
-		return nil, apperrors.New(40110, http.StatusUnauthorized, "Passkey 凭证不存在")
+		return nil, apperrors.New(40110, http.StatusUnauthorized, msgPasskeyUnknown)
 	}
 	return adapter, nil
 }
@@ -1041,10 +1041,10 @@ func (s *SecurityService) lookupPasskeyLoginUser(ctx context.Context, appID int6
 func (s *SecurityService) ensureModuleReady(key string) error {
 	status, ok := s.registry.Status(key)
 	if !ok || !status.Enabled {
-		return apperrors.New(50321, http.StatusServiceUnavailable, "当前安全模块未启用")
+		return apperrors.NewPublic(50321, http.StatusServiceUnavailable, MsgSecureServiceUnavailable)
 	}
 	if !status.Ready {
-		return apperrors.New(50322, http.StatusServiceUnavailable, "当前安全模块暂不可用")
+		return apperrors.NewPublic(50322, http.StatusServiceUnavailable, MsgSecureServiceUnavailable)
 	}
 	return nil
 }

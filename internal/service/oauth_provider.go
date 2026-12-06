@@ -125,13 +125,13 @@ func (p *OAuthProvider) applyExtraAuthParams(params url.Values) {
 
 func (p *OAuthProvider) ExchangeCode(ctx context.Context, client *http.Client, code string) (authdomain.ProviderProfile, error) {
 	if p.cfg.ClientID == "" || p.cfg.ClientSecret == "" {
-		return authdomain.ProviderProfile{}, apperrors.New(40010, http.StatusBadRequest, "OAuth2 提供商未配置密钥")
+		return authdomain.ProviderProfile{}, apperrors.New(40010, http.StatusBadRequest, msgOAuthProviderUnavailable)
 	}
 	if strings.TrimSpace(code) == "" {
-		return authdomain.ProviderProfile{}, apperrors.New(40011, http.StatusBadRequest, "OAuth2 授权码不能为空")
+		return authdomain.ProviderProfile{}, apperrors.New(40011, http.StatusBadRequest, msgOAuthAuthorizationIncomplete)
 	}
 	if p.cfg.RedirectURL == "" {
-		return authdomain.ProviderProfile{}, apperrors.New(40012, http.StatusBadRequest, "OAuth2 回调地址未配置")
+		return authdomain.ProviderProfile{}, apperrors.New(40012, http.StatusBadRequest, msgOAuthProviderUnavailable)
 	}
 	tokenResp, err := p.exchangeToken(ctx, client, code)
 	if err != nil {
@@ -139,7 +139,7 @@ func (p *OAuthProvider) ExchangeCode(ctx context.Context, client *http.Client, c
 	}
 	accessToken, _ := tokenResp["access_token"].(string)
 	if accessToken == "" {
-		return authdomain.ProviderProfile{}, apperrors.New(50201, http.StatusBadGateway, "OAuth2 access_token 获取失败")
+		return authdomain.ProviderProfile{}, apperrors.NewPublic(50201, http.StatusBadGateway, msgOAuthServiceUnavailable)
 	}
 	return p.fetchProfile(ctx, client, tokenResp)
 }
@@ -297,7 +297,7 @@ func (p *OAuthProvider) fetchProfile(ctx context.Context, client *http.Client, t
 
 func (p *OAuthProvider) fetchGenericProfile(ctx context.Context, client *http.Client, profile authdomain.ProviderProfile) (authdomain.ProviderProfile, error) {
 	if strings.TrimSpace(p.cfg.UserInfoURL) == "" {
-		return profile, apperrors.New(40012, http.StatusBadRequest, "OAuth2 用户信息地址未配置")
+		return profile, apperrors.New(40012, http.StatusBadRequest, msgOAuthProviderUnavailable)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.UserInfoURL, nil)
 	if err != nil {
@@ -337,7 +337,7 @@ func (p *OAuthProvider) fetchGenericProfile(ctx context.Context, client *http.Cl
 	profile.Email = p.mappedString(raw, oauthdomain.MappingEmail, "email")
 	profile.UnionID = p.mappedString(raw, oauthdomain.MappingUnionID, "unionid", "union_id")
 	if profile.ProviderUserID == "" {
-		return profile, apperrors.New(50202, http.StatusBadGateway, "OAuth2 用户信息缺少唯一标识")
+		return profile, apperrors.NewPublic(50202, http.StatusBadGateway, msgOAuthServiceUnavailable)
 	}
 	return profile, nil
 }
@@ -485,7 +485,7 @@ func (p *OAuthProvider) fetchQQIdentity(ctx context.Context, client *http.Client
 		}
 	}
 	if raw == nil {
-		return qqIdentity{}, apperrors.New(50203, http.StatusBadGateway, "QQ 身份校验失败，请稍后重试")
+		return qqIdentity{}, apperrors.NewPublic(50203, http.StatusBadGateway, "QQ 身份校验失败，请稍后重试")
 	}
 	if code := firstString(raw, "error"); code != "" && code != "0" {
 		if withUnionID && code == qqErrNoUnionIDPermission {
@@ -500,7 +500,7 @@ func (p *OAuthProvider) fetchQQIdentity(ctx context.Context, client *http.Client
 		Base:     answered,
 	}
 	if identity.OpenID == "" {
-		return qqIdentity{}, apperrors.New(50203, http.StatusBadGateway, "QQ 身份校验失败，请稍后重试")
+		return qqIdentity{}, apperrors.NewPublic(50203, http.StatusBadGateway, "QQ 身份校验失败，请稍后重试")
 	}
 	if expected := strings.TrimSpace(p.cfg.ClientID); expected != "" && identity.ClientID != expected {
 		return qqIdentity{}, apperrors.New(errCodeOAuthTokenInvalid, http.StatusForbidden, "QQ 授权不属于本应用，请重新授权")
@@ -568,7 +568,7 @@ func (p *OAuthProvider) ProfileFromAccessToken(ctx context.Context, client *http
 	accessToken = strings.TrimSpace(accessToken)
 	openID = strings.TrimSpace(openID)
 	if accessToken == "" {
-		return authdomain.ProviderProfile{}, apperrors.New(40004, http.StatusBadRequest, "缺少第三方授权凭据 accessToken")
+		return authdomain.ProviderProfile{}, apperrors.New(40004, http.StatusBadRequest, msgOAuthAuthorizationIncomplete)
 	}
 	base := authdomain.ProviderProfile{
 		Provider: p.cfg.Name,
@@ -583,7 +583,7 @@ func (p *OAuthProvider) ProfileFromAccessToken(ctx context.Context, client *http
 		profile, err = p.fetchQQProfile(ctx, client, base)
 	case oauthdomain.KindWechat:
 		if openID == "" {
-			return base, apperrors.New(40004, http.StatusBadRequest, "微信登录需要同时提供 openid")
+			return base, apperrors.New(40004, http.StatusBadRequest, msgOAuthAuthorizationIncomplete)
 		}
 		profile, err = p.fetchWechatProfile(ctx, client, base, openID, "")
 	case oauthdomain.KindWeibo:
@@ -607,7 +607,7 @@ func (p *OAuthProvider) ProfileFromAccessToken(ctx context.Context, client *http
 		return profile, apperrors.New(errCodeOAuthTokenInvalid, http.StatusForbidden, "第三方授权校验失败，请重新授权")
 	}
 	if profile.ProviderUserID == "" {
-		return profile, apperrors.New(50202, http.StatusBadGateway, "第三方用户信息缺少唯一标识")
+		return profile, apperrors.NewPublic(50202, http.StatusBadGateway, msgOAuthServiceUnavailable)
 	}
 	if openID != "" && openID != profile.ProviderUserID {
 		return profile, apperrors.New(errCodeOAuthTokenInvalid, http.StatusForbidden, "第三方授权与账号不一致，请重新授权")
@@ -626,12 +626,12 @@ func (p *OAuthProvider) fetchWeiboTokenUID(ctx context.Context, client *http.Cli
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response, err := client.Do(request)
 	if err != nil {
-		return "", apperrors.New(50205, http.StatusBadGateway, "微博身份校验失败，请稍后重试")
+		return "", apperrors.NewPublic(50205, http.StatusBadGateway, "微博身份校验失败，请稍后重试")
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		return "", apperrors.New(50205, http.StatusBadGateway, "微博身份校验失败，请稍后重试")
+		return "", apperrors.NewPublic(50205, http.StatusBadGateway, "微博身份校验失败，请稍后重试")
 	}
 	raw := map[string]any{}
 	if json.Unmarshal(body, &raw) != nil || response.StatusCode >= http.StatusBadRequest || firstString(raw, "error") != "" {
@@ -642,7 +642,7 @@ func (p *OAuthProvider) fetchWeiboTokenUID(ctx context.Context, client *http.Cli
 	}
 	uid := firstString(raw, "uid")
 	if uid == "" {
-		return "", apperrors.New(50205, http.StatusBadGateway, "微博 uid 获取失败")
+		return "", apperrors.NewPublic(50205, http.StatusBadGateway, "微博身份校验失败，请稍后重试")
 	}
 	return uid, nil
 }
@@ -699,7 +699,7 @@ func (p *OAuthProvider) fetchGitHubProfile(ctx context.Context, client *http.Cli
 
 func (p *OAuthProvider) fetchWechatProfile(ctx context.Context, client *http.Client, profile authdomain.ProviderProfile, openid, unionid string) (authdomain.ProviderProfile, error) {
 	if openid == "" {
-		return profile, apperrors.New(50204, http.StatusBadGateway, "微信 openid 获取失败")
+		return profile, apperrors.NewPublic(50204, http.StatusBadGateway, "微信身份校验失败，请稍后重试")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.UserInfoURL, nil)
 	if err != nil {
@@ -727,7 +727,7 @@ func (p *OAuthProvider) fetchWechatProfile(ctx context.Context, client *http.Cli
 		return profile, err
 	}
 	if errCode := firstString(raw, "errcode"); errCode != "" && errCode != "0" {
-		return profile, apperrors.New(50204, http.StatusBadGateway, "微信用户信息获取失败")
+		return profile, apperrors.NewPublic(50204, http.StatusBadGateway, "微信账号信息获取失败，请稍后重试")
 	}
 	profile.ProviderUserID = openid
 	profile.UnionID = unionid
@@ -742,7 +742,7 @@ func (p *OAuthProvider) fetchWechatProfile(ctx context.Context, client *http.Cli
 
 func (p *OAuthProvider) fetchWeiboProfile(ctx context.Context, client *http.Client, profile authdomain.ProviderProfile, uid string) (authdomain.ProviderProfile, error) {
 	if uid == "" {
-		return profile, apperrors.New(50205, http.StatusBadGateway, "微博 uid 获取失败")
+		return profile, apperrors.NewPublic(50205, http.StatusBadGateway, "微博身份校验失败，请稍后重试")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.UserInfoURL, nil)
 	if err != nil {

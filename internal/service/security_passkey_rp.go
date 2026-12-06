@@ -263,7 +263,7 @@ func (s *SecurityService) appPasskeyPolicy(ctx context.Context, appID int64) (ap
 	}
 	policy := appdomain.PasskeyPolicyFromSettings(app.Settings)
 	if !policy.Enabled {
-		return policy, app, apperrors.New(errCodePasskeyAppDisabled, http.StatusForbidden, "当前应用未开放 Passkey")
+		return policy, app, apperrors.New(errCodePasskeyAppDisabled, http.StatusForbidden, msgPasskeyAppDisabled)
 	}
 	return policy, app, nil
 }
@@ -276,7 +276,7 @@ func (s *SecurityService) buildAppPasskeyWebAuthn(policy appdomain.PasskeyPolicy
 	}
 	if rpID != policy.RPID {
 		// 挑战签发之后管理员改了 RP ID：老挑战按新配置必然对不上，如实失败
-		return nil, apperrors.New(errCodePasskeyRPChanged, http.StatusBadRequest, "Passkey 配置已变更，请重新发起")
+		return nil, apperrors.New(errCodePasskeyRPChanged, http.StatusBadRequest, msgPasskeySettingsChanged)
 	}
 	appCfg := cfg
 	appCfg.RPID = policy.RPID

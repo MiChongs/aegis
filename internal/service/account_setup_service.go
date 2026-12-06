@@ -97,7 +97,7 @@ func (s *AuthService) accountSetupPolicy(ctx context.Context, appID int64) (appd
 // sessionUser 取会话对应的用户并核对应用。
 func (s *AuthService) sessionUser(ctx context.Context, session *authdomain.Session) (*userdomain.User, error) {
 	if session == nil || session.UserID <= 0 {
-		return nil, apperrors.New(40100, http.StatusUnauthorized, "请先登录")
+		return nil, SignInRequiredError()
 	}
 	user, err := s.pg.GetUserByID(ctx, session.UserID)
 	if err != nil {

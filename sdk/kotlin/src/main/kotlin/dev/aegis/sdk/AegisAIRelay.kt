@@ -337,7 +337,7 @@ class AegisAIRelay internal constructor(
         val http = client.relayHttp(readTimeoutSeconds)
         val policy = client.relayRetryPolicy
         var token = apiKey ?: client.tokens.accessToken()
-            ?: throw AegisException.fromCode(40100, "尚未登录：没有可用的访问令牌")
+            ?: throw AegisException.fromCode(40100, "请先登录")
         var refreshed = false
         var attempts = 0
         while (true) {
@@ -370,7 +370,7 @@ class AegisAIRelay internal constructor(
             if (status == 401 && apiKey == null && !refreshed) {
                 refreshed = true
                 if (client.refreshForRelay(token)) {
-                    token = client.tokens.accessToken() ?: throw AegisException.fromCode(40100, "登录已失效，请重新登录")
+                    token = client.tokens.accessToken() ?: throw AegisException.fromCode(40100, "登录状态已失效，请重新登录")
                     continue
                 }
             }
@@ -473,7 +473,7 @@ internal class AegisRelayAuthInterceptor(
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val token = apiKey ?: client.tokens.accessToken()
-            ?: throw AegisException.fromCode(40100, "尚未登录：没有可用的访问令牌")
+            ?: throw AegisException.fromCode(40100, "请先登录")
         val response = chain.proceed(chain.request().withBearer(token))
         if (response.code != 401 || apiKey != null) return response
         val refreshed = try {

@@ -17,7 +17,7 @@ import (
 func (h *Handler) Notifications(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query NotificationQuery
@@ -41,7 +41,7 @@ func (h *Handler) Notifications(c *gin.Context) {
 func (h *Handler) NotificationSummary(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.notifications.Summary(c.Request.Context(), session)
@@ -56,7 +56,7 @@ func (h *Handler) NotificationSummary(c *gin.Context) {
 func (h *Handler) NotificationDetail(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	notificationID, err := pathInt64(c, "notificationId")
@@ -75,7 +75,7 @@ func (h *Handler) NotificationDetail(c *gin.Context) {
 func (h *Handler) NotificationUnreadCount(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.notifications.UnreadCount(c.Request.Context(), session)
@@ -89,7 +89,7 @@ func (h *Handler) NotificationUnreadCount(c *gin.Context) {
 func (h *Handler) ReadNotification(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req NotificationReadRequest
@@ -109,7 +109,7 @@ func (h *Handler) ReadNotification(c *gin.Context) {
 func (h *Handler) UnreadNotification(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req NotificationReadRequest
@@ -128,7 +128,7 @@ func (h *Handler) UnreadNotification(c *gin.Context) {
 func (h *Handler) ReadNotificationsBatch(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req NotificationReadBatchRequest
@@ -147,7 +147,7 @@ func (h *Handler) ReadNotificationsBatch(c *gin.Context) {
 func (h *Handler) ReadAllNotifications(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	// 请求体可空（旧客户端不带）
@@ -164,7 +164,7 @@ func (h *Handler) ReadAllNotifications(c *gin.Context) {
 func (h *Handler) DeleteNotification(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	notificationID, err := pathInt64(c, "notificationId")
@@ -184,7 +184,7 @@ func (h *Handler) DeleteNotification(c *gin.Context) {
 func (h *Handler) DeleteNotificationsBatch(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req NotificationDeleteBatchRequest
@@ -203,7 +203,7 @@ func (h *Handler) DeleteNotificationsBatch(c *gin.Context) {
 func (h *Handler) ClearNotifications(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req NotificationClearRequest
@@ -220,7 +220,7 @@ func (h *Handler) ClearNotifications(c *gin.Context) {
 func (h *Handler) NotificationPreferences(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.notifications.Preferences(c.Request.Context(), session)
@@ -235,7 +235,7 @@ func (h *Handler) NotificationPreferences(c *gin.Context) {
 func (h *Handler) UpdateNotificationPreferences(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req NotificationPreferencesRequest

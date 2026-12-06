@@ -26,7 +26,7 @@ type WalletExchangeRequest struct {
 func (h *Handler) MyWalletOverview(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.wallet.Overview(c.Request.Context(), session)
@@ -41,7 +41,7 @@ func (h *Handler) MyWalletOverview(c *gin.Context) {
 func (h *Handler) WalletExchange(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req WalletExchangeRequest

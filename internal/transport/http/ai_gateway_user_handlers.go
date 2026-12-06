@@ -46,7 +46,7 @@ func (h *Handler) aiGatewayReady(c *gin.Context) bool {
 func (h *Handler) aiGatewaySession(c *gin.Context) (*authdomain.Session, bool) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return nil, false
 	}
 	if !h.aiGatewayReady(c) {

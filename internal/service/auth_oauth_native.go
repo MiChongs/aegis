@@ -146,7 +146,7 @@ func (s *AuthService) RegisterWithOAuthLink(ctx context.Context, input OAuthLink
 // BindOAuthLink 用户选了「绑定已有账号」并已登录：把关联凭证里的第三方身份挂到当前账号。
 func (s *AuthService) BindOAuthLink(ctx context.Context, appID, userID int64, ticket string) (*oauthdomain.Binding, error) {
 	if userID <= 0 {
-		return nil, apperrors.New(40100, http.StatusUnauthorized, "请先登录")
+		return nil, SignInRequiredError()
 	}
 	payload, err := s.consumeOAuthLinkTicket(ctx, appID, ticket)
 	if err != nil {
@@ -165,7 +165,7 @@ func (s *AuthService) BindOAuthLink(ctx context.Context, appID, userID int64, ti
 // BindOAuthWithToken 已登录用户在设置里绑定：用原生 SDK 拿到的令牌核实身份后挂到当前账号。
 func (s *AuthService) BindOAuthWithToken(ctx context.Context, appID, userID int64, provider, accessToken, openID string) (*oauthdomain.Binding, error) {
 	if userID <= 0 {
-		return nil, apperrors.New(40100, http.StatusUnauthorized, "请先登录")
+		return nil, SignInRequiredError()
 	}
 	p, resolved, err := s.resolveOAuthProvider(ctx, appID, provider)
 	if err != nil {
@@ -203,7 +203,7 @@ func (s *AuthService) ensureOAuthLoginAllowed(ctx context.Context, appID int64, 
 // 客户端据此决定显不显示「快速注册」，免得用户点了才知道不行。
 func (s *AuthService) issueOAuthLinkTicket(ctx context.Context, appID int64, resolved *oauthdomain.Resolved, profile authdomain.ProviderProfile, deviceID string, allowRegister bool) (*authdomain.LoginResult, error) {
 	if s.sessions == nil {
-		return nil, apperrors.New(50390, http.StatusServiceUnavailable, "第三方登录服务不可用")
+		return nil, apperrors.NewPublic(50390, http.StatusServiceUnavailable, msgOAuthServiceUnavailable)
 	}
 	if allowRegister && s.app != nil {
 		if _, err := s.app.EnsureRegisterAllowed(ctx, appID); err != nil {

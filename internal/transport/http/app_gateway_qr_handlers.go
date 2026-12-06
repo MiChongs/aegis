@@ -73,7 +73,7 @@ func (h *Handler) AppQRLoginPoll(c *gin.Context) {
 func (h *Handler) AppQRLoginScan(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req AppQRLoginTicketRequest
@@ -112,7 +112,7 @@ func (h *Handler) AppQRLoginCancel(c *gin.Context) {
 func (h *Handler) decideQRLogin(c *gin.Context, approve bool) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req AppQRLoginTicketRequest

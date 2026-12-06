@@ -34,7 +34,7 @@ func (h *Handler) VerifySecondFactor(c *gin.Context) {
 func (h *Handler) BeginTOTPEnrollment(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -53,7 +53,7 @@ func (h *Handler) BeginTOTPEnrollment(c *gin.Context) {
 func (h *Handler) EnableTOTP(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -78,7 +78,7 @@ func (h *Handler) EnableTOTP(c *gin.Context) {
 func (h *Handler) DisableTOTP(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -103,7 +103,7 @@ func (h *Handler) DisableTOTP(c *gin.Context) {
 func (h *Handler) ListRecoveryCodes(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -122,7 +122,7 @@ func (h *Handler) ListRecoveryCodes(c *gin.Context) {
 func (h *Handler) GenerateRecoveryCodes(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -147,7 +147,7 @@ func (h *Handler) GenerateRecoveryCodes(c *gin.Context) {
 func (h *Handler) RegenerateRecoveryCodes(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -172,7 +172,7 @@ func (h *Handler) RegenerateRecoveryCodes(c *gin.Context) {
 func (h *Handler) BeginPasskeyRegistration(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -191,7 +191,7 @@ func (h *Handler) BeginPasskeyRegistration(c *gin.Context) {
 func (h *Handler) FinishPasskeyRegistration(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -223,7 +223,7 @@ func (h *Handler) FinishPasskeyRegistration(c *gin.Context) {
 func (h *Handler) ListPasskeys(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {
@@ -242,7 +242,7 @@ func (h *Handler) ListPasskeys(c *gin.Context) {
 func (h *Handler) DeletePasskey(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if h.security == nil {

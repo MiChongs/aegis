@@ -45,7 +45,7 @@ type AdminResetAccountSetupRequest struct {
 func (h *Handler) AppAccountSetupStatus(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	status, err := h.auth.AccountSetupStatus(c.Request.Context(), session)
@@ -60,7 +60,7 @@ func (h *Handler) AppAccountSetupStatus(c *gin.Context) {
 func (h *Handler) AppAccountSetupPrompted(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	status, err := h.auth.MarkAccountSetupPrompted(c.Request.Context(), session)
@@ -75,7 +75,7 @@ func (h *Handler) AppAccountSetupPrompted(c *gin.Context) {
 func (h *Handler) AppAccountSetupDismiss(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	status, err := h.auth.DismissAccountSetup(c.Request.Context(), session)
@@ -90,7 +90,7 @@ func (h *Handler) AppAccountSetupDismiss(c *gin.Context) {
 func (h *Handler) AppAccountSetupCheck(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req AccountSetupCheckRequest
@@ -110,7 +110,7 @@ func (h *Handler) AppAccountSetupCheck(c *gin.Context) {
 func (h *Handler) AppCompleteAccountSetup(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req AccountSetupRequest

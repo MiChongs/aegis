@@ -47,7 +47,7 @@ var leaderboardSignTypes = map[string]string{
 func (h *Handler) LeaderboardPoints(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	alias := strings.ToLower(strings.TrimSpace(c.Param("type")))
@@ -69,7 +69,7 @@ func (h *Handler) LeaderboardPoints(c *gin.Context) {
 func (h *Handler) LeaderboardSignIn(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	alias := strings.ToLower(strings.TrimSpace(c.Param("type")))
@@ -92,7 +92,7 @@ func (h *Handler) LeaderboardSignIn(c *gin.Context) {
 func (h *Handler) LeaderboardSummary(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 
@@ -148,7 +148,7 @@ func (h *Handler) LeaderboardSummary(c *gin.Context) {
 func (h *Handler) LeaderboardMe(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	types := []string{"integral", "experience", "level", "sign_today", "sign_consecutive", "sign_monthly"}

@@ -70,7 +70,10 @@ AegisClient.builder(baseUrl, appKey).appSecret(System.getenv("AEGIS_APP_SECRET")
 2. **传输密钥轮换**。sealed 档的服务端公钥会轮换，旧钥最多保留 24 小时。
    收到 `40074` 时 SDK 自动重拉一次 `/config` 并重试一次 —— 只重试一次，
    无限重试只会把一个明确的失败拖成一串超时。
-3. **令牌过期**。`40100` 且本地有 `refreshToken` 时自动刷新并重试一次。
+3. **令牌过期**。`40100` 且本地有 `refreshToken` 时自动刷新并重试一次。刷新令牌也换不出新令牌时
+   （`40102`–`40105`：过期、被吊销、无法识别、账号已不存在），SDK 清掉本地令牌并回调一次
+   `Builder.onSessionExpired`，在回调里把界面切回未登录；网络失败与 `50320`（登录服务暂时不可用）不清令牌。
+   被挤下线、被移除（`40130` / `40131`）走 `Builder.onSignedOut`。`auth.logout()` 无论服务端成败都会清掉本地令牌。
 
 ## 错误分类
 
@@ -79,7 +82,7 @@ AegisClient.builder(baseUrl, appKey).appSecret(System.getenv("AEGIS_APP_SECRET")
 | kind | 含义 | 该怎么办 |
 |---|---|---|
 | `TRANSPORT` | 包装方式不对（签名 / 加密 / 时钟 / nonce） | 接入期的问题，照 `hint` 改 |
-| `AUTH` | 令牌过期或不属于本应用 | 刷新令牌或回登录页 |
+| `AUTH` | 令牌过期或不属于本应用；`isSessionEnded` 为真时登录已无法延续 | 刷新令牌或回登录页 |
 | `BUSINESS` | 服务端按业务规则拒绝 | 把 `message` 原样显示给用户 |
 | `NETWORK` | 连不上 / 超时 | 可以重试 |
 

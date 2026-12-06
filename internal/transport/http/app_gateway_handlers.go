@@ -2,6 +2,7 @@ package httptransport
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -76,7 +77,7 @@ func (h *Handler) AppCaptcha(c *gin.Context) {
 		return
 	}
 	if h.captcha == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50371, "验证码服务不可用")
+		response.AppError(c, captchaUnavailableError())
 		return
 	}
 	var req struct {
@@ -92,7 +93,7 @@ func (h *Handler) AppCaptcha(c *gin.Context) {
 	}
 	if purpose != captchadomain.PurposeLogin && purpose != captchadomain.PurposeRegister &&
 		purpose != captchadomain.PurposeResetPassword {
-		response.Error(c, http.StatusBadRequest, 40017, "验证码用途只能是 login、register 或 reset_password")
+		response.Error(c, http.StatusBadRequest, 40017, msgCaptchaPurposeInvalid)
 		return
 	}
 	captchaType, appCfg, err := h.resolveUserCaptchaType(c, app.ID)
@@ -143,7 +144,7 @@ func (h *Handler) AppLogin(c *gin.Context) {
 	switch method {
 	case authprotocol.MethodPassword:
 		if strings.TrimSpace(req.Account) == "" || req.Password == "" {
-			response.Error(c, http.StatusBadRequest, 40000, "account 与 password 不能为空")
+			response.Error(c, http.StatusBadRequest, 40000, "请输入账号和密码")
 			return
 		}
 		result, err = h.auth.PasswordLogin(
@@ -167,7 +168,7 @@ func (h *Handler) AppLogin(c *gin.Context) {
 		// 那两件事正是买了卡的用户最想确认的，让客户端再打一次接口去问，
 		// 等于允许「登录成功但授权信息拿不到」这种状态存在。
 		if strings.TrimSpace(req.CardKey) == "" {
-			response.Error(c, http.StatusBadRequest, 40000, "cardKey 不能为空")
+			response.Error(c, http.StatusBadRequest, 40000, "请输入卡密")
 			return
 		}
 		outcome, cardErr := h.auth.CardKeyLogin(c.Request.Context(), service.CardKeyLoginInput{
@@ -183,11 +184,11 @@ func (h *Handler) AppLogin(c *gin.Context) {
 			CardKeyLoginResponse{LoginResult: outcome.Login, Authorization: outcome.Authorization})
 		return
 	case authprotocol.MethodOAuth:
-		response.Error(c, http.StatusBadRequest, 40087,
-			"第三方登录请走 /auth/oauth/url 与 /auth/oauth/exchange")
+		// 第三方登录走 /auth/oauth/url 与 /auth/oauth/exchange（错误目录 40087 的 hint）
+		response.Error(c, http.StatusBadRequest, 40087, "请通过第三方账号授权完成登录")
 		return
 	default:
-		response.Error(c, http.StatusBadRequest, 40000, "不支持的登录方式："+method)
+		response.Error(c, http.StatusBadRequest, 40000, "不支持该登录方式")
 		return
 	}
 	if err != nil {
@@ -209,7 +210,7 @@ func (h *Handler) AppRegister(c *gin.Context) {
 		return
 	}
 	method := defaultAuthMethod(req.Method)
-	if !h.requireAuthMethod(c, policy.RegisterMethods, method) {
+	if !h.requireRegisterMethod(c, policy.RegisterMethods, method) {
 		return
 	}
 	if !h.verifyGatewayCaptcha(c, policy, app.ID, req.CaptchaID, req.CaptchaAnswer, captchadomain.PurposeRegister) {
@@ -258,7 +259,7 @@ func (h *Handler) AppRegister(c *gin.Context) {
 			IP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
 		})
 	default:
-		response.Error(c, http.StatusBadRequest, 40000, "不支持的注册方式："+method)
+		response.Error(c, http.StatusBadRequest, 40000, "不支持该注册方式")
 		return
 	}
 	if err != nil {
@@ -292,7 +293,7 @@ func (h *Handler) AppSMSCode(c *gin.Context) {
 		return
 	}
 	if h.captcha == nil || h.app == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50371, "验证码服务不可用")
+		response.AppError(c, captchaUnavailableError())
 		return
 	}
 	var req authprotocol.SMSCodeInput
@@ -301,7 +302,7 @@ func (h *Handler) AppSMSCode(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.Phone) == "" {
-		response.Error(c, http.StatusBadRequest, 40000, "phone 不能为空")
+		response.Error(c, http.StatusBadRequest, 40000, "请输入手机号")
 		return
 	}
 	purpose := captchadomain.Purpose(strings.ToLower(strings.TrimSpace(req.Purpose)))
@@ -314,11 +315,11 @@ func (h *Handler) AppSMSCode(c *gin.Context) {
 			return
 		}
 	case captchadomain.PurposeRegister:
-		if !h.requireAuthMethod(c, policy.RegisterMethods, authprotocol.MethodSMS) {
+		if !h.requireRegisterMethod(c, policy.RegisterMethods, authprotocol.MethodSMS) {
 			return
 		}
 	default:
-		response.Error(c, http.StatusBadRequest, 40017, "验证码用途只能是 login 或 register")
+		response.Error(c, http.StatusBadRequest, 40017, msgCaptchaPurposeInvalid)
 		return
 	}
 
@@ -360,7 +361,7 @@ func (h *Handler) AppRefresh(c *gin.Context) {
 	_ = bind(c, &req)
 	token := gatewayFirstNonEmpty(req.RefreshToken, req.Token, middlewareBearer(c.GetHeader("Authorization")))
 	if token == "" {
-		response.Error(c, http.StatusBadRequest, 40000, "缺少 refreshToken")
+		response.AppError(c, service.SessionCredentialMissingError())
 		return
 	}
 	deviceID, _ := resolveClientDevice(c, req.DeviceID, req.Device, "")
@@ -400,7 +401,7 @@ func (h *Handler) AppOAuthURL(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.Provider) == "" {
-		response.Error(c, http.StatusBadRequest, 40000, "缺少 provider")
+		response.Error(c, http.StatusBadRequest, 40000, "请选择第三方账号登录方式")
 		return
 	}
 	if !h.enforceDevicePolicyIDOnly(c, app.ID, req.DeviceID, "") {
@@ -427,7 +428,7 @@ func (h *Handler) AppOAuthCallback(c *gin.Context) {
 	if _, policy, ok := h.resolveGatewayApp(c); !ok {
 		return
 	} else if !containsProtocolValue(policy.LoginMethods, authprotocol.MethodOAuth) {
-		response.Error(c, http.StatusForbidden, 40370, "当前应用未启用 oauth 认证方式")
+		response.Error(c, http.StatusForbidden, 40370, authMethodDisabledMessage(authprotocol.MethodOAuth))
 		return
 	}
 	h.OAuthCallback(c)
@@ -522,7 +523,7 @@ func (h *Handler) AppMe(c *gin.Context) {
 // 中间件已经按等级放行过一次，这里只负责取值与停用判定。
 func (h *Handler) resolveGatewayApp(c *gin.Context) (*appdomain.App, *authprotocol.Policy, bool) {
 	if h.authProtocol == nil || h.auth == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50370, "认证协议服务不可用")
+		response.AppError(c, service.SessionServiceUnavailableError())
 		return nil, nil, false
 	}
 	app, policy, err := h.authProtocol.ResolveAppAndPolicy(c.Request.Context(), c.Param("appkey"))
@@ -557,9 +558,49 @@ func (h *Handler) requireAuthMethod(c *gin.Context, allowed []string, method str
 	if containsProtocolValue(allowed, method) {
 		return true
 	}
-	response.Error(c, http.StatusForbidden, 40370,
-		fmt.Sprintf("当前应用未启用 %s 认证方式", method))
+	response.Error(c, http.StatusForbidden, 40370, authMethodDisabledMessage(method))
 	return false
+}
+
+func (h *Handler) requireRegisterMethod(c *gin.Context, allowed []string, method string) bool {
+	if containsProtocolValue(allowed, method) {
+		return true
+	}
+	response.Error(c, http.StatusForbidden, 40370, registerMethodDisabledMessage(method))
+	return false
+}
+
+// msgCaptchaPurposeInvalid 验证码用途不在本接口支持的范围内（login / register / reset_password）。
+const msgCaptchaPurposeInvalid = "验证码用途不正确，请重新获取"
+
+// authMethodDisabledMessage 登录方式未开放时的提示，方式名换成用户看得懂的叫法。
+func authMethodDisabledMessage(method string) string {
+	if label := authMethodLabel(method); label != "" {
+		return "当前应用未开放" + label + "登录"
+	}
+	return "当前应用未开放该登录方式"
+}
+
+// registerMethodDisabledMessage 注册方式未开放时的提示。
+func registerMethodDisabledMessage(method string) string {
+	if label := authMethodLabel(method); label != "" {
+		return "当前应用未开放" + label + "注册"
+	}
+	return "当前应用未开放该注册方式"
+}
+
+func authMethodLabel(method string) string {
+	switch method {
+	case authprotocol.MethodPassword:
+		return "账号密码"
+	case authprotocol.MethodSMS:
+		return "短信验证码"
+	case authprotocol.MethodCardKey:
+		return "卡密"
+	case authprotocol.MethodOAuth:
+		return "第三方账号"
+	}
+	return ""
 }
 
 func (h *Handler) resolveGatewayDevice(c *gin.Context, bodyDeviceID, bodyDevice string) (string, string) {
@@ -613,8 +654,8 @@ func (h *Handler) enforceLegacyAuthProtocol(c *gin.Context, appID int64, method 
 		return false
 	}
 	if !policy.AllowLegacy {
-		response.Error(c, http.StatusUpgradeRequired, 42670,
-			"该应用已关闭旧认证接口，请改用 /api/v1/apps/{appKey}/auth/*")
+		// 应用已关闭旧 /api/auth/* 接口，接入方改用 /api/v1/apps/{appKey}/auth/*（错误目录 42670 的 hint）
+		response.Error(c, http.StatusUpgradeRequired, 42670, msgClientUpgradeRequired)
 		return false
 	}
 	methods := policy.LoginMethods
@@ -622,11 +663,18 @@ func (h *Handler) enforceLegacyAuthProtocol(c *gin.Context, appID int64, method 
 		methods = policy.RegisterMethods
 	}
 	if !containsProtocolValue(methods, method) {
-		response.Error(c, http.StatusForbidden, 40370, "当前应用未启用该认证方式")
+		message := authMethodDisabledMessage(method)
+		if register {
+			message = registerMethodDisabledMessage(method)
+		}
+		response.Error(c, http.StatusForbidden, 40370, message)
 		return false
 	}
 	return true
 }
+
+// msgClientUpgradeRequired 客户端用的接入方式已被应用停用（旧接口、未加密载荷）：用户能做的只有更新应用。
+const msgClientUpgradeRequired = "当前版本过旧，请更新应用后重试"
 
 func defaultAuthMethod(method string) string {
 	method = strings.ToLower(strings.TrimSpace(method))
@@ -648,12 +696,12 @@ func gatewayFirstNonEmpty(values ...string) string {
 // verifySMSCode 校验短信验证码；校验通过即作废，同一串码不能复用。
 func (h *Handler) verifySMSCode(c *gin.Context, appID int64, phone, code string, purpose captchadomain.Purpose) bool {
 	if h.captcha == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50371, "验证码服务不可用")
+		response.AppError(c, captchaUnavailableError())
 		return false
 	}
 	phone, code = strings.TrimSpace(phone), strings.TrimSpace(code)
 	if phone == "" || code == "" {
-		response.Error(c, http.StatusBadRequest, 40000, "phone 与 code 不能为空")
+		response.Error(c, http.StatusBadRequest, 40000, "请输入手机号和验证码")
 		return false
 	}
 	valid, err := h.captcha.VerifySMSCode(c.Request.Context(), captchadomain.SMSVerifyRequest{
@@ -690,7 +738,7 @@ func validateRegistrationInput(policy *authprotocol.Policy, req authprotocol.Reg
 	profile := map[string]any{}
 	if len(req.Profile) > 0 && string(req.Profile) != "null" {
 		if err := json.Unmarshal(req.Profile, &profile); err != nil {
-			return nil, fmt.Errorf("profile 必须是 JSON 对象")
+			return nil, errors.New("注册资料格式不正确")
 		}
 	}
 	allowed := map[string]authprotocol.RegistrationField{}
@@ -708,23 +756,43 @@ func validateRegistrationInput(policy *authprotocol.Policy, req authprotocol.Reg
 			value = profile[field.Name]
 		}
 		if field.Required && isEmptyRegistrationValue(value) {
-			return nil, fmt.Errorf("缺少必填注册字段 %s", field.Name)
+			return nil, fmt.Errorf("请填写%s", registrationFieldLabel(field))
 		}
 		if !isEmptyRegistrationValue(value) && !registrationValueMatches(field.Type, value) {
-			return nil, fmt.Errorf("注册字段 %s 类型无效", field.Name)
+			return nil, fmt.Errorf("%s格式不正确", registrationFieldLabel(field))
 		}
 	}
 	for key := range profile {
 		field, exists := allowed[key]
 		if !exists || key == "account" || key == "password" || key == "nickname" ||
 			strings.HasPrefix(strings.ToLower(key), "register_") {
-			return nil, fmt.Errorf("不允许的注册字段 %s", key)
+			return nil, errors.New("注册资料包含不支持的项目，请更新应用后重试")
 		}
 		if !field.Mutable {
-			return nil, fmt.Errorf("注册字段 %s 不可由客户端写入", key)
+			return nil, errors.New("注册资料包含不支持的项目，请更新应用后重试")
 		}
 	}
 	return profile, nil
+}
+
+// registrationFieldLabel 注册字段的显示名：管理员配了 label 用 label，内置字段用通用叫法，其余用字段名。
+func registrationFieldLabel(field authprotocol.RegistrationField) string {
+	if label := strings.TrimSpace(field.Label); label != "" {
+		return label
+	}
+	switch field.Name {
+	case "account":
+		return "账号"
+	case "password":
+		return "密码"
+	case "nickname":
+		return "昵称"
+	case "email":
+		return "邮箱"
+	case "phone":
+		return "手机号"
+	}
+	return field.Name
 }
 
 func registrationValueMatches(kind string, value any) bool {

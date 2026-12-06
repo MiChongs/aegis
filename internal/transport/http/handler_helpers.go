@@ -5,20 +5,25 @@ package httptransport
 // 由 router.go 拆出，函数体逐字节原样搬迁。
 
 import (
-	"net/http"
 	"strings"
 
 	authdomain "aegis/internal/domain/auth"
 	pointdomain "aegis/internal/domain/points"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
 
+// respondSignInRequired 需要登录的处理函数取不到会话时的答复：40100「请先登录」，与 Auth 中间件一致。
+func respondSignInRequired(c *gin.Context) {
+	response.AppError(c, service.SignInRequiredError())
+}
+
 func (h *Handler) writeTransactions(c *gin.Context, loader func(session *authdomain.Session, page int, limit int) ([]pointdomain.Transaction, int64, error)) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query PaginationQuery

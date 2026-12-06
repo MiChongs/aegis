@@ -408,7 +408,7 @@ func (s *CaptchaService) Generate(ctx context.Context, captchaType captchadomain
 	case captchadomain.TypeChiral:
 		result, err = s.GenerateChiralCaptcha(ctx, req)
 	default:
-		return nil, apperrors.New(40001, http.StatusBadRequest, fmt.Sprintf("不支持的验证码类型: %s", captchaType))
+		return nil, apperrors.New(40001, http.StatusBadRequest, "不支持该验证码类型")
 	}
 	if err != nil {
 		return nil, err
@@ -433,7 +433,7 @@ func (s *CaptchaService) Verify(ctx context.Context, req captchadomain.VerifyReq
 		return false, apperrors.New(50012, http.StatusInternalServerError, "验证码校验失败")
 	}
 	if record == nil {
-		return false, apperrors.New(40020, http.StatusBadRequest, "验证码不存在或已过期")
+		return false, apperrors.New(40020, http.StatusBadRequest, "验证码已失效，请重新获取")
 	}
 	// 验证码必须绑定生成时的租户、用途和用户/管理员作用域。
 	// 不匹配时不增加 attempts，避免攻击者用跨域探测消耗受害者的验证码。
@@ -444,7 +444,7 @@ func (s *CaptchaService) Verify(ctx context.Context, req captchadomain.VerifyReq
 	// 防暴力破解：最多尝试 5 次
 	if record.Attempts >= 5 {
 		_ = s.repo.DeleteCaptcha(ctx, req.CaptchaID)
-		return false, apperrors.New(42900, http.StatusTooManyRequests, "验证码尝试次数过多，请重新获取")
+		return false, apperrors.NewPublic(42900, http.StatusTooManyRequests, "验证码尝试次数过多，请重新获取")
 	}
 
 	// 手性碳验证码已通过 VerifyClick 标记为 VERIFIED
@@ -540,7 +540,7 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 	// 在这里另写一遍条件，就会出现「config 说不用先取验证码、这里却拒」。
 	if s.RequiresPreCaptchaForSMS() && !skipCaptchaCheck {
 		if strings.TrimSpace(req.CaptchaID) == "" || strings.TrimSpace(req.CaptchaAnswer) == "" {
-			return nil, apperrors.New(40023, http.StatusBadRequest, "发送短信验证码需要先完成图形验证码校验")
+			return nil, apperrors.New(40023, http.StatusBadRequest, "请先完成图形验证")
 		}
 		valid, err := s.Verify(ctx, captchadomain.VerifyRequest{
 			CaptchaID:       req.CaptchaID,
@@ -554,7 +554,8 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 			return nil, err
 		}
 		if !valid {
-			return nil, apperrors.New(40024, http.StatusBadRequest, "图形验证码校验失败")
+			// 与登录、注册的图形验证码校验同用 40016（40024 是「登录设备检查缺设备标识」）
+			return nil, apperrors.New(40016, http.StatusBadRequest, "图形验证码不正确")
 		}
 	}
 
@@ -572,7 +573,7 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 				zap.String("ip", clientIP),
 				zap.Int64("count", ipHourly),
 			)
-			return nil, apperrors.New(42904, http.StatusTooManyRequests, "当前网络环境短信发送过于频繁，请稍后再试")
+			return nil, apperrors.NewPublic(42904, http.StatusTooManyRequests, "当前网络环境短信发送过于频繁，请稍后再试")
 		}
 
 		// ── 4. IP 日级限流 ──
@@ -586,7 +587,7 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 				zap.String("ip", clientIP),
 				zap.Int64("count", ipDaily),
 			)
-			return nil, apperrors.New(42905, http.StatusTooManyRequests, "当前网络环境今日短信发送次数已达上限")
+			return nil, apperrors.NewPublic(42905, http.StatusTooManyRequests, "当前网络环境今日短信发送次数已达上限")
 		}
 	}
 
@@ -596,7 +597,7 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 		return nil, apperrors.New(50013, http.StatusInternalServerError, "短信服务异常")
 	}
 	if !canSend {
-		return nil, apperrors.New(42901, http.StatusTooManyRequests, "短信发送过于频繁，请稍后再试")
+		return nil, apperrors.NewPublic(42901, http.StatusTooManyRequests, "短信发送过于频繁，请稍后再试")
 	}
 
 	// ── 6. 同一手机号日限额（per-AppID） ──
@@ -605,7 +606,7 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 		return nil, apperrors.New(50013, http.StatusInternalServerError, "短信服务异常")
 	}
 	if dailyCount >= int64(smsCfg.DailyLimit) {
-		return nil, apperrors.New(42902, http.StatusTooManyRequests, "今日短信发送次数已达上限")
+		return nil, apperrors.NewPublic(42902, http.StatusTooManyRequests, "今日短信发送次数已达上限")
 	}
 
 	// ── 7. 全局手机号日限额（跨 AppID，防轮换攻击） ──
@@ -618,7 +619,7 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 			zap.String("phone", maskPhone(phone)),
 			zap.Int64("count", globalCount),
 		)
-		return nil, apperrors.New(42906, http.StatusTooManyRequests, "该手机号今日短信发送次数已达上限")
+		return nil, apperrors.NewPublic(42906, http.StatusTooManyRequests, "该手机号今日短信发送次数已达上限")
 	}
 
 	// ── 生成验证码 ──
@@ -626,11 +627,12 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 
 	// 查找短信服务商
 	if providerCfg == nil {
-		return nil, apperrors.New(40461, http.StatusNotFound, "未配置短信服务商")
+		return nil, apperrors.New(40461, http.StatusNotFound, "短信验证暂未开放")
 	}
 	provider, ok := s.smsProviders[providerCfg.Provider]
 	if !ok {
-		return nil, apperrors.New(40462, http.StatusNotFound, fmt.Sprintf("不支持的短信服务商: %s", providerCfg.Provider))
+		s.log.Warn("短信服务商不受支持", zap.String("provider", string(providerCfg.Provider)), zap.Int64("appId", req.AppID))
+		return nil, apperrors.New(40462, http.StatusNotFound, "短信验证暂未开放")
 	}
 
 	// 发送短信
@@ -642,7 +644,7 @@ func (s *CaptchaService) sendSMSCode(ctx context.Context, req captchadomain.SMSS
 			zap.Error(err),
 		)
 		if circuitbreaker.IsOpenError(err) {
-			return nil, apperrors.New(50310, http.StatusServiceUnavailable, "短信服务暂不可用，请稍后再试")
+			return nil, apperrors.NewPublic(50310, http.StatusServiceUnavailable, "短信服务暂时不可用，请稍后再试")
 		}
 		return nil, apperrors.New(50014, http.StatusInternalServerError, "短信发送失败")
 	}
@@ -693,13 +695,13 @@ func (s *CaptchaService) VerifySMSCode(ctx context.Context, req captchadomain.SM
 		return false, apperrors.New(50016, http.StatusInternalServerError, "短信验证码校验失败")
 	}
 	if record == nil {
-		return false, apperrors.New(40021, http.StatusBadRequest, "短信验证码不存在或已过期")
+		return false, apperrors.New(40021, http.StatusBadRequest, "短信验证码已失效，请重新获取")
 	}
 
 	// 防暴力破解
 	if record.Attempts >= s.cfg.Captcha.SMS.MaxAttempts {
 		_ = s.repo.DeleteSMSCode(ctx, req.AppID, req.Phone, req.Purpose)
-		return false, apperrors.New(42903, http.StatusTooManyRequests, "短信验证码尝试次数过多，请重新获取")
+		return false, apperrors.NewPublic(42903, http.StatusTooManyRequests, "短信验证码尝试次数过多，请重新获取")
 	}
 
 	if strings.TrimSpace(req.Code) != record.Code {

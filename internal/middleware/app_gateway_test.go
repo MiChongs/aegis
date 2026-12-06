@@ -11,6 +11,7 @@ import (
 
 	appdomain "aegis/internal/domain/app"
 	authprotocol "aegis/internal/domain/authprotocol"
+	servicepkg "aegis/internal/service"
 	apperrors "aegis/pkg/errors"
 
 	"github.com/gin-gonic/gin"
@@ -217,7 +218,7 @@ func TestAppGatewaySealedLevelOpensBodylessRequestFromQuery(t *testing.T) {
 	}
 }
 
-// 无请求体的方法漏带 _payload 时要明确说清密文该放哪，而不是含糊的「载荷为空」。
+// 无请求体的方法漏带 _payload：对外只给 40078 与正式文案，密文该放哪写在错误目录 40078 的 hint 里。
 func TestAppGatewaySealedLevelRejectsBodylessRequestWithoutPayload(t *testing.T) {
 	service := &stubGatewayService{level: authprotocol.LevelSealed}
 	recorder := httptest.NewRecorder()
@@ -228,8 +229,19 @@ func TestAppGatewaySealedLevelRejectsBodylessRequestWithoutPayload(t *testing.T)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("缺少加密载荷应返回 400，实际 %d", recorder.Code)
 	}
-	if !strings.Contains(recorder.Body.String(), authprotocol.SealedPayloadParam) {
-		t.Fatalf("错误信息应指出密文该放哪，实际 %s", recorder.Body.String())
+	var envelope struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("响应解析失败：%v", err)
+	}
+	want, _ := servicepkg.GatewayErrorMessage(40078)
+	if envelope.Code != 40078 || envelope.Message != want {
+		t.Fatalf("应返回 40078 与错误目录里的文案 %q，实际 %+v", want, envelope)
+	}
+	if strings.Contains(envelope.Message, authprotocol.SealedPayloadParam) {
+		t.Fatalf("对外文案不应出现参数名，实际 %q", envelope.Message)
 	}
 	if service.openCalls != 0 {
 		t.Fatal("没有密文就不该调用解密")

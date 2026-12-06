@@ -667,7 +667,7 @@ func (h *Handler) AppPromotions(c *gin.Context) {
 func (h *Handler) PaymentQuote(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentQuoteRequest

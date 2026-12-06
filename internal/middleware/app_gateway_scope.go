@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	authdomain "aegis/internal/domain/auth"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/gin-gonic/gin"
@@ -22,8 +23,8 @@ func AppGatewayTokenScope() gin.HandlerFunc {
 		pathAppID, hasPathApp := gatewayAppID(c)
 		session, hasSession := gatewaySession(c)
 		if hasPathApp && hasSession && session.AppID != pathAppID {
-			response.Error(c, http.StatusForbidden, 40372,
-				"访问令牌不属于该应用，请用本应用的登录结果换取令牌")
+			// 访问令牌属于另一个应用：用本应用的登录结果换取令牌（错误目录 40372 的 hint）
+			response.Error(c, http.StatusForbidden, 40372, service.MsgSessionEnded)
 			c.Abort()
 			return
 		}

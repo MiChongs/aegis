@@ -16,6 +16,7 @@ import (
 
 	"aegis/internal/config"
 	redisrepo "aegis/internal/repository/redis"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/gin-gonic/gin"
@@ -136,8 +137,9 @@ func (g *ReplayGuard) Handler() gin.HandlerFunc {
 		// Layer 3：幂等键
 		key, present, keyErr := NormalizeIdempotencyKey(c)
 		if keyErr != nil {
-			response.Error(c, http.StatusBadRequest, 40387,
-				"Idempotency-Key 格式无效：需为 8-255 个可打印 ASCII 字符且不含冒号")
+			// Idempotency-Key 需为 8–255 个可打印 ASCII 字符且不含冒号
+			g.log.Warn("replay guard: malformed idempotency key", zap.String("ip", c.ClientIP()), zap.String("path", path))
+			response.Error(c, http.StatusBadRequest, 40387, service.MsgRequestRejected)
 			c.Abort()
 			return
 		}
@@ -169,7 +171,8 @@ func (g *ReplayGuard) Handler() gin.HandlerFunc {
 func (g *ReplayGuard) verifyNonce(c *gin.Context, method, path, ts, nonce string, body []byte) bool {
 	tsUnix, parseErr := strconv.ParseInt(ts, 10, 64)
 	if parseErr != nil {
-		response.Error(c, http.StatusForbidden, 40381, "无效的请求时间戳")
+		g.log.Warn("replay guard: malformed timestamp", zap.String("ip", c.ClientIP()), zap.String("path", path))
+		response.Error(c, http.StatusForbidden, 40381, service.MsgRequestRejected)
 		c.Abort()
 		return false
 	}
@@ -181,13 +184,14 @@ func (g *ReplayGuard) verifyNonce(c *gin.Context, method, path, ts, nonce string
 			zap.Int64("timestamp", tsUnix),
 			zap.Duration("diff", diff),
 		)
-		response.Error(c, http.StatusForbidden, 40381, "请求时间戳已过期")
+		response.Error(c, http.StatusForbidden, 40381, service.MsgClockSkewed)
 		c.Abort()
 		return false
 	}
 
 	if len(nonce) < 8 || len(nonce) > 128 {
-		response.Error(c, http.StatusForbidden, 40382, "无效的 Nonce")
+		g.log.Warn("replay guard: malformed nonce", zap.String("ip", c.ClientIP()), zap.String("path", path))
+		response.Error(c, http.StatusForbidden, 40382, service.MsgRequestRejected)
 		c.Abort()
 		return false
 	}
@@ -200,7 +204,7 @@ func (g *ReplayGuard) verifyNonce(c *gin.Context, method, path, ts, nonce string
 				zap.String("ip", c.ClientIP()),
 				zap.String("path", path),
 			)
-			response.Error(c, http.StatusForbidden, 40383, "签名验证失败")
+			response.Error(c, http.StatusForbidden, 40383, service.MsgRequestRejected)
 			c.Abort()
 			return false
 		}
@@ -221,7 +225,7 @@ func (g *ReplayGuard) verifyNonce(c *gin.Context, method, path, ts, nonce string
 			zap.String("path", path),
 			zap.String("nonce", nonce[:8]+"..."),
 		)
-		response.Error(c, http.StatusConflict, 40382, "重复请求：该 Nonce 已被使用")
+		response.Error(c, http.StatusConflict, 40382, service.MsgRequestDuplicate)
 		c.Abort()
 		return false
 	}
@@ -249,8 +253,7 @@ func (g *ReplayGuard) guardByFingerprint(c *gin.Context, method, path string, bo
 		// 409 而不是 403：这不是"你没有权限"，是"这一单可能已经在处理中"。
 		// 403 会把调用方引向排查凭据，而正确的动作是稍后重试或去查询结果。
 		c.Header("Retry-After", "1")
-		response.Error(c, http.StatusConflict, 40382,
-			"重复请求：相同内容的提交正在处理中，请稍后重试或改用 Idempotency-Key")
+		response.Error(c, http.StatusConflict, 40382, "相同内容的请求正在处理中，请稍后重试")
 		c.Abort()
 		return
 	}

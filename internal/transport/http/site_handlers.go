@@ -16,7 +16,7 @@ import (
 func (h *Handler) CreateSite(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SiteCreateRequest
@@ -43,7 +43,7 @@ func (h *Handler) CreateSite(c *gin.Context) {
 func (h *Handler) UpdateSite(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SiteUpdateRequest
@@ -71,7 +71,7 @@ func (h *Handler) UpdateSite(c *gin.Context) {
 func (h *Handler) DeleteSite(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SiteDeleteRequest
@@ -89,7 +89,7 @@ func (h *Handler) DeleteSite(c *gin.Context) {
 func (h *Handler) SiteDetail(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query SiteDetailQuery
@@ -131,7 +131,7 @@ func (h *Handler) publicSites(c *gin.Context, list []appdomain.Site) []appdomain
 func (h *Handler) SiteList(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query SiteListQuery
@@ -168,7 +168,7 @@ func (h *Handler) SiteList(c *gin.Context) {
 func (h *Handler) SearchSites(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SiteListQuery
@@ -187,7 +187,7 @@ func (h *Handler) SearchSites(c *gin.Context) {
 func (h *Handler) MySites(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SiteListQuery
@@ -210,7 +210,7 @@ func (h *Handler) MySites(c *gin.Context) {
 func (h *Handler) ResubmitSite(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req SiteDeleteRequest

@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	captchadomain "aegis/internal/domain/captcha"
 	devicedomain "aegis/internal/domain/device"
 	"aegis/internal/domain/devicelimit"
+	"aegis/internal/service"
 	"aegis/pkg/response"
 
 	"github.com/gin-gonic/gin"
@@ -91,8 +93,8 @@ func (h *Handler) enforceDevicePolicy(c *gin.Context, appID int64, bodyDeviceID,
 		return false
 	}
 	if device == "" {
-		response.Error(c, http.StatusBadRequest, 40026,
-			"当前应用开启登录设备检查，必须提供 device（请求体 device 或 Header X-Device-Name）")
+		// 应用开启了登录设备检查：请求体 device 或 Header X-Device-Name 必须带设备名
+		response.Error(c, http.StatusBadRequest, 40026, service.MsgDeviceUnrecognized)
 		return false
 	}
 	_ = scene // 预留给未来的审计扩展
@@ -208,14 +210,14 @@ func (h *Handler) enforceDevicePolicyIDOnly(c *gin.Context, appID int64, bodyDev
 // rejectMissingDeviceID 登录设备检查要求的设备码缺失。上报了但只是占位值（全零等）时单独说明：
 // 这类值所有设备都一样，起不到绑定作用，客户端要换一个本机生成的标识。
 func rejectMissingDeviceID(c *gin.Context, bodyDeviceID, legacyMarkCode string) {
+	// 两种情况对用户是同一件事（设备认不出来，更新应用）；接入方从错误目录 hint 与访问日志里区分
 	if devicedomain.IsPlaceholderID(bodyDeviceID) || devicedomain.IsPlaceholderID(deviceHeader(c, "X-Device-Id")) ||
 		devicedomain.IsPlaceholderID(legacyMarkCode) {
-		response.Error(c, http.StatusBadRequest, 40024,
-			"当前应用开启登录设备检查，设备标识无效（全零等占位值），请更新客户端后重试")
-		return
+		_ = c.Error(errors.New("login device check: placeholder device id"))
+	} else {
+		_ = c.Error(errors.New("login device check: missing deviceId (body deviceId or header X-Device-Id)"))
 	}
-	response.Error(c, http.StatusBadRequest, 40024,
-		"当前应用开启登录设备检查，必须提供 deviceId（请求体 deviceId 或 Header X-Device-Id）")
+	response.Error(c, http.StatusBadRequest, 40024, service.MsgDeviceUnrecognized)
 }
 
 // guessDeviceFromUA 从 UA 粗略推断设备描述，实现在 devicedomain（服务层展示兜底也用它）。

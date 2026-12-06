@@ -55,7 +55,7 @@ type CardKeyLoginResult struct {
 // CardKeyLogin 用一张授权卡登录；卡未绑定时自动建号并绑定。
 func (s *AuthService) CardKeyLogin(ctx context.Context, input CardKeyLoginInput) (*CardKeyLoginResult, error) {
 	if s.cardKey == nil {
-		return nil, apperrors.New(40370, http.StatusForbidden, "当前部署未启用卡密登录")
+		return nil, apperrors.New(40370, http.StatusForbidden, "当前应用未开放卡密登录")
 	}
 
 	var app *appdomain.App

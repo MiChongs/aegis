@@ -20,7 +20,7 @@ import (
 func (h *Handler) Profile(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	profile, err := h.user.GetProfile(c.Request.Context(), session)
@@ -55,7 +55,7 @@ func (h *Handler) publicProfileUpdateResult(c *gin.Context, result *userdomain.P
 func (h *Handler) UpdateProfile(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req UpdateProfileRequest
@@ -77,7 +77,7 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 func (h *Handler) ConfirmProfileChange(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req ConfirmProfileChangeRequest
@@ -99,7 +99,7 @@ func (h *Handler) ConfirmProfileChange(c *gin.Context) {
 func (h *Handler) Settings(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	settings, err := h.user.GetSettings(c.Request.Context(), session, c.Query("category"))
@@ -113,7 +113,7 @@ func (h *Handler) Settings(c *gin.Context) {
 func (h *Handler) UpdateSettings(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req UpdateSettingsRequest
@@ -140,7 +140,7 @@ func (h *Handler) LegacyUpdateUserSettings(c *gin.Context) {
 func (h *Handler) LegacyResetUserSettings(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req ResetSettingsRequest
@@ -165,7 +165,7 @@ func (h *Handler) UserSettingCategories(c *gin.Context) {
 func (h *Handler) LegacyAutoSignStatus(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	settings, err := h.user.GetSettings(c.Request.Context(), session, "autoSign")
@@ -200,7 +200,7 @@ func (h *Handler) LegacyAutoSignStatus(c *gin.Context) {
 func (h *Handler) LegacyAutoSignTestNotification(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	if err := h.notifications.SendUserNotification(c.Request.Context(), session, "auto_sign", "自动签到测试通知", "自动签到通知链路正常，当前配置已可用。", "info", map[string]any{
@@ -215,7 +215,7 @@ func (h *Handler) LegacyAutoSignTestNotification(c *gin.Context) {
 func (h *Handler) Security(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	status, err := h.user.GetSecurityStatus(c.Request.Context(), session)
@@ -229,7 +229,7 @@ func (h *Handler) Security(c *gin.Context) {
 func (h *Handler) UserLoginAudits(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query UserLoginAuditQuery
@@ -249,7 +249,7 @@ func (h *Handler) UserLoginAudits(c *gin.Context) {
 func (h *Handler) ExportUserLoginAudits(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query UserLoginAuditQuery
@@ -296,7 +296,7 @@ func (h *Handler) ExportUserLoginAudits(c *gin.Context) {
 func (h *Handler) UserSessionAudits(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query UserSessionAuditQuery
@@ -316,7 +316,7 @@ func (h *Handler) UserSessionAudits(c *gin.Context) {
 func (h *Handler) ExportUserSessionAudits(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query UserSessionAuditQuery
@@ -358,7 +358,7 @@ func (h *Handler) ExportUserSessionAudits(c *gin.Context) {
 func (h *Handler) UserSessions(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	items, err := h.user.ListSessions(c.Request.Context(), session)
@@ -372,7 +372,7 @@ func (h *Handler) UserSessions(c *gin.Context) {
 func (h *Handler) RevokeUserSession(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	result, err := h.user.RevokeSession(c.Request.Context(), session, c.Param("tokenHash"))
@@ -386,7 +386,7 @@ func (h *Handler) RevokeUserSession(c *gin.Context) {
 func (h *Handler) RevokeAllUserSessions(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req UserSessionRevokeAllRequest

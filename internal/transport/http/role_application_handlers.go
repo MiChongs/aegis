@@ -16,7 +16,7 @@ import (
 func (h *Handler) SubmitRoleApplication(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req RoleApplyRequest
@@ -38,7 +38,7 @@ func (h *Handler) SubmitRoleApplication(c *gin.Context) {
 func (h *Handler) RoleApplications(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query RoleApplicationsQuery
@@ -61,7 +61,7 @@ func (h *Handler) RoleApplications(c *gin.Context) {
 func (h *Handler) RoleApplicationDetail(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query RoleAppIDQuery
@@ -85,7 +85,7 @@ func (h *Handler) RoleApplicationDetail(c *gin.Context) {
 func (h *Handler) CancelRoleApplication(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req RoleAppIDQuery
@@ -109,7 +109,7 @@ func (h *Handler) CancelRoleApplication(c *gin.Context) {
 func (h *Handler) AvailableRoles(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var query RoleAppIDQuery
@@ -128,7 +128,7 @@ func (h *Handler) AvailableRoles(c *gin.Context) {
 func (h *Handler) ResubmitRoleApplication(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req RoleResubmitRequest

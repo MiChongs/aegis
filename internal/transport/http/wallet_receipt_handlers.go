@@ -58,7 +58,7 @@ type AdminWalletReceiptEmailRequest struct {
 func (h *Handler) MyWalletTransactionDetail(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentBillExportRequest
@@ -79,7 +79,7 @@ func (h *Handler) MyWalletTransactionDetail(c *gin.Context) {
 func (h *Handler) DownloadWalletReceipt(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentBillExportRequest
@@ -98,7 +98,7 @@ func (h *Handler) DownloadWalletReceipt(c *gin.Context) {
 func (h *Handler) ExportWalletBill(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentBillExportRequest
@@ -117,7 +117,7 @@ func (h *Handler) ExportWalletBill(c *gin.Context) {
 func (h *Handler) EmailWalletReceipt(c *gin.Context) {
 	session, ok := authSession(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未认证")
+		respondSignInRequired(c)
 		return
 	}
 	var req PaymentBillExportRequest
