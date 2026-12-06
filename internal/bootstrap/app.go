@@ -837,7 +837,8 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 			log.Warn("seed device marketing names failed", zap.Error(err))
 		}
 	}()
-	_, err = js.QueueSubscribe(event.SubjectUserAutoSignSync, workerQueueAutoSignSync, func(msg *nats.Msg) {
+	// 与 Worker 同一个队列组，见 jetstream_queue.go
+	_, err = jsQueueSubscribe(js, cfg.NATS.StreamName, event.SubjectUserAutoSignSync, workerQueueAutoSignSync, func(msg *nats.Msg) {
 		payload := map[string]any{}
 		_ = json.Unmarshal(msg.Data, &payload)
 		userID := int64FromPayload(payload["user_id"])
@@ -848,7 +849,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 			}
 		}
 		_ = msg.Ack()
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		_ = accountBanService.Close(context.Background())
 		locationService.Close()

@@ -285,39 +285,41 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err := w.JetStream.QueueSubscribe(event.SubjectAuthLoginAuditRequested, workerQueueAuthLoginAudit, func(msg *nats.Msg) {
+	// 订阅一律经 jsQueueSubscribe：自己建持久消费者再绑定，Drain 时不被删、重启不重放（见 jetstream_queue.go）
+	stream := w.Config.NATS.StreamName
+	_, err := jsQueueSubscribe(w.JetStream, stream, event.SubjectAuthLoginAuditRequested, workerQueueAuthLoginAudit, func(msg *nats.Msg) {
 		w.handleJSONMessage(msg, w.Events.HandleAuthLoginAudit)
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		return err
 	}
-	_, err = w.JetStream.QueueSubscribe(event.SubjectSessionAuditRequested, workerQueueSessionAudit, func(msg *nats.Msg) {
+	_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectSessionAuditRequested, workerQueueSessionAudit, func(msg *nats.Msg) {
 		w.handleJSONMessage(msg, w.Events.HandleSessionAudit)
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		return err
 	}
-	_, err = w.JetStream.QueueSubscribe(event.SubjectUserMyAccessed, workerQueueUserMyAccessed, func(msg *nats.Msg) {
+	_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectUserMyAccessed, workerQueueUserMyAccessed, func(msg *nats.Msg) {
 		w.handleJSONMessage(msg, w.Events.HandleUserMyAccessed)
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		return err
 	}
-	_, err = w.JetStream.QueueSubscribe(event.SubjectUserProfileRefresh, workerQueueUserProfileCache, func(msg *nats.Msg) {
+	_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectUserProfileRefresh, workerQueueUserProfileCache, func(msg *nats.Msg) {
 		w.logMessage("user.profile.cache.refresh.requested", msg.Data)
 		_ = msg.Ack()
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		return err
 	}
-	_, err = w.JetStream.QueueSubscribe(event.SubjectUserSignedIn, workerQueueUserSignedIn, func(msg *nats.Msg) {
+	_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectUserSignedIn, workerQueueUserSignedIn, func(msg *nats.Msg) {
 		w.handleJSONMessage(msg, w.Events.HandleUserSignedIn)
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		return err
 	}
 
-	_, err = w.JetStream.QueueSubscribe(event.SubjectUserAutoSignSync, workerQueueAutoSignSync, func(msg *nats.Msg) {
+	_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectUserAutoSignSync, workerQueueAutoSignSync, func(msg *nats.Msg) {
 		payload := map[string]any{}
 		_ = json.Unmarshal(msg.Data, &payload)
 		userID := int64FromPayload(payload["user_id"])
@@ -328,23 +330,23 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 			}
 		}
 		_ = msg.Ack()
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		return err
 	}
 
-	_, err = w.JetStream.QueueSubscribe(event.SubjectFirewallBlocked, workerQueueFirewallBlocked, func(msg *nats.Msg) {
+	_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectFirewallBlocked, workerQueueFirewallBlocked, func(msg *nats.Msg) {
 		w.handleJSONMessage(msg, w.FirewallLogs.HandleFirewallBlocked)
-	}, nats.ManualAck())
+	})
 	if err != nil {
 		return err
 	}
 
 	// 地理风控：与登录审计共用同一事件，使用独立 Queue Group 互不影响
 	if w.GeoRisk != nil {
-		_, err = w.JetStream.QueueSubscribe(event.SubjectAuthLoginAuditRequested, workerQueueGeoRisk, func(msg *nats.Msg) {
+		_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectAuthLoginAuditRequested, workerQueueGeoRisk, func(msg *nats.Msg) {
 			w.handleJSONMessage(msg, w.GeoRisk.HandleLoginEvent)
-		}, nats.ManualAck())
+		})
 		if err != nil {
 			return err
 		}
@@ -409,8 +411,12 @@ func (w *WorkerApp) handleJSONMessage(msg *nats.Msg, handler func(context.Contex
 		return
 	}
 	if err := handler(context.Background(), payload); err != nil {
+		// 延迟重投、到上限放弃：外键失败这类永远不会成功的消息不能立刻无限重投
+		if settleFailedMessage(msg) {
+			w.Logger.Error("worker event dropped after max deliveries", zap.String("subject", msg.Subject), zap.Any("payload", payload), zap.Error(err))
+			return
+		}
 		w.Logger.Warn("worker event handle failed", zap.String("subject", msg.Subject), zap.Any("payload", payload), zap.Error(err))
-		_ = msg.Nak()
 		return
 	}
 	_ = msg.Ack()

@@ -93,6 +93,17 @@ Server → Realtime → Location → Redis → NATS → Temporal → Postgres �
 | `firewall.blocked` | aegis-worker-firewall-blocked | `FirewallLogs.HandleFirewallBlocked` |
 | `auth.login.audit.requested` | aegis-worker-geo-risk | `GeoRisk.HandleLoginEvent`（与登录审计独立 Queue Group） |
 
+订阅一律经 `jsQueueSubscribe`（`jetstream_queue.go`），不直接调 `js.QueueSubscribe`：
+
+- 直接订阅时，消费者不存在就由 nats.go 自己建（`DeliverAll`），并在 `Unsubscribe` / `Drain` 时删掉。
+  进程退出要 `drainNATS`，下次启动重建的消费者从流的第一条重放。每次发版或重启都把留存的签到、登录事件重放一遍，
+  用户收到成堆的旧「签到成功」站内信（Voyage 反馈 #789、#790），登录与会话审计成倍重复。
+- `jsQueueSubscribe` 先自己建持久消费者（`DeliverNewPolicy`、`MaxDeliver` 8、`AckWait` 30 秒），再用 `nats.Bind` 绑定，
+  Drain 不删。以前的版本由库建的消费者照用，只补上上限。
+- 处理失败走 `settleFailedMessage`：按 1 秒、5 秒、30 秒、2 分钟、10 分钟延迟重投，满 8 次 `Term` 放弃。
+  以前是立刻 `Nak()`，外键失败这类永远不会成功的消息每秒重投上万次。
+- `jetstream_queue_test.go` 用内嵌 nats-server 验证 Drain 后消费者还在、重启不重放。
+
 ## 地理分析循环（runGeoAnalyticsLoop）
 
 - 启动即跑一轮（确保分区存在 + 补齐聚合缺口）
