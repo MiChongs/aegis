@@ -35,9 +35,52 @@ func registerPlatformGovernanceRoutes(router *gin.Engine, h *Handler, deps Route
 		adminPlatform.GET("/apps/:appkey/governance", h.AdminPlatformAppGovernance)
 		adminPlatform.POST("/apps/:appkey/governance", h.AdminPlatformApplyGovernance)
 		adminPlatform.POST("/apps/:appkey/revoke-sessions", h.AdminPlatformRevokeAppSessions)
+		adminPlatform.PUT("/apps/:appkey/profile", h.AdminPlatformUpdateGovernanceProfile)
+		adminPlatform.POST("/apps/:appkey/cases", h.AdminPlatformCreateCase)
+		adminPlatform.POST("/apps/:appkey/notices", h.AdminPlatformCreateNotice)
+		adminPlatform.POST("/apps/:appkey/strikes", h.AdminPlatformCreateStrike)
+		adminPlatform.POST("/apps/:appkey/schedules", h.AdminPlatformCreateSchedule)
+
+		adminPlatform.GET("/governance/dashboard", h.AdminPlatformGovernanceDashboard)
+		adminPlatform.GET("/governance/signals", h.AdminPlatformGovernanceSignals)
+		adminPlatform.GET("/governance/tags", h.AdminPlatformGovernanceTags)
+		adminPlatform.GET("/governance/settings", h.AdminPlatformGovernanceSettings)
+		adminPlatform.PUT("/governance/settings", h.AdminPlatformSaveGovernanceSettings)
+		adminPlatform.POST("/governance/attachments", h.AdminPlatformUploadGovernanceAttachment)
+		adminPlatform.GET("/governance/export/actions", h.AdminPlatformExportGovernanceActions)
+		adminPlatform.GET("/governance/export/appeals", h.AdminPlatformExportAppeals)
+
 		adminPlatform.GET("/governance/actions", h.AdminPlatformGovernanceActions)
+
 		adminPlatform.GET("/governance/appeals", h.AdminPlatformListAppeals)
+		adminPlatform.GET("/governance/appeals/:appealId", h.AdminPlatformGetAppeal)
+		adminPlatform.POST("/governance/appeals/:appealId/claim", h.AdminPlatformClaimAppeal)
+		adminPlatform.POST("/governance/appeals/:appealId/release", h.AdminPlatformReleaseAppeal)
+		adminPlatform.POST("/governance/appeals/:appealId/messages", h.AdminPlatformAppealMessage)
 		adminPlatform.POST("/governance/appeals/:appealId/review", h.AdminPlatformReviewAppeal)
+
+		adminPlatform.GET("/governance/cases", h.AdminPlatformListCases)
+		adminPlatform.GET("/governance/cases/:caseId", h.AdminPlatformGetCase)
+		adminPlatform.PUT("/governance/cases/:caseId", h.AdminPlatformUpdateCase)
+		adminPlatform.POST("/governance/cases/:caseId/assign", h.AdminPlatformAssignCase)
+		adminPlatform.POST("/governance/cases/:caseId/notes", h.AdminPlatformAddCaseNote)
+		adminPlatform.POST("/governance/cases/:caseId/evidence", h.AdminPlatformAddEvidence)
+		adminPlatform.PATCH("/governance/cases/:caseId/evidence/:evidenceId", h.AdminPlatformUpdateEvidence)
+		adminPlatform.DELETE("/governance/cases/:caseId/evidence/:evidenceId", h.AdminPlatformDeleteEvidence)
+		adminPlatform.POST("/governance/cases/:caseId/close", h.AdminPlatformCloseCase)
+		adminPlatform.POST("/governance/cases/:caseId/reopen", h.AdminPlatformReopenCase)
+
+		adminPlatform.GET("/governance/notices", h.AdminPlatformListNotices)
+		adminPlatform.GET("/governance/notices/:noticeId", h.AdminPlatformGetNotice)
+		adminPlatform.POST("/governance/notices/:noticeId/review", h.AdminPlatformReviewNotice)
+		adminPlatform.POST("/governance/notices/:noticeId/cancel", h.AdminPlatformCancelNotice)
+		adminPlatform.POST("/governance/notices/:noticeId/extend", h.AdminPlatformExtendNotice)
+
+		adminPlatform.GET("/governance/strikes", h.AdminPlatformListStrikes)
+		adminPlatform.POST("/governance/strikes/:strikeId/revoke", h.AdminPlatformRevokeStrike)
+
+		adminPlatform.GET("/governance/schedules", h.AdminPlatformListSchedules)
+		adminPlatform.POST("/governance/schedules/:scheduleId/cancel", h.AdminPlatformCancelSchedule)
 	}
 }
 

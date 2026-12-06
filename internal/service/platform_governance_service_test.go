@@ -140,37 +140,38 @@ func TestBlockMessageDoesNotLeakOperator(t *testing.T) {
 }
 
 func TestResolveGovernanceDeadline(t *testing.T) {
+	now := timeutil.NowUTC()
 	// 永久档不接受到期时间：否则会出现"永久封禁但三天后自动解封"
-	if _, err := resolveGovernanceDeadline(platformdomain.StateBanned, platformdomain.ActionInput{DurationSeconds: 3600}); err == nil {
+	if _, err := resolveGovernanceDeadline(platformdomain.StateBanned, platformdomain.ActionInput{DurationSeconds: 3600}, now); err == nil {
 		t.Error("封禁不该接受到期时间")
 	}
-	if endAt, err := resolveGovernanceDeadline(platformdomain.StateBanned, platformdomain.ActionInput{}); err != nil || endAt != nil {
+	if endAt, err := resolveGovernanceDeadline(platformdomain.StateBanned, platformdomain.ActionInput{}, now); err != nil || endAt != nil {
 		t.Errorf("封禁应为永久，得到 endAt=%v err=%v", endAt, err)
 	}
 
 	// 过去的时间点等于"立刻解除"，属于误操作
-	past := timeutil.NowUTC().Add(-time.Hour)
-	if _, err := resolveGovernanceDeadline(platformdomain.StateFrozen, platformdomain.ActionInput{EndAt: &past}); err == nil {
+	past := now.Add(-time.Hour)
+	if _, err := resolveGovernanceDeadline(platformdomain.StateFrozen, platformdomain.ActionInput{EndAt: &past}, now); err == nil {
 		t.Error("过去的到期时间应被拒绝")
 	}
 
 	// 上限守住"临时冻结写成一百年"
 	if _, err := resolveGovernanceDeadline(platformdomain.StateFrozen, platformdomain.ActionInput{
 		DurationSeconds: int64((10 * 365 * 24 * time.Hour).Seconds()),
-	}); err == nil {
+	}, now); err == nil {
 		t.Error("超过上限的期限应被拒绝")
 	}
 
-	endAt, err := resolveGovernanceDeadline(platformdomain.StateFrozen, platformdomain.ActionInput{DurationSeconds: 7 * 86400})
+	endAt, err := resolveGovernanceDeadline(platformdomain.StateFrozen, platformdomain.ActionInput{DurationSeconds: 7 * 86400}, now)
 	if err != nil {
 		t.Fatalf("正常期限不该报错：%v", err)
 	}
-	if endAt == nil || !endAt.After(timeutil.NowUTC()) {
+	if endAt == nil || !endAt.After(now) {
 		t.Errorf("到期时间应落在未来，得到 %v", endAt)
 	}
 
 	// 解除治理时到期时间恒为空
-	if endAt, err := resolveGovernanceDeadline(platformdomain.StateActive, platformdomain.ActionInput{DurationSeconds: 3600}); err != nil || endAt != nil {
+	if endAt, err := resolveGovernanceDeadline(platformdomain.StateActive, platformdomain.ActionInput{DurationSeconds: 3600}, now); err != nil || endAt != nil {
 		t.Errorf("恢复正常不该带到期时间，得到 %v / %v", endAt, err)
 	}
 }

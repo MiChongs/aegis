@@ -132,9 +132,9 @@ func enforceGovernanceAdminWrite(
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return nil
 	}
-	// 申诉是被治理方唯一的出口，绝不能被只读闸门挡住 ——
-	// 挡住了就成了「停运的应用连喊冤都喊不了」。
-	if strings.Contains(routePath(c), "/governance/appeals") {
+	// 治理中心（申诉、补充材料、复审、整改答复、附件）是被治理方唯一的出口，
+	// 绝不能被只读闸门挡住 —— 挡住了就成了「停运的应用连喊冤、交整改材料都做不了」。
+	if strings.HasPrefix(routePath(c), "/api/admin/apps/:appkey/governance/") {
 		return nil
 	}
 	decision := governance.Decide(*appID, platformdomain.CapabilityAdminWrite)

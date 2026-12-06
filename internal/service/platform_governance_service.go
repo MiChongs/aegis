@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	notificationdomain "aegis/internal/domain/notification"
 	platformdomain "aegis/internal/domain/platform"
 	plugindomain "aegis/internal/domain/plugin"
+	systemdomain "aegis/internal/domain/system"
 	pgrepo "aegis/internal/repository/postgres"
 	redisrepo "aegis/internal/repository/redis"
 	apperrors "aegis/pkg/errors"
@@ -48,15 +50,23 @@ import (
 // 登录与每次带令牌的请求都要判一次，打库不现实。因此状态表在内存里留一份快照：
 // 本实例的写操作立即刷新，跨实例靠后台 tick 收敛（默认 15s）。
 // 需要强一致的场景（管理端读详情）走 `Get`，直接读库。
+//
+// ── 案件、整改、记分、计划、申诉 ──
+//
+// 见同目录 platform_governance_{cases,notices,records,appeals,views}.go 与 docs/platform-governance.md。
+// 它们都不新增判定入口：一切限制的生效只经 Apply 写 app_governance_states。
 type PlatformGovernanceService struct {
 	log      *zap.Logger
 	pg       *pgrepo.Repository
 	sessions *redisrepo.SessionRepository
 	inbox    *AdminInboxService
 	plugin   *PluginService
+	storage  *StorageService
 
 	mu     sync.RWMutex
 	states map[int64]platformdomain.Governance
+
+	policy atomic.Pointer[platformdomain.Policy]
 
 	version atomic.Int64
 	loaded  atomic.Bool
@@ -65,7 +75,11 @@ type PlatformGovernanceService struct {
 	stopCh   chan struct{}
 }
 
-// 治理相关错误码（403 段 40330-40349 / 400 段 40031-40044 未被占用）
+// 治理相关错误码。
+//
+// 第一期：403 段 40330-40339、400 段 40031-40038、40493 / 40494 / 40904。
+// 第二期（案件、整改、记分、计划、申诉流程）：400 段 42232-42239、404 段 40436-40438、
+// 409 段 42223-42229（状态冲突）、429 段 42926（申诉次数或冷却）。
 const (
 	errCodeGovLoginBlocked        = 40330
 	errCodeGovRegisterBlocked     = 40331
@@ -90,6 +104,26 @@ const (
 	errCodeGovAppNotFound    = 40493
 	errCodeGovAppealNotFound = 40494
 	errCodeGovAppealPending  = 40904
+
+	errCodeGovCaseInvalid       = 42232
+	errCodeGovNoticeInvalid     = 42233
+	errCodeGovStrikeInvalid     = 42234
+	errCodeGovScheduleInvalid   = 42235
+	errCodeGovMessageInvalid    = 42236
+	errCodeGovPartialInvalid    = 42237
+	errCodeGovProfileInvalid    = 42238
+	errCodeGovAttachmentInvalid = 42239
+
+	errCodeGovCaseNotFound     = 40436
+	errCodeGovNoticeNotFound   = 40437
+	errCodeGovRecordNotFound   = 40438
+	errCodeGovCaseState        = 42223
+	errCodeGovNoticeState      = 42224
+	errCodeGovAppealState      = 42225
+	errCodeGovEscalateDenied   = 42227
+	errCodeGovSignalCaseExists = 42228
+	errCodeGovScheduleState    = 42229
+	errCodeGovAppealThrottled  = 42926
 )
 
 // governanceRefreshInterval 跨实例收敛间隔。
@@ -103,13 +137,16 @@ func NewPlatformGovernanceService(log *zap.Logger, pg *pgrepo.Repository, sessio
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &PlatformGovernanceService{
+	s := &PlatformGovernanceService{
 		log:      log,
 		pg:       pg,
 		sessions: sessions,
 		states:   map[int64]platformdomain.Governance{},
 		stopCh:   make(chan struct{}),
 	}
+	def := platformdomain.DefaultPolicy()
+	s.policy.Store(&def)
+	return s
 }
 
 // SetAdminInbox 注入管理员收件箱（治理动作通知应用管理员）。
@@ -118,8 +155,14 @@ func (s *PlatformGovernanceService) SetAdminInbox(inbox *AdminInboxService) { s.
 // SetPluginService 注入插件系统（治理动作触发钩子）。
 func (s *PlatformGovernanceService) SetPluginService(plugin *PluginService) { s.plugin = plugin }
 
-// Initialize 启动时加载治理快照。
+// SetStorageService 注入存储（证据与申诉附件存平台存储，不受被治理应用的存储限制）。
+func (s *PlatformGovernanceService) SetStorageService(storage *StorageService) { s.storage = storage }
+
+// Initialize 启动时加载治理快照与策略。
 func (s *PlatformGovernanceService) Initialize(ctx context.Context) error {
+	if err := s.loadPolicy(ctx); err != nil {
+		s.log.Warn("平台治理策略读取失败，使用默认策略", zap.Error(err))
+	}
 	return s.ReloadFromDB(ctx)
 }
 
@@ -144,7 +187,7 @@ func (s *PlatformGovernanceService) ReloadFromDB(ctx context.Context) error {
 	return nil
 }
 
-// Start 拉起后台循环：定期收敛快照 + 结算到期治理。
+// Start 拉起后台循环：定期收敛快照 + 结算到期治理 + 执行计划、整改逾期升级与各类提醒。
 func (s *PlatformGovernanceService) Start(ctx context.Context) {
 	s.start(ctx, true)
 }
@@ -171,19 +214,46 @@ func (s *PlatformGovernanceService) start(ctx context.Context, withExpiry bool) 
 			case <-s.stopCh:
 				return
 			case <-ticker.C:
-				runCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				runCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				if withExpiry {
 					if _, err := s.RunExpiry(runCtx); err != nil {
 						s.log.Warn("平台治理到期结算失败", zap.Error(err))
 					}
+					s.runJobs(runCtx)
 				}
 				if err := s.ReloadFromDB(runCtx); err != nil {
 					s.log.Warn("平台治理快照刷新失败", zap.Error(err))
+				}
+				if err := s.loadPolicy(runCtx); err != nil {
+					s.log.Warn("平台治理策略刷新失败", zap.Error(err))
 				}
 				cancel()
 			}
 		}
 	}()
+}
+
+// runJobs 计划执行、整改逾期升级、整改截止提醒、申诉超时提醒。各自失败互不影响。
+func (s *PlatformGovernanceService) runJobs(ctx context.Context) {
+	if s.pg == nil {
+		return
+	}
+	if n, err := s.RunDueSchedules(ctx); err != nil {
+		s.log.Warn("计划治理执行失败", zap.Error(err))
+	} else if n > 0 {
+		s.log.Info("计划治理已执行", zap.Int("count", n))
+	}
+	if n, err := s.RunDueNotices(ctx); err != nil {
+		s.log.Warn("整改通知逾期处理失败", zap.Error(err))
+	} else if n > 0 {
+		s.log.Info("整改通知逾期已处理", zap.Int("count", n))
+	}
+	if err := s.remindNotices(ctx); err != nil {
+		s.log.Warn("整改截止提醒失败", zap.Error(err))
+	}
+	if err := s.remindOverdueAppeals(ctx); err != nil {
+		s.log.Warn("申诉超时提醒失败", zap.Error(err))
+	}
 }
 
 // Stop 停止后台循环。
@@ -248,14 +318,92 @@ func (s *PlatformGovernanceService) Get(ctx context.Context, appID int64) (*plat
 		return nil, err
 	}
 	if item == nil {
+		name, key, ok, err := s.pg.GetAppIdentity(ctx, appID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, apperrors.New(errCodeGovAppNotFound, http.StatusNotFound, "应用不存在")
+		}
 		return &platformdomain.Governance{
 			AppID:        appID,
+			AppName:      name,
+			AppKey:       key,
 			State:        platformdomain.StateActive,
 			AppealStatus: platformdomain.AppealStatusNone,
 		}, nil
 	}
 	return item, nil
 }
+
+// ── 策略 ──
+
+// Policy 当前治理策略（内存副本）。
+func (s *PlatformGovernanceService) Policy() platformdomain.Policy {
+	if s == nil {
+		return platformdomain.DefaultPolicy()
+	}
+	if p := s.policy.Load(); p != nil {
+		return *p
+	}
+	return platformdomain.DefaultPolicy()
+}
+
+func (s *PlatformGovernanceService) loadPolicy(ctx context.Context) error {
+	if s.pg == nil {
+		return nil
+	}
+	record, err := s.pg.GetPlatformSetting(ctx, platformdomain.PolicySettingKey)
+	if err != nil {
+		return err
+	}
+	policy := platformdomain.DefaultPolicy()
+	if record != nil && len(record.Value) > 0 {
+		// 解码到默认值上：库里缺的键保持默认，而不是变成 0 / 关闭
+		stored := platformdomain.DefaultPolicy()
+		if err := json.Unmarshal(record.Value, &stored); err != nil {
+			return fmt.Errorf("治理策略 JSON 无效: %w", err)
+		}
+		policy = stored.Normalize()
+		policy.Meta = &platformdomain.PolicyRecord{UpdatedBy: record.UpdatedBy, UpdatedAt: record.UpdatedAt}
+	}
+	s.policy.Store(&policy)
+	return nil
+}
+
+// GetPolicy 读取治理策略（强一致）。
+func (s *PlatformGovernanceService) GetPolicy(ctx context.Context) (platformdomain.Policy, error) {
+	if err := s.loadPolicy(ctx); err != nil {
+		return platformdomain.Policy{}, err
+	}
+	return s.Policy(), nil
+}
+
+// SavePolicy 保存治理策略。越界值按 Normalize 拉回，返回实际生效的值。
+func (s *PlatformGovernanceService) SavePolicy(ctx context.Context, input platformdomain.Policy, actor platformdomain.Actor) (platformdomain.Policy, error) {
+	policy := input.Normalize()
+	policy.Meta = nil
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		return platformdomain.Policy{}, err
+	}
+	var updatedBy *int64
+	if actor.AdminID > 0 {
+		id := actor.AdminID
+		updatedBy = &id
+	}
+	saved, err := s.pg.UpsertPlatformSetting(ctx, systemdomain.SettingRecord{
+		Key: platformdomain.PolicySettingKey, Value: raw, UpdatedBy: updatedBy,
+	})
+	if err != nil {
+		return platformdomain.Policy{}, err
+	}
+	policy.Meta = &platformdomain.PolicyRecord{UpdatedBy: saved.UpdatedBy, UpdatedAt: saved.UpdatedAt}
+	s.policy.Store(&policy)
+	return policy, nil
+}
+
+// ── 治理动作 ──
 
 // Apply 执行一次治理动作。
 //
@@ -268,78 +416,33 @@ func (s *PlatformGovernanceService) Apply(
 	actor platformdomain.Actor,
 ) (*platformdomain.Governance, *platformdomain.ActionRecord, error) {
 	action := strings.TrimSpace(strings.ToLower(input.Action))
-	targetState := platformdomain.ActionTargetState(action)
-	if action == platformdomain.ActionUpdate {
-		targetState = platformdomain.ActionUpdate // 占位，下面按当前状态求解
-	}
-	if targetState == "" {
-		return nil, nil, apperrors.New(errCodeGovInvalidAction, http.StatusBadRequest, "不支持的治理动作")
-	}
-
 	current, err := s.Get(ctx, appID)
 	if err != nil {
 		return nil, nil, err
 	}
-	fromState := current.State
-	if fromState == "" {
-		fromState = platformdomain.StateActive
-	}
-
-	if action == platformdomain.ActionUpdate {
-		if current.IsActive() {
-			return nil, nil, apperrors.New(errCodeGovIllegalTransition, http.StatusForbidden, "该应用当前没有生效中的治理，无法调整")
-		}
-		targetState = fromState
-	}
-
-	// 危险档位的进入与解除都要危险操作权限：
-	// 封禁 / 归档是不可逆感极强的动作，普通平台管理员只能冻结与限制。
-	if platformdomain.StateRequiresDanger(targetState) && !actor.CanDanger {
-		return nil, nil, apperrors.New(errCodeGovNeedDangerPerm, http.StatusForbidden, "封禁与归档属于危险操作，需要超级管理员或平台危险操作权限")
-	}
-	if platformdomain.StateRequiresDanger(fromState) && !actor.CanDanger {
-		return nil, nil, apperrors.New(errCodeGovNeedDangerPerm, http.StatusForbidden, "解除封禁 / 归档需要超级管理员或平台危险操作权限")
-	}
-
-	reason := strings.TrimSpace(input.Reason)
-	if targetState != platformdomain.StateActive && len([]rune(reason)) < 4 {
-		return nil, nil, apperrors.New(errCodeGovReasonRequired, http.StatusBadRequest, "治理理由不能少于 4 个字，它会写进流水并展示给被治理方")
-	}
-
-	restrictions := platformdomain.PresetRestrictions(targetState)
-	if targetState == platformdomain.StateRestricted || (action == platformdomain.ActionUpdate && fromState == platformdomain.StateRestricted) {
-		if input.Restrictions == nil {
-			restrictions = current.Restrictions
-		} else {
-			restrictions = *input.Restrictions
-		}
-		if !restrictions.Any() {
-			return nil, nil, apperrors.New(errCodeGovNoRestriction, http.StatusBadRequest, "部分受限至少要勾选一项限制")
-		}
-	}
-	if targetState == platformdomain.StateActive {
-		restrictions = platformdomain.Restrictions{}
-	}
-
-	endAt, err := resolveGovernanceDeadline(targetState, input)
+	plan, err := planGovernanceAction(*current, action, input, actor, timeutil.NowUTC())
 	if err != nil {
 		return nil, nil, err
 	}
 
-	now := timeutil.NowUTC()
-	startAt := current.StartAt
-	if targetState == platformdomain.StateActive {
-		startAt, endAt = nil, nil
-	} else if startAt == nil || fromState == platformdomain.StateActive {
-		startAt = &now
+	// 案件：必须属于该应用且未结案；不传则沿用当前治理所依据的案件
+	recordCaseID := current.CaseID
+	if input.CaseID != nil && *input.CaseID > 0 {
+		c, err := s.pg.GetGovernanceCase(ctx, *input.CaseID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if c == nil || c.AppID != appID {
+			return nil, nil, apperrors.New(errCodeGovCaseInvalid, http.StatusBadRequest, "所选案件不属于该应用")
+		}
+		if c.Status == platformdomain.CaseStatusClosed {
+			return nil, nil, apperrors.New(errCodeGovCaseState, http.StatusConflict, "所选案件已结案")
+		}
+		recordCaseID = input.CaseID
 	}
-
-	appealStatus := current.AppealStatus
-	if targetState == platformdomain.StateActive {
-		appealStatus = platformdomain.AppealStatusNone
-	}
-	if appealStatus == "" {
-		appealStatus = platformdomain.AppealStatusNone
+	stateCaseID := recordCaseID
+	if plan.targetState == platformdomain.StateActive {
+		stateCaseID = nil
 	}
 
 	var operatorID *int64
@@ -347,32 +450,39 @@ func (s *PlatformGovernanceService) Apply(
 		id := actor.AdminID
 		operatorID = &id
 	}
+	recordAction := action
+	if strings.TrimSpace(input.RecordAs) != "" {
+		recordAction = input.RecordAs
+	}
 
 	next := platformdomain.Governance{
 		AppID:           appID,
-		State:           targetState,
-		Reason:          reason,
-		Restrictions:    restrictions,
+		State:           plan.targetState,
+		Reason:          plan.reason,
+		Restrictions:    plan.restrictions,
 		Evidence:        input.Evidence,
-		StartAt:         startAt,
-		EndAt:           endAt,
+		StartAt:         plan.startAt,
+		EndAt:           plan.endAt,
 		OperatorAdminID: operatorID,
 		OperatorName:    actor.AdminName,
-		LastAction:      action,
-		AppealStatus:    appealStatus,
+		LastAction:      recordAction,
+		AppealStatus:    plan.appealStatus,
+		CaseID:          stateCaseID,
 	}
 	record := platformdomain.ActionRecord{
 		AppID:           appID,
-		Action:          action,
-		FromState:       fromState,
-		ToState:         targetState,
-		Reason:          reason,
-		Restrictions:    restrictions,
+		Action:          recordAction,
+		FromState:       plan.fromState,
+		ToState:         plan.targetState,
+		Reason:          plan.reason,
+		Restrictions:    plan.restrictions,
 		Evidence:        input.Evidence,
-		EndAt:           endAt,
+		EndAt:           plan.endAt,
 		OperatorAdminID: operatorID,
 		OperatorName:    actor.AdminName,
 		OperatorIP:      actor.IP,
+		CaseID:          recordCaseID,
+		Note:            strings.TrimSpace(input.Note),
 	}
 
 	saved, savedAction, err := s.pg.ApplyAppGovernance(ctx, next, record)
@@ -387,7 +497,7 @@ func (s *PlatformGovernanceService) Apply(
 
 	// ── 副作用 ──
 	revoked := 0
-	if input.RevokeSessions || restrictions.BlockAPI {
+	if input.RevokeSessions || plan.restrictions.BlockAPI {
 		if result, err := s.purgeAppSessions(ctx, appID); err != nil {
 			s.log.Warn("治理动作清扫应用会话失败", zap.Int64("appid", appID), zap.Error(err))
 		} else {
@@ -400,6 +510,10 @@ func (s *PlatformGovernanceService) Apply(
 			s.log.Warn("回写治理流水会话数失败", zap.Int64("actionId", savedAction.ID), zap.Error(err))
 		}
 	}
+	// 人工解除时，还在办的申诉随之结案：治理都解除了，申诉人不该还看着「审理中」
+	if plan.targetState == platformdomain.StateActive && recordAction != platformdomain.ActionAppealApproved {
+		s.closeOpenAppealOnRestore(ctx, appID, actor)
+	}
 	if input.NotifyAdmins {
 		s.notifyAppAdmins(ctx, *saved, *savedAction)
 	}
@@ -407,13 +521,96 @@ func (s *PlatformGovernanceService) Apply(
 
 	s.log.Warn("平台治理动作已执行",
 		zap.Int64("appid", appID),
-		zap.String("action", action),
-		zap.String("fromState", fromState),
-		zap.String("toState", targetState),
+		zap.String("action", recordAction),
+		zap.String("fromState", plan.fromState),
+		zap.String("toState", plan.targetState),
 		zap.String("operator", actor.AdminName),
 		zap.Int("revokedSessions", revoked),
 	)
 	return saved, savedAction, nil
+}
+
+// governancePlan 一次治理动作解析后的目标状态。
+type governancePlan struct {
+	fromState    string
+	targetState  string
+	reason       string
+	restrictions platformdomain.Restrictions
+	startAt      *time.Time
+	endAt        *time.Time
+	appealStatus string
+}
+
+// planGovernanceAction 校验并解析一次治理动作（纯函数：立即执行、计划预约、逾期升级共用同一判据）。
+func planGovernanceAction(current platformdomain.Governance, action string, input platformdomain.ActionInput, actor platformdomain.Actor, now time.Time) (governancePlan, error) {
+	targetState := platformdomain.ActionTargetState(action)
+	if action == platformdomain.ActionUpdate {
+		targetState = platformdomain.ActionUpdate // 占位，下面按当前状态求解
+	}
+	if targetState == "" {
+		return governancePlan{}, apperrors.New(errCodeGovInvalidAction, http.StatusBadRequest, "不支持的治理动作")
+	}
+	fromState := current.State
+	if fromState == "" {
+		fromState = platformdomain.StateActive
+	}
+	if action == platformdomain.ActionUpdate {
+		if current.IsActive() {
+			return governancePlan{}, apperrors.New(errCodeGovIllegalTransition, http.StatusForbidden, "该应用当前没有生效中的治理，无法调整")
+		}
+		targetState = fromState
+	}
+
+	// 危险档位的进入与解除都要危险操作权限：
+	// 封禁 / 归档是不可逆感极强的动作，普通平台管理员只能冻结与限制。
+	if platformdomain.StateRequiresDanger(targetState) && !actor.CanDanger {
+		return governancePlan{}, apperrors.New(errCodeGovNeedDangerPerm, http.StatusForbidden, "封禁与归档属于危险操作，需要超级管理员或平台危险操作权限")
+	}
+	if platformdomain.StateRequiresDanger(fromState) && !actor.CanDanger {
+		return governancePlan{}, apperrors.New(errCodeGovNeedDangerPerm, http.StatusForbidden, "解除封禁 / 归档需要超级管理员或平台危险操作权限")
+	}
+
+	reason := strings.TrimSpace(input.Reason)
+	if targetState != platformdomain.StateActive && len([]rune(reason)) < 4 {
+		return governancePlan{}, apperrors.New(errCodeGovReasonRequired, http.StatusBadRequest, "治理理由不能少于 4 个字，它会写进流水并展示给被治理方")
+	}
+
+	restrictions := platformdomain.PresetRestrictions(targetState)
+	if targetState == platformdomain.StateRestricted || (action == platformdomain.ActionUpdate && fromState == platformdomain.StateRestricted) {
+		if input.Restrictions == nil {
+			restrictions = current.Restrictions
+		} else {
+			restrictions = *input.Restrictions
+		}
+		if !restrictions.Any() {
+			return governancePlan{}, apperrors.New(errCodeGovNoRestriction, http.StatusBadRequest, "部分受限至少要勾选一项限制")
+		}
+	}
+	if targetState == platformdomain.StateActive {
+		restrictions = platformdomain.Restrictions{}
+	}
+
+	endAt, err := resolveGovernanceDeadline(targetState, input, now)
+	if err != nil {
+		return governancePlan{}, err
+	}
+
+	startAt := current.StartAt
+	if targetState == platformdomain.StateActive {
+		startAt, endAt = nil, nil
+	} else if startAt == nil || fromState == platformdomain.StateActive {
+		value := now
+		startAt = &value
+	}
+
+	appealStatus := current.AppealStatus
+	if targetState == platformdomain.StateActive || appealStatus == "" {
+		appealStatus = platformdomain.AppealStatusNone
+	}
+	return governancePlan{
+		fromState: fromState, targetState: targetState, reason: reason, restrictions: restrictions,
+		startAt: startAt, endAt: endAt, appealStatus: appealStatus,
+	}, nil
 }
 
 // BatchApply 批量治理。逐个执行，单个失败不影响其余（治理往往针对一批同类应用，
@@ -426,6 +623,8 @@ func (s *PlatformGovernanceService) BatchApply(
 	if len(input.AppIDs) == 0 {
 		return nil, apperrors.New(errCodeGovInvalidAction, http.StatusBadRequest, "请至少选择一个应用")
 	}
+	// 批量动作不挂案件：一件案件只属于一个应用
+	input.CaseID = nil
 	result := &platformdomain.BatchActionResult{
 		Requested: len(input.AppIDs),
 		Items:     make([]platformdomain.BatchActionOutcome, 0, len(input.AppIDs)),
@@ -485,6 +684,7 @@ func (s *PlatformGovernanceService) RevokeAppSessions(ctx context.Context, appID
 		OperatorName:    actor.AdminName,
 		OperatorIP:      actor.IP,
 		RevokedSessions: result.Sessions,
+		CaseID:          current.CaseID,
 	})
 	if err != nil {
 		return nil, err
@@ -510,6 +710,13 @@ func (s *PlatformGovernanceService) RunExpiry(ctx context.Context) (int, error) 
 	for _, item := range restored {
 		s.applyLocal(item)
 		s.log.Info("平台治理到期自动恢复", zap.Int64("appid", item.AppID))
+		s.notifyApp(ctx, item.AppID, item.AppKey, appNotice{
+			title:   fmt.Sprintf("应用「%s」的平台限制已到期解除", item.AppName),
+			content: "治理期限已到，应用的全部能力已恢复。",
+			level:   notificationdomain.AdminLevelSuccess,
+			dedupe:  fmt.Sprintf("governance:expire:%d:%d", item.AppID, item.UpdatedAt.Unix()),
+		})
+		s.closeOpenAppealOnRestore(ctx, item.AppID, platformdomain.Actor{AdminName: "系统"})
 	}
 	return len(restored), nil
 }
@@ -519,6 +726,9 @@ func (s *PlatformGovernanceService) RunExpiry(ctx context.Context) (int, error) 
 // Overview 全站应用总览。allowedAppIDs 为空表示不限范围（超管 / 全局角色）。
 func (s *PlatformGovernanceService) Overview(ctx context.Context, query platformdomain.OverviewQuery, allowedAppIDs []int64) (*platformdomain.OverviewResult, error) {
 	query.Page, query.Limit = normalizePaging(query.Page, query.Limit, 20, 100)
+	if query.Focus == platformdomain.FocusCredit {
+		query.CreditBelow = s.Policy().Strike.Thresholds.Restrict
+	}
 	items, total, err := s.pg.ListAppGovernanceOverview(ctx, query, allowedAppIDs)
 	if err != nil {
 		return nil, err
@@ -553,113 +763,9 @@ func (s *PlatformGovernanceService) ListActions(ctx context.Context, query platf
 	}, nil
 }
 
-// ── 申诉 ──
-
-// SubmitAppeal 被治理应用的管理员提交申诉。
-func (s *PlatformGovernanceService) SubmitAppeal(ctx context.Context, appID int64, input platformdomain.AppealCreateInput, adminID int64, adminName string) (*platformdomain.Appeal, error) {
-	content := strings.TrimSpace(input.Content)
-	if len([]rune(content)) < 10 {
-		return nil, apperrors.New(errCodeGovAppealContent, http.StatusBadRequest, "申诉说明不能少于 10 个字")
-	}
-	current, err := s.Get(ctx, appID)
-	if err != nil {
-		return nil, err
-	}
-	if current.IsActive() {
-		return nil, apperrors.New(errCodeGovAppealNotApplicable, http.StatusBadRequest, "该应用当前未被治理，无需申诉")
-	}
-	existing, err := s.pg.GetLatestPendingAppeal(ctx, appID)
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil {
-		return nil, apperrors.New(errCodeGovAppealPending, http.StatusConflict, "该应用已有待审申诉，请等待处理结果")
-	}
-	input.Content = content
-	appeal, err := s.pg.CreateGovernanceAppeal(ctx, appID, current.State, nil, input, adminID, adminName)
-	if err != nil {
-		return nil, err
-	}
-	s.applyLocalAppealStatus(appID, platformdomain.AppealStatusPending)
-	return appeal, nil
-}
-
-// ListAppeals 申诉列表。allowedAppIDs 为空表示不限范围。
-func (s *PlatformGovernanceService) ListAppeals(ctx context.Context, query platformdomain.AppealQuery, allowedAppIDs []int64) (*platformdomain.AppealListResult, error) {
-	query.Page, query.Limit = normalizePaging(query.Page, query.Limit, 20, 100)
-	items, total, err := s.pg.ListGovernanceAppeals(ctx, query, allowedAppIDs)
-	if err != nil {
-		return nil, err
-	}
-	return &platformdomain.AppealListResult{
-		Items:      items,
-		Page:       query.Page,
-		Limit:      query.Limit,
-		Total:      total,
-		TotalPages: calcPages(total, query.Limit),
-	}, nil
-}
-
-// ReviewAppeal 裁决申诉；通过且 Restore 为真时一并解除治理。
-func (s *PlatformGovernanceService) ReviewAppeal(ctx context.Context, appealID int64, input platformdomain.AppealReviewInput, actor platformdomain.Actor) (*platformdomain.Appeal, error) {
-	decision := strings.TrimSpace(strings.ToLower(input.Decision))
-	if decision != platformdomain.AppealStatusApproved && decision != platformdomain.AppealStatusRejected {
-		return nil, apperrors.New(errCodeGovInvalidDecision, http.StatusBadRequest, "裁决结果只能是 approved 或 rejected")
-	}
-	appeal, err := s.pg.GetGovernanceAppeal(ctx, appealID)
-	if err != nil {
-		return nil, err
-	}
-	if appeal == nil {
-		return nil, apperrors.New(errCodeGovAppealNotFound, http.StatusNotFound, "申诉不存在")
-	}
-	if appeal.Status != platformdomain.AppealStatusPending {
-		return nil, apperrors.New(errCodeGovInvalidDecision, http.StatusBadRequest, "该申诉已被处理")
-	}
-
-	restore := decision == platformdomain.AppealStatusApproved
-	if input.Restore != nil {
-		restore = restore && *input.Restore
-	}
-	// 先解除再裁决：反过来一旦解除失败，申诉已标记通过但应用还封着，
-	// 被治理方看到的是"通过了却还是用不了"。
-	if restore {
-		if _, _, err := s.Apply(ctx, appeal.AppID, platformdomain.ActionInput{
-			Action: platformdomain.ActionAppealApproved,
-			Reason: strings.TrimSpace(input.Note),
-		}, actor); err != nil {
-			return nil, err
-		}
-	}
-
-	reviewed, err := s.pg.ReviewGovernanceAppeal(ctx, appealID, decision, input.Note, actor.AdminID, actor.AdminName)
-	if err != nil {
-		return nil, err
-	}
-	if reviewed == nil {
-		return nil, apperrors.New(errCodeGovAppealNotFound, http.StatusNotFound, "申诉不存在或已被处理")
-	}
-	s.applyLocalAppealStatus(reviewed.AppID, decision)
-	s.notifyAppealResult(ctx, *reviewed, restore)
-	return reviewed, nil
-}
-
-// WithdrawAppeal 撤回自己提交的待审申诉。
-func (s *PlatformGovernanceService) WithdrawAppeal(ctx context.Context, appealID int64, adminID int64) (*platformdomain.Appeal, error) {
-	appeal, err := s.pg.WithdrawGovernanceAppeal(ctx, appealID, adminID)
-	if err != nil {
-		return nil, err
-	}
-	if appeal == nil {
-		return nil, apperrors.New(errCodeGovAppealNotFound, http.StatusNotFound, "待审申诉不存在或不属于当前管理员")
-	}
-	s.applyLocalAppealStatus(appeal.AppID, platformdomain.AppealStatusNone)
-	return appeal, nil
-}
-
 // ── 目录 ──
 
-// Catalog 返回状态 / 能力 / 常用时长目录，驱动控制台的治理面板。
+// Catalog 返回状态 / 能力 / 常用时长 / 违规类别 / 严重度 / 信号目录，驱动控制台的治理面板。
 //
 // 目录里带上每项能力的执行点：这个开关到底管不管用，接手的人不必翻代码就能核对。
 func (s *PlatformGovernanceService) Catalog() platformdomain.Catalog {
@@ -704,19 +810,24 @@ func (s *PlatformGovernanceService) Catalog() platformdomain.Catalog {
 		{Key: platformdomain.CapabilityRegister, Field: "blockRegister", Name: "注册", Description: "含第三方与短信自动建号", Enforcement: "AppService.EnsureRegisterAllowed"},
 		{Key: platformdomain.CapabilityAPI, Field: "blockApi", Name: "业务接口", Description: "现存会话立即失效，刷新令牌也换不出新会话", Enforcement: "AuthService.ValidateAccessToken / Refresh"},
 		{Key: platformdomain.CapabilityPayment, Field: "blockPayment", Name: "支付下单", Description: "只挡新订单；退款仍可发起，避免把用户已付的钱锁死", Enforcement: "PaymentService.CreateOrder"},
-		{Key: platformdomain.CapabilityStorage, Field: "blockStorage", Name: "存储写入", Description: "上传与写入类操作，读取不受影响", Enforcement: "StorageService.Upload"},
-		{Key: platformdomain.CapabilityNotification, Field: "blockNotification", Name: "对外通知", Description: "站内信与邮件出信", Enforcement: "NotificationService.Create / EmailService.sendMail"},
+		{Key: platformdomain.CapabilityStorage, Field: "blockStorage", Name: "存储写入", Description: "上传与写入类操作，读取不受影响", Enforcement: "StorageService.UploadForApp"},
+		{Key: platformdomain.CapabilityNotification, Field: "blockNotification", Name: "对外通知", Description: "站内信与邮件出信", Enforcement: "NotificationService.Deliver / EmailService.sendMail"},
 		{Key: platformdomain.CapabilityAdminWrite, Field: "blockAdminWrite", Name: "管理端写操作", Description: "应用管理员对该应用的一切写操作只读化；平台级管理员不受限", Enforcement: "middleware.AdminAccess"},
 	}
 	durations := []platformdomain.DurationOption{
 		{Label: "1 小时", Seconds: 3600},
 		{Label: "24 小时", Seconds: 86400},
+		{Label: "3 天", Seconds: 3 * 86400},
 		{Label: "7 天", Seconds: 7 * 86400},
 		{Label: "30 天", Seconds: 30 * 86400},
 		{Label: "90 天", Seconds: 90 * 86400},
 		{Label: "不设期限", Seconds: 0},
 	}
-	return platformdomain.Catalog{States: states, Capabilities: capabilities, Durations: durations}
+	return platformdomain.Catalog{
+		States: states, Capabilities: capabilities, Durations: durations,
+		Categories: platformdomain.Categories(), Severities: platformdomain.Severities(),
+		Signals: platformdomain.SignalCatalog(),
+	}
 }
 
 // ── 内部 ──
@@ -748,18 +859,103 @@ func (s *PlatformGovernanceService) purgeAppSessions(ctx context.Context, appID 
 	return s.sessions.PurgeAppSessions(ctx, appID)
 }
 
-func (s *PlatformGovernanceService) notifyAppAdmins(ctx context.Context, state platformdomain.Governance, record platformdomain.ActionRecord) {
-	if s.inbox == nil {
+// appNotice 发给应用管理员的一条治理通知。
+type appNotice struct {
+	title    string
+	content  string
+	level    string
+	dedupe   string
+	metadata map[string]any
+}
+
+// appGovernanceLink 应用侧治理中心的地址。
+func appGovernanceLink(appKey string) string {
+	if strings.TrimSpace(appKey) == "" {
+		return "/apps"
+	}
+	return "/apps/" + appKey + "?tab=governance"
+}
+
+// notifyApp 给应用的全部管理员各发一条站内信，链接到应用侧治理中心。
+func (s *PlatformGovernanceService) notifyApp(ctx context.Context, appID int64, appKey string, notice appNotice) {
+	if s.inbox == nil || s.pg == nil {
 		return
 	}
-	adminIDs, err := s.pg.ListAppAdminIDs(ctx, state.AppID)
+	adminIDs, err := s.pg.ListAppAdminIDs(ctx, appID)
 	if err != nil {
-		s.log.Warn("查询应用管理员失败，治理通知未发出", zap.Int64("appid", state.AppID), zap.Error(err))
+		s.log.Warn("查询应用管理员失败，治理通知未发出", zap.Int64("appid", appID), zap.Error(err))
 		return
 	}
 	if len(adminIDs) == 0 {
 		return
 	}
+	if appKey == "" {
+		if _, key, ok, err := s.pg.GetAppIdentity(ctx, appID); err == nil && ok {
+			appKey = key
+		}
+	}
+	level := notice.level
+	if level == "" {
+		level = notificationdomain.AdminLevelInfo
+	}
+	pushes := make([]notificationdomain.AdminInboxPush, 0, len(adminIDs))
+	for _, adminID := range adminIDs {
+		pushes = append(pushes, notificationdomain.AdminInboxPush{
+			AdminID:    adminID,
+			Type:       "platform_governance",
+			Title:      notice.title,
+			Content:    notice.content,
+			Level:      level,
+			Resource:   "app",
+			ResourceID: fmt.Sprintf("%d", appID),
+			Link:       appGovernanceLink(appKey),
+			DedupeKey:  notice.dedupe,
+			Metadata:   notice.metadata,
+		})
+	}
+	if _, err := s.inbox.Push(ctx, pushes); err != nil {
+		s.log.Warn("治理通知投递失败", zap.Int64("appid", appID), zap.Error(err))
+	}
+}
+
+// notifyPlatform 给平台侧处理人发站内信。recipients 为空时发给全部超级管理员。
+func (s *PlatformGovernanceService) notifyPlatform(ctx context.Context, recipients []int64, title, content, level, link, dedupe string) {
+	if s.inbox == nil || s.pg == nil {
+		return
+	}
+	ids := recipients
+	if len(ids) == 0 {
+		supers, err := s.pg.ListSuperAdminIDs(ctx)
+		if err != nil {
+			s.log.Warn("查询超级管理员失败，治理提醒未发出", zap.Error(err))
+			return
+		}
+		ids = supers
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if level == "" {
+		level = notificationdomain.AdminLevelInfo
+	}
+	seen := map[int64]bool{}
+	pushes := make([]notificationdomain.AdminInboxPush, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		pushes = append(pushes, notificationdomain.AdminInboxPush{
+			AdminID: id, Type: "platform_governance", Title: title, Content: content, Level: level,
+			Resource: "governance", Link: link, DedupeKey: dedupe + fmt.Sprintf(":%d", id),
+		})
+	}
+	if _, err := s.inbox.Push(ctx, pushes); err != nil {
+		s.log.Warn("治理提醒投递失败", zap.Error(err))
+	}
+}
+
+func (s *PlatformGovernanceService) notifyAppAdmins(ctx context.Context, state platformdomain.Governance, record platformdomain.ActionRecord) {
 	level := notificationdomain.AdminLevelWarning
 	title := fmt.Sprintf("应用「%s」已被平台%s", state.AppName, governanceStateName(state.State))
 	if state.IsActive() {
@@ -771,64 +967,16 @@ func (s *PlatformGovernanceService) notifyAppAdmins(ctx context.Context, state p
 
 	content := strings.TrimSpace(record.Reason)
 	if content == "" {
-		content = "平台未填写具体理由，如有疑问可在治理详情页提交申诉。"
+		content = "平台未填写具体理由，如有疑问可在治理中心提交申诉。"
 	}
 	if state.EndAt != nil {
 		content += fmt.Sprintf("\n生效至：%s", state.EndAt.In(timeutil.DefaultLocation()).Format("2006-01-02 15:04"))
 	}
-
-	pushes := make([]notificationdomain.AdminInboxPush, 0, len(adminIDs))
-	for _, adminID := range adminIDs {
-		pushes = append(pushes, notificationdomain.AdminInboxPush{
-			AdminID:    adminID,
-			Type:       "platform_governance",
-			Title:      title,
-			Content:    content,
-			Level:      level,
-			Resource:   "app",
-			ResourceID: fmt.Sprintf("%d", state.AppID),
-			Link:       fmt.Sprintf("/apps?appid=%d&tab=governance", state.AppID),
-			DedupeKey:  fmt.Sprintf("governance:%d:%d", state.AppID, record.ID),
-			Metadata: map[string]any{
-				"state":  state.State,
-				"action": record.Action,
-			},
-		})
-	}
-	if _, err := s.inbox.Push(ctx, pushes); err != nil {
-		s.log.Warn("治理通知投递失败", zap.Int64("appid", state.AppID), zap.Error(err))
-	}
-}
-
-func (s *PlatformGovernanceService) notifyAppealResult(ctx context.Context, appeal platformdomain.Appeal, restored bool) {
-	if s.inbox == nil || appeal.SubmittedByAdminID == nil {
-		return
-	}
-	level := notificationdomain.AdminLevelSuccess
-	title := fmt.Sprintf("应用「%s」的治理申诉已通过", appeal.AppName)
-	if appeal.Status != platformdomain.AppealStatusApproved {
-		level = notificationdomain.AdminLevelWarning
-		title = fmt.Sprintf("应用「%s」的治理申诉未通过", appeal.AppName)
-	} else if !restored {
-		title = fmt.Sprintf("应用「%s」的治理申诉已通过（限制暂未解除）", appeal.AppName)
-	}
-	content := strings.TrimSpace(appeal.ReviewNote)
-	if content == "" {
-		content = "审核方未填写说明。"
-	}
-	if _, err := s.inbox.Push(ctx, []notificationdomain.AdminInboxPush{{
-		AdminID:    *appeal.SubmittedByAdminID,
-		Type:       "platform_governance",
-		Title:      title,
-		Content:    content,
-		Level:      level,
-		Resource:   "app",
-		ResourceID: fmt.Sprintf("%d", appeal.AppID),
-		Link:       fmt.Sprintf("/apps?appid=%d&tab=governance", appeal.AppID),
-		DedupeKey:  fmt.Sprintf("governance:appeal:%d", appeal.ID),
-	}}); err != nil {
-		s.log.Warn("申诉结果通知投递失败", zap.Int64("appealId", appeal.ID), zap.Error(err))
-	}
+	s.notifyApp(ctx, state.AppID, state.AppKey, appNotice{
+		title: title, content: content, level: level,
+		dedupe:   fmt.Sprintf("governance:%d:%d", state.AppID, record.ID),
+		metadata: map[string]any{"state": state.State, "action": record.Action},
+	})
 }
 
 func (s *PlatformGovernanceService) emitHook(appID int64, state platformdomain.Governance, record platformdomain.ActionRecord) {
@@ -868,7 +1016,20 @@ func AllowedGovernanceAppIDs(isSuperAdmin bool, assignments []admindomain.Assign
 	return ids
 }
 
-func resolveGovernanceDeadline(targetState string, input platformdomain.ActionInput) (*time.Time, error) {
+// governanceAppInScope 应用是否在管理员的可见范围内（nil 表示不限）。
+func governanceAppInScope(scope []int64, appID int64) bool {
+	if scope == nil {
+		return true
+	}
+	for _, id := range scope {
+		if id == appID {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveGovernanceDeadline(targetState string, input platformdomain.ActionInput, now time.Time) (*time.Time, error) {
 	if targetState == platformdomain.StateActive {
 		return nil, nil
 	}
@@ -878,7 +1039,6 @@ func resolveGovernanceDeadline(targetState string, input platformdomain.ActionIn
 		}
 		return nil, nil
 	}
-	now := timeutil.NowUTC()
 	var endAt *time.Time
 	switch {
 	case input.EndAt != nil:
@@ -940,7 +1100,7 @@ func governanceErrorCode(capability string) int {
 // governanceBlockMessage 面向被拒方的文案。
 //
 // 只说"被平台限制了哪一项、到什么时候"，不透出操作者与证据 ——
-// 那些是内部信息，被治理方在控制台的治理详情页才看得到。
+// 那些是内部信息，被治理方在控制台的治理中心才看得到。
 func governanceBlockMessage(state *platformdomain.Governance, capability string) string {
 	action := governanceStateName(state.State)
 	var subject string

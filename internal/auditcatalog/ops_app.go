@@ -91,6 +91,11 @@ func init() {
 		View("GET /api/admin/apps/:appkey/governance/history", "查看治理记录", ""),
 		Write("POST /api/admin/apps/:appkey/governance/appeals", "提交治理申诉", "治理申诉", SeverityLow),
 		Write("POST /api/admin/apps/:appkey/governance/appeals/:appealId/withdraw", "撤回治理申诉", "治理申诉", SeverityLow),
+		View("GET /api/admin/apps/:appkey/governance/appeals/:appealId", "查看治理申诉详情", "治理申诉"),
+		Write("POST /api/admin/apps/:appkey/governance/appeals/:appealId/messages", "补充治理申诉材料", "治理申诉", SeverityLow),
+		Write("POST /api/admin/apps/:appkey/governance/appeals/:appealId/escalate", "申请治理复审", "治理申诉", SeverityLow),
+		Write("POST /api/admin/apps/:appkey/governance/notices/:noticeId/respond", "答复整改通知", "整改通知", SeverityLow),
+		Write("POST /api/admin/apps/:appkey/governance/attachments", "上传治理材料", "", SeverityInfo),
 	)
 	Register("commerce",
 		View("GET /api/admin/apps/signin-reward/templates", "查看签到奖励模板", ""),

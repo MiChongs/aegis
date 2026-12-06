@@ -43,7 +43,47 @@ const (
 	ActionAppealApproved = "appeal_approved"
 	// ActionRevokeSessions 强制下线该应用全部用户会话（不改变治理状态）
 	ActionRevokeSessions = "revoke_sessions"
+	// ActionAppealPartial 申诉部分通过：降到更轻的档位、减少限制项或缩短期限
+	ActionAppealPartial = "appeal_partial"
+	// ActionEscalate 整改通知逾期未整改，按通知预设的动作自动升级（系统发起）
+	ActionEscalate = "escalate"
 )
+
+// StateSeverity 状态的轻重：数字越大影响面越大。部分通过只能往小走。
+func StateSeverity(state string) int {
+	switch state {
+	case StateRestricted:
+		return 1
+	case StateFrozen:
+		return 2
+	case StateSuspended:
+		return 3
+	case StateBanned, StateArchived:
+		return 4
+	default:
+		return 0
+	}
+}
+
+// PunitiveAction 动作是否加重或维持治理（用于流水分类与案件状态推进）。
+func PunitiveAction(action string) bool {
+	switch action {
+	case ActionRestrict, ActionFreeze, ActionSuspend, ActionBan, ActionArchive, ActionEscalate:
+		return true
+	default:
+		return false
+	}
+}
+
+// ReliefAction 动作是否减轻或解除治理。
+func ReliefAction(action string) bool {
+	switch action {
+	case ActionRestore, ActionExpire, ActionAppealApproved, ActionAppealPartial:
+		return true
+	default:
+		return false
+	}
+}
 
 // ── 能力（限制项的判定单位）──
 //
@@ -59,13 +99,31 @@ const (
 )
 
 // ── 申诉状态 ──
+//
+// 进行中：pending（待受理）→ reviewing（审理中）⇄ need_info（待补充材料）；
+// 结案：approved（通过并解除）/ partial（部分通过，减轻措施）/ rejected（驳回）/ withdrawn（撤回）。
+// 治理状态表上的 appeal_status 只取 none / pending / approved / partial / rejected 五个摘要值，
+// 进行中的三种细分都记为 pending —— 判定与列表只关心「有没有在办的申诉」。
 const (
 	AppealStatusNone      = "none"
 	AppealStatusPending   = "pending"
+	AppealStatusReviewing = "reviewing"
+	AppealStatusNeedInfo  = "need_info"
 	AppealStatusApproved  = "approved"
+	AppealStatusPartial   = "partial"
 	AppealStatusRejected  = "rejected"
 	AppealStatusWithdrawn = "withdrawn"
 )
+
+// AppealOpen 申诉是否仍在办理中。
+func AppealOpen(status string) bool {
+	switch status {
+	case AppealStatusPending, AppealStatusReviewing, AppealStatusNeedInfo:
+		return true
+	default:
+		return false
+	}
+}
 
 // Restrictions 细粒度限制项。零值表示不限制。
 type Restrictions struct {
@@ -150,8 +208,10 @@ type Governance struct {
 	OperatorName    string         `json:"operatorName,omitempty"`
 	LastAction      string         `json:"lastAction,omitempty"`
 	AppealStatus    string         `json:"appealStatus"`
-	CreatedAt       time.Time      `json:"createdAt,omitzero"`
-	UpdatedAt       time.Time      `json:"updatedAt,omitzero"`
+	// CaseID 当前治理所依据的案件
+	CaseID    *int64    `json:"caseId,omitempty"`
+	CreatedAt time.Time `json:"createdAt,omitzero"`
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 }
 
 // IsActive 是否处于无治理限制的正常状态。
@@ -249,6 +309,12 @@ type ActionInput struct {
 	RevokeSessions bool `json:"revokeSessions"`
 	// NotifyAdmins 向该应用的管理员发送站内通知
 	NotifyAdmins bool `json:"notifyAdmins"`
+	// CaseID 依据的案件；案件必须属于该应用且未结案
+	CaseID *int64 `json:"caseId,omitempty"`
+	// Note 内部备注：只在平台侧可见（reason 会展示给被治理方）
+	Note string `json:"note,omitempty"`
+	// RecordAs 流水里记的动作名（申诉部分通过、逾期升级），只由服务端内部设置
+	RecordAs string `json:"-"`
 }
 
 // BatchActionInput 批量治理入参。
@@ -301,7 +367,23 @@ type ActionRecord struct {
 	OperatorName    string         `json:"operatorName,omitempty"`
 	OperatorIP      string         `json:"operatorIp,omitempty"`
 	RevokedSessions int            `json:"revokedSessions"`
+	CaseID          *int64         `json:"caseId,omitempty"`
+	Note            string         `json:"note,omitempty"`
 	CreatedAt       time.Time      `json:"createdAt"`
+}
+
+// ForApp 应用侧看到的流水：去掉内部备注、证据、操作者与来源地址。
+//
+// 平台工作人员的姓名与证据是内部信息，被治理方只需要知道「平台做了什么、为什么、到什么时候」。
+func (r ActionRecord) ForApp() ActionRecord {
+	r.Note = ""
+	r.Evidence = nil
+	r.OperatorIP = ""
+	r.OperatorAdminID = nil
+	if r.OperatorName != "" && r.OperatorName != "系统" {
+		r.OperatorName = "平台"
+	}
+	return r
 }
 
 // ActionQuery 流水查询条件。
@@ -310,8 +392,15 @@ type ActionQuery struct {
 	Action  string `json:"action"`
 	State   string `json:"state"`
 	Keyword string `json:"keyword"`
-	Page    int    `json:"page"`
-	Limit   int    `json:"limit"`
+	CaseID  int64  `json:"caseId"`
+	// Kind punitive（加重）/ relief（减轻）/ 空（全部）
+	Kind string `json:"kind"`
+	// OperatorID 只看某位操作者
+	OperatorID int64      `json:"operatorId"`
+	From       *time.Time `json:"from,omitempty"`
+	To         *time.Time `json:"to,omitempty"`
+	Page       int        `json:"page"`
+	Limit      int        `json:"limit"`
 }
 
 // ActionListResult 流水分页结果。
@@ -325,38 +414,87 @@ type ActionListResult struct {
 
 // Appeal 治理申诉。
 type Appeal struct {
-	ID                 int64      `json:"id"`
-	AppID              int64      `json:"appid"`
-	AppName            string     `json:"appName,omitempty"`
-	AppKey             string     `json:"appKey,omitempty"`
-	ActionID           *int64     `json:"actionId,omitempty"`
-	StateSnapshot      string     `json:"stateSnapshot,omitempty"`
-	Content            string     `json:"content"`
-	Attachments        []string   `json:"attachments,omitempty"`
-	SubmittedByAdminID *int64     `json:"submittedByAdminId,omitempty"`
-	SubmittedByName    string     `json:"submittedByName,omitempty"`
-	Status             string     `json:"status"`
-	ReviewAdminID      *int64     `json:"reviewAdminId,omitempty"`
-	ReviewAdminName    string     `json:"reviewAdminName,omitempty"`
-	ReviewNote         string     `json:"reviewNote,omitempty"`
-	ReviewedAt         *time.Time `json:"reviewedAt,omitempty"`
-	CreatedAt          time.Time  `json:"createdAt"`
-	UpdatedAt          time.Time  `json:"updatedAt"`
+	ID                 int64        `json:"id"`
+	AppID              int64        `json:"appid"`
+	AppName            string       `json:"appName,omitempty"`
+	AppKey             string       `json:"appKey,omitempty"`
+	ActionID           *int64       `json:"actionId,omitempty"`
+	CaseID             *int64       `json:"caseId,omitempty"`
+	StateSnapshot      string       `json:"stateSnapshot,omitempty"`
+	Content            string       `json:"content"`
+	Attachments        []Attachment `json:"attachments"`
+	SubmittedByAdminID *int64       `json:"submittedByAdminId,omitempty"`
+	SubmittedByName    string       `json:"submittedByName,omitempty"`
+	Status             string       `json:"status"`
+	// Level 1 初审 / 2 复审
+	Level          int    `json:"level"`
+	ParentAppealID *int64 `json:"parentAppealId,omitempty"`
+	// 受理人（认领后才有）
+	AssigneeAdminID *int64     `json:"assigneeAdminId,omitempty"`
+	AssigneeName    string     `json:"assigneeName,omitempty"`
+	ClaimedAt       *time.Time `json:"claimedAt,omitempty"`
+	// DueAt 处理时限；待补充材料期间为空（计时暂停）
+	DueAt *time.Time `json:"dueAt,omitempty"`
+	// Overdue 已超过处理时限且仍在办理（读取时按当前时间算出，不落库）
+	Overdue         bool   `json:"overdue"`
+	ReviewAdminID   *int64 `json:"reviewAdminId,omitempty"`
+	ReviewAdminName string `json:"reviewAdminName,omitempty"`
+	// ReviewNote 给申诉方的答复
+	ReviewNote string `json:"reviewNote,omitempty"`
+	// InternalNote 内部裁决备注，只在平台侧可见
+	InternalNote string `json:"internalNote,omitempty"`
+	// Decision 部分通过时实际执行的减轻措施
+	Decision      *PartialRelief `json:"decision,omitempty"`
+	ReviewedAt    *time.Time     `json:"reviewedAt,omitempty"`
+	LastMessageAt *time.Time     `json:"lastMessageAt,omitempty"`
+	MessageCount  int            `json:"messageCount"`
+	CreatedAt     time.Time      `json:"createdAt"`
+	UpdatedAt     time.Time      `json:"updatedAt"`
+}
+
+// ForApp 应用侧看到的申诉：去掉内部备注与平台工作人员的身份。
+func (a Appeal) ForApp() Appeal {
+	a.InternalNote = ""
+	a.ReviewAdminID = nil
+	a.AssigneeAdminID = nil
+	if a.ReviewAdminName != "" {
+		a.ReviewAdminName = "平台"
+	}
+	if a.AssigneeName != "" {
+		a.AssigneeName = "平台"
+	}
+	return a
 }
 
 // AppealCreateInput 提交申诉。
 type AppealCreateInput struct {
-	Content     string   `json:"content"`
-	Attachments []string `json:"attachments,omitempty"`
+	Content     string       `json:"content"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// PartialRelief 部分通过时的减轻措施：降到更轻的档位、减少限制项或提前到期。
+type PartialRelief struct {
+	// State 减轻后的档位：restricted / frozen / suspended，不得重于当前
+	State string `json:"state"`
+	// Restrictions 仅 restricted 生效，必须是当前限制项的子集
+	Restrictions *Restrictions `json:"restrictions,omitempty"`
+	// EndAt 与 DurationSeconds 二选一；都为空表示无限期
+	EndAt           *time.Time `json:"endAt,omitempty"`
+	DurationSeconds int64      `json:"durationSeconds,omitempty"`
 }
 
 // AppealReviewInput 申诉裁决。
 type AppealReviewInput struct {
-	// Decision approved / rejected
+	// Decision approved / partial / rejected
 	Decision string `json:"decision"`
-	Note     string `json:"note"`
+	// Note 给申诉方的答复（会通知提交人）
+	Note string `json:"note"`
+	// InternalNote 内部备注，只在平台侧可见
+	InternalNote string `json:"internalNote"`
 	// Restore 通过申诉的同时解除治理（默认 true）
 	Restore *bool `json:"restore,omitempty"`
+	// Partial 部分通过时的减轻措施
+	Partial *PartialRelief `json:"partial,omitempty"`
 }
 
 // AppealQuery 申诉查询条件。
@@ -364,8 +502,17 @@ type AppealQuery struct {
 	AppID   int64  `json:"appid"`
 	Status  string `json:"status"`
 	Keyword string `json:"keyword"`
-	Page    int    `json:"page"`
-	Limit   int    `json:"limit"`
+	// Open 只看进行中的（待受理 / 审理中 / 待补充）
+	Open  bool `json:"open"`
+	Level int  `json:"level"`
+	// AssigneeID 只看某人受理的
+	AssigneeID int64 `json:"assigneeId"`
+	// Overdue 只看已超时的
+	Overdue bool       `json:"overdue"`
+	From    *time.Time `json:"from,omitempty"`
+	To      *time.Time `json:"to,omitempty"`
+	Page    int        `json:"page"`
+	Limit   int        `json:"limit"`
 }
 
 // AppealListResult 申诉分页结果。
@@ -403,20 +550,45 @@ type AppOverviewItem struct {
 	LoginFailureToday int64 `json:"loginFailureToday"`
 	AdminCount        int64 `json:"adminCount"`
 
+	// 治理档案
+	CreditScore      int      `json:"creditScore"`
+	ActivePoints     int      `json:"activePoints"`
+	Watched          bool     `json:"watched"`
+	Tags             []string `json:"tags"`
+	OpenCases        int64    `json:"openCases"`
+	OpenNotices      int64    `json:"openNotices"`
+	PendingSchedules int64    `json:"pendingSchedules"`
+
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
+
+// 总览列表的关注焦点筛选。
+const (
+	FocusAppeal   = "appeal"   // 有进行中的申诉
+	FocusCase     = "case"     // 有未结案件
+	FocusNotice   = "notice"   // 有未完成的整改通知
+	FocusSchedule = "schedule" // 有待执行的计划治理
+	FocusExpiring = "expiring" // 7 天内到期
+	FocusWatched  = "watched"  // 关注名单
+	FocusCredit   = "credit"   // 信用分低于「建议限制」阈值
+)
 
 // OverviewQuery 全站应用总览查询条件。
 type OverviewQuery struct {
 	Keyword string `json:"keyword"`
 	State   string `json:"state"`
 	// Governed 只看被治理的应用
-	Governed  bool   `json:"governed"`
-	SortBy    string `json:"sortBy"`
-	SortOrder string `json:"sortOrder"`
-	Page      int    `json:"page"`
-	Limit     int    `json:"limit"`
+	Governed bool `json:"governed"`
+	// Focus 关注焦点，取值见 Focus* 常量
+	Focus string `json:"focus"`
+	Tag   string `json:"tag"`
+	// CreditBelow 由服务层按记分策略填入（Focus=credit 时）
+	CreditBelow int    `json:"-"`
+	SortBy      string `json:"sortBy"`
+	SortOrder   string `json:"sortOrder"`
+	Page        int    `json:"page"`
+	Limit       int    `json:"limit"`
 }
 
 // OverviewSummary 全站聚合指标。
@@ -465,11 +637,21 @@ type CapabilityMeta struct {
 	Enforcement string `json:"enforcement"`
 }
 
-// Catalog 治理目录：状态 / 能力 / 常用时长，供控制台渲染。
+// Catalog 治理目录：状态 / 能力 / 常用时长 / 违规类别 / 严重度，供控制台渲染。
 type Catalog struct {
 	States       []StateMeta      `json:"states"`
 	Capabilities []CapabilityMeta `json:"capabilities"`
 	Durations    []DurationOption `json:"durations"`
+	Categories   []OptionMeta     `json:"categories"`
+	Severities   []OptionMeta     `json:"severities"`
+	Signals      []OptionMeta     `json:"signals"`
+}
+
+// OptionMeta 目录里的一个可选项。
+type OptionMeta struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 // DurationOption 常用治理时长。

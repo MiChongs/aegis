@@ -791,6 +791,8 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	governanceService.SetAdminInbox(adminInboxService)
 	paymentService.SetAdminInbox(adminInboxService)
 	governanceService.SetPluginService(pluginService)
+	// 证据与申诉附件存平台存储：被治理应用自己的存储写入可能正被禁用
+	governanceService.SetStorageService(storageService)
 	if err := governanceService.Initialize(ctx); err != nil {
 		log.Warn("平台治理状态加载失败，本轮判定按无治理放行", zap.Error(err))
 	}

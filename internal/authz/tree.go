@@ -692,13 +692,14 @@ func permissionTree() []PermissionNode {
 					rt(mAny, pAdmin+"/apps/signin-reward/templates"), rt(mAny, "/api/app/password-policy/templates"),
 				)),
 				act(PermPlatformAppGovern, "治理处置", PermPlatformAppGovern, routes(under(mAny, pPlatform)),
-					desc("限制、冻结、停运与解除")),
+					desc("限制、冻结、停运与解除；立案、取证、整改通知、记分、计划治理、关注与标签")),
 				act(PermPlatformAppDanger, "危险处置", PermPlatformAppDanger, routes(
 					rt(mAny, pPlatform+"/apps/:appkey/revoke-sessions"),
-				), danger(), desc("封禁、归档、强制下线全站会话")),
+					rt(mWrite, pPlatform+"/governance/settings"),
+				), danger(), desc("封禁、归档、强制下线全站会话、修改治理策略")),
 				act(PermPlatformAppealReview, "申诉审批", PermPlatformAppealReview, routes(
-					rt(mAny, pPlatform+"/governance/appeals/:appealId/review"),
-				)),
+					under(mWrite, pPlatform+"/governance/appeals"),
+				), desc("受理、对话、要求补充材料与裁决")),
 			),
 			menu("platform.storage", "平台存储", "hard-drive", ScopePlatform,
 				act(PermPlatformStorageRead, "查看", PermPlatformStorageRead, routes(

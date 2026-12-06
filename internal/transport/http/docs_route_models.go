@@ -27,6 +27,7 @@ import (
 	"aegis/internal/domain/cosmetic"
 	"aegis/internal/domain/devicelimit"
 	"aegis/internal/domain/egressgraph"
+	"aegis/internal/domain/platform"
 	"aegis/internal/domain/regip"
 	"aegis/internal/domain/remote"
 	"aegis/internal/domain/storage"
@@ -230,6 +231,9 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/apps/{appkey}/functions/{functionName}/triggers/{triggerId}/fire"):                    fireAppFunctionTriggerRequest{},          // AdminFireAppFunctionTrigger
 		routeKey("POST", "/api/admin/apps/{appkey}/functions/{functionName}/versions"):                                     createAppFunctionVersionRequest{},        // AdminCreateAppFunctionVersion
 		routeKey("POST", "/api/admin/apps/{appkey}/governance/appeals"):                                                    GovernanceAppealRequest{},                // AdminAppSubmitGovernanceAppeal
+		routeKey("POST", "/api/admin/apps/{appkey}/governance/appeals/{appealId}/escalate"):                                GovernanceAppealRequest{},                // AdminAppEscalateGovernanceAppeal
+		routeKey("POST", "/api/admin/apps/{appkey}/governance/appeals/{appealId}/messages"):                                GovernanceAppealMessageRequest{},         // AdminAppGovernanceAppealMessage
+		routeKey("POST", "/api/admin/apps/{appkey}/governance/notices/{noticeId}/respond"):                                 platform.NoticeResponseInput{},           // AdminAppRespondGovernanceNotice
 		routeKey("POST", "/api/admin/apps/{appkey}/growth/preview"):                                                        GrowthPreviewRequest{},                   // AdminPreviewGrowth
 		routeKey("POST", "/api/admin/apps/{appkey}/growth/rules"):                                                          GrowthRuleRequest{},                      // AdminCreateGrowthRule
 		routeKey("PUT", "/api/admin/apps/{appkey}/growth/rules/{ruleId}"):                                                  GrowthRuleRequest{},                      // AdminUpdateGrowthRule
@@ -444,9 +448,28 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/notify/templates/preview"):                                                            NotifyTemplatePreviewRequest{},           // AdminPreviewNotifyTemplate
 		routeKey("PUT", "/api/admin/notify/templates/{id}"):                                                                NotifyTemplateRequest{},                  // AdminSaveNotifyTemplate
 		routeKey("POST", "/api/admin/platform/apps/batch-governance"):                                                      GovernanceBatchActionRequest{},           // AdminPlatformBatchGovernance
+		routeKey("POST", "/api/admin/platform/apps/{appkey}/cases"):                                                        GovernanceCaseRequest{},                  // AdminPlatformCreateCase
 		routeKey("POST", "/api/admin/platform/apps/{appkey}/governance"):                                                   GovernanceActionRequest{},                // AdminPlatformApplyGovernance
+		routeKey("POST", "/api/admin/platform/apps/{appkey}/notices"):                                                      GovernanceNoticeRequest{},                // AdminPlatformCreateNotice
+		routeKey("PUT", "/api/admin/platform/apps/{appkey}/profile"):                                                       platform.ProfileInput{},                  // AdminPlatformUpdateGovernanceProfile
 		routeKey("POST", "/api/admin/platform/apps/{appkey}/revoke-sessions"):                                              GovernanceRevokeSessionsRequest{},        // AdminPlatformRevokeAppSessions
+		routeKey("POST", "/api/admin/platform/apps/{appkey}/schedules"):                                                    GovernanceScheduleRequest{},              // AdminPlatformCreateSchedule
+		routeKey("POST", "/api/admin/platform/apps/{appkey}/strikes"):                                                      platform.StrikeInput{},                   // AdminPlatformCreateStrike
+		routeKey("POST", "/api/admin/platform/governance/appeals/{appealId}/messages"):                                     GovernanceAppealMessageRequest{},         // AdminPlatformAppealMessage
 		routeKey("POST", "/api/admin/platform/governance/appeals/{appealId}/review"):                                       GovernanceAppealReviewRequest{},          // AdminPlatformReviewAppeal
+		routeKey("PUT", "/api/admin/platform/governance/cases/{caseId}"):                                                   GovernanceCaseRequest{},                  // AdminPlatformUpdateCase
+		routeKey("POST", "/api/admin/platform/governance/cases/{caseId}/assign"):                                           GovernanceCaseAssignRequest{},            // AdminPlatformAssignCase
+		routeKey("POST", "/api/admin/platform/governance/cases/{caseId}/close"):                                            platform.CaseCloseInput{},                // AdminPlatformCloseCase
+		routeKey("POST", "/api/admin/platform/governance/cases/{caseId}/evidence"):                                         platform.EvidenceInput{},                 // AdminPlatformAddEvidence
+		routeKey("PATCH", "/api/admin/platform/governance/cases/{caseId}/evidence/{evidenceId}"):                           GovernanceEvidenceVisibilityRequest{},    // AdminPlatformUpdateEvidence
+		routeKey("POST", "/api/admin/platform/governance/cases/{caseId}/notes"):                                            GovernanceTextRequest{},                  // AdminPlatformAddCaseNote
+		routeKey("POST", "/api/admin/platform/governance/cases/{caseId}/reopen"):                                           GovernanceTextRequest{},                  // AdminPlatformReopenCase
+		routeKey("POST", "/api/admin/platform/governance/notices/{noticeId}/cancel"):                                       GovernanceTextRequest{},                  // AdminPlatformCancelNotice
+		routeKey("POST", "/api/admin/platform/governance/notices/{noticeId}/extend"):                                       GovernanceNoticeExtendRequest{},          // AdminPlatformExtendNotice
+		routeKey("POST", "/api/admin/platform/governance/notices/{noticeId}/review"):                                       platform.NoticeReviewInput{},             // AdminPlatformReviewNotice
+		routeKey("POST", "/api/admin/platform/governance/schedules/{scheduleId}/cancel"):                                   GovernanceTextRequest{},                  // AdminPlatformCancelSchedule
+		routeKey("PUT", "/api/admin/platform/governance/settings"):                                                         platform.Policy{},                        // AdminPlatformSaveGovernanceSettings
+		routeKey("POST", "/api/admin/platform/governance/strikes/{strikeId}/revoke"):                                       GovernanceTextRequest{},                  // AdminPlatformRevokeStrike
 		routeKey("POST", "/api/admin/platform/storage-config/create"):                                                      AdminStorageConfigSaveRequest{},          // AdminGlobalStorageConfigCreate
 		routeKey("POST", "/api/admin/platform/storage-config/delete"):                                                      AdminStorageConfigDetailRequest{},        // AdminGlobalStorageConfigDelete
 		routeKey("POST", "/api/admin/platform/storage-config/detail"):                                                      AdminStorageConfigDetailRequest{},        // AdminGlobalStorageConfigDetail
