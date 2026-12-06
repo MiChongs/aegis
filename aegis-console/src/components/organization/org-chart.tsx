@@ -193,7 +193,7 @@ function DeptChart({ tree, loading }: { tree: DepartmentNode[]; loading: boolean
     <div className="h-[560px] w-full">
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes}
-        fitView fitViewOptions={{ padding: 0.2 }}
+        fitView fitViewOptions={{ padding: "8%" }}
         proOptions={{ hideAttribution: true }}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
       >
@@ -291,7 +291,7 @@ function ReportingChart({ orgId, tree }: { orgId: string; tree: DepartmentNode[]
           <div className="h-[500px] w-full rounded-lg border">
             <ReactFlow
               nodes={nodes} edges={edges} nodeTypes={nodeTypes}
-              fitView fitViewOptions={{ padding: 0.2 }}
+              fitView fitViewOptions={{ padding: "8%" }}
               proOptions={{ hideAttribution: true }}
               nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
             >

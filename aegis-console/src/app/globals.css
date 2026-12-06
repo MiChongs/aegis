@@ -734,6 +734,11 @@
     min-height: 780px;
   }
 
+  /* xyflow 13 的深色底是固定的 #141414：画布一律透出容器的底色（卡片、工作流画布外壳） */
+  .react-flow {
+    --xy-background-color: transparent;
+  }
+
   .react-flow__panel {
     @apply !shadow-none;
   }

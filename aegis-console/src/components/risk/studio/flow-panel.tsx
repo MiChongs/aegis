@@ -92,7 +92,7 @@ function FlowDiagram({ graph }: { graph: JdmGraph }) {
         panOnScroll={false}
         preventScrolling={false}
         fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+        fitViewOptions={{ padding: "8%", maxZoom: 1 }}
         minZoom={0.3}
         maxZoom={1.25}
         proOptions={{ hideAttribution: true }}

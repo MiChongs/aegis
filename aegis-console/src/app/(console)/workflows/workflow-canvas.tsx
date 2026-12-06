@@ -257,7 +257,7 @@ export function WorkflowCanvas({
       return;
     }
     const frame = window.requestAnimationFrame(() => {
-      reactFlow.fitView({ padding: 0.18, duration: 240 });
+      reactFlow.fitView({ padding: "8%", duration: 240 });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [reactFlow, nodes.length, edges.length, isFullscreen]);
@@ -340,7 +340,7 @@ export function WorkflowCanvas({
     const nextPositions = computeLayoutPositions(nodes, edges);
     syncPositions(nextPositions);
     window.requestAnimationFrame(() => {
-      reactFlow?.fitView({ padding: 0.18, duration: 260 });
+      reactFlow?.fitView({ padding: "8%", duration: 260 });
     });
   }
 

@@ -6,38 +6,37 @@
 
 | 技术 | 版本 |
 |---|---|
-| Next.js | ^16.3.0 |
-| React | 19.2.8 |
+| Next.js | ^16.5.0 |
+| React | 19.3.1 |
 | TypeScript | 7.0.2（编译器）+ 6.0.2（工具链 API，见下） |
-| Tailwind CSS | ^4.3.3 |
+| Tailwind CSS | ^4.3.5 |
 | shadcn/ui | new-york-v4，42 个官方组件均为最新版（2026-11-06 补 `empty`，概览页空状态用；2026-11-21 补 `spinner`，交易概览后台刷新用）（见下方扩展说明） |
-| radix-ui | ^1.6.7（**统一包**，已取代 32 个 `@radix-ui/react-*` 独立包） |
-| TanStack React Query | ^5.101.4 |
-| TanStack React Table | ^9.1.2（表格，v9 按需注册功能） |
-| Zustand | ^5.0.14 |
-| zundo | ^2.3.0（zustand 的撤销 / 重做中间件，物品发放画布用） |
+| radix-ui | ^1.8.2（**统一包**，已取代 32 个 `@radix-ui/react-*` 独立包） |
+| TanStack React Query | ^5.108.5 |
+| TanStack React Table | ^9.3.1（表格，v9 按需注册功能） |
+| Zustand | ^5.1.0 |
 | next-themes | ^0.4.6 |
-| Zod | ^4.4.3（表单校验） |
-| @xyflow/react | ^12.11.2（工作流画布、物品发放规则画布） |
-| react-resizable-panels | ^4.12.2（可拖拽分栏，远程函数工作台用；**v4 是新 API**，见下） |
+| Zod | ^4.6.7（表单校验） |
+| @xyflow/react | ^13.0.3（工作流画布、组织架构图、风控决策流示意；13 的改动见下方「依赖升级记录」） |
+| react-resizable-panels | ^4.27.1（可拖拽分栏，远程函数工作台用；**v4 是新 API**，见下） |
 | sigma + graphology | 4.0.6 / 0.26.0（风控关系图，WebGL；@sigma/node-image、@sigma/node-border、@sigma/export-image，布局用 graphology-layout-forceatlas2 / noverlap，见「关系图画布」） |
-| Recharts | ^3.10.1（图表） |
-| MapLibre GL | ^6.2.0（地图，无 default export） |
-| three | ^0.185.1 |
-| lucide-react | ^1.31.0（通用图标） |
-| @icons-pack/react-simple-icons | ^13.13.0（品牌图标，代码示例的语言 Tab 用） |
-| highlight.js | ^11.11.1（代码高亮，**只用 core + 按需注册**，见下方接入示例一节） |
+| Recharts | ^3.11.3（图表） |
+| MapLibre GL | ^6.21.0（地图，无 default export） |
+| three | ^0.187.0 |
+| lucide-react | ^1.88.0（通用图标） |
+| @icons-pack/react-simple-icons | ^13.16.0（品牌图标，代码示例的语言 Tab 用） |
+| highlight.js | ^11.12.0（代码高亮，**只用 core + 按需注册**，见下方接入示例一节） |
 | Sonner | ^2.0.8（Toast） |
-| Motion | ^13.0.0（动画；侧边栏用到 `layoutId` 滑动高亮、`AnimatePresence` 折叠、`Reorder` 拖拽排序） |
+| Motion | ^15.0.1（动画；侧边栏用到 `layoutId` 滑动高亮、`AnimatePresence` 折叠、`Reorder` 拖拽排序） |
 | cmdk | ^1.1.1（命令面板 `⌘K` 的底座，shadcn `command` 组件依赖它） |
-| pinyin-pro | ^3.28.2（命令面板的拼音检索，**动态 import 按需加载**，见下方侧边栏一节） |
+| pinyin-pro | ^3.29.5（命令面板的拼音检索，**动态 import 按需加载**，见下方侧边栏一节） |
 | screenfull | ^6.0.2（顶栏全屏开关；跨浏览器前缀差异交给它，见下方顶栏一节） |
-| auto-skeleton-react | ^1.0.5（自动骨架屏，按子树真实 DOM 量出骨架；**只经 `components/ui/auto-skeleton.tsx` 使用**，见下方骨架屏一节） |
+| auto-skeleton-react | ^1.0.6（自动骨架屏，按子树真实 DOM 量出骨架；**只经 `components/ui/auto-skeleton.tsx` 使用**，见下方骨架屏一节） |
 | nuqs | 2.10.3（地址栏状态；`/tickets` 与 `/feedback` 用，`NuqsAdapter` 包在这两页里，见下方「服务台」一节） |
 | use-stick-to-bottom | 1.1.6（会话流贴底跟随，服务台详情用） |
 | react-photo-view | 1.2.7（图片查看器底座，**只经 `components/ui/image-lightbox.tsx` 使用**，见下方「图片查看器」一节） |
-| @tiptap/markdown | 3.31.4（Tiptap 的 Markdown 读写；**版本必须与 `@tiptap/core` 完全一致**，它的 peer 是精确版本号） |
-| ESLint | ^9.39.5 |
+| @tiptap/markdown | 3.35.1（Tiptap 的 Markdown 读写；**版本必须与 `@tiptap/core` 完全一致**，它的 peer 是精确版本号） |
+| ESLint | ^10.16.0 |
 | bun | 1.4.1（包管理与脚本运行；运行时仍是 Node，见下方「包管理：bun」） |
 
 ### shadcn/ui 组件与项目扩展
@@ -108,11 +107,22 @@ CLI 模式会去找 `typescript/bin/tsc`，而 TS 6 兼容包只提供 `bin/tsc6
 > 待 typescript-eslint 支持 TS ≥7.1 后，可移除 `@typescript/native` 别名、把 `typescript` 直接指向 7.x，
 > 并删除 `useTypeScriptCli: false` 与 `typecheck:ts6` 脚本。
 
-### 版本上限说明
+### 依赖升级记录
 
-- **ESLint 停在 9.39.5**：ESLint 10 已发布，但 `eslint-config-next` 依赖的
-  `eslint-plugin-react`(≤7.37.5)、`eslint-plugin-jsx-a11y`(6.10.2)、`eslint-plugin-import`(2.32.0)
-  peer 上限均为 `^9`，实测 ESLint 10 下 lint 直接崩溃（`scopeManager.addGlobals is not a function`）。
+升级全部依赖用 `bun update --latest`，之后跑 `bun audit` 查传递依赖的安全公告。
+
+- **冷静期**：`bunfig.toml` 的 `minimumReleaseAge` 让一天内新发布的版本先不装，`bun outdated` 里带 `*` 的就是这种，第二天再升。
+- **传递依赖的安全下限放在 `package.json` 的 `overrides`**：
+  - DOMPurify（monaco 写死旧版）、ProseMirror view（tiptap）、source-map-js（postcss）、zod（ai SDK、react-hooks 插件）、KaTeX 出过安全公告，用 `overrides` 统一抬到已修复的版本。
+  - KaTeX 必须靠它：`rehype-katex` 自己只声明到 `^0.16`。
+  - 锁文件里残留写死的旧解析结果、`bun audit fix` 修不动时，删掉 `bun.lock` 按版本范围重新解析一次。
+- **@xyflow/react 13**：
+  - `fitView` / `fitViewOptions` 的 `padding` 数字改按像素算，旧写法的比例要换成百分比字符串。旧值 `p` 约等于 `p / (2(1+p))`，例如 `0.2` 改成 `"8%"`。
+  - 主题改用 CSS `light-dark()`，并认祖先上的 `.light` / `.dark` 类名。next-themes 写在 `<html>` 上的类名会让画布自动跟随主题，不用传 `forceColorMode`。
+  - 深色底是固定的 `#141414`，`globals.css` 把 `--xy-background-color` 设成透明，透出容器底色。
+  - 样式移进 `@layer xyflow`，`useStore`、`useHandleConnections` 已删除。
+- **Motion 15**：SVG 数值改写成样式，`AnimatePresence` 给退出中的元素自动加 `inert`，`layout` / `drag` 按需异步加载。
+- **ESLint 10**：`bun run lint` 照常运行。仓库里还有 37 个 `react-hooks` 规则（`set-state-in-effect`、`refs` 等）与 3 个 `no-html-link-for-pages` 报错，在 react-hooks 插件 7.1.1 下一直存在，与依赖版本无关。
 
 > 原先本目录有一份 `pnpm-workspace.yaml`，用来挡住上级 `userSystem/` 那个旧 Node.js 系统的
 > pnpm workspace 根。那个根已经不在了，迁到 bun 时这份文件随 pnpm 一起删除。
