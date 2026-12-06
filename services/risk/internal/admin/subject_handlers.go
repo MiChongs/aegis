@@ -61,7 +61,7 @@ type SubjectEntity struct {
 	Value    string        `json:"value,omitempty"`
 	Label    string        `json:"label"`
 	LastSeen int64         `json:"lastSeen,omitempty"`
-	Shared   bool          `json:"shared,omitempty"` // IP：共享出口或机房出口
+	Shared   bool          `json:"shared,omitempty"` // IP：弱关系（共享出口、境外代理、Tor，见 graph.WeakIP）
 	Users    int64         `json:"users,omitempty"`  // IP：用过它的用户数
 	Banned   bool          `json:"banned,omitempty"`
 	Lists    []lists.Entry `json:"lists"`
@@ -203,7 +203,7 @@ func (s *Server) inspectOne(ctx context.Context, appID, uid int64, since time.Ti
 			case graph.TagIP:
 				e.Value = strings.TrimPrefix(n.ID, "ip:")
 				e.Users = num64(n.Props["users"])
-				e.Shared = n.Props["shared"] == true || n.Props["hosting"] == true
+				e.Shared = graph.WeakIP(n.Props)
 			case graph.TagAccount:
 				e.Value, _ = n.Props["name"].(string)
 			case graph.TagSubnet, graph.TagClient:

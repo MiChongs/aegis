@@ -23,6 +23,8 @@ export interface ViewNode {
   center: boolean;
   banned: boolean;
   weak: boolean;
+  /** IP 点的网络类型（决定颜色） */
+  net?: IpNet;
   /** 节点上的小标记（已封禁、模拟器、共享出口……） */
   badges: string[];
 }
@@ -36,6 +38,8 @@ export interface ViewEdge {
   firstSeen: number;
   lastSeen: number;
   weak: boolean;
+  /** 弱关系时那一端 IP 的网络类型 */
+  weakNet?: IpNet;
 }
 
 export const KIND_LABEL: Record<ViewKind, string> = {
@@ -75,14 +79,63 @@ export function isBanned(n?: GraphNode) {
   return !!n && (n.props?.banned === true || n.props?.status === "banned");
 }
 
-/** 共享出口（多人共用）或机房、代理出口的 IP：弱关系，不作为关联依据 */
 /** IPv6 线路点（按 /64 合并的） */
 export function isV6Line(n?: GraphNode) {
   return !!n && n.kind === "ip" && (n.props?.v6 === true || n.id.includes("/"));
 }
 
+// ── 网络类型（后端按地址判定，见风控 graph.NetKind） ──
+
+/**
+ * IP 的网络类型：
+ * - shared：大陆家宽、手机的 IPv4 共享出口（运营商级 NAT），同一地址后面是整片基站或小区的陌生人
+ * - line：大陆家宽、手机的 IPv6 线路（/64），一部手机或一户宽带
+ * - idc：境内机房（云主机、IDC），正常用户不会从这里上网
+ * - proxy：境外机房、代理、VPN，国内用户翻墙常用、多人共用
+ * - tor：Tor 出口
+ * - overseas：境外家宽、手机
+ */
+export type IpNet = "shared" | "line" | "idc" | "proxy" | "tor" | "overseas";
+
+export const NET_ORDER: IpNet[] = ["shared", "line", "idc", "proxy", "tor", "overseas"];
+
+export const NET_LABEL: Record<IpNet, string> = {
+  shared: "共享出口", line: "IPv6 线路", idc: "境内机房", proxy: "境外代理", tor: "Tor", overseas: "境外网络",
+};
+
+export const NET_COLOR: Record<IpNet, string> = {
+  shared: "#94a3b8", line: "#10b981", idc: "#f97316", proxy: "#a78bfa", tor: "#dc2626", overseas: "#0891b2",
+};
+
+/** 网络类型的说明（节点详情「网络类型」一行） */
+const NET_NOTE: Record<IpNet, string> = {
+  shared: "手机、家宽的运营商共享出口：同一地址后面是很多互不相关的人，不作为关联依据",
+  line: "一部手机或一户宽带分到的 IPv6 线路：同一条线路上的账号算强关联",
+  idc: "境内云主机或 IDC：正常用户不会从这里上网，同一地址上的多个账号算强关联",
+  proxy: "境外机房、代理或 VPN：国内用户翻墙常用、多人共用，不作为关联依据",
+  tor: "Tor 匿名网络出口，多人共用，不作为关联依据",
+  overseas: "境外家宽或手机网络",
+};
+
+const OPERATOR_LABEL: Record<string, string> = {
+  chinanet: "中国电信", cmcc: "中国移动", unicom: "中国联通", cernet: "教育网", cstnet: "科技网", drpeng: "鹏博士",
+};
+
+/** IP 点的网络类型；不是 IP 点返回 undefined */
+export function ipNet(n?: GraphNode): IpNet | undefined {
+  if (!n || n.kind !== "ip") return undefined;
+  return n.props?.net as IpNet;
+}
+
+/** 运营商的叫法：国内运营商用全称，其余用属地库的名字（阿里、Cloudflare……） */
+export function operatorName(n: GraphNode) {
+  const p = n.props ?? {};
+  return OPERATOR_LABEL[str(p.operator)] ?? str(p.isp);
+}
+
+/** 弱关系的 IP（不作为关联依据）：共享出口，或除境内机房以外的机房、代理出口。与后端 graph.WeakIP 一致 */
 export function isWeakIP(n?: GraphNode) {
-  return !!n && n.kind === "ip" && (n.props?.shared === true || n.props?.hosting === true);
+  return !!n && n.kind === "ip" && (n.props?.shared === true || (n.props?.hosting === true && ipNet(n) !== "idc"));
 }
 
 function num(v: unknown) {
@@ -116,9 +169,13 @@ function badgesOf(n: GraphNode): string[] {
   const out: string[] = [];
   if (isBanned(n)) out.push("已封禁");
   if (n.kind === "ip") {
-    if (p.shared === true) out.push(`共享 ${num(p.users)}`);
-    else if (p.hosting === true) out.push("机房");
-    if (p.vpn === true || p.proxy === true) out.push("代理");
+    const net = ipNet(n);
+    const op = operatorName(n);
+    if (net === "shared") out.push(`${op ? `${op} ` : ""}共享出口`);
+    else if (net === "idc") out.push(`${op ? `${op} ` : ""}机房`);
+    else if (net) out.push(NET_LABEL[net]);
+    if (num(p.users) > 1) out.push(`${num(p.users)} 人用过`);
+    if (net !== "proxy" && (p.vpn === true || p.proxy === true)) out.push("代理");
   }
   if (n.kind === "device") {
     if (p.emulator === true) out.push("模拟器");
@@ -146,9 +203,13 @@ export function displayName(n: GraphNode): string {
 }
 
 /**
- * 整理成可画的点与边。hidden：图例里关掉的类型；expanded：已展开的 IP 历史（键是主人的点 ID）。
+ * 整理成可画的点与边。hidden：图例里关掉的类型；hiddenNets：图例里关掉的网络类型（只作用于 IP 点）；
+ * expanded：已展开的 IP 历史（键是主人的点 ID）。
  */
-export function buildView(g: Subgraph, hidden: ReadonlySet<ViewKind>, expanded: ReadonlySet<string>): { nodes: ViewNode[]; edges: ViewEdge[]; groups: number } {
+export function buildView(
+  g: Subgraph, hidden: ReadonlySet<ViewKind>, expanded: ReadonlySet<string>, hiddenNets: ReadonlySet<IpNet>,
+): { nodes: ViewNode[]; edges: ViewEdge[]; groups: number } {
+  const netHidden = (n: GraphNode) => n.id !== g.center && n.kind === "ip" && hiddenNets.has(ipNet(n) as IpNet);
   const byId = new Map(g.nodes.map((n) => [n.id, n]));
   // 每个 IP 的「主人」：除网段外只连着一个用户 / 登录名。登录失败的 IP 不算 TA 用过，不收进 TA 的 IP 历史
   const neighbors = new Map<string, Set<string>>();
@@ -163,7 +224,7 @@ export function buildView(g: Subgraph, hidden: ReadonlySet<ViewKind>, expanded: 
   }
   const owned = new Map<string, GraphNode[]>();
   for (const n of g.nodes) {
-    if (n.kind !== "ip" || n.id === g.center || isWeakIP(n)) continue;
+    if (n.kind !== "ip" || n.id === g.center || isWeakIP(n) || netHidden(n)) continue;
     const people = [...(neighbors.get(n.id) ?? [])].filter((id) => {
       const k = byId.get(id)?.kind;
       return k === "user" || k === "account";
@@ -186,13 +247,13 @@ export function buildView(g: Subgraph, hidden: ReadonlySet<ViewKind>, expanded: 
     });
   }
 
-  const visible = (n: GraphNode) => n.id === g.center || !hidden.has(n.kind);
+  const visible = (n: GraphNode) => n.id === g.center || (!hidden.has(n.kind) && !netHidden(n));
   const nodes: ViewNode[] = [];
   for (const n of g.nodes) {
     if (groupOf.has(n.id) || !visible(n)) continue;
     nodes.push({
       id: n.id, kind: n.kind, label: displayName(n), node: n, depth: n.depth, center: n.id === g.center,
-      banned: isBanned(n), weak: isWeakIP(n) && n.id !== g.center, badges: badgesOf(n),
+      banned: isBanned(n), weak: isWeakIP(n) && n.id !== g.center, net: ipNet(n), badges: badgesOf(n),
     });
   }
   if (!hidden.has("ip_group") && !hidden.has("ip")) nodes.push(...groupNodes);
@@ -204,14 +265,15 @@ export function buildView(g: Subgraph, hidden: ReadonlySet<ViewKind>, expanded: 
     const t = groupOf.get(l.target) ?? l.target;
     if (s === t || !shown.has(s) || !shown.has(t)) continue;
     const id = `${s}>${t}:${l.kind}`;
-    const weak = isWeakIP(byId.get(l.source)) || isWeakIP(byId.get(l.target));
+    const weakEnd = [byId.get(l.source), byId.get(l.target)].find(isWeakIP);
+    const weak = !!weakEnd;
     const prev = merged.get(id);
     if (prev) {
       prev.count += l.count;
       prev.lastSeen = Math.max(prev.lastSeen, l.lastSeen);
       prev.firstSeen = prev.firstSeen && l.firstSeen ? Math.min(prev.firstSeen, l.firstSeen) : prev.firstSeen || l.firstSeen;
     } else {
-      merged.set(id, { id, source: s, target: t, kind: l.kind, count: l.count, firstSeen: l.firstSeen, lastSeen: l.lastSeen, weak });
+      merged.set(id, { id, source: s, target: t, kind: l.kind, count: l.count, firstSeen: l.firstSeen, lastSeen: l.lastSeen, weak, weakNet: ipNet(weakEnd) });
     }
   }
   return { nodes, edges: [...merged.values()], groups: groupNodes.length };
@@ -343,14 +405,39 @@ export function narrative(name: string, days: number | null, s: RelationStats): 
   const phrase: Record<ReasonKind, (n: number) => string> = {
     device: (n) => `${n} 位在同一台设备上登录过`, phone: (n) => `${n} 位绑定了同一个手机号`, identity: (n) => `${n} 位绑定了同一个第三方账号`,
     payer: (n) => `${n} 位用同一个账号付过款`, invited: (n) => `${n} 位是 TA 邀请来的`, invited_by: (n) => (n === 1 ? "1 位是 TA 的邀请人" : `${n} 位邀请过 TA`),
-    email: (n) => `${n} 位用同一个邮箱`, account: (n) => `${n} 位用过同一个登录名`, ip: (n) => `${n} 位用过同一个 IP 或同一条 IPv6 线路`, target: (n) => `${n} 位和 TA 有过互动`,
+    email: (n) => `${n} 位用同一个邮箱`, account: (n) => `${n} 位用过同一个登录名`, ip: () => ipPhrase(s), target: (n) => `${n} 位和 TA 有过互动`,
   };
   const bits = order.filter((k) => s.byReason.get(k)).map((k) => phrase[k](s.byReason.get(k)!));
   return `${head}与 ${s.relations.length} 位用户存在关联：${bits.join("，")}。${weakNote(s)}${failedNote(s)}`;
 }
 
+/** 经 IP 关联的人按网络类型分开说：境内机房最可疑，IPv6 线路是同一户，其余是同一个地址 */
+function ipPhrase(s: RelationStats) {
+  const count = { idc: 0, line: 0, other: 0 };
+  for (const r of s.relations) {
+    const nets = r.reasons.filter((x) => x.kind === "ip").map((x) => ipNet(x.via));
+    if (!nets.length) continue;
+    if (nets.includes("idc")) count.idc++;
+    else if (nets.includes("line")) count.line++;
+    else count.other++;
+  }
+  return [
+    count.idc ? `${count.idc} 位用过同一个境内机房 IP` : "",
+    count.line ? `${count.line} 位用过同一条 IPv6 线路` : "",
+    count.other ? `${count.other} 位用过同一个 IP` : "",
+  ].filter(Boolean).join("，");
+}
+
+/** 已从关联中排除的 IP，按网络类型分开说 */
 function weakNote(s: RelationStats) {
-  return s.weakIPs.length ? `另有 ${s.weakIPs.length} 个 IP 是多人共用的出口或机房、代理地址，已从关联中排除。` : "";
+  if (!s.weakIPs.length) return "";
+  const by = new Map<string, number>();
+  for (const n of s.weakIPs) {
+    const net = ipNet(n);
+    const label = net === "shared" ? "手机、家宽的共享出口" : net === "proxy" ? "境外代理地址" : net === "tor" ? "Tor 出口" : "多人共用的出口";
+    by.set(label, (by.get(label) ?? 0) + 1);
+  }
+  return `另有 ${[...by].map(([label, n]) => `${n} 个${label}`).join("、")}，多人共用，已从关联中排除。`;
 }
 
 function failedNote(s: RelationStats) {
@@ -415,14 +502,16 @@ export function describe(n: GraphNode, degree: number, failed = 0): { title: str
         push("说明", "同一条线路（一个手机数据会话或一条宽带）分到一整个 /64，设备会在里面不停换地址，所以按整条线路算一个点", "muted");
         if (num(p.addrs) > 1) push("出现过的地址", `${num(p.addrs)} 个`);
       }
-      push("运营商", [str(p.isp), num(p.asn) ? `AS${num(p.asn)}` : ""].filter(Boolean).join("，"));
-      if (num(p.users)) push("用过它的用户", `${num(p.users)} 位`, num(p.users) >= 5 ? "warning" : undefined);
+      const net = ipNet(n);
+      if (net) push("网络类型", `${NET_LABEL[net]}：${NET_NOTE[net]}`, net === "idc" || net === "tor" ? "warning" : net === "line" ? undefined : "muted");
+      push("运营商", operatorName(n));
+      push("ASN 与机构名", [num(p.asn) ? `AS${num(p.asn)}` : "", str(p.as_name)].filter(Boolean).join(" "));
+      if (num(p.users)) push("用过它的用户", `${num(p.users)} 位`, num(p.users) >= 5 || (net === "idc" && num(p.users) > 1) ? "warning" : undefined);
       if (failed) push("从这里登录失败的账号", `${failed} 个（密码错误，不算用过）`, "warning");
-      if (p.shared === true) push("判断", "多人共用的出口，不作为关联依据", "muted");
-      else if (p.hosting === true) push("判断", "机房或代理出口，不作为关联依据", "muted");
-      if (p.vpn === true) push("网络", "VPN", "warning");
-      else if (p.proxy === true) push("网络", "代理", "warning");
-      if (p.tor === true) push("网络", "Tor 出口", "danger");
+      if (net !== "shared" && p.shared === true) push("判断", "用过的人多，按多人共用的出口算，不作为关联依据", "muted");
+      if (p.vpn === true) push("外部情报", "VPN", "warning");
+      else if (p.proxy === true) push("外部情报", "代理", "warning");
+      else if (p.tor === true && net !== "tor") push("外部情报", "Tor 出口", "danger");
       if (isBanned(n)) push("状态", "在 IP 黑名单里", "danger");
       break;
     }
@@ -480,7 +569,7 @@ export function describeEdge(e: ViewEdge, from?: string, to?: string): string {
   }
   const verb = EDGE_VERB[e.kind] ?? "关联";
   const times = e.count > 1 ? `，共 ${e.count} 次` : "";
-  const weak = e.weak ? "（多人共用的出口，不作为关联依据）" : "";
+  const weak = e.weak ? `（${e.weakNet ? NET_LABEL[e.weakNet] : "多人共用的出口"}，不作为关联依据）` : "";
   return `${src} ${verb} ${dst}${times}${when}${weak}`;
 }
 

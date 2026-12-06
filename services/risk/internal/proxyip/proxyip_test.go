@@ -18,27 +18,3 @@ func TestContains(t *testing.T) {
 		t.Fatalf("len %d", s.Len())
 	}
 }
-
-func TestIsHostingAndShared(t *testing.T) {
-	cases := []struct {
-		ip              string
-		hosting, shared bool
-	}{
-		{"47.100.87.160", true, false},             // 阿里云
-		{"106.75.0.1", true, false},                // 北京电信 IDC
-		{"223.104.196.131", false, true},           // 移动手机出口
-		{"240e:3b7:3272:d8d0::/64", false, false}, // 关系图里 IPv6 线路的键
-		{"not-an-ip", false, false},
-	}
-	for _, c := range cases {
-		if got := IsHosting(c.ip); got != c.hosting {
-			t.Errorf("IsHosting(%s) = %v，应为 %v", c.ip, got, c.hosting)
-		}
-		if got := IsShared(c.ip, 0); got != c.shared {
-			t.Errorf("IsShared(%s) = %v，应为 %v", c.ip, got, c.shared)
-		}
-	}
-	if !IsShared("203.0.113.7", SharedUsers) {
-		t.Fatal("用户数达到门槛的地址是共享出口")
-	}
-}

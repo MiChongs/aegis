@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { GraphNode } from "@/lib/api/risk";
 import { cn } from "@/lib/utils";
 
-import { REASON_LABEL, displayName, isBanned, isV6Line, providerName, seen, type Reason, type Relation, type RelationStats } from "./graph-model";
+import { REASON_LABEL, displayName, ipNet, isBanned, isV6Line, providerName, seen, type Reason, type Relation, type RelationStats } from "./graph-model";
 import { parseUserVid } from "./node-detail";
 
 const REASON_ICON: Record<Reason["kind"], React.ComponentType<{ className?: string }>> = {
@@ -51,6 +51,7 @@ function reasonText(r: Reason) {
   const via = r.via ? displayName(r.via) : "";
   switch (r.kind) {
     case "ip":
+      if (ipNet(r.via) === "idc") return `同一个境内机房 IP：${via}`;
       return isV6Line(r.via) ? `同一条 IPv6 线路：${via}` : `同一个 IP：${via}`;
     case "device":
     case "phone":

@@ -6,7 +6,6 @@ import (
 
 	"aegis/services/risk/events"
 	"aegis/services/risk/internal/proxyip"
-	"aegis/services/risk/netgeo"
 )
 
 // 边的 UPSERT：首次见到记 first_seen，之后只推 last_seen 与次数。
@@ -102,32 +101,13 @@ func Statements(e events.Event) string {
 	if e.IP != "" && !proxyip.IsProxy(e.IP) {
 		key := IPKey(e.IP)
 		iv := "ip:" + key
-		sets := []string{setStr("addr", key)}
+		// 属地、ASN 与网络类型一律按地址离线判定（IPNetSets），与决策、回灌同一个结果，不取事件里发送方各自查的属地
+		sets := append([]string{setStr("addr", key)}, IPNetSets(key, false)...)
 		if IsV6Net(key) {
 			sets = append(sets, "v6 = true")
 		}
-		// 属地与 ASN 一律按地址离线查（netgeo），与决策、回灌同一个结果，不取事件里发送方各自查的属地
-		info := netgeo.LookupIP(key)
-		if info.Country != "" {
-			sets = append(sets, setStr("country", info.Country))
-		}
-		if info.Province != "" {
-			sets = append(sets, setStr("province", info.Province))
-		}
-		if info.City != "" {
-			sets = append(sets, setStr("city", info.City))
-		}
-		if info.ISP != "" {
-			sets = append(sets, setStr("isp", info.ISP))
-		}
-		if info.ASN > 0 {
-			sets = append(sets, fmt.Sprintf("asn = %d", info.ASN))
-		}
-		// 机房出口、大陆接入网的共享出口当场就能认出来；其余共享出口要按用户数统计，由每日回灌更新
-		if proxyip.IsHosting(key) {
-			sets = append(sets, "hosting = true")
-		}
-		if proxyip.IsShared(key, 0) {
+		// 大陆家宽、手机的共享出口当场就能认出来；其余共享出口要按用户数统计，由每日回灌更新
+		if IsShared(key, 0) {
 			sets = append(sets, "shared = true")
 		}
 		upsertVertex(&b, TagIP, iv, ts, sets...)

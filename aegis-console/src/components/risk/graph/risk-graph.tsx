@@ -6,6 +6,7 @@
  * 布局：辐射（默认，中心是主体，一跳、两跳各占一圈）/ 力导向 / 同心圆；
  * 交互：拖动平移、滚轮缩放、悬停高亮直接相连的点并淡化其余、单击查看说明、双击以它为中心展开、
  * 点「N 个 IP」展开 IP 历史；工具栏（适应窗口、缩放、布局、全屏、导出图片）与图例筛选是 React 叠层。
+ * IP 点按网络类型上色，图例第二行按网络类型筛选 IP（共享出口、IPv6 线路、境内机房、境外代理、Tor、境外网络）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,8 +25,8 @@ import type { GraphNode, Subgraph } from "@/lib/api/risk";
 import { cn } from "@/lib/utils";
 
 import {
-  KIND_COLOR, KIND_LABEL, KIND_ORDER, WEAK_COLOR, buildView, describe, describeEdge, failedDegree, isFailedLogin, peopleDegree, providerName,
-  type ViewEdge, type ViewKind, type ViewNode,
+  KIND_COLOR, KIND_LABEL, KIND_ORDER, NET_COLOR, NET_LABEL, NET_ORDER, WEAK_COLOR, buildView, describe, describeEdge, failedDegree, ipNet,
+  isFailedLogin, peopleDegree, providerName, type IpNet, type ViewEdge, type ViewKind, type ViewNode,
 } from "./graph-model";
 
 export type LayoutKind = "radial" | "force" | "concentric";
@@ -152,11 +153,20 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
   const [ready, setReady] = useState(0);
   const [layout, setLayout] = useState<LayoutKind>(defaultLayout);
   const [hidden, setHidden] = useState<Set<ViewKind>>(() => new Set());
+  const [hiddenNets, setHiddenNets] = useState<Set<IpNet>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [hover, setHover] = useState<Hover | null>(null);
   const [full, setFull] = useState(false);
 
-  const view = useMemo(() => buildView(graph, hidden, expanded), [graph, hidden, expanded]);
+  const view = useMemo(() => buildView(graph, hidden, expanded, hiddenNets), [graph, hidden, expanded, hiddenNets]);
+  const netCounts = useMemo(() => {
+    const m = new Map<IpNet, number>();
+    for (const n of graph.nodes) {
+      const net = ipNet(n);
+      if (net && n.id !== graph.center) m.set(net, (m.get(net) ?? 0) + 1);
+    }
+    return m;
+  }, [graph]);
   const degree = useMemo(() => peopleDegree(graph), [graph]);
   const failed = useMemo(() => failedDegree(graph), [graph]);
   const hasFailed = useMemo(() => view.edges.some(isFailedLogin), [view]);
@@ -209,7 +219,8 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
           type: "circle",
           style: (d: NodeData) => {
             const v = (d.data as NodeMeta).view;
-            const color = v.weak ? WEAK_COLOR : KIND_COLOR[v.kind];
+            // IP 点按网络类型上色（境内机房橙、境外代理紫、Tor 红……），其余按点的类型
+            const color = v.net ? NET_COLOR[v.net] : v.weak ? WEAK_COLOR : KIND_COLOR[v.kind];
             const size = sizeOf(v);
             return {
               size,
@@ -449,6 +460,15 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
     });
   }, []);
 
+  const toggleNet = useCallback((k: IpNet) => {
+    setHiddenNets((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  }, []);
+
   const exportPng = async () => {
     const instance = g6.current;
     if (!instance) return;
@@ -487,6 +507,29 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
             </button>
           );
         })}
+        {/* 网络类型：只作用于 IP 点，点一下隐藏 / 显示这一类 IP */}
+        {!hidden.has("ip") && netCounts.size > 0 ? (
+          <div className="flex w-full flex-wrap gap-1.5">
+            {NET_ORDER.filter((k) => netCounts.has(k)).map((k) => {
+              const off = hiddenNets.has(k);
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => toggleNet(k)}
+                  className={cn(
+                    "pointer-events-auto inline-flex items-center gap-1.5 rounded-full border bg-background/85 px-2.5 py-1 text-xs backdrop-blur transition-colors hover:bg-muted",
+                    off && "text-muted-foreground line-through opacity-60",
+                  )}
+                >
+                  <span className="size-2.5 rounded-sm" style={{ background: NET_COLOR[k] }} />
+                  {NET_LABEL[k]}
+                  <span className="text-muted-foreground tabular-nums">{netCounts.get(k)}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         {hasFailed ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-background/85 px-2.5 py-1 text-xs backdrop-blur">
             <span className="w-4 border-t-2 border-dashed" style={{ borderColor: FAILED_COLOR }} />

@@ -405,7 +405,11 @@ export interface GraphLink { source: string; target: string; kind: string; first
 export interface Subgraph { center: string; nodes: GraphNode[]; links: GraphLink[]; truncated: boolean }
 
 /** 关系图里对一个 IP 的判断 */
-export interface IpNetFlags { users?: number; hosting?: boolean; shared?: boolean; proxy?: boolean; vpn?: boolean; v6?: boolean; line?: string }
+/** 用户画像里一个 IP 的判断。kind：网络类型（shared 共享出口 / line IPv6 线路 / idc 境内机房 / proxy 境外代理 / tor / overseas 境外网络） */
+export interface IpNetFlags {
+  kind?: "shared" | "line" | "idc" | "proxy" | "tor" | "overseas"; operator?: string; asName?: string;
+  users?: number; hosting?: boolean; shared?: boolean; proxy?: boolean; vpn?: boolean; v6?: boolean; line?: string;
+}
 
 export interface SimilarDevice { deviceId: string; userId: number; banned: boolean; score: number; model?: string; userName?: string }
 

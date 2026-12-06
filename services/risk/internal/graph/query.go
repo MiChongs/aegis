@@ -29,7 +29,7 @@ func FeatureQuery(template, vid string, appID int64, withinDays int, now time.Ti
 	case bundle.GraphDeviceAccounts:
 		return shared(EdgeUsesDevice, ""), nil
 	case bundle.GraphIPAccounts:
-		// 共享出口与机房出口上的"同 IP"不算：用同一家代理、同一个运营商 NAT 出口的人互不相干
+		// 共享出口、境外代理与 Tor 上的"同 IP"不算：用同一家代理、同一个运营商 NAT 出口的人互不相干；境内机房照算
 		return shared(EdgeUsesIP, " AND "+strongIP), nil
 	case bundle.GraphPhoneAccounts:
 		return shared(EdgeHasPhone, ""), nil
@@ -52,8 +52,13 @@ func FeatureQuery(template, vid string, appID int64, withinDays int, now time.Ti
 	return "", fmt.Errorf("未知图特征模板 %q", template)
 }
 
-// strongIP GO 语句里"目的 IP 不是共享 / 机房出口"的条件
-const strongIP = "($$.ip.shared != true AND $$.ip.hosting != true)"
+// strongIP GO 语句里"目的 IP 是强关系"的条件：不是共享出口，并且不是机房出口或是境内机房（见 NetKind）
+const strongIP = "($$.ip.shared != true AND ($$.ip.hosting != true OR $$.ip.net == \"" + NetIDC + "\"))"
+
+// WeakIP 按 IP 点的属性判断是不是弱关系（关联判定不经过）：共享出口，或除境内机房以外的机房出口
+func WeakIP(props map[string]any) bool {
+	return props["shared"] == true || props["hosting"] == true && props["net"] != NetIDC
+}
 
 // SubjectVID 主体在图里的点 ID
 func SubjectVID(entity string, appID int64, value string) string {
@@ -239,7 +244,7 @@ func (c *Client) ExpandWith(center string, o ExpandOptions) (*Subgraph, error) {
 	return g, nil
 }
 
-// dropWeakIPs 从下一跳的展开起点里去掉共享 / 机房出口的 IP（查不到属性的照常展开）
+// dropWeakIPs 从下一跳的展开起点里去掉弱关系的 IP（WeakIP；查不到属性的照常展开）
 func (c *Client) dropWeakIPs(ids []string, center string) []string {
 	var ips []string
 	for _, id := range ids {
@@ -260,7 +265,9 @@ func (c *Client) dropWeakIPs(ids []string, center string) []string {
 		if err != nil {
 			continue
 		}
-		if boolAt(rec, 1) || boolAt(rec, 2) {
+		p := map[string]any{"shared": boolAt(rec, 1), "hosting": boolAt(rec, 2)}
+		setNetProps(str(rec, 0), p)
+		if WeakIP(p) {
 			weak[str(rec, 0)] = true
 		}
 	}
@@ -315,6 +322,9 @@ func (c *Client) fetchProps(ids []string) (map[string]map[string]any, error) {
 			props := map[string]any{}
 			for k, v := range m {
 				props[k] = plain(&v)
+			}
+			if tag == TagIP {
+				setNetProps(id, props)
 			}
 			out[id] = props
 		}

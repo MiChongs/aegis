@@ -19,6 +19,8 @@ import (
 	"aegis/services/risk/internal/stream"
 	"aegis/services/risk/internal/vector"
 	riskv1 "aegis/services/risk/kitex_gen/aegis/risk/v1"
+	"aegis/services/risk/netclass"
+	"aegis/services/risk/netgeo"
 
 	"github.com/cloudwego/hertz/pkg/app"
 )
@@ -601,9 +603,12 @@ type similarView struct {
 	UserName string `json:"userName,omitempty"`
 }
 
-// ipFlags 关系图里这个 IP 的判断（机房出口、多人共用、IPv6 线路）
+// ipFlags 这个 IP 的判断：网络类型、运营商与 ASN 机构名按地址离线判定；用户数、共享与代理标记取自关系图
 type ipFlags struct {
-	Users   int64  `json:"users,omitempty"`
+	Kind     string `json:"kind,omitempty"`     // 网络类型（graph.NetKind）
+	Operator string `json:"operator,omitempty"` // 国内运营商代号
+	ASName   string `json:"asName,omitempty"`
+	Users    int64  `json:"users,omitempty"`
 	Hosting bool   `json:"hosting,omitempty"`
 	Shared  bool   `json:"shared,omitempty"`
 	Proxy   bool   `json:"proxy,omitempty"`
@@ -806,6 +811,8 @@ func (s *Server) profile(ctx context.Context, c *app.RequestContext) (any, error
 	for _, p := range ips {
 		v := entityView{entityUse: p}
 		v.Lists, _ = s.Store.EntriesFor(ctx, bundle.ListIP, p.Value)
+		v.Net = &ipFlags{Kind: graph.NetKind(p.Value), Operator: string(netclass.Classify(p.Value)), ASName: netgeo.LookupIP(p.Value).ASName,
+			Hosting: graph.IsHosting(p.Value), Shared: graph.IsShared(p.Value, 0)}
 		ipViews = append(ipViews, v)
 	}
 	if s.Graph() != nil && len(ipViews) > 0 {
@@ -819,8 +826,10 @@ func (s *Server) profile(ctx context.Context, c *app.RequestContext) (any, error
 				if p == nil {
 					continue
 				}
-				f := &ipFlags{Users: num64(p["users"]), Hosting: p["hosting"] == true, Shared: p["shared"] == true,
-					Proxy: p["proxy"] == true, VPN: p["vpn"] == true, V6: p["v6"] == true}
+				f := ipViews[i].Net
+				f.Users, f.Proxy, f.VPN, f.V6 = num64(p["users"]), p["proxy"] == true, p["vpn"] == true, p["v6"] == true
+				f.Hosting = f.Hosting || p["hosting"] == true
+				f.Shared = f.Shared || p["shared"] == true && f.Kind != graph.NetIDC
 				if f.V6 {
 					f.Line = graph.IPKey(ipViews[i].Value)
 				}

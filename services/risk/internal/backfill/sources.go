@@ -9,10 +9,8 @@ import (
 
 	"aegis/services/risk/internal/engine"
 	"aegis/services/risk/internal/graph"
-	"aegis/services/risk/internal/proxyip"
 	"aegis/services/risk/internal/vector"
 	"aegis/services/risk/netclass"
-	"aegis/services/risk/netgeo"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -505,13 +503,9 @@ func srcFinalize(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 		return n, err
 	}
 	for ip, info := range r.ips {
-		// 属地与 ASN 按地址离线查（netgeo），与实时写图、决策同一个结果
-		geo := netgeo.LookupIP(ip)
-		sets := graph.Sets(graph.Set("addr", ip), graph.Set("country", geo.Country), graph.Set("province", geo.Province),
-			graph.Set("city", geo.City), graph.Set("isp", geo.ISP))
-		if geo.ASN > 0 {
-			sets = append(sets, graph.SetInt("asn", geo.ASN))
-		}
+		// 属地、ASN 与网络类型按地址离线判定（graph.IPNetSets），与实时写图、决策同一个结果
+		intel := info.proxy || info.vpn || info.tor || info.dc
+		sets := append([]string{graph.Set("addr", ip)}, graph.IPNetSets(ip, intel)...)
 		if info.hasRiskRow {
 			sets = append(sets, graph.SetBool("proxy", info.proxy), graph.SetBool("vpn", info.vpn), graph.SetBool("tor", info.tor), graph.SetBool("datacenter", info.dc))
 		}
@@ -519,9 +513,9 @@ func srcFinalize(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 			sets = append(sets, graph.SetBool("v6", true), graph.SetInt("addrs", int64(len(addrs))))
 		}
 		users := int64(len(info.users))
-		hosting := proxyip.IsHosting(ip) || info.proxy || info.vpn || info.tor || info.dc
-		shared := proxyip.IsShared(ip, users)
-		sets = append(sets, graph.SetInt("users", users), graph.SetBool("hosting", hosting), graph.SetBool("shared", shared))
+		hosting := intel || graph.IsHosting(ip)
+		shared := graph.IsShared(ip, users)
+		sets = append(sets, graph.SetInt("users", users), graph.SetBool("shared", shared))
 		if hosting {
 			r.prog.HostingIPs++
 		}
