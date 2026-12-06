@@ -219,3 +219,29 @@ async def test_rule_reads_and_admin_actions(backend, call):
     assert backend.last().path == f"{BASE}/users/7/cooldown/reset"
     await call("numbers_exempt_retention", {"app": "demo", "user_id": 7})
     assert backend.last().path == f"{BASE}/users/7/retention/exempt"
+
+
+async def test_applications(backend, call, call_error):
+    await call("numbers_applications", {"app": "demo", "status": "pending", "keyword": "520"})
+    assert (backend.last().method, backend.last().path, backend.last().query) == (
+        "GET", f"{BASE}/applications", {"status": "pending", "q": "520", "page": "1", "limit": "20"})
+    await call("numbers_applications", {"app": "demo"})
+    assert backend.last().query == {"page": "1", "limit": "20"}
+    await call("numbers_approve_application", {"app": "demo", "application_id": 12})
+    assert (backend.last().path, backend.last().json) == (f"{BASE}/applications/12/approve", {})
+    await call("numbers_reject_application", {"app": "demo", "application_id": 12, "reason": "号码保留自用"})
+    assert (backend.last().path, backend.last().json) == (f"{BASE}/applications/12/reject", {"note": "号码保留自用"})
+    await call_error("numbers_reject_application", {"app": "demo", "application_id": 12, "reason": ""})
+    await call("numbers_batch_applications", {"app": "demo", "ids": [1, 2], "action": "approve"})
+    assert (backend.last().path, backend.last().json) == (f"{BASE}/applications/batch", {"ids": [1, 2], "action": "approve"})
+    await call_error("numbers_batch_applications", {"app": "demo", "ids": [1], "action": "reject", "note": " "})
+
+
+async def test_save_apply_settings(backend, call):
+    backend.reply("GET", f"{BASE}/settings", {**CURRENT, "short": {"enabled": False, "lengths": [], "grant": False, "quotas": [0, 0, 0, 0],
+                                                                  "apply": {"enabled": False, "lengths": [1, 2, 3, 4], "holdDays": 7, "rejectCooldownHours": 24}}})
+    await call("numbers_save_rule_settings", {"app": "demo", "apply_enabled": True, "apply_lengths": [3, 4], "apply_hold_days": 3})
+    sent = backend.last().json
+    assert backend.last().method == "PUT"
+    assert sent["short"]["apply"] == {"enabled": True, "lengths": [3, 4], "holdDays": 3, "rejectCooldownHours": 24}
+    assert sent["short"]["enabled"] is False and sent["cooldownDays"] == 7

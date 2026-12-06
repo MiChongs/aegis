@@ -335,6 +335,7 @@ GET	/api/admin/apps/:appkey/notifications/campaigns	AdminListNotificationCampaig
 GET	/api/admin/apps/:appkey/notifications/campaigns/:campaignId	AdminGetNotificationCampaign
 GET	/api/admin/apps/:appkey/notifications/campaigns/catalog	AdminNotificationCampaignCatalog
 GET	/api/admin/apps/:appkey/notifications/export	ExportAdminAppNotifications
+GET	/api/admin/apps/:appkey/numbers/applications	AdminUserNumberApplications
 GET	/api/admin/apps/:appkey/numbers/catalog	AdminUserNumberCatalog
 GET	/api/admin/apps/:appkey/numbers/draws	AdminUserNumberDraws
 GET	/api/admin/apps/:appkey/numbers/history	AdminUserNumberHistory
@@ -884,6 +885,9 @@ GET	/api/v1/apps/:appkey/notifications/:notificationId	NotificationDetail
 GET	/api/v1/apps/:appkey/notifications/preferences	NotificationPreferences
 GET	/api/v1/apps/:appkey/notifications/summary	NotificationSummary
 GET	/api/v1/apps/:appkey/notifications/unread-count	NotificationUnreadCount
+GET	/api/v1/apps/:appkey/numbers/apply	AppUserNumberApply
+GET	/api/v1/apps/:appkey/numbers/apply/check	AppCheckUserNumberApply
+GET	/api/v1/apps/:appkey/numbers/apply/free	AppFreeUserNumberApply
 GET	/api/v1/apps/:appkey/numbers/check	AppCheckUserNumber
 GET	/api/v1/apps/:appkey/numbers/history	AppUserNumberHistory
 GET	/api/v1/apps/:appkey/numbers/ledger	AppUserNumberLedger
@@ -1172,6 +1176,9 @@ POST	/api/admin/apps/:appkey/notifications/campaigns/:campaignId/cancel	AdminCan
 POST	/api/admin/apps/:appkey/notifications/campaigns/:campaignId/recall	AdminRecallNotificationCampaign
 POST	/api/admin/apps/:appkey/notifications/campaigns/preview	AdminPreviewNotificationAudience
 POST	/api/admin/apps/:appkey/notifications/delete-by-filter	DeleteAdminAppNotificationsByFilter
+POST	/api/admin/apps/:appkey/numbers/applications/:applicationId/approve	AdminApproveUserNumberApplication
+POST	/api/admin/apps/:appkey/numbers/applications/:applicationId/reject	AdminRejectUserNumberApplication
+POST	/api/admin/apps/:appkey/numbers/applications/batch	AdminBatchUserNumberApplications
 POST	/api/admin/apps/:appkey/numbers/holds	AdminReserveUserNumbers
 POST	/api/admin/apps/:appkey/numbers/holds/bulk	AdminBulkReserveUserNumbers
 POST	/api/admin/apps/:appkey/numbers/retention/sweep	AdminSweepUserNumberRetention
@@ -1702,6 +1709,8 @@ POST	/api/v1/apps/:appkey/notifications/read	ReadNotification
 POST	/api/v1/apps/:appkey/notifications/read-all	ReadAllNotifications
 POST	/api/v1/apps/:appkey/notifications/read-batch	ReadNotificationsBatch
 POST	/api/v1/apps/:appkey/notifications/unread	UnreadNotification
+POST	/api/v1/apps/:appkey/numbers/apply	AppSubmitUserNumberApply
+POST	/api/v1/apps/:appkey/numbers/apply/:applicationId/withdraw	AppWithdrawUserNumberApply
 POST	/api/v1/apps/:appkey/numbers/boost	AppBoostUserNumberCooldown
 POST	/api/v1/apps/:appkey/numbers/change	AppChangeUserNumber
 POST	/api/v1/apps/:appkey/numbers/draw	AppDrawUserNumbers

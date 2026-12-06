@@ -372,6 +372,9 @@ func (a UserNumberAvailability) Err(userID int64, force bool) error {
 		if !own {
 			return ErrUserNumberLocked
 		}
+	case usernumber.HoldApply:
+		// 申请中的号只能经审核发放：申请人自己也不能绕过审核用权益换上
+		return ErrUserNumberApplied
 	}
 	return nil
 }

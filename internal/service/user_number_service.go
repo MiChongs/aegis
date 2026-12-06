@@ -45,6 +45,13 @@ const (
 	errCodeUserNumberQuota        = 42959 // 409 这个位数的短号已经发完
 	errCodeUserNumberNoPoints     = 42940 // 403 积分不足
 	errCodeUserNumberShortClosed  = 42941 // 403 短号没有开放给这个渠道
+	// 短号申请
+	errCodeUserNumberApplyClosed   = 42942 // 403 短号申请未开放，或这个位数不开放申请
+	errCodeUserNumberApplyPending  = 42943 // 409 已有一条待审核的申请
+	errCodeUserNumberApplyCooldown = 42944 // 429 上次申请未通过，冷却中
+	errCodeUserNumberApplied       = 42945 // 409 号码已被别人申请、审核中（或申请锁的号已被保留 / 指定给别人）
+	errCodeUserNumberApplyNotFound = 42946 // 404 申请不存在、已处理或已过期
+	errCodeUserNumberApplyText     = 42947 // 400 申请理由或不发放原因超长 / 为空
 )
 
 // numberLuckActivity 号运在每日运气哈希里的「活动号」：与任何抽奖活动错开，号运与抽奖运气各是一份。
@@ -99,6 +106,9 @@ type UserNumberRules struct {
 	FreezeDays      int `json:"freezeDays"`
 	DrawCandidates  int `json:"drawCandidates"`
 	DrawHoldMinutes int `json:"drawHoldMinutes"`
+	// ApplyEnabled 开放了短号申请（客户端据此显示「短号」页签）；ApplyLengths 开放申请的位数
+	ApplyEnabled bool  `json:"applyEnabled"`
+	ApplyLengths []int `json:"applyLengths"`
 }
 
 // UserNumberPatternView 一条生效的规律。
@@ -325,6 +335,8 @@ const (
 	numberReasonReserved  = "reserved"
 	numberReasonFrozen    = "frozen"
 	numberReasonLocked    = "locked"
+	// numberReasonApplied 短号申请审核中锁住的号
+	numberReasonApplied = "applied"
 	// numberReasonShort 1–4 位短号没有开放这个位数
 	numberReasonShort = "short_closed"
 	// numberReasonLeadingZero 首位为 0，应用没对用户开放（leadingZero 为 admin 或 deny）
@@ -340,8 +352,13 @@ func rulesOf(st usernumber.Settings) UserNumberRules {
 	if st.Short.Enabled {
 		short = append(short, st.Short.Lengths...)
 	}
+	apply := []int{}
+	if st.Short.Apply.Enabled {
+		apply = append(apply, st.Short.Apply.Lengths...)
+	}
 	return UserNumberRules{MinLength: st.MinLength, MaxLength: st.MaxLength, ShortLengths: short, DefaultLength: st.DefaultLength, SelfPick: st.SelfPick,
-		CooldownDays: st.CooldownDays, BoostHours: st.BoostHours, FreezeDays: st.FreezeDays, DrawCandidates: st.DrawCandidates, DrawHoldMinutes: st.DrawHoldMinutes}
+		CooldownDays: st.CooldownDays, BoostHours: st.BoostHours, FreezeDays: st.FreezeDays, DrawCandidates: st.DrawCandidates, DrawHoldMinutes: st.DrawHoldMinutes,
+		ApplyEnabled: st.Short.Apply.Enabled && len(apply) > 0, ApplyLengths: apply}
 }
 
 func patternNames(keys []string) []string {
@@ -517,6 +534,8 @@ func (s *UserNumberService) Check(ctx context.Context, appID, userID int64, raw 
 		out.Reason, out.Message = numberReasonFrozen, "这个号码冻结中，暂不可用"
 	case errors.Is(availErr, pgrepo.ErrUserNumberLocked):
 		out.Reason, out.Message = numberReasonLocked, "这个号码正被别人摇中锁定"
+	case errors.Is(availErr, pgrepo.ErrUserNumberApplied):
+		out.Reason, out.Message = numberReasonApplied, "这个号码已有人申请，审核中"
 	}
 	if !out.Available {
 		return out, nil
@@ -855,6 +874,19 @@ func (s *UserNumberService) mapErr(err error) error {
 		return apperrors.New(errCodeUserNumberNoPoints, http.StatusForbidden, "积分不足")
 	case errors.Is(err, pgrepo.ErrUserNumberShortClosed):
 		return apperrors.New(errCodeUserNumberShortClosed, http.StatusForbidden, "应用没有允许物品发放短号")
+	case errors.Is(err, pgrepo.ErrUserNumberApplied):
+		return apperrors.New(errCodeUserNumberApplied, http.StatusConflict, "这个号码已有人申请，审核中")
+	case errors.Is(err, pgrepo.ErrUserNumberApplyPending):
+		return apperrors.New(errCodeUserNumberApplyPending, http.StatusConflict, "你已有一条待审核的短号申请，撤回后才能重新申请")
+	case errors.Is(err, pgrepo.ErrUserNumberApplyNotFound):
+		return apperrors.New(errCodeUserNumberApplyNotFound, http.StatusNotFound, "申请不存在、已处理或已过期")
+	case errors.Is(err, pgrepo.ErrUserNumberApplyLost):
+		return apperrors.New(errCodeUserNumberApplied, http.StatusConflict, "这个号码已被保留或指定给别人，不能再发放，请选择不发放")
+	}
+	var applyCooldown *pgrepo.UserNumberApplyCooldownError
+	if errors.As(err, &applyCooldown) {
+		return apperrors.New(errCodeUserNumberApplyCooldown, http.StatusTooManyRequests,
+			"上次申请未通过，"+applyCooldown.Until.In(lotteryDayStart(s.now()).Location()).Format("2006-01-02 15:04")+" 之后才能再申请")
 	}
 	return err
 }

@@ -476,10 +476,10 @@ func (s *UserNumberService) Inventory(ctx context.Context, appID int64) ([]UserN
 		item := UserNumberInventoryRow{UserNumberLengthStock: row, Remaining: -1}
 		if row.Length <= usernumber.ShortMaxLength {
 			item.Short = true
-			item.Open = st.Short.LengthOpen(row.Length)
+			item.Open = st.Short.LengthOpen(row.Length) || st.Short.Apply.LengthOpen(row.Length)
 			item.Quota = st.Short.Quota(row.Length)
 			if item.Quota > 0 {
-				item.Remaining = max(int64(item.Quota)-row.InUse-row.Candidate, 0)
+				item.Remaining = max(int64(item.Quota)-row.InUse-row.Candidate-row.Applied, 0)
 			}
 		} else {
 			item.Open = row.Length >= st.MinLength && row.Length <= st.MaxLength
@@ -624,6 +624,9 @@ func (s *UserNumberService) Start(ctx context.Context) {
 				if _, err := s.SweepRetention(ctx, 0); err != nil {
 					s.log.Warn("user number retention sweep failed", zap.Error(err))
 				}
+				if err := s.ExpireApplications(ctx); err != nil {
+					s.log.Warn("user number application expiry sweep failed", zap.Error(err))
+				}
 				timer.Reset(numberRetentionInterval)
 			}
 		}
@@ -744,11 +747,16 @@ func (s *UserNumberService) sweepHolder(ctx context.Context, appID int64, st *us
 }
 
 func (s *UserNumberService) notify(ctx context.Context, appID, userID int64, title, content string) {
+	s.notifyLevel(ctx, appID, userID, title, content, notificationdomain.LevelWarning)
+}
+
+// notifyLevel 发一条号码站内信（类型 user_number，分类「会员与订单」）。
+func (s *UserNumberService) notifyLevel(ctx context.Context, appID, userID int64, title, content, level string) {
 	if s.notifier == nil {
 		return
 	}
 	if _, err := s.notifier.Deliver(ctx, notificationdomain.DeliverInput{AppID: appID, UserID: userID, Type: "user_number",
-		Title: title, Content: content, Level: notificationdomain.LevelWarning}); err != nil {
+		Title: title, Content: content, Level: level}); err != nil {
 		s.log.Warn("deliver user number notification failed", zap.Int64("userId", userID), zap.Error(err))
 	}
 }

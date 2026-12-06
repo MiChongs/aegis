@@ -1124,6 +1124,46 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
     fun userNumberLedger(page: Int = 1, limit: Int = 20): JsonElement =
         client.call("GET", "/numbers/ledger", query = pageQuery(page, limit), requireAuth = true)
 
+    // ── 短号申请（docs/user-number.md「短号申请」）：`/numbers/me` 的 `rules.applyEnabled` 为真时显示入口 ──
+
+    /**
+     * 短号申请页：`enabled`、开放位数 `lengths`、锁定天数 `holdDays`、我待审核的申请 `pending`、最近的申请 `recent`、
+     * 被拒冷却 `cooldownUntil`、各位数的总数与空闲数 `stocks`。
+     */
+    @Throws(IOException::class)
+    fun userNumberApply(): JsonElement = client.call("GET", "/numbers/apply", requireAuth = true)
+
+    /**
+     * 申请页查一个短号：`available` 能否申请，`reason` 写明原因（taken 已被使用 / applied 别人申请中 / mine 自己申请中 / closed 位数没开放……）；
+     * 不能申请时 `related` 给最多 12 个相关的空闲短号（`kind`：near 相近 / repeat 叠号 / prefix 同开头 / suffix 同结尾 / contains 包含）。
+     */
+    @Throws(IOException::class)
+    fun checkUserNumberApply(number: String): JsonElement =
+        client.call("GET", "/numbers/apply/check", query = mapOf("number" to number), requireAuth = true)
+
+    /** 随机取一批空闲短号：[length] 为 0 时在全部开放位数里取，否则只取这个位数；[count] 1–30。 */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun freeUserNumberApply(length: Int = 0, count: Int = 12): JsonElement =
+        client.call(
+            "GET", "/numbers/apply/free",
+            query = mapOf("length" to length.toString(), "count" to count.toString()), requireAuth = true,
+        )
+
+    /**
+     * 提交短号申请：号码立即锁定给自己，等管理员审核（发放后直接换上，不扣权益、不看冷却）。[reason] 选填，最多 100 字。
+     * 失败码：42942 未开放 / 42943 已有待审核的申请 / 42944 上次未通过、冷却中 / 42945 别人申请中 / 42982 已被使用 / 42959 位数配额已满。
+     */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun submitUserNumberApply(number: String, reason: String = ""): JsonElement =
+        client.call("POST", "/numbers/apply", mapOf("number" to number, "reason" to reason), requireAuth = true)
+
+    /** 撤回自己待审核的申请，号码放出（不计被拒冷却）。 */
+    @Throws(IOException::class)
+    fun withdrawUserNumberApply(applicationId: Long): JsonElement =
+        client.call("POST", "/numbers/apply/$applicationId/withdraw", requireAuth = true)
+
     // ── 抽奖（docs/lottery.md）──
 
     /** 进行中的抽奖活动。没有活动时 `activities` 为空（不报错），入口应当整个隐藏。 */

@@ -84,6 +84,7 @@ func DefaultSettings() Settings {
 		Profiles:        []Profile{},
 		Retention:       Retention{Mode: RetentionKeep},
 		LeadingZero:     LeadingZeroAllow,
+		Short:           ShortPolicy{Apply: DefaultApplyPolicy()},
 	}
 }
 
@@ -147,6 +148,7 @@ func (s *Settings) Normalize() {
 	for i, q := range s.Short.Quotas {
 		s.Short.Quotas[i] = max(q, 0)
 	}
+	s.Short.Apply.normalize()
 	if s.Rules == nil {
 		s.Rules = []Rule{}
 	}
@@ -213,6 +215,9 @@ func (s *Settings) Validate() error {
 		if q > 100000 {
 			return errors.New("短号配额每个位数不超过 100000")
 		}
+	}
+	if err := s.Short.Apply.validate(); err != nil {
+		return err
 	}
 	if len(s.Profiles) > MaxRuleAccess {
 		return fmt.Errorf("档位方案最多 %d 条", MaxRuleAccess)

@@ -1,11 +1,11 @@
 """用户号码：总览、目录、设置（只改给的字段）与概率试算、号码规则（会员档位的号码尾数档位）的增删改排与预览、
 短号与档位方案、库存与按规则统计、设置改动日志、查号、用户号码页、指定 / 收回 / 回滚号码、结束冷却、豁免保留策略、
-权益调整、换号记录、权益流水、摇号单、占用与保留号（含按位数批量保留短号）。
+权益调整、换号记录、权益流水、摇号单、占用与保留号（含按位数批量保留短号）、短号申请的审核（列表、发放、不发放、批量）。
 
 号码是按应用唯一的 1–12 位纯数字（1–4 位是短号，要应用开放并由号码规则授权），展示与查找用，与终生不变的对外 ID
 是两层身份，契约见 docs/user-number.md。
 权限：读与规则预览需要 app:number:read；改设置与规则、试算概率、保留号、立即巡检需要 app:number:write；放出占用需要
-app:number:delete；指定、收回、回滚号码、结束冷却、豁免、调整权益需要 app:number:grant。
+app:number:delete；指定、收回、回滚号码、结束冷却、豁免、调整权益、审核短号申请需要 app:number:grant。
 """
 
 from __future__ import annotations
@@ -47,12 +47,16 @@ SWEEP = POST(f"{B}/retention/sweep")
 RECLAIM = POST(f"{B}/users/:userId/reclaim")
 COOLDOWN_RESET = POST(f"{B}/users/:userId/cooldown/reset")
 RETENTION_EXEMPT = POST(f"{B}/users/:userId/retention/exempt")
+APPLICATIONS = GET(f"{B}/applications")
+APPLICATION_APPROVE = POST(f"{B}/applications/:applicationId/approve")
+APPLICATION_REJECT = POST(f"{B}/applications/:applicationId/reject")
+APPLICATIONS_BATCH = POST(f"{B}/applications/batch")
 
 NUMBER_PATTERN = r"^[0-9]{1,12}$"
 Number = Annotated[str, Field(pattern=NUMBER_PATTERN, description="号码：1–12 位纯数字字符串，首位可以是 0（「007」与「7」是两个号；1–4 位是短号）。一律用字符串传，前导零不能丢")]
 OptionalUser = Annotated[int | None, Field(gt=0, description="只看这个用户（管理端用户 ID），留空为全部")]
 RightKind = Literal["change", "ticket", "draw", "boost"]
-HoldKind = Literal["reserved", "frozen", "candidate"]
+HoldKind = Literal["reserved", "frozen", "candidate", "apply"]
 
 TIERS_HELP = "等级：0 普通 / 1 精品 / 2 稀有 / 3 传说 / 4 至尊"
 PATTERN_KEYS = (
@@ -222,11 +226,11 @@ async def draws(app: AppRef, user_id: OptionalUser = None, page: Page = 1, limit
 @server.tool(**READ("numbers"))
 async def holds(
     app: AppRef,
-    kind: Annotated[Literal["", "reserved", "frozen", "candidate"], Field(description="reserved 保留号 / frozen 冻结的旧号 / candidate 摇号候选锁定，留空为全部")] = "",
+    kind: Annotated[Literal["", "reserved", "frozen", "candidate", "apply"], Field(description="reserved 保留号 / frozen 冻结的旧号 / candidate 摇号候选锁定 / apply 短号申请审核中锁定，留空为全部")] = "",
     page: Page = 1,
     limit: Limit = 20,
 ) -> Any:
-    """号码占用列表：保留号、冻结中的旧号（带原主人）、摇号锁定的候选号，含备注与到期时间。"""
+    """号码占用列表：保留号、冻结中的旧号（带原主人）、摇号锁定的候选号、短号申请锁定的号，含备注与到期时间。"""
     return await HOLDS(appkey=app, query=q(kind=kind, page=page, limit=limit))
 
 
@@ -427,14 +431,25 @@ async def save_rule_settings(
     profiles: Annotated[list[dict[str, Any]] | None, Field(description="档位方案（整份替换）：[{audience: all|nonmember|member|lifetime|tier, tierId?, cooldownDays: 0–365}]，一个人命中多条取最短的冷却")] = None,
     retention_mode: Annotated[Literal["keep", "reclaim"] | None, Field(description="默认保留策略：keep 失去资格后照常持有 / reclaim 宽限期后收回成普通号（规则上写 inherit 的跟随它）")] = None,
     retention_grace_days: Annotated[int | None, Field(ge=0, le=3650, description="默认宽限天数（reclaim 时有效）")] = None,
+    apply_enabled: Annotated[bool | None, Field(description="开放短号申请：用户在号码页提交、管理员在意见反馈的「短号申请」里发放（与 short_enabled 互相独立）")] = None,
+    apply_lengths: Annotated[list[Annotated[int, Field(ge=1, le=4)]] | None, Field(description="开放申请的短号位数（1–4）")] = None,
+    apply_hold_days: Annotated[int | None, Field(ge=1, le=30, description="提交后号码锁定几天，到期没处理自动过期、号码放出")] = None,
+    apply_reject_cooldown_hours: Annotated[int | None, Field(ge=0, le=720, description="不发放后隔几小时才能再申请（0 不限）")] = None,
 ) -> Any:
-    """修改短号设置、档位方案与默认保留策略（只改给出的项），返回保存后的整份设置。执行前向用户复述改动。"""
+    """修改短号设置、短号申请、档位方案与默认保留策略（只改给出的项），返回保存后的整份设置。执行前向用户复述改动。"""
     current = await SETTINGS(appkey=app)
     body = _settings_body(current)
     short = dict(body.get("short") or {})
     for key, value in (("enabled", short_enabled), ("lengths", short_lengths), ("grant", short_grant), ("quotas", short_quotas)):
         if value is not None:
             short[key] = value
+    apply = dict(short.get("apply") or {})
+    for key, value in (("enabled", apply_enabled), ("lengths", apply_lengths), ("holdDays", apply_hold_days),
+                       ("rejectCooldownHours", apply_reject_cooldown_hours)):
+        if value is not None:
+            apply[key] = value
+    if apply:
+        short["apply"] = apply
     changed = short != (body.get("short") or {})
     body["short"] = short
     if profiles is not None:
@@ -529,3 +544,54 @@ async def reset_cooldown(app: AppRef, user_id: UserID) -> Any:
 async def exempt_retention(app: AppRef, user_id: UserID) -> Any:
     """让用户当前的号码脱离号码规则：不再受保留策略约束、会员到期也不会被收回（清掉已记的收回时间）。执行前向用户确认。"""
     return await RETENTION_EXEMPT(appkey=app, userId=user_id)
+
+
+# ── 短号申请 ──
+
+ApplicationID = Annotated[int, Field(gt=0, description="短号申请的编号")]
+
+
+@server.tool(**READ("numbers"))
+async def applications(
+    app: AppRef,
+    status: Annotated[Literal["", "pending", "approved", "rejected", "withdrawn", "expired"], Field(description="pending 待审核 / approved 已发放 / rejected 未发放 / withdrawn 已撤回 / expired 已过期，留空为全部（待审核的排前面）")] = "",
+    keyword: Annotated[str, Field(max_length=64, description="按申请的号码、申请人的账号、昵称或当前号码查找")] = "",
+    page: Page = 1,
+    limit: Limit = 20,
+) -> Any:
+    """短号申请的审核列表与各状态计数：每条带申请的号码与等级、理由、申请人的账号 / 昵称 / 当前号码 / 会员档位 / 注册时间 / 等级、
+    在本应用的申请与发放次数、封禁记录、同设备其他账号的待审核申请数。待审核的按提交先后排（先来先审）。"""
+    return await APPLICATIONS(appkey=app, query=q(status=status, q=keyword, page=page, limit=limit))
+
+
+@server.tool(**WRITE("numbers"))
+async def approve_application(
+    app: AppRef,
+    application_id: ApplicationID,
+    note: Annotated[str, Field(max_length=200, description="备注（选填，会写进给用户的站内信）")] = "",
+) -> Any:
+    """发放一条待审核的短号申请：申请人换上这个号（不扣权益、不看冷却），旧号按设置冻结给本人，并发站内信。执行前向用户复述申请人与号码并确认。"""
+    return await APPLICATION_APPROVE(appkey=app, applicationId=application_id, body=body(note=note or None))
+
+
+@server.tool(**WRITE("numbers"))
+async def reject_application(
+    app: AppRef,
+    application_id: ApplicationID,
+    reason: Annotated[str, Field(min_length=1, max_length=200, description="不发放的原因（必填，会写进给用户的站内信）")],
+) -> Any:
+    """不发放一条待审核的短号申请：号码放出，申请人收到带原因的站内信，并按设置开始再次申请的冷却。执行前向用户复述并确认。"""
+    return await APPLICATION_REJECT(appkey=app, applicationId=application_id, body=body(note=reason))
+
+
+@server.tool(**WRITE("numbers"))
+async def batch_applications(
+    app: AppRef,
+    ids: Annotated[list[Annotated[int, Field(gt=0)]], Field(min_length=1, max_length=100, description="申请编号（最多 100 个）")],
+    action: Annotated[Literal["approve", "reject"], Field(description="approve 发放 / reject 不发放")],
+    note: Annotated[str, Field(max_length=200, description="发放时的备注（选填）或不发放的原因（必填）")] = "",
+) -> Any:
+    """批量发放或不发放短号申请：逐条各自处理，返回成功的编号与失败的原因。执行前向用户复述条数与动作并确认。"""
+    if action == "reject" and not note.strip():
+        raise ToolError("不发放要写原因")
+    return await APPLICATIONS_BATCH(appkey=app, body=body(ids=ids, action=action, note=note or None))

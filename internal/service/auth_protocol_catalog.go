@@ -267,6 +267,17 @@ var gatewayOperations = []authprotocol.Operation{
 		Summary: "用一张冷却加速卡缩短换号冷却（rules.boostHours 为 0 时直接结束）：{requestId} 幂等；返回 nextChangeAt 与剩余张数 remaining；不在冷却中不扣卡"},
 	{Key: "numberHistory", Method: "GET", Path: "/numbers/history", Auth: true, Summary: "我的换号记录"},
 	{Key: "numberLedger", Method: "GET", Path: "/numbers/ledger", Auth: true, Summary: "我的号码权益流水（改号卡、靓号券、摇号次数、冷却加速卡的获得与使用）"},
+	// 短号申请：/numbers/me 的 rules.applyEnabled 为真时显示申请入口。提交即锁号（只给自己），管理员发放后换上，不扣权益、不看冷却。
+	{Key: "numberApply", Method: "GET", Path: "/numbers/apply", Auth: true,
+		Summary: "短号申请页：开关、开放位数、锁定天数、我待审核的申请（pending）、最近的申请（recent）、被拒冷却（cooldownUntil）、各位数的空闲数（stocks）"},
+	{Key: "numberApplyCheck", Method: "GET", Path: "/numbers/apply/check", Auth: true,
+		Summary: "申请页查一个短号（number）：能否申请（reason）；不能时 related 给最多 12 个相关的空闲短号"},
+	{Key: "numberApplyFree", Method: "GET", Path: "/numbers/apply/free", Auth: true,
+		Summary: "随机取一批空闲短号（length 可选，只取这个位数；count ≤ 30）"},
+	{Key: "numberApplySubmit", Method: "POST", Path: "/numbers/apply", Auth: true,
+		Summary: "提交短号申请：{number, reason?}；号码立即锁定给自己；同一时间只能有一条待审核"},
+	{Key: "numberApplyWithdraw", Method: "POST", Path: "/numbers/apply/{applicationId}/withdraw", Auth: true,
+		Summary: "撤回自己待审核的申请，号码放出"},
 	// 抽奖：抽中什么只由服务端决定并在同一个事务里到账，客户端只说用哪一种次数抽一次。
 	// 次数三种来源：每日免费（free）、抽奖次数余额（bonus，看激励广告 / 卡密 / 积分商城等发放）、积分（points）。
 	// 扣除顺序只有一条：今日免费 → 赠送的次数 → 兑换的次数 → 积分；source 只是「最多用到这一档」，免费永远先扣。

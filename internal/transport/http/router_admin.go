@@ -401,6 +401,11 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.POST("/apps/:appkey/numbers/users/:userId/reclaim", h.AdminReclaimUserNumber)
 		admin.POST("/apps/:appkey/numbers/users/:userId/cooldown/reset", h.AdminResetUserNumberCooldown)
 		admin.POST("/apps/:appkey/numbers/users/:userId/retention/exempt", h.AdminExemptUserNumberRetention)
+		// 短号申请的审核：列表 / 发放 / 不发放 / 批量
+		admin.GET("/apps/:appkey/numbers/applications", h.AdminUserNumberApplications)
+		admin.POST("/apps/:appkey/numbers/applications/:applicationId/approve", h.AdminApproveUserNumberApplication)
+		admin.POST("/apps/:appkey/numbers/applications/:applicationId/reject", h.AdminRejectUserNumberApplication)
+		admin.POST("/apps/:appkey/numbers/applications/batch", h.AdminBatchUserNumberApplications)
 		// 邀请：配置 / 邀请码（个人码与活动码）/ 邀请关系与邀请人奖励的处理 / 统计
 		admin.GET("/apps/:appkey/invite/catalog", h.AdminInviteCatalog)
 		admin.GET("/apps/:appkey/invite/settings", h.AdminInviteSettings)

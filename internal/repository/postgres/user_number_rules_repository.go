@@ -100,7 +100,7 @@ func checkShortQuotaTx(ctx context.Context, tx pgx.Tx, appID, userID int64, numb
 	var used int64
 	if err := tx.QueryRow(ctx, `SELECT
   (SELECT COUNT(*) FROM users WHERE appid = $1 AND length(number::text) <= 4 AND length(number::text) = $2 AND id <> $3)
-+ (SELECT COUNT(*) FROM user_number_holds h WHERE h.appid = $1 AND h.kind = 'candidate' AND length(h.number::text) = $2
++ (SELECT COUNT(*) FROM user_number_holds h WHERE h.appid = $1 AND h.kind IN ('candidate', 'apply') AND length(h.number::text) = $2
      AND (h.user_id IS NULL OR h.user_id <> $3) AND (h.expires_at IS NULL OR h.expires_at > NOW()))`,
 		appID, digits, userID).Scan(&used); err != nil {
 		return err
@@ -237,6 +237,8 @@ type UserNumberLengthStock struct {
 	Reserved  int64 `json:"reserved"`
 	Frozen    int64 `json:"frozen"`
 	Candidate int64 `json:"candidate"`
+	// Applied 短号申请待审核锁住的
+	Applied int64 `json:"applied"`
 	// Space 这个位数一共有多少个号：首位可以是 0 时是 10^位数，否则 9×10^(位数−1)
 	Space int64 `json:"space"`
 	// LeadingZero 其中首位为 0 的在用号码数
@@ -295,6 +297,8 @@ WHERE appid = $1 AND (expires_at IS NULL OR expires_at > NOW()) GROUP BY 1, 2`, 
 			out[l-1].Frozen = n
 		case usernumber.HoldCandidate:
 			out[l-1].Candidate = n
+		case usernumber.HoldApply:
+			out[l-1].Applied = n
 		}
 	}
 	return out, rows.Err()

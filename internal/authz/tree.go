@@ -503,7 +503,10 @@ func permissionTree() []PermissionNode {
 			// 标准三件套展开来写：号码规则的预览（POST，请求体里带未保存的设置）只算不写，归在查看里
 			//（与抽奖的精确分析同理）；概率试算 settings/odds 历来归编辑，不动它。
 			menu("app.number", "用户号码", "hash", ScopeAppOnly,
-				act("app:number:grant", "指定、回收、回滚与调整权益", LegacyAppWrite, routes(under(mPost, pApp+"/numbers/users")), danger()),
+				act("app:number:grant", "指定、回收、回滚、调整权益与审核短号申请", LegacyAppWrite, routes(
+					under(mPost, pApp+"/numbers/users"),
+					under(mPost, pApp+"/numbers/applications"),
+				), danger()),
 				act("app:number:delete", "删除", LegacyAppWrite, routes(under(mDelete, pApp+"/numbers"))),
 				act("app:number:read", "查看", LegacyAppRead, routes(
 					under(mRead, pApp+"/numbers"),

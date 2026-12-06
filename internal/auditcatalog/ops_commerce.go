@@ -207,6 +207,10 @@ func init() {
 		Write("POST /api/admin/apps/:appkey/numbers/users/:userId/reclaim", "收回用户号码", "用户号码", SeverityHigh),
 		Write("POST /api/admin/apps/:appkey/numbers/users/:userId/cooldown/reset", "结束用户换号冷却", "用户号码", SeverityMedium),
 		Write("POST /api/admin/apps/:appkey/numbers/users/:userId/retention/exempt", "用户号码改为永久持有", "用户号码", SeverityMedium),
+		View("GET /api/admin/apps/:appkey/numbers/applications", "查看短号申请", ""),
+		Write("POST /api/admin/apps/:appkey/numbers/applications/:applicationId/approve", "发放短号申请", "短号申请", SeverityHigh),
+		Write("POST /api/admin/apps/:appkey/numbers/applications/:applicationId/reject", "不发放短号申请", "短号申请", SeverityMedium),
+		Write("POST /api/admin/apps/:appkey/numbers/applications/batch", "批量处理短号申请", "短号申请", SeverityHigh),
 
 		// 邀请
 		View("GET /api/admin/apps/:appkey/invite/catalog", "查看邀请配置目录", ""),

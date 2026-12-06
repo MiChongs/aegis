@@ -288,6 +288,9 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/apps/{appkey}/notifications/campaigns/preview"):                                       AdminNotificationAudienceRequest{},       // AdminPreviewNotificationAudience
 		routeKey("POST", "/api/admin/apps/{appkey}/notifications/delete-by-filter"):                                        AdminNotificationDeleteFilterRequest{},   // DeleteAdminAppNotificationsByFilter
 		routeKey("GET", "/api/admin/apps/{appkey}/notifications/export"):                                                   AdminNotificationListQuery{},             // ExportAdminAppNotifications
+		routeKey("POST", "/api/admin/apps/{appkey}/numbers/applications/batch"):                                            UserNumberApplyBatchRequest{},            // AdminBatchUserNumberApplications
+		routeKey("POST", "/api/admin/apps/{appkey}/numbers/applications/{applicationId}/approve"):                          UserNumberApplyDecisionRequest{},         // AdminApproveUserNumberApplication
+		routeKey("POST", "/api/admin/apps/{appkey}/numbers/applications/{applicationId}/reject"):                           UserNumberApplyDecisionRequest{},         // AdminRejectUserNumberApplication
 		routeKey("POST", "/api/admin/apps/{appkey}/numbers/holds"):                                                         UserNumberReserveRequest{},               // AdminReserveUserNumbers
 		routeKey("POST", "/api/admin/apps/{appkey}/numbers/holds/bulk"):                                                    service.UserNumberBulkReserveRequest{},   // AdminBulkReserveUserNumbers
 		routeKey("PUT", "/api/admin/apps/{appkey}/numbers/settings"):                                                       usernumber.Settings{},                    // AdminSaveUserNumberSettings
@@ -911,6 +914,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/v1/apps/{appkey}/notifications/read-all"):                                                   NotificationReadAllRequest{},             // ReadAllNotifications
 		routeKey("POST", "/api/v1/apps/{appkey}/notifications/read-batch"):                                                 NotificationReadBatchRequest{},           // ReadNotificationsBatch
 		routeKey("POST", "/api/v1/apps/{appkey}/notifications/unread"):                                                     NotificationReadRequest{},                // UnreadNotification
+		routeKey("POST", "/api/v1/apps/{appkey}/numbers/apply"):                                                            UserNumberApplyRequest{},                 // AppSubmitUserNumberApply
 		routeKey("POST", "/api/v1/apps/{appkey}/numbers/boost"):                                                            UserNumberBoostRequest{},                 // AppBoostUserNumberCooldown
 		routeKey("POST", "/api/v1/apps/{appkey}/numbers/change"):                                                           UserNumberChangeRequest{},                // AppChangeUserNumber
 		routeKey("GET", "/api/v1/apps/{appkey}/pay/methods"):                                                               PaymentMethodsQuery{},                    // UserPaymentMethods

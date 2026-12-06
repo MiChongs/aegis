@@ -176,6 +176,7 @@ const (
 	SourceRollback = "rollback" // 管理员回滚到某次之前的号
 	SourceRule     = "rule"     // 按号码规则自选：免费、花积分或花摇号次数（花改号卡 / 靓号券的仍记 change / ticket）
 	SourceReclaim  = "reclaim"  // 失去规则资格后收回（巡检或管理员），换成默认位数的普通号
+	SourceApply    = "apply"    // 短号申请经管理员发放（不扣权益、不看冷却）
 )
 
 // 占用种类。
@@ -183,11 +184,13 @@ const (
 	HoldReserved  = "reserved"
 	HoldFrozen    = "frozen"
 	HoldCandidate = "candidate"
+	// HoldApply 短号申请待审核期间锁住的号，只给申请人，到期自动失效
+	HoldApply = "apply"
 )
 
 // ValidHoldKind 是否合法的占用种类。
 func ValidHoldKind(kind string) bool {
-	return kind == HoldReserved || kind == HoldFrozen || kind == HoldCandidate
+	return kind == HoldReserved || kind == HoldFrozen || kind == HoldCandidate || kind == HoldApply
 }
 
 // 摇号单状态。

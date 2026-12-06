@@ -170,6 +170,8 @@ type ShortPolicy struct {
 	Grant bool `json:"grant"`
 	// Quotas 各位数最多发给用户几个（下标 0 是 1 位，依此类推；0 不限）。在用的号 + 摇号锁定中的候选都占名额，管理员指定不受限
 	Quotas [ShortMaxLength]int `json:"quotas"`
+	// Apply 短号申请：用户提交、管理员发放（与 Enabled 互相独立，见 apply.go）
+	Apply ApplyPolicy `json:"apply"`
 }
 
 // LengthOpen 这个位数的短号对用户开放了没有。

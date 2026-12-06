@@ -52,8 +52,67 @@
 | 物品发放「指定号码」 | `short.grant` 开启，占配额 |
 | 会员档位自选 / 摇号 | `short.enabled` 且位数开放 + 号码规则的对照允许这类人自选或摇到，占配额 |
 
+短号也可以由用户**申请**、管理员审核后发放，见下一节「短号申请」；申请走自己的开关与位数，与上面的 `short.enabled` / `short.lengths` 互相独立。
+
 按位数批量保留：`POST /holds/bulk {lengths:[1–4], rule?, note, expiresAt}` 一次把这些位数（可再按规则筛）的空闲号全部设为保留号
 （`leadingZero` 不是 `deny` 时含首位为 0 的号，3 位就是 `000`–`999` 共 1000 个）。
+
+## 短号申请
+
+> 代码：`internal/domain/usernumber/apply.go`（设置、状态、相关号码）、`internal/repository/postgres/user_number_apply_repository.go`、
+> `internal/service/user_number_apply_service.go`、`internal/transport/http/user_number_apply_handlers.go`；迁移 `000191_user_number_applications`。
+> 控制台：意见反馈的「短号申请」页签（`/feedback?tab=numbers`）。
+
+用户在号码页的「短号」页签填一个 1–4 位短号和选填的理由提交，管理员在意见反馈的「短号申请」页签里**发放**或**不发放**。
+所有登录用户都能申请，发放免费。
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: 提交（号码立即锁定给申请人）
+    pending --> approved: 发放
+    pending --> rejected: 不发放（原因必填）
+    pending --> withdrawn: 申请人撤回
+    pending --> expired: 锁定期内没人处理
+    approved --> [*]: 换上新号，旧号冻结给本人，发站内信
+    rejected --> [*]: 号码放出，发站内信写明原因，开始再次申请的冷却
+    withdrawn --> [*]: 号码放出
+    expired --> [*]: 号码放出，发站内信
+```
+
+设置 `short.apply`：
+
+| 字段 | 说明 |
+|---|---|
+| `enabled` | 用户能提交短号申请（默认关闭）；`/numbers/me` 的 `rules.applyEnabled` 随它，客户端据此显示入口 |
+| `lengths` | 开放申请的位数（1–4，默认全部） |
+| `holdDays` | 提交后号码锁定几天（1–30，默认 7）：到期没人处理的申请自动过期、号码放出 |
+| `rejectCooldownHours` | 不发放之后隔几小时才能再申请（0–720，默认 24，0 不限）；撤回不受限 |
+
+规则：
+
+* **提交即锁号**：占用表多一种占用 `apply`（只给申请人，到期失效）。占用表的主键是 `(appid, number)`，两个人不可能同时锁到同一个号；
+  别人查号看到 `reason=applied`「号码已有人申请，审核中」，自选、摇号、物品发放都拿不到；管理员指定要带 `force`。
+  申请人自己也不能绕过审核用权益换上这个号。
+* **每人同一时间只有一条待审核的申请**（部分唯一索引 `uq_user_number_applications_pending`），撤回后才能重新申请（`42943`）。
+* 首位为 0 的号按 `leadingZero`：只有 `allow` 时能申请。`short.quotas` 照常生效，待审核的申请也占名额（`42959`）。
+* 号码规则（会员档位）不参与申请的判定，是否合适由审核的管理员决定。
+* **发放** = 管理员指定这个号（来源 `apply`，不扣权益、不看冷却、不写 `number_changed_at`），旧号按 `freezeDays` 冻结给本人。
+  发放前核对锁着的号仍属于这条申请：期间被管理员保留或指定给别人时报 `42945`，只能选不发放。
+* **不发放**原因必填（1–200 字），写进站内信。
+* **到期巡检**挂在保留策略巡检的同一个循环里（每 10 分钟），每轮最多处理 500 条。
+* 站内信类型都是 `user_number`：「短号申请已通过」「短号申请未通过」「短号申请已过期」。
+
+**相关号码**：申请页查号时号码不能申请（已被使用、审核中、冻结、位数没开放等），`related` 给最多 12 个**空闲**的相关短号，
+只在开放申请的位数里造。五类（以输入 `1` 为例）：相近 `near`（同位数数值相邻：2、0、3）、叠号 `repeat`（11、111、1111）、
+同开头 `prefix`（10–19、100…）、同结尾 `suffix`（01、21…）、包含 `contains`（010、110…）。各类轮流取，再按位数从短到长排。
+纯函数 `usernumber.RelatedNumbers` / `PickRelated`，单测 `apply_test.go`。
+
+**空闲短号**：`/numbers/apply/free` 在开放位数的全部短号里（1–4 位一共 11110 个，`leadingZero` 不是 `allow` 时去掉首位为 0 的）
+随机取空闲的；`/numbers/apply` 的 `stocks` 给每个位数的总数与空闲数。
+
+**审核列表**的每一行带：申请的号码与等级、理由、申请人的头像 / 昵称 / 账号 / 当前号码与等级 / 会员档位 / 注册时间 / 等级、
+在本应用的申请次数与发放 / 未发放次数、封禁记录条数与是否封禁中、**同设备待审核**（与他用过同一台设备的其他账号里有几个人有待审核的申请，
+数据来自 `user_login_devices`）。不带状态筛选时待审核的排前面、按提交先后（先来先审）。
 
 ## 首位为 0 的号码
 
@@ -256,6 +315,11 @@
 | POST | `/numbers/boost` | 用一张冷却加速卡：`{requestId}` → `nextChangeAt`（冷却结束时为空）、`boostedSeconds`（这一张减掉的秒数，重放时为 0）、`remaining`（剩余张数）、`rights`、`replayed` |
 | GET | `/numbers/history?page=&limit=` | 我的换号记录 |
 | GET | `/numbers/ledger?page=&limit=` | 我的号码权益流水 |
+| GET | `/numbers/apply` | 短号申请页：`enabled`、`lengths`、`holdDays`、`rejectCooldownHours`、`freezeDays`、`reasonMaxLength`、`number`（我现在的号码）、`pending`（待审核的那条）、`recent`（最近 5 条）、`cooldownUntil`（被拒冷却）、`stocks[{length,total,free}]` |
+| GET | `/numbers/apply/check?number=` | 申请页查号：`valid`、`available`、`reason`（`available` / `invalid_format` / `closed` / `leading_zero` / `self` / `taken` / `reserved` / `frozen` / `locked` / `applied` / `mine`）、`message`、`tier`、`related[{number,kind,kindLabel}]` |
+| GET | `/numbers/apply/free?length=&count=` | 随机取一批空闲短号（`length` 可选；`count` 1–30，默认 12）：`items` |
+| POST | `/numbers/apply` | 提交申请：`{number, reason?}`（理由最多 100 字）→ 申请 |
+| POST | `/numbers/apply/:applicationId/withdraw` | 撤回自己待审核的申请 |
 
 号码在请求里用**字符串**传，响应里是整数（≤ 12 位，JS 与 Kotlin Long 都精确）。
 
@@ -263,7 +327,10 @@
 `42985` 没有够用的权益、`42986` 只能摇号、`42987` 摇号次数不足、`42988` 摇号单不存在或已过期、`42989` 不在这张摇号单里、
 `42950` 与当前号码相同、`42951` 没摇到空闲候选（次数不扣）、`42952` 换号记录不存在、`42953` 扣减会变负、`42954` 用户不存在、
 `42955` 不在冷却中（加速卡不扣）、`42956` 冷却加速卡不足、`42957` 号码规则只开放给某些会员档位（403）、`42958` 只能摇号获得（403）、
-`42959` 这个位数的短号已经发完（409）、`42940` 积分不足（403）、`42941` 应用没有允许物品发放短号（403）。
+`42959` 这个位数的短号已经发完（409）、`42940` 积分不足（403）、`42941` 应用没有允许物品发放短号（403）；
+短号申请：`42942` 未开放或这个位数不开放申请（403）、`42943` 已有一条待审核的申请（409）、`42944` 上次未通过、冷却中（429）、
+`42945` 号码已被别人申请、审核中，或申请锁的号已被保留 / 指定给别人（409）、`42946` 申请不存在、已处理或已过期（404）、
+`42947` 申请理由或不发放原因超长 / 为空（400）。
 
 `/numbers/me` 的 `rights` 里 `boost` 是加速卡余额（`items` 末尾也有一项 `kind=boost`）。
 
@@ -295,13 +362,17 @@
 | POST | `/users/:userId/reclaim` | `{note}` 收回号码（换成默认普通号，旧号冻结给本人） |
 | POST | `/users/:userId/cooldown/reset` | 结束当前换号冷却 |
 | POST | `/users/:userId/retention/exempt` | 当前号码脱离规则，永久持有 |
+| GET | `/applications?status=&q=&page=&limit=` | 短号申请的审核列表：`items`（见「短号申请」的审核列表）、`counts`（各状态）、`statuses`、`policy` |
+| POST | `/applications/:applicationId/approve` | `{note?}` 发放 |
+| POST | `/applications/:applicationId/reject` | `{note}` 不发放（原因必填） |
+| POST | `/applications/batch` | `{ids ≤ 100, action: approve / reject, note}` 逐条处理 → `done`、`failed[{id,message}]` |
 
 `/catalog` 新增 `rules`（匹配方式、锚定、生日格式、受众含会员档位、花费、保留策略）与 `limits.regularMinLength` / `shortMaxLength`；
 `/users/:userId` 新增 `membership`、`tiers`（名下档位）、`cooldownDays`、`rule`、`retention`、`qualified`、`lapseAt`、`access`、`points`；
 换号记录新增 `ruleId`。
 
 权限：读与 `settings/preview` 要 `app:number:read`，改设置 / 保留号 / 立即巡检 `app:number:write`，
-指定 / 收回 / 回滚 / 结束冷却 / 豁免 / 调权益 `app:number:grant`。
+指定 / 收回 / 回滚 / 结束冷却 / 豁免 / 调权益 / 审核短号申请 `app:number:grant`。
 
 ## 控制台
 

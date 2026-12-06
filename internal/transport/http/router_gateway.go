@@ -242,6 +242,12 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayAuthed.POST("/numbers/boost", h.AppBoostUserNumberCooldown)
 		appGatewayAuthed.GET("/numbers/history", h.AppUserNumberHistory)
 		appGatewayAuthed.GET("/numbers/ledger", h.AppUserNumberLedger)
+		// 短号申请：申请页 / 查号与相关号码 / 空闲短号 / 提交 / 撤回
+		appGatewayAuthed.GET("/numbers/apply", h.AppUserNumberApply)
+		appGatewayAuthed.GET("/numbers/apply/check", h.AppCheckUserNumberApply)
+		appGatewayAuthed.GET("/numbers/apply/free", h.AppFreeUserNumberApply)
+		appGatewayAuthed.POST("/numbers/apply", h.AppSubmitUserNumberApply)
+		appGatewayAuthed.POST("/numbers/apply/:applicationId/withdraw", h.AppWithdrawUserNumberApply)
 		// 抽奖：活动列表、活动页（奖品与公示概率、我的次数、保底进度）、抽一次、我的记录。
 		// 抽中什么由服务端在一个事务里决定并到账；视频抽奖走激励广告场景，看完发的是抽奖次数。
 		appGatewayAuthed.GET("/lottery", h.AppLotteryActivities)
