@@ -503,8 +503,10 @@ type AppealQuery struct {
 	Status  string `json:"status"`
 	Keyword string `json:"keyword"`
 	// Open 只看进行中的（待受理 / 审理中 / 待补充）
-	Open  bool `json:"open"`
-	Level int  `json:"level"`
+	Open bool `json:"open"`
+	// Closed 只看已结案的（通过 / 部分通过 / 驳回 / 撤回）
+	Closed bool `json:"closed"`
+	Level  int  `json:"level"`
 	// AssigneeID 只看某人受理的
 	AssigneeID int64 `json:"assigneeId"`
 	// Overdue 只看已超时的

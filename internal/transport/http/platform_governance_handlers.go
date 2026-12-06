@@ -351,6 +351,7 @@ func governanceAppealQuery(c *gin.Context) platformdomain.AppealQuery {
 		Status:     strings.TrimSpace(c.Query("status")),
 		Keyword:    strings.TrimSpace(c.Query("keyword")),
 		Open:       strings.EqualFold(c.Query("open"), "true"),
+		Closed:     strings.EqualFold(c.Query("closed"), "true"),
 		Level:      queryInt(c, "level", 0),
 		AssigneeID: queryInt64(c, "assigneeId"),
 		Overdue:    strings.EqualFold(c.Query("overdue"), "true"),

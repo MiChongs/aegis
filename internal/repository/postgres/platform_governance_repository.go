@@ -865,6 +865,9 @@ func (r *Repository) ListGovernanceAppeals(ctx context.Context, query platformdo
 	if query.Open {
 		conditions = append(conditions, "p.status IN "+openAppealStatuses)
 	}
+	if query.Closed {
+		conditions = append(conditions, "p.status NOT IN "+openAppealStatuses)
+	}
 	if query.Level > 0 {
 		add("p.level = $%d", query.Level)
 	}

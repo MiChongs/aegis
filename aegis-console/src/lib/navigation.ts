@@ -327,9 +327,14 @@ export const navigationGroups: NavigationGroup[] = [
         summary: "冻结、封禁与申诉",
         permission: "platform:app:read",
         children: [
+          { title: "总览", tab: "overview" },
           { title: "应用", tab: "apps" },
+          { title: "案件", tab: "cases" },
           { title: "申诉", tab: "appeals" },
-          { title: "治理流水", tab: "actions" }
+          { title: "整改", tab: "notices" },
+          { title: "记分与计划", tab: "records" },
+          { title: "治理流水", tab: "actions" },
+          { title: "策略", tab: "settings" }
         ]
       }
     ]

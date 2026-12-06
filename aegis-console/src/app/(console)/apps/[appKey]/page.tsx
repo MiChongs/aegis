@@ -44,6 +44,7 @@ import { AppDeviceLimitPanel } from "@/components/apps/device-limit/app-device-l
 import { AppRegisterIPPanel } from "@/components/apps/register-ip/app-register-ip-panel";
 import { AppPasskeyPanel } from "@/components/apps/app-passkey-panel";
 import { AppCrashReportsPanel } from "@/components/apps/crash-reports/app-crash-reports-panel";
+import { AppGovernancePanel } from "@/components/apps/governance/app-governance-panel";
 import { AppListenTogetherPanel } from "@/components/apps/listen-together/app-listen-together-panel";
 import { AppMusicSectionPanel } from "@/components/music/music-section-panel";
 import { AppLeaderboardPanel } from "@/components/apps/leaderboard/app-leaderboard-panel";
@@ -196,6 +197,8 @@ function AppSectionPanel({ section, app, onDelete }: { section: string; app: App
       return <AppAuditPanel appKey={app.appKey} />;
     case "crash-reports":
       return <AppCrashReportsPanel appKey={app.appKey} />;
+    case "governance":
+      return <AppGovernancePanel appKey={app.appKey} />;
     case "listen-together":
       return <AppListenTogetherPanel appKey={app.appKey} />;
     case "music":

@@ -1,151 +1,69 @@
 "use client";
 
-import { useState } from "react";
-import { toast } from "sonner";
-import { ShieldAlert } from "lucide-react";
-import { ApiError } from "@/lib/api-client";
-import {
-  useAppGovernanceQuery,
-  useSubmitGovernanceAppealMutation,
-  useWithdrawGovernanceAppealMutation
-} from "@/lib/platform-governance-hooks";
-import type { GovernanceRestrictions, GovernanceState } from "@/lib/api/platform-governance";
+import Link from "next/link";
+import { ArrowRight, ClipboardList, MessageSquareWarning } from "lucide-react";
+import { AppealBadge, DeadlineTag, blockedLabels, isAppealOpen, stateMeta } from "@/components/governance/governance-kit";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { useAppGovernanceQuery } from "@/lib/platform-governance-hooks";
+import { cn } from "@/lib/utils";
 
 /**
- * 应用被平台治理时的横幅。
+ * 应用被平台治理或有待处理整改时的横幅。
  *
  * 为什么必须有这个东西：治理生效后，应用管理员看到的是一连串 403 ——
- * 登录不了、发不出信、改配置报错，却不知道发生了什么。这块横幅是他
- * 在控制台里唯一能读到「被怎么了、为什么、到什么时候、怎么申诉」的地方。
+ * 登录不了、发不出信、改配置报错，却不知道发生了什么。横幅一句话说清现状，
+ * 申诉、整改答复、记分与记录都在「平台治理」区块里。
  *
- * 正常状态下整个组件不渲染，不占版面。
+ * 正常且没有待处理整改时整个组件不渲染，不占版面。
  */
-
-const STATE_LABEL: Record<GovernanceState, string> = {
-  active: "正常",
-  restricted: "部分受限",
-  frozen: "冻结",
-  suspended: "停运",
-  banned: "封禁",
-  archived: "归档"
-};
-
-const CAPABILITY_LABEL: { field: keyof GovernanceRestrictions; label: string }[] = [
-  { field: "blockLogin", label: "登录" },
-  { field: "blockRegister", label: "注册" },
-  { field: "blockApi", label: "业务接口" },
-  { field: "blockPayment", label: "支付下单" },
-  { field: "blockStorage", label: "文件上传" },
-  { field: "blockNotification", label: "对外通知" },
-  { field: "blockAdminWrite", label: "管理端写操作" }
-];
-
-function formatDateTime(value?: string | null) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit"
-  }).format(date);
-}
-
 export function AppGovernanceNotice({ appKey }: { appKey?: string | null }) {
   const detailQuery = useAppGovernanceQuery(appKey ?? null);
-  const submitMutation = useSubmitGovernanceAppealMutation();
-  const withdrawMutation = useWithdrawGovernanceAppealMutation();
-  const [appealOpen, setAppealOpen] = useState(false);
-  const [content, setContent] = useState("");
-
   const detail = detailQuery.data;
-  if (!appKey || !detail || detail.governance.state === "active") {
-    return null;
-  }
+  if (!appKey || !detail) return null;
 
-  const { governance, pendingAppeal } = detail;
-  const blocked = CAPABILITY_LABEL.filter((item) => governance.restrictions[item.field]).map(
-    (item) => item.label
-  );
+  const { governance } = detail;
+  const pendingNotices = detail.notices.filter((item) => item.status === "open" || item.status === "overdue");
+  const active = governance.state === "active";
+  if (active && pendingNotices.length === 0 && detail.schedules.length === 0) return null;
 
-  const submit = async () => {
-    try {
-      await submitMutation.mutateAsync({ appKey, content });
-      toast.success("申诉已提交");
-      setContent("");
-      setAppealOpen(false);
-    } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "提交申诉失败");
-    }
-  };
-
-  const withdraw = async () => {
-    if (!pendingAppeal) return;
-    try {
-      await withdrawMutation.mutateAsync({ appKey, appealId: pendingAppeal.id });
-      toast.success("申诉已撤回");
-    } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "撤回申诉失败");
-    }
-  };
+  const meta = stateMeta(governance.state);
+  const blocked = blockedLabels(governance.restrictions);
+  const openAppeal = detail.appeals.find((item) => isAppealOpen(item.status));
 
   return (
-    <div className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4">
-      <div className="flex items-start gap-3">
-        <ShieldAlert className="mt-0.5 size-5 shrink-0 text-destructive" />
+    <div className={cn("flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center", active ? "border-amber-500/40 bg-amber-500/5" : "border-destructive/40 bg-destructive/5")}>
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <meta.icon className={cn("mt-0.5 size-5 shrink-0", active ? "text-amber-600" : "text-destructive")} />
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="text-sm font-medium text-foreground">
-            该应用已被平台{STATE_LABEL[governance.state] ?? governance.state}
-            {governance.endAt ? ` · 预计 ${formatDateTime(governance.endAt)} 恢复` : " · 需人工解除"}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium">
+            {active ? "平台对本应用有待处理事项" : `本应用已被平台${meta.label}`}
+            {!active ? governance.endAt ? <DeadlineTag value={governance.endAt} /> : <span className="text-xs font-normal text-muted-foreground">需平台解除</span> : null}
           </div>
-          {governance.reason ? (
-            <p className="text-sm text-muted-foreground">{governance.reason}</p>
-          ) : null}
-          {blocked.length > 0 ? (
-            <p className="text-xs text-muted-foreground">当前停用：{blocked.join(" · ")}</p>
-          ) : null}
+          {governance.reason ? <p className="line-clamp-2 text-sm text-muted-foreground">{governance.reason}</p> : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {blocked.length > 0 ? <span>停用：{blocked.join(" · ")}</span> : null}
+            {pendingNotices.length > 0 ? (
+              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                <ClipboardList className="size-3.5" />
+                {pendingNotices.length} 份整改待答复
+              </span>
+            ) : null}
+            {openAppeal ? (
+              <span className="inline-flex items-center gap-1">
+                <MessageSquareWarning className="size-3.5" />
+                申诉 <AppealBadge status={openAppeal.status} />
+              </span>
+            ) : null}
+            {detail.schedules.length > 0 ? <span>平台有 {detail.schedules.length} 项预约治理</span> : null}
+          </div>
         </div>
       </div>
-
-      {pendingAppeal ? (
-        <div className="rounded-md bg-background/60 p-3 text-xs text-muted-foreground">
-          申诉待处理 · {formatDateTime(pendingAppeal.createdAt)}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-2 h-6 px-2 text-xs"
-            onClick={withdraw}
-            disabled={withdrawMutation.isPending}
-          >
-            撤回
-          </Button>
-        </div>
-      ) : appealOpen ? (
-        <div className="space-y-2">
-          <Textarea
-            rows={3}
-            value={content}
-            onChange={(event) => setContent(event.target.value)}
-            placeholder="申诉理由（至少 10 字）"
-          />
-          <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setAppealOpen(false)}>
-              取消
-            </Button>
-            <Button size="sm" onClick={submit} disabled={submitMutation.isPending}>
-              {submitMutation.isPending ? "提交中…" : "提交申诉"}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <Button size="sm" variant="outline" onClick={() => setAppealOpen(true)}>
-          提交申诉
-        </Button>
-      )}
+      <Button asChild size="sm" variant={active ? "outline" : "default"} className="shrink-0 gap-1">
+        <Link href={`/apps/${encodeURIComponent(appKey)}?tab=governance`} scroll={false}>
+          治理中心
+          <ArrowRight className="size-3.5" />
+        </Link>
+      </Button>
     </div>
   );
 }
