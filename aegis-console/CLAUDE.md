@@ -20,6 +20,7 @@
 | Zod | ^4.4.3（表单校验） |
 | @xyflow/react | ^12.11.2（工作流画布、物品发放规则画布） |
 | react-resizable-panels | ^4.12.2（可拖拽分栏，远程函数工作台用；**v4 是新 API**，见下） |
+| sigma + graphology | 4.0.6 / 0.26.0（风控关系图，WebGL；@sigma/node-image、@sigma/node-border、@sigma/export-image，布局用 graphology-layout-forceatlas2 / noverlap，见「关系图画布」） |
 | Recharts | ^3.10.1（图表） |
 | MapLibre GL | ^6.2.0（地图，无 default export） |
 | three | ^0.185.1 |
@@ -1720,6 +1721,8 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `components/users/detail/user-security-tab.tsx` | 凭据矩阵 / 密码生命周期 / 2FA / Passkey / 登录绑定基线 |
 | `components/users/detail/user-assets-tab.tsx` | 积分经验 / 钱包与流水 / 会员与赠送 |
 | `components/users/detail/user-activity-tab.tsx` | 活动地图 / 活跃会话 / 登录记录 / 会话事件 / 风控评估 |
+| `components/users/detail/user-risk-tab.tsx` | 风控：顶部结论（等级、最高风险分、被拦、关联账号、名单，「处置」「解除」）+ 关系网络 + 五个子页签（`?sub=decisions\|network\|rules\|alerts\|events`），各块在 `detail/risk/` |
+| `components/risk/graph/risk-graph.tsx` | 关系图画布（sigma 4 + graphology，WebGL），见下方「关系图画布」 |
 | `components/users/detail/user-activity-map.tsx` | 活动地图（deck.gl ⋈ MapLibre）：活动点 / 密度热力 / 位移轨迹 |
 | `lib/geo/private-network.ts` | 内网 / 回环 / CGNAT 识别（"服务器地址"的判据） |
 | `lib/geo/server-location.ts` | 服务端端点位置，与攻击飞线图共用一份 |
@@ -1762,6 +1765,32 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 活动地图取的是**不带状态筛选**的登录样本（上限 100 条），与页面上那份「登录记录」分开查：
 共用一份的话，选了「仅失败」整张图就只剩失败点，看图的人会得出"这个人只在国外登录失败过"
 这种结论。会话那份则复用「活跃会话」面板的同一个 query key，不会多打一次请求。
+
+## 关系图画布（components/risk/graph/）
+
+用户详情「风控」与风控中心「关系网络」共用 `RiskGraph`，底层是 sigma 4（WebGL）+ graphology，布局用
+graphology-layout-forceatlas2 与 graphology-layout-noverlap。
+
+| 文件 | 职责 |
+|---|---|
+| `graph-model.ts` | 整理子图（折叠单人 IP、弱关系、网络类型）、关联归纳、节点与边的说法；颜色令牌 `KIND_TOKEN` / `NET_TOKEN` |
+| `graph-layout.ts` | 放射状初排 + ForceAtlas2 + noverlap；已有位置的点固定不动，只给新点找位置 |
+| `risk-graph.tsx` | sigma 实例（图元、样式规则、自定义状态 isActive / hasActive）、工具栏、图例筛选、悬停卡 |
+| `node-detail.tsx` / `relation-summary.tsx` | 选中点的说明、关联的人 |
+
+五条硬约束：
+
+1. **sigma 只能在浏览器里加载。** 模块求值时就用到浏览器 API，`risk-graph.tsx` 在 effect 里动态 `import("sigma")`
+   与图层包，类型只用 `import type`。实例在 `createRenderer()` 里建，类型靠构造参数推断（自定义状态与图元），
+   不要给 `new Sigma<…>` 写显式泛型，否则样式规则里的自定义状态与变量全部报类型错误。
+2. **颜色走 `globals.css` 的 `--risk-graph-*` 令牌**（浅色、深色两档）。WebGL 只认具体颜色，画布在创建时读令牌的计算值，
+   所以令牌只能写十六进制或 rgb，不能引用别的变量；主题切换时重建实例。DOM 里（图例、节点详情）用 `KIND_COLOR` /
+   `NET_COLOR`（`var(--risk-graph-*)`）。
+3. **sigma 会清空自己的容器。** 工具栏、图例、悬停卡放在画布容器的兄弟节点里，不要渲染进画布容器。
+4. **图例筛选只改显隐（`isHidden` 状态），不重建图、不重排；** 结构变化（展开 IP 历史、以别的点为中心）才重建，
+   并沿用已有位置。拖动过的点记住新位置。
+5. **页面里滚轮交给页面**（`gestureTarget: "shared"`，按住 Ctrl / ⌘ 滚轮缩放），全屏时改成 `"graph"`。
+   不用毛玻璃：叠层一律 `bg-card` / `bg-popover` 实色底。
 
 ## 地图底图：多供应商 + 跟随浏览器语言
 

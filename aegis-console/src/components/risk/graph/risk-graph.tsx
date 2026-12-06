@@ -1,58 +1,44 @@
 "use client";
 
 /**
- * 风控关系图画布（AntV G6 5）。
+ * 风控关系图画布（sigma 4 + graphology，WebGL）。
  *
- * 布局：辐射（默认，中心是主体，一跳、两跳各占一圈）/ 力导向 / 同心圆；
- * 交互：拖动平移、滚轮缩放、悬停高亮直接相连的点并淡化其余、单击查看说明、双击以它为中心展开、
- * 点「N 个 IP」展开 IP 历史；工具栏（适应窗口、缩放、布局、全屏、导出图片）与图例筛选是 React 叠层。
- * IP 点按网络类型上色，图例第二行按网络类型筛选 IP（共享出口、IPv6 线路、境内机房、境外代理、Tor、境外网络）。
+ * - 点：按类型上色（IP 点按网络类型），白色图标，已封禁描红边、中心点描前景色边、弱关系的 IP 变小变淡；
+ *   颜色全部来自 globals.css 的 --risk-graph-* 令牌，主题切换时重读。
+ * - 边：「用过」实线，弱关系的 IP 虚线，登录失败红色虚线。
+ * - 交互：悬停高亮直接相连的点并淡化其余、单击选中（同样高亮邻居）、双击以它为中心展开、
+ *   单击「N 个 IP」展开 IP 历史、拖动点调整位置；页面里滚轮交给页面，按住 Ctrl / ⌘ 滚轮缩放（全屏时直接缩放）。
+ * - 叠层：工具栏、图例筛选、悬停卡都是 React 元素，放在画布容器的兄弟节点里（sigma 销毁时会清空自己的容器）。
+ *
+ * sigma 在模块求值时就要用浏览器 API，所以在 effect 里动态加载（官方的 Next.js 接法）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { useTheme } from "next-themes";
-import type { Graph, GraphData, IElementEvent, NodeData, EdgeData } from "@antv/g6";
+import Graph from "graphology";
 import {
-  AppWindow, AtSign, BadgeCheck, Download, Globe, KeyRound, Layers, Mail, Maximize2, Minimize2, Network, Phone,
-  ScanSearch, Smartphone, User, Wallet, ZoomIn, ZoomOut, type LucideProps,
+  AppWindow, AtSign, BadgeCheck, Download, Globe, KeyRound, Layers, Mail, Maximize2, Minimize2, Network, Phone, RefreshCcw, ScanSearch,
+  Smartphone, User, Wallet, ZoomIn, ZoomOut, type LucideProps,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { GraphNode, Subgraph } from "@/lib/api/risk";
 import { cn } from "@/lib/utils";
 
 import {
-  KIND_COLOR, KIND_LABEL, KIND_ORDER, NET_COLOR, NET_LABEL, NET_ORDER, WEAK_COLOR, buildView, describe, describeEdge, failedDegree, ipNet,
-  isFailedLogin, peopleDegree, providerName, type IpNet, type ViewEdge, type ViewKind, type ViewNode,
+  KIND_COLOR, KIND_LABEL, KIND_ORDER, KIND_TOKEN, NET_COLOR, NET_LABEL, NET_ORDER, NET_TOKEN, buildView, describe, failedDegree, ipNet,
+  isFailedLogin, peopleDegree, type IpNet, type ViewEdge, type ViewKind, type ViewNode,
 } from "./graph-model";
-
-export type LayoutKind = "radial" | "force" | "concentric";
-
-const LAYOUTS: ReadonlyArray<{ value: LayoutKind; label: string }> = [
-  { value: "radial", label: "辐射" },
-  { value: "force", label: "力导向" },
-  { value: "concentric", label: "同心圆" },
-];
+import { layoutGraph, type LayoutEdgeAttrs, type LayoutNodeAttrs } from "./graph-layout";
 
 const ICONS: Record<ViewKind, ComponentType<LucideProps>> = {
   user: User, account: AtSign, device: Smartphone, ip: Globe, subnet: Network, phone: Phone, email: Mail,
   identity: BadgeCheck, payer: Wallet, passkey: KeyRound, client: AppWindow, ip_group: Layers,
 };
 
-const DANGER = "#ef4444";
-/** 登录失败的连线：红色虚线，与「用过」的实线分开 */
-const FAILED_COLOR = "#e11d48";
-const EDGE_COLOR: Record<string, string> = {
-  login_failed: FAILED_COLOR,
-  invited: "#f59e0b", uses_device: KIND_COLOR.device, registered_on: KIND_COLOR.device, uses_ip: KIND_COLOR.ip,
-  registered_from: KIND_COLOR.ip, bound_identity: KIND_COLOR.identity, has_phone: KIND_COLOR.phone, has_email: KIND_COLOR.email,
-  paid_with: KIND_COLOR.payer, account_of: KIND_COLOR.account, has_passkey: KIND_COLOR.passkey, authorized: KIND_COLOR.client,
-};
-
-/** lucide 图标转成白色 SVG 图片（G6 的节点图标用图片）；只在浏览器里生成一次 */
+/** lucide 图标转成 SVG 图片（节点里的图标层按 iconColor 着色，图片本身的颜色不重要）；只在浏览器里生成一次 */
 let iconCache: Record<ViewKind, string> | null = null;
 function lucideIcons(): Record<ViewKind, string> {
   if (iconCache) return iconCache;
@@ -63,7 +49,7 @@ function lucideIcons(): Record<ViewKind, string> {
       <div>
         {KIND_ORDER.map((k) => {
           const Icon = ICONS[k];
-          return <Icon key={k} data-kind={k} color="#ffffff" size={48} strokeWidth={2.2} />;
+          return <Icon key={k} data-kind={k} color="#ffffff" size={64} strokeWidth={2.25} />;
         })}
       </div>,
     );
@@ -79,47 +65,247 @@ function lucideIcons(): Record<ViewKind, string> {
   return out;
 }
 
-interface NodeMeta extends Record<string, unknown> {
-  view: ViewNode;
-}
-interface EdgeMeta extends Record<string, unknown> {
-  view: ViewEdge;
+/** 画布用到的颜色与字体：读 globals.css 令牌的计算值（WebGL 只认具体的颜色值） */
+interface Palette {
+  kind: Record<ViewKind, string>;
+  net: Record<IpNet, string>;
+  edge: string;
+  weak: string;
+  failed: string;
+  danger: string;
+  dim: string;
+  icon: string;
+  fg: string;
+  muted: string;
+  card: string;
+  font: string;
 }
 
+function readPalette(el: HTMLElement): Palette {
+  const cs = getComputedStyle(el);
+  const v = (name: string) => cs.getPropertyValue(name).trim();
+  return {
+    kind: Object.fromEntries(Object.entries(KIND_TOKEN).map(([k, t]) => [k, v(t)])) as Record<ViewKind, string>,
+    net: Object.fromEntries(Object.entries(NET_TOKEN).map(([k, t]) => [k, v(t)])) as Record<IpNet, string>,
+    edge: v("--risk-graph-edge"),
+    weak: v("--risk-graph-weak"),
+    failed: v("--risk-graph-failed"),
+    danger: v("--risk-graph-danger"),
+    dim: v("--risk-graph-dim"),
+    icon: v("--risk-graph-icon"),
+    fg: v("--foreground"),
+    muted: v("--muted-foreground"),
+    card: v("--card"),
+    font: v("--font-sans"),
+  };
+}
+
+const TRANSPARENT = "rgba(0, 0, 0, 0)";
+
+/** 点的大小（屏幕像素，itemSizesReference: "screen"） */
 function sizeOf(v: ViewNode) {
-  if (v.center) return 62;
-  if (v.weak) return 22;
+  if (v.center) return 15;
+  if (v.weak) return 5.5;
   switch (v.kind) {
     case "user":
-      return 40;
+      return 10;
     case "device":
-      return 34;
     case "ip_group":
-      return 38;
+      return 9;
     case "ip":
-      return 26;
+      return 7.5;
     default:
-      return 28;
+      return 8;
   }
 }
 
-function layoutOf(kind: LayoutKind, center: string, count: number) {
-  switch (kind) {
-    case "force":
-      return {
-        type: "d3-force",
-        link: { distance: (e: EdgeData) => ((e.data as EdgeMeta | undefined)?.view.weak ? 170 : 120), strength: 0.5 },
-        manyBody: { strength: count > 150 ? -260 : -420 },
-        collide: { radius: 40, strength: 0.9 },
-      };
-    case "concentric":
-      return { type: "concentric", sortBy: "rank", preventOverlap: true, nodeSize: 56, nodeSpacing: 14, maxLevelDiff: 1 };
-    default:
-      return {
-        type: "radial", focusNode: center, unitRadius: count > 120 ? 190 : 150, linkDistance: 170,
-        preventOverlap: true, nodeSize: 58, nodeSpacing: 12, strictRadial: false, maxPreventOverlapIteration: 300,
-      };
+type NodeAttrs = LayoutNodeAttrs & {
+  label: string;
+  color: string;
+  image: string;
+  iconColor: string;
+  borderSize: number;
+  borderColor: string;
+  forceLabel: boolean;
+};
+
+type EdgeAttrs = LayoutEdgeAttrs & {
+  size: number;
+  color: string;
+  bodyColor: string;
+  dashColor: string;
+  dashSize: number;
+  gapSize: number;
+};
+
+/** 整理好的点与边 → graphology 图（位置稍后由布局写入） */
+function toGraphology(nodes: ViewNode[], edges: ViewEdge[], p: Palette): Graph<NodeAttrs, EdgeAttrs> {
+  const icons = lucideIcons();
+  const g = new Graph<NodeAttrs, EdgeAttrs>({ multi: true, type: "directed" });
+  for (const v of nodes) {
+    const color = v.net ? p.net[v.net] : v.weak ? p.weak : p.kind[v.kind];
+    g.addNode(v.id, {
+      x: 0, y: 0, depth: v.depth, kind: v.kind,
+      size: sizeOf(v), label: v.label, color, image: icons[v.kind], iconColor: p.icon,
+      borderSize: v.banned ? 2.5 : v.center ? 2.5 : 0,
+      borderColor: v.banned ? p.danger : v.center ? p.fg : TRANSPARENT,
+      forceLabel: v.center || v.kind === "user" || v.kind === "ip_group",
+    });
   }
+  for (const e of edges) {
+    if (!g.hasNode(e.source) || !g.hasNode(e.target)) continue;
+    const failed = isFailedLogin(e);
+    const dashed = failed || e.weak;
+    const color = failed ? p.failed : e.weak ? p.weak : p.edge;
+    g.addDirectedEdgeWithKey(e.id, e.source, e.target, {
+      weight: e.weak || failed ? 0.25 : 1,
+      size: failed ? 1.2 : e.weak ? 0.8 : Math.min(3, 1 + Math.log10(Math.max(1, e.count)) * 0.8),
+      color,
+      bodyColor: dashed ? TRANSPARENT : color,
+      dashColor: color,
+      dashSize: dashed ? 4 : 0,
+      gapSize: dashed ? 3 : 0,
+    });
+  }
+  return g;
+}
+
+/** sigma 与图层包（动态加载，见文件头） */
+interface SigmaModules {
+  Sigma: typeof import("sigma").default;
+  rendering: typeof import("sigma/rendering");
+  layerImage: typeof import("@sigma/node-image").layerImage;
+  layerBorder: typeof import("@sigma/node-border").layerBorder;
+}
+
+async function loadSigma(): Promise<SigmaModules> {
+  const [{ default: Sigma }, rendering, { layerImage }, { layerBorder }] = await Promise.all([
+    import("sigma"), import("sigma/rendering"), import("@sigma/node-image"), import("@sigma/node-border"),
+  ]);
+  return { Sigma, rendering, layerImage, layerBorder };
+}
+
+/**
+ * 建 sigma 实例：图元（圆形、填色 + 图标 + 描边；边是实线层 + 虚线层）与样式规则。
+ * 自定义状态 isActive / hasActive 驱动高亮：有焦点时焦点与它的邻居照常显示，其余淡化。
+ */
+function createRenderer(m: SigmaModules, stage: HTMLElement, p: Palette) {
+  const { layerFill, layerPlain, layerDashed, pathLine, sdfCircle } = m.rendering;
+  return new m.Sigma(new Graph<NodeAttrs, EdgeAttrs>({ multi: true, type: "directed" }), stage, {
+    customNodeState: { isActive: false },
+    customEdgeState: { isActive: false },
+    customGraphState: { hasActive: false },
+    primitives: {
+      depthLayers: ["edges", "nodes", "topEdges", "topNodes"],
+      nodes: {
+        shapes: [sdfCircle()],
+        variables: {
+          image: { type: "string", default: "" },
+          iconColor: { type: "color", default: p.icon },
+          borderSize: { type: "number", default: 0 },
+          borderColor: { type: "color", default: TRANSPARENT },
+        },
+        layers: [
+          layerFill(),
+          m.layerImage({ drawingMode: "color", colorAttribute: "iconColor", padding: 0.24 }),
+          m.layerBorder({
+            borders: [
+              { size: { attribute: "borderSize" }, color: { attribute: "borderColor" }, mode: "pixels" },
+              { size: 0, color: TRANSPARENT, fill: true },
+            ],
+          }),
+        ],
+      },
+      edges: {
+        paths: [pathLine()],
+        variables: {
+          bodyColor: { type: "color", default: p.edge },
+          dashColor: { type: "color", default: p.edge },
+          dashSize: { type: "number", default: 0 },
+          gapSize: { type: "number", default: 0 },
+        },
+        layers: [
+          layerPlain({ color: { attribute: "bodyColor" } }),
+          layerDashed({ dashColor: { attribute: "dashColor" }, dashSize: { attribute: "dashSize" }, gapSize: { attribute: "gapSize" } }),
+        ],
+      },
+    },
+    styles: {
+      nodes: [
+        {
+          x: { attribute: "x" },
+          y: { attribute: "y" },
+          size: { attribute: "size" },
+          color: { attribute: "color" },
+          label: { attribute: "label" },
+          image: { attribute: "image" },
+          iconColor: { attribute: "iconColor" },
+          borderSize: { attribute: "borderSize" },
+          borderColor: { attribute: "borderColor" },
+          labelColor: p.fg,
+          labelSize: 12,
+          labelFont: p.font,
+          labelPosition: "below",
+          labelVisibility: "auto",
+          visibility: { whenState: "isHidden", then: "hidden", else: "visible" },
+          backdropVisibility: "hidden",
+          depth: "nodes",
+          cursor: "pointer",
+        },
+        { whenData: "forceLabel", then: { labelVisibility: "visible" } },
+        {
+          when: (_a, state, gs) => gs.hasActive && !state.isActive,
+          then: { color: p.dim, iconColor: p.card, borderColor: TRANSPARENT, labelVisibility: "hidden" },
+        },
+        { whenState: "isActive", then: { depth: "topNodes", labelVisibility: "visible" } },
+        { whenState: "isHovered", then: { depth: "topNodes", labelVisibility: "visible" } },
+        { whenState: "isDragged", then: { cursor: "grabbing", labelVisibility: "visible" } },
+      ],
+      edges: [
+        {
+          size: { attribute: "size" },
+          color: { attribute: "color" },
+          bodyColor: { attribute: "bodyColor" },
+          dashColor: { attribute: "dashColor" },
+          dashSize: { attribute: "dashSize" },
+          gapSize: { attribute: "gapSize" },
+          visibility: { whenState: "isHidden", then: "hidden", else: "visible" },
+          depth: "edges",
+        },
+        {
+          when: (_a, state, gs) => gs.hasActive && !state.isActive,
+          then: { bodyColor: (a) => (a.dashSize ? TRANSPARENT : p.dim), dashColor: p.dim },
+        },
+        { whenState: "isActive", then: { depth: "topEdges" } },
+      ],
+      stage: [{ whenState: "isDragging", then: { cursor: "grabbing" } }],
+    },
+    settings: {
+      itemSizesReference: "screen",
+      autoRescale: true,
+      enableNodeDrag: true,
+      stagePadding: 40,
+      labelRenderedSizeThreshold: 5,
+      labelDensity: 0.6,
+      minCameraRatio: 0.08,
+      maxCameraRatio: 6,
+      gestureTarget: "shared",
+      sharedGestureWheelMessage: "按住 Ctrl 再滚动缩放",
+      sharedGestureAppleWheelMessage: "按住 ⌘ 再滚动缩放",
+      sharedGestureTouchMessage: "用两根手指移动画布",
+      hideEdgesOnMove: false,
+    },
+  });
+}
+
+type Renderer = ReturnType<typeof createRenderer>;
+
+interface Hover {
+  id: string;
+  x: number;
+  y: number;
+  /** 画布宽度（事件发生时量的，悬停卡靠右时往左收） */
+  w: number;
 }
 
 export interface RiskGraphProps {
@@ -130,35 +316,35 @@ export interface RiskGraphProps {
   onSelect?: (node: GraphNode | null) => void;
   /** 双击：以它为中心展开 */
   onExpand?: (node: GraphNode) => void;
-  defaultLayout?: LayoutKind;
   className?: string;
 }
 
-interface Hover {
-  x: number;
-  y: number;
-  /** 画布宽度（事件发生时量的，提示框靠右时往左收） */
-  w: number;
-  title: string;
-  subtitle?: string;
-  lines: string[];
-}
-
-export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand, defaultLayout = "radial", className }: RiskGraphProps) {
+export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand, className }: RiskGraphProps) {
   const { resolvedTheme } = useTheme();
-  const dark = resolvedTheme === "dark";
   const wrapRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const g6 = useRef<Graph | null>(null);
-  const [ready, setReady] = useState(0);
-  const [layout, setLayout] = useState<LayoutKind>(defaultLayout);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [renderer, setRenderer] = useState<Renderer | null>(null);
+  const [palette, setPalette] = useState<Palette | null>(null);
   const [hidden, setHidden] = useState<Set<ViewKind>>(() => new Set());
   const [hiddenNets, setHiddenNets] = useState<Set<IpNet>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [hover, setHover] = useState<Hover | null>(null);
   const [full, setFull] = useState(false);
+  const [layoutRun, setLayoutRun] = useState(0);
+  // 已经排好的位置：结构变化（展开 IP 历史、以别的点为中心）时保留，只给新出现的点找位置
+  const positions = useRef(new Map<string, { x: number; y: number }>());
 
-  const view = useMemo(() => buildView(graph, hidden, expanded, hiddenNets), [graph, hidden, expanded, hiddenNets]);
+  // 结构：不受图例筛选影响（筛选只改点的显隐，不重排）
+  const view = useMemo(() => buildView(graph, new Set(), expanded, new Set()), [graph, expanded]);
+  const degree = useMemo(() => peopleDegree(graph), [graph]);
+  const failed = useMemo(() => failedDegree(graph), [graph]);
+  const byId = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph]);
+  const viewById = useMemo(() => new Map(view.nodes.map((n) => [n.id, n])), [view]);
+  const counts = useMemo(() => {
+    const m = new Map<ViewKind, number>();
+    for (const n of view.nodes) m.set(n.kind, (m.get(n.kind) ?? 0) + 1);
+    return m;
+  }, [view]);
   const netCounts = useMemo(() => {
     const m = new Map<IpNet, number>();
     for (const n of graph.nodes) {
@@ -167,301 +353,115 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
     }
     return m;
   }, [graph]);
-  const degree = useMemo(() => peopleDegree(graph), [graph]);
-  const failed = useMemo(() => failedDegree(graph), [graph]);
   const hasFailed = useMemo(() => view.edges.some(isFailedLogin), [view]);
-  const counts = useMemo(() => {
-    const m = new Map<ViewKind, number>();
-    for (const n of graph.nodes) m.set(n.kind, (m.get(n.kind) ?? 0) + 1);
-    return m;
-  }, [graph]);
 
-  // 回调与查找表放进 ref：G6 实例只建一次，事件里读最新值
-  const live = useRef({ view, onSelect, onExpand, degree, failed, nodes: new Map<string, ViewNode>(), edges: new Map<string, ViewEdge>() });
+  // 事件回调放进 ref：sigma 实例只建一次，事件里读最新值
+  const live = useRef({ onSelect, onExpand, byId, viewById });
   useEffect(() => {
-    live.current = {
-      view, onSelect, onExpand, degree, failed,
-      nodes: new Map(view.nodes.map((n) => [n.id, n])),
-      edges: new Map(view.edges.map((e) => [e.id, e])),
-    };
-  }, [view, onSelect, onExpand, degree, failed]);
-  // 进出全屏后画布换了尺寸，下一次尺寸变化时把整张图重新放进视口
-  const refitOnResize = useRef(false);
-  const fullRef = useRef(false);
+    live.current = { onSelect, onExpand, byId, viewById };
+  }, [onSelect, onExpand, byId, viewById]);
 
-  const palette = useMemo(
-    () => ({ fg: dark ? "#e5e7eb" : "#111827", muted: dark ? "#94a3b8" : "#6b7280", surface: dark ? "#0b0c10" : "#ffffff" }),
-    [dark],
-  );
-
-  // 建图（主题变化时重建）
+  // 建 sigma（主题变化时重建：样式规则里的颜色在创建时定下）
   useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
     let disposed = false;
-    let instance: Graph | null = null;
+    let instance: Renderer | null = null;
     let observer: ResizeObserver | null = null;
-    let frame = 0;
     (async () => {
-      const { Graph } = await import("@antv/g6");
-      const host = canvasRef.current;
-      if (disposed || !host) return;
-      const icons = lucideIcons();
-      const { fg, muted, surface } = palette;
-      instance = new Graph({
-        container: host,
-        // G6 的 autoResize 只听窗口 resize：进全屏时浏览器先发 resize、后切全屏，读到的还是旧尺寸，
-        // 侧栏收起、面板展开这类只改容器的变化也收不到。尺寸改由下面的 ResizeObserver 盯着容器本身
-        autoResize: false,
-        background: "transparent",
-        theme: dark ? "dark" : "light",
-        zoomRange: [0.15, 4],
-        animation: { duration: 400 },
-        node: {
-          type: "circle",
-          style: (d: NodeData) => {
-            const v = (d.data as NodeMeta).view;
-            // IP 点按网络类型上色（境内机房橙、境外代理紫、Tor 红……），其余按点的类型
-            const color = v.net ? NET_COLOR[v.net] : v.weak ? WEAK_COLOR : KIND_COLOR[v.kind];
-            const size = sizeOf(v);
-            return {
-              size,
-              fill: color,
-              fillOpacity: v.weak ? 0.55 : 1,
-              stroke: v.banned ? DANGER : v.weak ? WEAK_COLOR : surface,
-              lineWidth: v.banned ? 3 : v.center ? 3 : 1.5,
-              lineDash: v.weak ? [3, 2] : 0,
-              iconSrc: icons[v.kind],
-              iconWidth: size * 0.5,
-              iconHeight: size * 0.5,
-              labelText: v.label,
-              labelFill: v.banned ? DANGER : v.weak ? muted : fg,
-              labelFontSize: v.center ? 13 : 11,
-              labelFontWeight: v.center ? 600 : 400,
-              labelPlacement: "bottom",
-              labelMaxWidth: 150,
-              labelWordWrap: false,
-              labelBackground: true,
-              labelBackgroundFill: surface,
-              labelBackgroundOpacity: 0.82,
-              labelBackgroundRadius: 4,
-              labelPadding: [1, 4],
-              halo: v.center,
-              haloStroke: color,
-              haloLineWidth: 16,
-              haloStrokeOpacity: 0.2,
-              badges: v.badges.map((text, i) => ({
-                text,
-                placement: i === 0 ? ("right-top" as const) : ("left-top" as const),
-                fill: "#ffffff",
-                backgroundFill: text.includes("封禁") ? DANGER : text.startsWith("共享") || text === "机房" ? "#64748b" : "#f59e0b",
-              })),
-              badgeFontSize: 9,
-              badgePadding: [1, 4],
-            };
-          },
-          state: {
-            active: { halo: true, haloLineWidth: 10, haloStrokeOpacity: 0.28 },
-            inactive: { opacity: 0.16 },
-            selected: { halo: true, haloLineWidth: 18, haloStrokeOpacity: 0.38, stroke: fg, lineWidth: 3 },
-          },
-        },
-        edge: {
-          type: (d: EdgeData) => ((d.data as EdgeMeta).view.kind === "invited" ? "quadratic" : "line"),
-          style: (d: EdgeData) => {
-            const e = (d.data as EdgeMeta).view;
-            const failedLogin = isFailedLogin(e);
-            const color = failedLogin ? FAILED_COLOR : e.weak ? WEAK_COLOR : (EDGE_COLOR[e.kind] ?? (dark ? "#475569" : "#cbd5e1"));
-            const arrow = e.kind === "invited" || e.kind === "paid_with";
-            return {
-              stroke: color,
-              lineWidth: failedLogin ? 1.5 : e.weak ? 1 : Math.min(3.5, 1 + Math.log10(Math.max(1, e.count)) * 0.9),
-              strokeOpacity: failedLogin ? 0.85 : e.weak ? 0.45 : 0.6,
-              lineDash: failedLogin ? [6, 4] : e.weak || e.kind === "account_of" ? [4, 3] : 0,
-              endArrow: arrow,
-              endArrowSize: 8,
-              labelText: e.kind === "invited" ? "邀请" : failedLogin ? `登录失败 ${Math.max(e.count, 1)} 次` : undefined,
-              labelFill: failedLogin ? FAILED_COLOR : "#d97706",
-              labelFontSize: 10,
-              labelBackground: true,
-              labelBackgroundFill: surface,
-              labelBackgroundOpacity: 0.9,
-              labelPadding: [0, 3],
-            };
-          },
-          state: {
-            active: { strokeOpacity: 1, lineWidth: 2.5 },
-            inactive: { strokeOpacity: 0.06 },
-          },
-        },
-        behaviors: [
-          "drag-canvas",
-          "zoom-canvas",
-          "drag-element",
-          { type: "hover-activate", degree: 1, state: "active", inactiveState: "inactive" },
-        ],
-        plugins: [
-          {
-            type: "minimap",
-            key: "minimap",
-            size: [150, 96],
-            position: "right-bottom",
-            padding: 8,
-            // G6 只在创建小地图时按当时的画布尺寸算一次 left / top 像素值，之后画布变大小地图也不动，
-            // 会停在图中间压住节点。这里改成贴着容器右下角定位（containerStyle 在 G6 算出的位置之后合并）
-            containerStyle: {
-              left: "auto",
-              top: "auto",
-              right: "0",
-              bottom: "0",
-              border: `1px solid ${dark ? "#27272a" : "#e5e7eb"}`,
-              borderRadius: "10px",
-              background: surface,
-              margin: "10px",
-              overflow: "hidden",
-            },
-            maskStyle: { border: `1.5px solid ${KIND_COLOR.user}`, background: "rgba(99,102,241,0.08)", borderRadius: "4px" },
-          },
-        ],
-      });
+      const mods = await loadSigma();
+      if (disposed) return;
+      const p = readPalette(stage);
+      const sigma = createRenderer(mods, stage, p);
+      instance = sigma;
 
-      const pointOf = (e: IElementEvent) => {
-        const c = (e as unknown as { client?: { x: number; y: number } }).client;
-        const rect = host.getBoundingClientRect();
-        return { x: (c?.x ?? 0) - rect.left, y: (c?.y ?? 0) - rect.top, w: rect.width };
-      };
-      instance.on("node:pointerenter", (e: IElementEvent) => {
-        const v = live.current.nodes.get(e.target.id);
-        if (!v) return;
-        const { x, y, w } = pointOf(e);
-        if (v.kind === "ip_group") {
-          const ms = v.members ?? [];
-          const isp = new Map<string, number>();
-          for (const m of ms) {
-            const k = (m.props?.isp as string) || "未知运营商";
-            isp.set(k, (isp.get(k) ?? 0) + 1);
-          }
-          setHover({
-            x, y, w, title: v.label, subtitle: "只有这一位用户用过的 IP，点击展开",
-            lines: [[...isp].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${k} ${n} 个`).join("，")],
-          });
+      sigma.on("enterNode", ({ node, event }) => setHover({ id: node, x: event.x, y: event.y, w: stage.clientWidth }));
+      sigma.on("leaveNode", () => setHover(null));
+      sigma.on("clickNode", ({ node }) => {
+        const v = live.current.viewById.get(node);
+        if (v?.kind === "ip_group") {
+          setExpanded((prev) => new Set(prev).add(node.slice("grp:".length)));
           return;
         }
-        if (!v.node) return;
-        const d = describe(v.node, live.current.degree.get(v.id) ?? 0, live.current.failed.get(v.id) ?? 0);
-        setHover({ x, y, w, title: d.title, subtitle: d.subtitle, lines: d.facts.slice(0, 5).map((f) => `${f.label}：${f.value}`) });
+        live.current.onSelect?.(live.current.byId.get(node) ?? null);
       });
-      instance.on("edge:pointerenter", (e: IElementEvent) => {
-        const ed = live.current.edges.get(e.target.id);
-        if (!ed) return;
-        const { x, y, w } = pointOf(e);
-        const name = (id: string) => live.current.nodes.get(id)?.label ?? id;
-        setHover({ x, y, w, title: describeEdge(ed, name(ed.source), name(ed.target)), lines: [] });
+      sigma.on("doubleClickNode", (e) => {
+        e.preventSigmaDefault();
+        const n = live.current.byId.get(e.node);
+        if (n) live.current.onExpand?.(n);
       });
-      const leave = () => setHover(null);
-      instance.on("node:pointerleave", leave);
-      instance.on("edge:pointerleave", leave);
-      instance.on("canvas:pointerleave", leave);
-      instance.on("node:click", (e: IElementEvent) => {
-        const v = live.current.nodes.get(e.target.id);
-        if (!v) return;
-        if (v.kind === "ip_group") {
-          const owner = v.id.slice(4);
-          setExpanded((prev) => new Set(prev).add(owner));
-          return;
-        }
-        live.current.onSelect?.(v.node ?? null);
+      sigma.on("clickStage", () => live.current.onSelect?.(null));
+      // 拖动点以后记住新位置：之后展开、筛选都不把它拉回去
+      sigma.on("upNode", ({ node }) => {
+        const g = sigma.getGraph();
+        if (g.hasNode(node)) positions.current.set(node, { x: g.getNodeAttribute(node, "x"), y: g.getNodeAttribute(node, "y") });
       });
-      instance.on("node:dblclick", (e: IElementEvent) => {
-        const v = live.current.nodes.get(e.target.id);
-        if (v?.node && !v.center) live.current.onExpand?.(v.node);
-      });
-      instance.on("canvas:click", () => live.current.onSelect?.(null));
 
-      if (disposed) {
-        instance.destroy();
-        return;
-      }
-      g6.current = instance;
-      setReady((n) => n + 1);
-
-      // 容器尺寸一变（全屏、侧栏收起、窗口缩放）就按容器的新尺寸重设画布，同一帧里只做一次
-      const graph = instance;
-      observer = new ResizeObserver(() => {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => {
-          if (disposed) return;
-          graph.resize();
-          if (refitOnResize.current) {
-            refitOnResize.current = false;
-            void graph.fitView();
-          }
-        });
-      });
-      observer.observe(host);
+      observer = new ResizeObserver(() => sigma.resize(true));
+      observer.observe(stage);
+      setPalette(p);
+      setRenderer(sigma);
     })();
     return () => {
       disposed = true;
       observer?.disconnect();
-      cancelAnimationFrame(frame);
-      g6.current = null;
-      instance?.destroy();
+      instance?.kill();
+      setRenderer(null);
     };
-  }, [dark, palette]);
+  }, [resolvedTheme]);
 
-  // 数据或布局变化：换数据重新布局
+  // 结构或主题变化：重建 graphology 图，沿用已有位置
   useEffect(() => {
-    const instance = g6.current;
-    if (!instance || !ready) return;
-    const rank = (v: ViewNode) => (v.center ? 100 : 100 - v.depth * 20 - (v.kind === "user" ? 0 : 5));
-    const data: GraphData = {
-      nodes: view.nodes.map((v) => ({ id: v.id, data: { view: v, rank: rank(v) } satisfies NodeMeta & { rank: number } })),
-      edges: view.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, data: { view: e } satisfies EdgeMeta })),
-    };
-    instance.setLayout(layoutOf(layout, graph.center, view.nodes.length) as Parameters<Graph["setLayout"]>[0]);
-    instance.setData(data);
-    let cancelled = false;
-    instance.render().then(() => {
-      if (!cancelled) void instance.fitView({ when: "always", direction: "both" }, false);
+    if (!renderer || !palette) return;
+    const g = toGraphology(view.nodes, view.edges, palette);
+    layoutGraph(g as unknown as Graph<LayoutNodeAttrs, LayoutEdgeAttrs>, graph.center, positions.current);
+    const next = new Map<string, { x: number; y: number }>();
+    g.forEachNode((id, a) => next.set(id, { x: a.x, y: a.y }));
+    positions.current = next;
+    renderer.setGraph(g);
+  }, [renderer, palette, view, graph.center, layoutRun]);
+
+  // 图例筛选：只改显隐
+  useEffect(() => {
+    if (!renderer) return;
+    const g = renderer.getGraph();
+    const hiddenNodes = new Set<string>();
+    g.forEachNode((id) => {
+      const v = viewById.get(id);
+      if (!v || v.center) return;
+      if (hidden.has(v.kind) || (v.kind === "ip_group" && hidden.has("ip")) || (v.net && hiddenNets.has(v.net))) hiddenNodes.add(id);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [view, layout, ready, graph.center]);
+    g.forEachNode((id) => renderer.setNodeState(id, { isHidden: hiddenNodes.has(id) }));
+    g.forEachEdge((id, _a, s, t) => renderer.setEdgeState(id, { isHidden: hiddenNodes.has(s) || hiddenNodes.has(t) }));
+  }, [renderer, viewById, hidden, hiddenNets, view]);
 
-  // 选中态
+  // 高亮：悬停的点优先，其次是选中的点；都没有时全部正常显示
   useEffect(() => {
-    const instance = g6.current;
-    if (!instance || !ready) return;
-    const states: Record<string, string[]> = {};
-    for (const n of view.nodes) states[n.id] = n.id === selectedId ? ["selected"] : [];
-    try {
-      void instance.setElementState(states, false);
-    } catch {
-      // 渲染中途切换数据时元素可能还不在：下一次选中再设
+    if (!renderer) return;
+    const g = renderer.getGraph();
+    const focus = hover?.id ?? (selectedId && g.hasNode(selectedId) ? selectedId : null);
+    const active = new Set<string>();
+    if (focus && g.hasNode(focus)) {
+      active.add(focus);
+      for (const n of g.neighbors(focus)) active.add(n);
     }
-  }, [selectedId, view, ready]);
+    g.forEachNode((id) => renderer.setNodeState(id, { isActive: active.has(id) }));
+    g.forEachEdge((id, _a, s, t) => renderer.setEdgeState(id, { isActive: active.has(s) && active.has(t) && (s === focus || t === focus) }));
+    renderer.setGraphState({ hasActive: active.size > 0 });
+  }, [renderer, hover, selectedId, view]);
 
+  // 全屏：全屏时滚轮直接缩放，退出后滚轮还给页面
   useEffect(() => {
-    const onChange = () => {
-      const mine = document.fullscreenElement === wrapRef.current;
-      if (mine !== fullRef.current) refitOnResize.current = true;
-      fullRef.current = mine;
-      setFull(mine);
-    };
+    const onChange = () => setFull(document.fullscreenElement === wrapRef.current);
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
+  useEffect(() => {
+    renderer?.setSetting("gestureTarget", full ? "graph" : "shared");
+  }, [renderer, full]);
 
-  const toggleKind = useCallback((k: ViewKind) => {
-    setHidden((prev) => {
-      const next = new Set(prev);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      return next;
-    });
-  }, []);
-
-  const toggleNet = useCallback((k: IpNet) => {
-    setHiddenNets((prev) => {
+  const toggle = useCallback(<T,>(set: (fn: (prev: Set<T>) => Set<T>) => void, k: T) => {
+    set((prev) => {
       const next = new Set(prev);
       if (next.has(k)) next.delete(k);
       else next.add(k);
@@ -470,122 +470,104 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
   }, []);
 
   const exportPng = async () => {
-    const instance = g6.current;
-    if (!instance) return;
-    const url = await instance.toDataURL({ mode: "overall", type: "image/png" });
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "关系图.png";
-    a.click();
+    if (!renderer || !palette) return;
+    const { downloadAsPNG } = await import("@sigma/export-image");
+    // 导出包的参数是不带泛型的 Sigma，自定义状态与图元的类型对不上，运行时只用到公开方法
+    await downloadAsPNG(renderer as unknown as Parameters<typeof downloadAsPNG>[0], { fileName: "关系图", backgroundColor: palette.card });
   };
 
-  const legend = KIND_ORDER.filter((k) => k === "ip_group" ? view.groups > 0 : counts.has(k));
-  const groupedOwners = view.nodes.filter((n) => n.kind === "ip_group").length;
+  const relayout = () => {
+    positions.current = new Map();
+    setLayoutRun((n) => n + 1);
+    void renderer?.getCamera().reset({ duration: 300 });
+  };
+
+  const legend = KIND_ORDER.filter((k) => counts.has(k) && k !== "subnet");
+  const hoverNode = hover ? byId.get(hover.id) : undefined;
+  const hoverView = hover ? viewById.get(hover.id) : undefined;
+  const hoverInfo = hoverNode ? describe(hoverNode, degree.get(hoverNode.id) ?? 0, failed.get(hoverNode.id) ?? 0) : null;
 
   return (
-    <div ref={wrapRef} className={cn("relative overflow-hidden rounded-xl bg-background", full && "rounded-none", className)} style={{ height: full ? "100vh" : height }}>
-      <div ref={canvasRef} className="absolute inset-0" />
-
-      {/* 图例：点一下隐藏 / 显示这一类 */}
-      <div className="pointer-events-none absolute top-3 left-3 flex max-w-[70%] flex-wrap gap-1.5">
-        {legend.map((k) => {
-          const off = hidden.has(k);
-          const n = k === "ip_group" ? groupedOwners : counts.get(k) ?? 0;
-          return (
-            <button
-              key={k}
-              type="button"
-              onClick={() => toggleKind(k)}
-              className={cn(
-                "pointer-events-auto inline-flex items-center gap-1.5 rounded-full border bg-background/85 px-2.5 py-1 text-xs backdrop-blur transition-colors hover:bg-muted",
-                off && "text-muted-foreground line-through opacity-60",
-              )}
-            >
-              <span className="size-2.5 rounded-full" style={{ background: KIND_COLOR[k] }} />
-              {KIND_LABEL[k]}
-              <span className="text-muted-foreground tabular-nums">{n}</span>
-            </button>
-          );
-        })}
-        {/* 网络类型：只作用于 IP 点，点一下隐藏 / 显示这一类 IP */}
-        {!hidden.has("ip") && netCounts.size > 0 ? (
-          <div className="flex w-full flex-wrap gap-1.5">
-            {NET_ORDER.filter((k) => netCounts.has(k)).map((k) => {
-              const off = hiddenNets.has(k);
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => toggleNet(k)}
-                  className={cn(
-                    "pointer-events-auto inline-flex items-center gap-1.5 rounded-full border bg-background/85 px-2.5 py-1 text-xs backdrop-blur transition-colors hover:bg-muted",
-                    off && "text-muted-foreground line-through opacity-60",
-                  )}
-                >
-                  <span className="size-2.5 rounded-sm" style={{ background: NET_COLOR[k] }} />
-                  {NET_LABEL[k]}
-                  <span className="text-muted-foreground tabular-nums">{netCounts.get(k)}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-        {hasFailed ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border bg-background/85 px-2.5 py-1 text-xs backdrop-blur">
-            <span className="w-4 border-t-2 border-dashed" style={{ borderColor: FAILED_COLOR }} />
-            登录失败
-            <span className="text-muted-foreground">不代表本人用过</span>
-          </span>
-        ) : null}
-      </div>
+    <div
+      ref={wrapRef}
+      className={cn("relative overflow-hidden rounded-xl bg-card", full && "rounded-none", className)}
+      style={{ height: full ? "100vh" : height }}
+    >
+      <div ref={stageRef} className="absolute inset-0" />
 
       {/* 工具栏 */}
       <TooltipProvider delayDuration={300}>
-      <div className="absolute top-3 right-3 flex items-center gap-1 rounded-lg border bg-background/85 p-1 backdrop-blur">
-        <Select value={layout} onValueChange={(v) => setLayout(v as LayoutKind)}>
-          <SelectTrigger size="sm" className="h-7 w-[92px] border-0 shadow-none"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {LAYOUTS.map((l) => <SelectItem key={l.value} value={l.value}>{l.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <ToolButton label="适应窗口" onClick={() => void g6.current?.fitView()}><ScanSearch className="size-4" /></ToolButton>
-        <ToolButton label="放大" onClick={() => void g6.current?.zoomBy(1.25)}><ZoomIn className="size-4" /></ToolButton>
-        <ToolButton label="缩小" onClick={() => void g6.current?.zoomBy(0.8)}><ZoomOut className="size-4" /></ToolButton>
-        <ToolButton label="导出图片" onClick={() => void exportPng()}><Download className="size-4" /></ToolButton>
-        <ToolButton
-          label={full ? "退出全屏" : "全屏"}
-          onClick={() => (full ? void document.exitFullscreen() : void wrapRef.current?.requestFullscreen())}
-        >
-          {full ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-        </ToolButton>
-      </div>
+        <div className="absolute top-3 right-3 flex flex-col gap-1 rounded-lg border bg-card p-1">
+          <ToolButton label="适应窗口" onClick={() => void renderer?.getCamera().reset({ duration: 300 })}><ScanSearch /></ToolButton>
+          <ToolButton label="放大" onClick={() => void renderer?.getCamera().zoomIn({ duration: 200 })}><ZoomIn /></ToolButton>
+          <ToolButton label="缩小" onClick={() => void renderer?.getCamera().zoomOut({ duration: 200 })}><ZoomOut /></ToolButton>
+          <ToolButton label="重新布局" onClick={relayout}><RefreshCcw /></ToolButton>
+          <ToolButton label="导出图片" onClick={() => void exportPng()}><Download /></ToolButton>
+          <ToolButton
+            label={full ? "退出全屏" : "全屏"}
+            onClick={() => (full ? void document.exitFullscreen() : void wrapRef.current?.requestFullscreen())}
+          >
+            {full ? <Minimize2 /> : <Maximize2 />}
+          </ToolButton>
+        </div>
       </TooltipProvider>
 
-      {expanded.size > 0 ? (
-        <div className="absolute bottom-3 left-3">
-          <Button size="sm" variant="outline" className="h-7 bg-background/85 backdrop-blur" onClick={() => setExpanded(new Set())}>
-            <Layers className="size-3.5" />
-            收起 IP 历史
-          </Button>
-        </div>
-      ) : (
-        <p className="pointer-events-none absolute bottom-3 left-3 max-w-[60%] text-xs text-muted-foreground">
-          拖动平移，滚轮缩放，悬停看关系，单击看说明，双击以它为中心展开
-        </p>
-      )}
-
-      {hover ? (
-        <div
-          className="pointer-events-none absolute z-10 max-w-72 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
-          style={{ left: Math.max(8, Math.min(hover.x + 14, hover.w - 300)), top: hover.y + 14 }}
-        >
-          <div className="font-medium break-all">{hover.title}</div>
-          {hover.subtitle ? <div className="mt-0.5 text-muted-foreground">{hover.subtitle}</div> : null}
-          {hover.lines.filter(Boolean).length ? (
-            <ul className="mt-1.5 space-y-0.5">
-              {hover.lines.filter(Boolean).map((l) => <li key={l} className="text-muted-foreground">{l}</li>)}
-            </ul>
+      {/* 图例：点一下隐藏 / 显示这一类；第二行按网络类型筛 IP */}
+      <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-5rem)] flex-col gap-1.5 rounded-lg border bg-card p-2">
+        <div className="flex flex-wrap gap-1">
+          {legend.map((k) => (
+            <LegendChip key={k} color={KIND_COLOR[k]} off={hidden.has(k)} onClick={() => toggle(setHidden, k)}>
+              {KIND_LABEL[k]}
+              <span className="text-muted-foreground tabular-nums">{counts.get(k)}</span>
+            </LegendChip>
+          ))}
+          {hasFailed ? (
+            <span className="inline-flex items-center gap-1.5 px-1.5 text-xs text-muted-foreground">
+              <span className="w-4 border-t-2 border-dashed" style={{ borderColor: "var(--risk-graph-failed)" }} />
+              登录失败
+            </span>
           ) : null}
+        </div>
+        {!hidden.has("ip") && netCounts.size ? (
+          <div className="flex flex-wrap gap-1 border-t pt-1.5">
+            {NET_ORDER.filter((k) => netCounts.has(k)).map((k) => (
+              <LegendChip key={k} color={NET_COLOR[k]} square off={hiddenNets.has(k)} onClick={() => toggle(setHiddenNets, k)}>
+                {NET_LABEL[k]}
+                <span className="text-muted-foreground tabular-nums">{netCounts.get(k)}</span>
+              </LegendChip>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* 悬停卡 */}
+      {hover && hoverInfo ? (
+        <div
+          className="pointer-events-none absolute z-10 w-64 rounded-lg border bg-popover p-3 text-popover-foreground"
+          style={{
+            left: Math.max(8, Math.min(hover.x + 14, hover.w - 270)),
+            top: Math.max(8, hover.y - 12),
+          }}
+        >
+          <div className="truncate text-sm font-medium">{hoverInfo.title}</div>
+          <div className="truncate text-xs text-muted-foreground">{hoverInfo.subtitle}</div>
+          {hoverInfo.facts.length ? (
+            <dl className="mt-2 space-y-1 text-xs">
+              {hoverInfo.facts.slice(0, 4).map((f) => (
+                <div key={f.label} className="grid grid-cols-[64px_minmax(0,1fr)] gap-2">
+                  <dt className="text-muted-foreground">{f.label}</dt>
+                  <dd className="truncate">{f.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+        </div>
+      ) : hover && hoverView?.kind === "ip_group" ? (
+        <div
+          className="pointer-events-none absolute z-10 rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground"
+          style={{ left: hover.x + 14, top: Math.max(8, hover.y - 12) }}
+        >
+          {hoverView.label}，单击展开
         </div>
       ) : null}
     </div>
@@ -596,14 +578,30 @@ function ToolButton({ label, onClick, children }: { label: string; onClick: () =
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button size="icon" variant="ghost" className="size-7" onClick={onClick} aria-label={label}>{children}</Button>
+        <Button size="icon" variant="ghost" className="size-8 [&_svg]:size-4" onClick={onClick} aria-label={label}>
+          {children}
+        </Button>
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent side="left">{label}</TooltipContent>
     </Tooltip>
   );
 }
 
-/** 第三方账号的显示名（摘要卡片用） */
-export function identityLabel(n: GraphNode) {
-  return `${providerName(String(n.props?.provider ?? ""))} ${String(n.props?.nickname ?? "")}`.trim();
+function LegendChip({ color, off, square, onClick, children }: {
+  color: string; off: boolean; square?: boolean; onClick: () => void; children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={!off}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs transition-colors hover:bg-muted",
+        off && "text-muted-foreground line-through opacity-55",
+      )}
+    >
+      <span className={cn("size-2.5", square ? "rounded-sm" : "rounded-full")} style={{ background: color }} />
+      {children}
+    </button>
+  );
 }

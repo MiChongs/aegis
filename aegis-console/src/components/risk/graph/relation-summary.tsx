@@ -79,7 +79,7 @@ export function RelationList({
 }) {
   const [all, setAll] = useState(false);
   if (!relations.length) {
-    return <p className="px-1 text-sm text-muted-foreground">没有发现与其他用户的关联。</p>;
+    return <p className="px-1 text-sm text-muted-foreground">暂无关联</p>;
   }
   const shown = all ? relations : relations.slice(0, 8);
   return (

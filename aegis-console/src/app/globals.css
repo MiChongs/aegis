@@ -319,6 +319,32 @@
   --edge-text-background: #ffffff;
   --edge-text-color: #374151;
 
+  /* 风控关系图（sigma 用 WebGL 画，读这些令牌的计算值；只能写十六进制或 rgb，不能引用别的变量） */
+  --risk-graph-user: #6366f1;
+  --risk-graph-account: #8b5cf6;
+  --risk-graph-device: #0ea5e9;
+  --risk-graph-ip: #10b981;
+  --risk-graph-subnet: #14b8a6;
+  --risk-graph-phone: #f59e0b;
+  --risk-graph-email: #ec4899;
+  --risk-graph-identity: #2563eb;
+  --risk-graph-payer: #d97706;
+  --risk-graph-passkey: #059669;
+  --risk-graph-client: #7c3aed;
+  --risk-graph-ip-group: #34d399;
+  --risk-graph-net-shared: #a1a1aa;
+  --risk-graph-net-line: #10b981;
+  --risk-graph-net-idc: #f97316;
+  --risk-graph-net-proxy: #a78bfa;
+  --risk-graph-net-tor: #dc2626;
+  --risk-graph-net-overseas: #0891b2;
+  --risk-graph-edge: #d4d4d8;
+  --risk-graph-weak: #a1a1aa;
+  --risk-graph-failed: #e11d48;
+  --risk-graph-danger: #dc2626;
+  --risk-graph-dim: #e4e4e7;
+  --risk-graph-icon: #ffffff;
+
   /* 登录页右侧品牌文案 —— 给文字一层微halo，抗磨砂颗粒的视觉噪声干扰
      浅色模式：白底 grain 柔和，加极轻白 halo + 暗色描边感即可 */
   --login-brand-shadow: 0 0 8px rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.08);
@@ -400,6 +426,32 @@
   --edge-path-color: #52525b;
   --edge-text-background: #18181b;
   --edge-text-color: #d4d4d8;
+
+  /* 风控关系图 · 深色模式 */
+  --risk-graph-user: #818cf8;
+  --risk-graph-account: #a78bfa;
+  --risk-graph-device: #38bdf8;
+  --risk-graph-ip: #34d399;
+  --risk-graph-subnet: #2dd4bf;
+  --risk-graph-phone: #fbbf24;
+  --risk-graph-email: #f472b6;
+  --risk-graph-identity: #60a5fa;
+  --risk-graph-payer: #f59e0b;
+  --risk-graph-passkey: #10b981;
+  --risk-graph-client: #a78bfa;
+  --risk-graph-ip-group: #6ee7b7;
+  --risk-graph-net-shared: #71717a;
+  --risk-graph-net-line: #34d399;
+  --risk-graph-net-idc: #fb923c;
+  --risk-graph-net-proxy: #c4b5fd;
+  --risk-graph-net-tor: #f87171;
+  --risk-graph-net-overseas: #22d3ee;
+  --risk-graph-edge: #3f3f46;
+  --risk-graph-weak: #52525b;
+  --risk-graph-failed: #fb7185;
+  --risk-graph-danger: #f87171;
+  --risk-graph-dim: #27272a;
+  --risk-graph-icon: #ffffff;
 
   /* 登录页右侧品牌文案 · 深色模式
      颗粒 + 高饱和蓝底下，单靠 muted-foreground 会被磨砂吞掉；

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { GraphNode } from "@/lib/api/risk";
 import { cn } from "@/lib/utils";
 
-import { KIND_COLOR, describe, isBanned, isWeakIP } from "./graph-model";
+import { KIND_COLOR, NET_COLOR, WEAK_COLOR, describe, ipNet, isBanned, isWeakIP } from "./graph-model";
 
 /** 用户点 ID 是 u:<应用>:<用户> */
 export function parseUserVid(id: string) {
@@ -32,6 +32,7 @@ export function NodeDetail({
   const d = describe(node, degree, failed);
   const banned = isBanned(node);
   const weak = isWeakIP(node);
+  const net = ipNet(node);
   const user = node.kind === "user" ? parseUserVid(node.id) : null;
   const sameApp = user && appId !== undefined && user.app === appId;
   return (
@@ -39,7 +40,10 @@ export function NodeDetail({
       <div className="flex items-start gap-3">
         <span
           className="mt-0.5 size-9 shrink-0 rounded-full ring-4 ring-background"
-          style={{ background: weak ? "#94a3b8" : KIND_COLOR[node.kind], boxShadow: banned ? "0 0 0 2px #ef4444" : undefined }}
+          style={{
+            background: weak ? WEAK_COLOR : net ? NET_COLOR[net] : KIND_COLOR[node.kind],
+            boxShadow: banned ? "0 0 0 2px var(--risk-graph-danger)" : undefined,
+          }}
         />
         <div className="min-w-0 flex-1">
           <div className={cn("truncate text-sm font-semibold", banned && "text-red-600 dark:text-red-400")}>{d.title}</div>

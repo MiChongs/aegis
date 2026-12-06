@@ -47,15 +47,21 @@ export const KIND_LABEL: Record<ViewKind, string> = {
   identity: "第三方账号", payer: "付款账号", passkey: "通行密钥", client: "授权应用", ip_group: "IP 历史",
 };
 
-export const KIND_COLOR: Record<ViewKind, string> = {
-  user: "#6366f1", account: "#8b5cf6", device: "#0ea5e9", ip: "#10b981", subnet: "#14b8a6", phone: "#f59e0b",
-  email: "#ec4899", identity: "#2563eb", payer: "#d97706", passkey: "#059669", client: "#7c3aed", ip_group: "#34d399",
+/** 点类型的颜色令牌（globals.css 的 --risk-graph-*，浅色深色两档）；DOM 里用 KIND_COLOR，画布读令牌的计算值 */
+export const KIND_TOKEN: Record<ViewKind, string> = {
+  user: "--risk-graph-user", account: "--risk-graph-account", device: "--risk-graph-device", ip: "--risk-graph-ip",
+  subnet: "--risk-graph-subnet", phone: "--risk-graph-phone", email: "--risk-graph-email", identity: "--risk-graph-identity",
+  payer: "--risk-graph-payer", passkey: "--risk-graph-passkey", client: "--risk-graph-client", ip_group: "--risk-graph-ip-group",
 };
+
+export const KIND_COLOR = Object.fromEntries(
+  Object.entries(KIND_TOKEN).map(([k, token]) => [k, `var(${token})`]),
+) as Record<ViewKind, string>;
 
 /** 图例与筛选的顺序 */
 export const KIND_ORDER: ViewKind[] = ["user", "account", "device", "ip", "ip_group", "identity", "phone", "email", "payer", "passkey", "client", "subnet"];
 
-export const WEAK_COLOR = "#94a3b8";
+export const WEAK_COLOR = "var(--risk-graph-weak)";
 
 /** 关系的说法：「A 使用设备 B」 */
 export const EDGE_VERB: Record<string, string> = {
@@ -103,9 +109,14 @@ export const NET_LABEL: Record<IpNet, string> = {
   shared: "共享出口", line: "IPv6 线路", idc: "境内机房", proxy: "境外代理", tor: "Tor", overseas: "境外网络",
 };
 
-export const NET_COLOR: Record<IpNet, string> = {
-  shared: "#94a3b8", line: "#10b981", idc: "#f97316", proxy: "#a78bfa", tor: "#dc2626", overseas: "#0891b2",
+export const NET_TOKEN: Record<IpNet, string> = {
+  shared: "--risk-graph-net-shared", line: "--risk-graph-net-line", idc: "--risk-graph-net-idc", proxy: "--risk-graph-net-proxy",
+  tor: "--risk-graph-net-tor", overseas: "--risk-graph-net-overseas",
 };
+
+export const NET_COLOR = Object.fromEntries(
+  Object.entries(NET_TOKEN).map(([k, token]) => [k, `var(${token})`]),
+) as Record<IpNet, string>;
 
 /** 网络类型的说明（节点详情「网络类型」一行） */
 const NET_NOTE: Record<IpNet, string> = {
