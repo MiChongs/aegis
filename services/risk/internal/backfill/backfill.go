@@ -56,8 +56,10 @@ type Progress struct {
 	HostingIPs   int64 `json:"hostingIps"` // 标成机房 / 云主机出口的 IP 数
 	SharedIPs    int64 `json:"sharedIps"`  // 标成共享出口的 IP 数
 	// FailedOnlyEdges 以前把登录失败也记成「用过」的设备 / IP 边：这些端点之间只有失败记录，回灌末尾删掉
-	FailedOnlyEdges int64  `json:"failedOnlyEdges"`
-	Error           string `json:"error,omitempty"`
+	FailedOnlyEdges int64 `json:"failedOnlyEdges"`
+	// StaleAccounts 不对应任何现有用户名的登录名点（第三方昵称、输入的号码 / 邮箱、改名前的旧名），回灌末尾删掉
+	StaleAccounts int64  `json:"staleAccounts"`
+	Error         string `json:"error,omitempty"`
 }
 
 // Runner 执行一次回灌
@@ -86,6 +88,8 @@ type Runner struct {
 	// used 本次回灌按「用过」写出的 uses_device / uses_ip 边；failed 登录失败涉及的同端点 uses_* 边。
 	// 在 failed 里而不在 used 里的，是以前把登录失败当成「用过」写进图的，收尾时删掉（见 purgeFailedOnly）
 	used, failed map[edgeKey]struct{}
+	// accounts 现有账号用户名对应的登录名点（srcUsers 收集）；不在里面的登录名点收尾时删掉（见 purgeStaleAccounts）
+	accounts map[string]struct{}
 }
 
 // edgeKey 一条边（类型 + 两端点 ID）
@@ -159,6 +163,7 @@ func (r *Runner) Run(ctx context.Context) (Progress, error) {
 	r.badDevs = map[string]bool{}
 	r.v6Addrs = map[string]map[string]struct{}{}
 	r.used, r.failed = map[edgeKey]struct{}{}, map[edgeKey]struct{}{}
+	r.accounts = map[string]struct{}{}
 	r.prog = Progress{Status: "running", StartedAt: time.Now(), Written: map[string]int64{}}
 	for _, s := range sources {
 		r.prog.Steps = append(r.prog.Steps, Step{Key: s.key, Label: s.label, Detail: s.detail, Status: "pending"})
@@ -383,6 +388,62 @@ func (r *Runner) purgeFailedOnly() error {
 		r.Logf("关系图回灌：删除只由登录失败写出的设备 / IP「用过」边 %d 条（改记为 login_failed）", n)
 	}
 	return nil
+}
+
+// purgeStaleAccounts 删掉不对应任何现有用户名的登录名点（连同边）。
+//
+// 登录名点只代表账号的用户名。以前核对密码、首次第三方登录建号之前的评估把对方输入的字符串也建成了登录名点：
+// 第三方昵称、号码、邮箱、打错的名字。号码「1」与 QQ 昵称「1」于是成了同一个登录名，
+// 把互不相识的人连在一起，进而被当成「同一个登录名」的强关联。
+// 删之前从主库再读一遍用户名：回灌期间新注册的账号不会被误删（之后的登录事件也会把点写回来）。
+func (r *Runner) purgeStaleAccounts(ctx context.Context, conn *pgx.Conn) error {
+	if len(r.accounts) == 0 || r.Graph == nil {
+		return nil // 用户名一个都没读到（来源失败）时不清理，免得把全部登录名点当成多余的删掉
+	}
+	if err := r.batch.Flush(); err != nil {
+		return err
+	}
+	vids, err := r.Graph.AccountVIDs(2 * time.Minute)
+	if err != nil {
+		if r.Logf != nil {
+			r.Logf("关系图回灌：列不出登录名点，跳过清理：%v", err)
+		}
+		return nil
+	}
+	if _, err := query(ctx, conn, `SELECT appid, account FROM users WHERE coalesce(account, '') <> ''`, func(row pgx.Rows) error {
+		var appID int64
+		var account string
+		if err := row.Scan(&appID, &account); err != nil {
+			return err
+		}
+		r.accounts[graph.AccountVID(appID, account)] = struct{}{}
+		return nil
+	}); err != nil {
+		return err
+	}
+	stale := staleAccounts(vids, r.accounts)
+	for i := 0; i < len(stale); i += 50 {
+		if _, err := r.Graph.Exec("DELETE VERTEX " + strings.Join(stale[i:min(i+50, len(stale))], ", ") + " WITH EDGE"); err != nil {
+			return err
+		}
+	}
+	r.prog.StaleAccounts = int64(len(stale))
+	if r.Logf != nil && len(stale) > 0 {
+		r.Logf("关系图回灌：删除不对应现有用户名的登录名点 %d 个", len(stale))
+	}
+	return nil
+}
+
+// staleAccounts 图里有、现有用户名里没有的登录名点（已加引号，可直接拼进 DELETE VERTEX）
+func staleAccounts(vids []string, live map[string]struct{}) []string {
+	var out []string
+	for _, v := range vids {
+		if _, ok := live[v]; !ok && graph.Kind(v) == graph.TagAccount {
+			out = append(out, graph.Quote(v))
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // failedOnlyEdges 要删的 uses_* 边：按边类型分组，每条写成 nGQL 的 "起点" -> "终点"。

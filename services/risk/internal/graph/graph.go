@@ -88,8 +88,13 @@ func Schema() []string {
 	for _, e := range Edges() {
 		stmts = append(stmts, fmt.Sprintf("CREATE EDGE IF NOT EXISTS %s(%s)", e, edge))
 	}
+	// 登录名点的索引：回灌清理不对应现有用户名的登录名点时要列出全部登录名点（LOOKUP 必须有索引）
+	stmts = append(stmts, "CREATE TAG INDEX IF NOT EXISTS "+AccountIndex+" ON account()")
 	return stmts
 }
+
+// AccountIndex 登录名点的标签索引名
+const AccountIndex = "account_all"
 
 // SchemaAdditions 已有点类型后加的属性（ALTER TAG ADD，已存在时 Nebula 报 Existed，迁移里忽略）
 func SchemaAdditions() []string {

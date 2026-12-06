@@ -66,6 +66,7 @@ func srcUsers(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 		uv := graph.UserVID(appID, uid)
 		if account != "" {
 			av := graph.AccountVID(appID, account)
+			r.accounts[av] = struct{}{}
 			if err := r.batch.Vertex(graph.TagAccount, av, created, updated, graph.SetInt("app_id", appID), graph.Set("name", account)); err != nil {
 				return err
 			}
@@ -529,7 +530,7 @@ func srcIPIntel(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 }
 
 // srcFinalize 删掉图里的代理 / CDN 地址，再写 IP 点（带网段）、设备点与设备向量
-func srcFinalize(ctx context.Context, _ *pgx.Conn, r *Runner) (int64, error) {
+func srcFinalize(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 	var n int64
 	if err := r.purgeProxies(); err != nil {
 		return n, err
@@ -538,6 +539,9 @@ func srcFinalize(ctx context.Context, _ *pgx.Conn, r *Runner) (int64, error) {
 		return n, err
 	}
 	if err := r.purgeFailedOnly(); err != nil {
+		return n, err
+	}
+	if err := r.purgeStaleAccounts(ctx, conn); err != nil {
 		return n, err
 	}
 	for ip, info := range r.ips {

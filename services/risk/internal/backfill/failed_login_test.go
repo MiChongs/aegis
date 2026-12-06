@@ -51,6 +51,24 @@ func TestFailedOnlyEdges(t *testing.T) {
 	}
 }
 
+// 清理登录名点：只删不对应现有用户名的（第三方昵称、输入的号码），用户名大小写不同也认得出
+func TestStaleAccounts(t *testing.T) {
+	live := map[string]struct{}{graph.AccountVID(10000, "Axl_Q"): {}, graph.AccountVID(10000, "187"): {}}
+	vids := []string{
+		graph.AccountVID(10000, "axl_q"), // 现有用户名（点 ID 是小写）
+		graph.AccountVID(10000, "187"),   // 现有用户名，同时也是别人的号码：保留
+		graph.AccountVID(10000, "1"),     // 号码 / QQ 昵称
+		graph.AccountVID(10006, "axl_q"), // 另一个应用里没有这个用户名
+		graph.UserVID(10000, 596),        // 不是登录名点，不碰
+	}
+	got := staleAccounts(vids, live)
+	want := []string{graph.Quote(graph.AccountVID(10000, "1")), graph.Quote(graph.AccountVID(10006, "axl_q"))}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("要删 %v，实际 %v", want, got)
+	}
+}
+
 // 已删除账号的失败记录不写边，也不进待删清单
 func TestFailedLoginOfDeletedUser(t *testing.T) {
 	r := newTestRunner(map[int64]int64{})

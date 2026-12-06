@@ -408,6 +408,13 @@ func (s *RiskService) ObserveHook(hookName string, data map[string]any, meta plu
 	if s == nil || s.bus == nil {
 		return
 	}
+	if e, ok := hookEvent(hookName, data, meta); ok {
+		s.Report(context.Background(), e)
+	}
+}
+
+// hookEvent 钩子数据 → 风控事件；不关心的钩子、没有应用的返回 false
+func hookEvent(hookName string, data map[string]any, meta plugindomain.HookMetadata) (riskevents.Event, bool) {
 	e := riskevents.Event{IP: meta.IP, UA: meta.UserAgent}
 	if meta.AppID != nil {
 		e.AppID = *meta.AppID
@@ -420,6 +427,14 @@ func (s *RiskService) ObserveHook(hookName string, data map[string]any, meta plu
 		e.UserID = int64(toFloat64(v))
 	}
 	if v, ok := data["account"].(string); ok {
+		e.Account = v
+	}
+	// 钩子带着账号的用户名时按用户名记：account 是对方输入的标识（号码、邮箱、手机号），
+	// 拿它当登录名会让号码「1」和另一个用户名叫「1」的账号在关系图上成了同一个登录名
+	if v, ok := data["accountName"].(string); ok && v != "" {
+		if e.Account != "" && !strings.EqualFold(e.Account, v) {
+			e.Props = map[string]any{"identifier": e.Account}
+		}
 		e.Account = v
 	}
 	if v, ok := data["ip"].(string); ok && e.IP == "" {
@@ -445,12 +460,9 @@ func (s *RiskService) ObserveHook(hookName string, data map[string]any, meta plu
 		e.Type = riskevents.TypeAccountBan
 		e.Props = map[string]any{"banType": data["banType"], "reason": data["reason"]}
 	default:
-		return
+		return e, false
 	}
-	if e.AppID <= 0 {
-		return
-	}
-	s.Report(context.Background(), e)
+	return e, e.AppID > 0
 }
 
 // GuardError 把评估结论翻译成业务错误（nil 为放行）

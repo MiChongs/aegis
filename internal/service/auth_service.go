@@ -353,10 +353,11 @@ func (s *AuthService) authenticatePassword(ctx context.Context, appID int64, acc
 			if len(candidates) > 0 {
 				accountUserID = candidates[0].ID
 			}
+			riskAccount, riskExtra := loginRiskAccount(account, candidates)
 			// 风控内部错误放行（Guard 内部处理）；拦截 / 封禁 → 40398，需要验证码 → 40015
 			if _, err := s.risk.Guard(gctx, securitydomain.RiskEvalRequest{
-				Scene: securitydomain.SceneLogin, AppID: &appID, IP: ip, DeviceID: deviceID, UserAgent: userAgent, Account: account,
-				AccountUserID: accountUserID,
+				Scene: securitydomain.SceneLogin, AppID: &appID, IP: ip, DeviceID: deviceID, UserAgent: userAgent, Account: riskAccount,
+				AccountUserID: accountUserID, Extra: riskExtra,
 			}, RiskGuardOption{Message: "当前请求被风控拦截，请稍后重试"}); err != nil {
 				riskErr = err
 				return riskErr
@@ -459,15 +460,17 @@ func (s *AuthService) authenticatePassword(ctx context.Context, appID int64, acc
 		if s.loginGuard != nil {
 			s.loginGuard.RegisterFailure(ctx, appID, LoginGuardAccountKey("", user.ID), LoginGuardIPKey(ip, deviceID))
 		}
-		userID := user.ID
+		userID, accountName := user.ID, user.Account
 		s.runDetached("login.failed_audit", 3*time.Second, func(actx context.Context) {
 			_ = s.pg.InsertLoginAudit(actx, appID, userID, "password", "", "", ip, deviceID, userAgent, "failed", map[string]any{"reason": "invalid_password", "account": account})
 		})
 		if s.plugin != nil {
 			s.runDetached("login.failed_hook", 5*time.Second, func(actx context.Context) {
 				// 带上账号 ID：风控按「登录失败的已有账号」去重计数（IP / 网段多账号），不存在的登录名不会走到这里。
-				// 设备 ID 让关系图记下「谁在哪台设备上试过这个账号」（记成 login_failed，与本人用过的设备分开）
-				s.plugin.ExecuteHook(actx, HookAuthLoginFailed, map[string]any{"account": account, "appId": appID, "ip": ip, "userId": userID, "deviceId": deviceID}, plugindomain.HookMetadata{IP: ip, AppID: &appID, UserID: &userID})
+				// 设备 ID 让关系图记下「谁在哪台设备上试过这个账号」（记成 login_failed，与本人用过的设备分开）。
+				// account 是对方输入的标识（号码、邮箱、手机号……，插件照旧收到它），accountName 是账号的用户名：
+				// 风控按用户名记，输入的标识进附加信息
+				s.plugin.ExecuteHook(actx, HookAuthLoginFailed, map[string]any{"account": account, "accountName": accountName, "appId": appID, "ip": ip, "userId": userID, "deviceId": deviceID}, plugindomain.HookMetadata{IP: ip, AppID: &appID, UserID: &userID})
 			})
 		}
 		return nil, nil, "", apperrors.New(40101, http.StatusUnauthorized, "账号或密码错误")
@@ -1219,8 +1222,8 @@ func (s *AuthService) loginWithOAuthProfile(ctx context.Context, app *appdomain.
 		}
 	}
 	// 风控：第三方账号登录（含首次登录建号）。已绑定时带上那个用户，评估能看到账号自己的历史
-	riskReq := securitydomain.RiskEvalRequest{Scene: securitydomain.SceneOAuthLogin, AppID: &appID, Account: profile.Nickname,
-		IP: ip, DeviceID: deviceID, UserAgent: userAgent, Extra: map[string]any{"provider": profile.Provider, "newUser": user == nil}}
+	riskReq := securitydomain.RiskEvalRequest{Scene: securitydomain.SceneOAuthLogin, AppID: &appID,
+		IP: ip, DeviceID: deviceID, UserAgent: userAgent, Extra: oauthLoginRiskExtra(profile, user == nil)}
 	if user != nil {
 		uid := user.ID
 		riskReq.UserID, riskReq.Account = &uid, user.Account

@@ -354,8 +354,9 @@ func (p *Program) fetch(ctx context.Context, env *Env, req Request, src Sources,
 	putList(bundle.ListCIDR, env.IP)
 	putList(bundle.ListDevice, env.DeviceID)
 	putList(bundle.ListAccount, strings.ToLower(env.Account))
-	if env.UserID > 0 {
-		putList(bundle.ListUser, itoa(env.UserID))
+	// 登录前主服务认出了账号（AccountUserID）也按用户名单查：名单里的用户换号码、邮箱登录同样拦得住
+	if uid := ConfirmedAccount(env); uid > 0 {
+		putList(bundle.ListUser, itoa(uid))
 	}
 	putList(bundle.ListEmailDomain, env.EmailDomain)
 	putList(bundle.ListPhonePrefix, env.PhonePrefix)
@@ -603,11 +604,11 @@ func (p *Program) commands(decisionID string, env *Env, action string, extra []a
 			case "ip":
 				add(CmdListAdd, "ip", env.IP, enf.DurationSeconds)
 			case "account":
+				// 没登录（核对密码、建号之前）时不处置账号：登录名是对方输入的，可能是别人的号码、邮箱。
+				// 拉黑它等于替爆破的人把账号主人挡在门外；爆破由主服务的登录防护锁定处理，设备与 IP 照常处置
 				if env.UserID > 0 {
 					add(CmdAccountBan, "user", itoa(env.UserID), enf.DurationSeconds)
 					add(CmdRevokeSessions, "user", itoa(env.UserID), 0)
-				} else {
-					add(CmdListAdd, "account", strings.ToLower(env.Account), enf.DurationSeconds)
 				}
 			case "firewall":
 				add(CmdFirewallBan, "ip", env.IP, enf.DurationSeconds)
@@ -629,6 +630,10 @@ func (p *Program) commands(decisionID string, env *Env, action string, extra []a
 		d, _ := dur.Int64()
 		switch kind {
 		case CmdListAdd, CmdAccountBan, CmdFirewallBan, CmdRevokeSessions:
+			// 策略给的命令同一条规矩：没登录时不处置登录名与用户
+			if env.UserID <= 0 && (target == "account" || target == "user") {
+				continue
+			}
 			if value != "" && !(target == "ip" && netclass.Shared(value)) {
 				c := Command{ID: fmt.Sprintf("%s:policy:%d", decisionID, i), Kind: kind, Target: target, Value: value, DurationSeconds: d, AppID: env.AppID}
 				c.Reason, _ = m["reason"].(string)

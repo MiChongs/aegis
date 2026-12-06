@@ -9,14 +9,15 @@ import (
 
 // 登录失败：设备与 IP 记成 login_failed，不记成「用过」，也不拿输入的标识改用户名
 func TestStatementsLoginFailedIsNotUse(t *testing.T) {
-	e := events.Event{Type: events.TypeLoginFail, AppID: 10000, UserID: 596, Account: "1", TS: 1_796_394_892_000,
-		DeviceID: "8f19f804bde88fda43cd9ff3c3327e0c", IP: "111.55.152.146"}
+	// 主服务发来的账号是用户名，输入的号码在属性里
+	e := events.Event{Type: events.TypeLoginFail, AppID: 10000, UserID: 596, Account: "Axl_Q", TS: 1_796_394_892_000,
+		DeviceID: "8f19f804bde88fda43cd9ff3c3327e0c", IP: "111.55.152.146", Props: map[string]any{"identifier": "1"}}
 	st := Statements(e)
 	user, dev, ip := Quote(UserVID(10000, 596)), Quote(DeviceVID(e.DeviceID)), Quote(IPVID(e.IP))
 	for _, want := range []string{
 		"UPSERT EDGE ON login_failed " + user + " -> " + dev,
 		"UPSERT EDGE ON login_failed " + user + " -> " + ip,
-		"UPSERT EDGE ON account_of " + Quote(AccountVID(10000, "1")) + " -> " + user,
+		"UPSERT EDGE ON account_of " + Quote(AccountVID(10000, "Axl_Q")) + " -> " + user,
 	} {
 		if !strings.Contains(st, want) {
 			t.Fatalf("缺少 %q：%s", want, st)
@@ -24,6 +25,9 @@ func TestStatementsLoginFailedIsNotUse(t *testing.T) {
 	}
 	if strings.Contains(st, EdgeUsesDevice) || strings.Contains(st, EdgeUsesIP) {
 		t.Fatalf("登录失败不该写成用过：%s", st)
+	}
+	if strings.Contains(st, Quote(AccountVID(10000, "1"))) {
+		t.Fatalf("输入的号码不该建成登录名点：%s", st)
 	}
 	for _, stmt := range strings.Split(st, ";") {
 		if strings.HasPrefix(stmt, "UPSERT VERTEX ON user ") && strings.Contains(stmt, "name = ") {

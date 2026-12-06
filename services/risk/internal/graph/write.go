@@ -32,7 +32,15 @@ func Statements(e events.Event) string {
 		return ""
 	}
 	var b strings.Builder
+	prop := func(k string) string {
+		v, _ := e.Props[k].(string)
+		return strings.TrimSpace(v)
+	}
+	identityProvider, identityKey := prop(events.PropIdentityProvider), prop(events.PropIdentityKey)
 
+	// 登录名点只代表账号的用户名，只在事件带着用户 ID 时写（发事件的一方传的是用户名，见 docs/risk-platform.md）。
+	// 没有用户 ID 的事件（核对密码、建号之前的评估）里，账号字段是对方输入的字符串：可能打错、根本不存在，
+	// 也可能是别人的号码或第三方昵称。拿它建点，号码「1」、QQ 昵称「1」和用户名「1」就成了同一个登录名
 	var subject string
 	switch {
 	case e.UserID > 0:
@@ -41,7 +49,7 @@ func Statements(e events.Event) string {
 		if e.Type == events.TypeDecision && e.Action != "" {
 			sets = append(sets, setStr("last_action", e.Action), setStr("risk_level", e.Level))
 		}
-		// 登录失败时的账号是对方输入的标识（号码、邮箱……），不拿它改用户名
+		// 登录失败不改用户名：旧版主服务发来的账号是对方输入的标识
 		if e.Account != "" && e.Type != events.TypeLoginFail {
 			sets = append(sets, setStr("name", e.Account))
 		}
@@ -57,9 +65,10 @@ func Statements(e events.Event) string {
 			upsertVertex(&b, TagAccount, acc, ts, fmt.Sprintf("app_id = %d", e.AppID), setStr("name", e.Account))
 			upsertEdge(&b, EdgeAccountOf, acc, subject, ts)
 		}
-	case e.Account != "":
-		subject = AccountVID(e.AppID, e.Account)
-		upsertVertex(&b, TagAccount, subject, ts, fmt.Sprintf("app_id = %d", e.AppID), setStr("name", e.Account))
+	case identityProvider != "" && identityKey != "" && e.Type != events.TypeOAuthUnbind:
+		// 还没对应账号的第三方身份（首次第三方登录、建号之前的评估）：设备与 IP 连到这个第三方身份上，
+		// 建号后「用户 → 绑定 → 第三方身份」把它接到新账号
+		subject = identityVertex(&b, identityProvider, identityKey, prop(events.PropIdentityNickname), ts)
 	default:
 		subject = ""
 	}
@@ -140,17 +149,8 @@ func Statements(e events.Event) string {
 	}
 	// 第三方账号、授权过的应用、通行密钥：事件里只带摘要（events.Digest），与回灌用同一个点
 	if e.UserID > 0 {
-		prop := func(k string) string {
-			v, _ := e.Props[k].(string)
-			return strings.TrimSpace(v)
-		}
-		if provider, key := prop(events.PropIdentityProvider), prop(events.PropIdentityKey); provider != "" && key != "" && e.Type != events.TypeOAuthUnbind {
-			iv := IdentityVIDFromKey(provider, key)
-			sets := []string{setStr("provider", strings.ToLower(provider))}
-			if n := prop(events.PropIdentityNickname); n != "" {
-				sets = append(sets, setStr("nickname", n))
-			}
-			upsertVertex(&b, TagIdentity, iv, ts, sets...)
+		if identityProvider != "" && identityKey != "" && e.Type != events.TypeOAuthUnbind {
+			iv := identityVertex(&b, identityProvider, identityKey, prop(events.PropIdentityNickname), ts)
 			upsertEdge(&b, EdgeBoundIdentity, subject, iv, ts)
 		}
 		if id := prop(events.PropClientID); id != "" && e.Type == events.TypeOAuth2Authorize {
@@ -185,6 +185,17 @@ func Statements(e events.Event) string {
 		}
 	}
 	return b.String()
+}
+
+// identityVertex 写第三方身份点（provider 小写；昵称有就带上），返回点 ID
+func identityVertex(b *strings.Builder, provider, key, nickname string, ts int64) string {
+	iv := IdentityVIDFromKey(provider, key)
+	sets := []string{setStr("provider", strings.ToLower(provider))}
+	if nickname != "" {
+		sets = append(sets, setStr("nickname", nickname))
+	}
+	upsertVertex(b, TagIdentity, iv, ts, sets...)
+	return iv
 }
 
 // Apply 写入一批事件。按语句数分段提交：一次提交的语句太多，Nebula 的执行计划树会超过 512 层直接报错。

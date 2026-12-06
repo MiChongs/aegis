@@ -449,7 +449,7 @@ export function describe(n: GraphNode, degree: number, failed = 0): { title: str
       subtitle = "网段";
       break;
     case "account":
-      subtitle = "登录名";
+      subtitle = "登录名（账号的用户名）";
       break;
     case "passkey":
       subtitle = "通行密钥";
@@ -473,10 +473,10 @@ export function describeEdge(e: ViewEdge, from?: string, to?: string): string {
     const where = e.target.startsWith("d:") ? `在设备 ${dst} 上` : `从 ${dst} `;
     return `有人${where}登录 ${src} 失败 ${Math.max(e.count, 1)} 次${when}。密码错误，登录的人不一定是账号本人，不算 ${src} 用过，也不作为关联依据`;
   }
-  // 登录名直接连着设备 / IP：评估登录、注册请求时还不知道是谁，只记下了提交的登录名
-  if (e.source.startsWith("a:") && (e.kind === "uses_device" || e.kind === "uses_ip")) {
+  // 第三方身份直接连着设备 / IP：这个第三方账号第一次登录（建号之前）时用的设备与网络
+  if (e.source.startsWith("oa:") && (e.kind === "uses_device" || e.kind === "uses_ip")) {
     const where = e.kind === "uses_device" ? `在设备 ${dst} 上` : `从 ${dst} `;
-    return `有人${where}用登录名「${src}」提交过登录或注册请求${e.count > 1 ? `，共 ${e.count} 次` : ""}${when}。只说明输入过这个登录名，不代表登录成功`;
+    return `第三方账号 ${src} ${where}登录过${e.count > 1 ? `，共 ${e.count} 次` : ""}${when}`;
   }
   const verb = EDGE_VERB[e.kind] ?? "关联";
   const times = e.count > 1 ? `，共 ${e.count} 次` : "";
