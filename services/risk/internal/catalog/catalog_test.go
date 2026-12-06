@@ -26,6 +26,23 @@ func TestBuiltinFeaturesCompile(t *testing.T) {
 	}
 }
 
+// 规则模板全部能编进发布包（按网络类型分阈值的三元表达式、说明里的 net.* 占位）
+func TestTemplatesCompile(t *testing.T) {
+	var features []bundle.Feature
+	for _, f := range Features() {
+		features = append(features, f.Feature)
+	}
+	for _, tpl := range Templates() {
+		b := bundle.Bundle{Scene: bundle.Scene{Key: "login"}, Features: features}
+		for _, r := range tpl.Rules {
+			b.Rules = append(b.Rules, r.Rule)
+		}
+		if _, err := engine.Compile(context.Background(), b, nil); err != nil {
+			t.Errorf("模板 %s：%v", tpl.Key, err)
+		}
+	}
+}
+
 // IP / 网段多账号：跨场景按账号去重的滑窗计数（是否记入、成员取值由引擎按账号是否存在决定）
 func TestAccountsFeatures(t *testing.T) {
 	byKey := map[string]store.Feature{}

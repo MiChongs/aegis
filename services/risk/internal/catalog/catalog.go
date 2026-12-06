@@ -108,6 +108,10 @@ func features() []store.Feature {
 			Vector: &bundle.VectorDef{Collection: "device", TopK: 20, MinScore: 0.95, Output: "similar_banned"}}},
 
 		derived("risky_network", "高危网络（代理 / VPN / Tor / 机房）", "net.proxy || net.vpn || net.tor || net.datacenter"),
+		// 国内网络的三类出口风险不同（见 netclass）：境内机房基本是脚本与云手机，境外机房多是国内用户翻墙用的代理节点
+		derived("net_idc_cn", "境内机房（云主机、IDC）", "net.datacenter && net.mainland"),
+		derived("net_proxy", "境外机房、代理或 VPN", "(net.datacenter && !net.mainland) || net.proxy || net.vpn"),
+		derived("net_tor", "Tor 出口", "net.tor"),
 		derived("suspicious_client", "可疑客户端（爬虫 / 无头 / 空 UA）", "client.bot || client.headless || client.empty"),
 		derived("device_tampered", "设备被篡改（模拟器 / Root）", "device.emulator || device.rooted"),
 	}
@@ -188,8 +192,10 @@ func rule(key, name, dim, expr string, score int, decision, reason string) store
 // Templates 规则模板
 func Templates() []Template {
 	return []Template{
-		{Key: "baseline", Name: "基础防护", Description: "高危网络、可疑客户端、设备篡改、观察名单、关系与相似设备", Scenes: []string{"*"}, Rules: []store.Rule{
-			rule("risky_network", "高危网络", bundle.DimNetwork, "F.risky_network == 1", 25, "", "来自代理 / VPN / 机房网络"),
+		{Key: "baseline", Name: "基础防护", Description: "境内机房、境外代理、Tor、可疑客户端、设备篡改、观察名单、关系与相似设备", Scenes: []string{"*"}, Rules: []store.Rule{
+			rule("idc_network", "境内机房", bundle.DimNetwork, "F.net_idc_cn == 1", 40, "", "来自境内机房（{{net.isp}}），正常用户不会从这里上网"),
+			rule("proxy_network", "境外代理", bundle.DimNetwork, "F.net_proxy == 1", 10, "", "经境外机房或代理上网（{{net.as_name}}），国内用户翻墙常见，只作参考"),
+			rule("tor_network", "Tor 出口", bundle.DimNetwork, "F.net_tor == 1", 60, "", "来自 Tor 出口"),
 			rule("suspicious_client", "可疑客户端", bundle.DimClient, "F.suspicious_client == 1", 30, "", "爬虫、无头浏览器或空 UA"),
 			rule("device_tampered", "设备被篡改", bundle.DimDevice, "F.device_tampered == 1", 20, "", "模拟器或已 Root"),
 			rule("watch_list", "观察名单", bundle.DimList, "list.watch", 30, "", "命中观察名单"),
@@ -198,15 +204,17 @@ func Templates() []Template {
 			rule("device_farm", "设备农场", bundle.DimDevice, "F.v_similar_devices >= 10", 50, "", "有 {{F.v_similar_devices}} 台设备的设备码与它只差一两个字符，像是批量生成"),
 		}},
 		{Key: "account_security", Name: "账号安全", Description: "撞库、爆破、一号多机", Scenes: []string{"login", "password_reset", "admin_login", "oauth_login", "passkey_login", "qr_login", "password_change", "contact_change", "account_delete", "oauth_bind", "oauth2_authorize"}, Rules: []store.Rule{
-			rule("ip_burst", "IP 请求突增", bundle.DimBehavior, "F.ip_scene_10m > 30", 40, "", "IP 10 分钟请求 {{F.ip_scene_10m}} 次"),
-			rule("ip_many_accounts", "一 IP 多账号", bundle.DimBehavior, "F.ip_accounts_1h > 10", 50, "", "IP 1 小时出现 {{F.ip_accounts_1h}} 个账号"),
+			// IP 类计数在共享出口上已按「地址 + 设备」、IPv6 按 /64 计（netclass.Key）；境内机房上一个地址就是一个操作者，阈值收紧
+			rule("ip_burst", "IP 请求突增", bundle.DimBehavior, "F.ip_scene_10m > (F.net_idc_cn == 1 ? 10 : 30)", 40, "", "IP 10 分钟请求 {{F.ip_scene_10m}} 次"),
+			rule("ip_many_accounts", "一 IP 多账号", bundle.DimBehavior, "F.ip_accounts_1h > (F.net_idc_cn == 1 ? 1 : 10)", 50, "", "IP 1 小时出现 {{F.ip_accounts_1h}} 个账号"),
 			rule("account_bruteforce", "账号被爆破", bundle.DimAccount, "F.account_login_fail_1h >= 5", 60, "", "账号 1 小时登录失败 {{F.account_login_fail_1h}} 次"),
-			rule("ip_bruteforce", "IP 撞库", bundle.DimBehavior, "F.ip_login_fail_1h >= 20", 80, "", "IP 1 小时登录失败 {{F.ip_login_fail_1h}} 次"),
+			rule("ip_bruteforce", "IP 撞库", bundle.DimBehavior, "F.ip_login_fail_1h >= (F.net_idc_cn == 1 ? 5 : 20)", 80, "", "IP 1 小时登录失败 {{F.ip_login_fail_1h}} 次"),
 			rule("account_many_devices", "一号多机", bundle.DimAccount, "F.account_devices_1d >= 5", 30, "", "账号 1 天用了 {{F.account_devices_1d}} 台设备"),
 		}},
 		{Key: "registration", Name: "注册反作弊", Description: "批量注册、网段集中、设备复用", Scenes: []string{"register"}, Rules: []store.Rule{
-			rule("ip_register_burst", "IP 批量注册", bundle.DimBehavior, "F.ip_register_1d >= 5", 50, "", "IP 1 天注册 {{F.ip_register_1d}} 个"),
-			rule("subnet_register_burst", "网段集中注册", bundle.DimNetwork, "F.subnet_register_1d >= 30", 40, "", "网段 1 天注册 {{F.subnet_register_1d}} 个"),
+			rule("ip_register_burst", "IP 批量注册", bundle.DimBehavior, "F.ip_register_1d >= (F.net_idc_cn == 1 ? 2 : 5)", 50, "", "IP 1 天注册 {{F.ip_register_1d}} 个"),
+			// 网段只统计机房与境外地址（大陆家宽、手机没有网段，见 netclass.Subnet）
+			rule("subnet_register_burst", "机房网段集中注册", bundle.DimNetwork, "F.subnet_register_1d >= 5", 40, "", "机房网段 1 天注册 {{F.subnet_register_1d}} 个"),
 			rule("device_reuse", "设备重复注册", bundle.DimDevice, "F.device_register_7d >= 3", 60, "", "设备 7 天注册 {{F.device_register_7d}} 个"),
 			rule("device_many_users", "设备挂多号", bundle.DimGraph, "F.g_device_users >= 8", 80, "block", "设备上已有 {{F.g_device_users}} 个账号"),
 		}},
@@ -221,7 +229,7 @@ func Templates() []Template {
 			rule("big_amount", "单笔大额", bundle.DimBehavior, "amount >= 2000", 30, "", "单笔 {{amount}}"),
 			rule("daily_amount", "当日累计大额", bundle.DimBehavior, "F.user_paid_1d + amount >= 10000", 50, "", "当日累计 {{F.user_paid_1d + amount}}"),
 			rule("refund_abuse", "频繁退款", bundle.DimAccount, "F.user_refund_30d >= 3", 60, "", "30 天退款 {{F.user_refund_30d}} 次"),
-			rule("pay_risky_network", "高危网络支付", bundle.DimNetwork, "F.risky_network == 1 && amount >= 500", 40, "", "代理网络下单 {{amount}}"),
+			rule("pay_risky_network", "机房或 Tor 支付", bundle.DimNetwork, "(F.net_idc_cn == 1 || F.net_tor == 1) && amount >= 500", 40, "", "境内机房或 Tor 下单 {{amount}}"),
 		}},
 		{Key: "verify_code", Name: "短信轰炸", Description: "验证码接口刷量", Scenes: []string{"verify_code"}, Rules: []store.Rule{
 			rule("ip_sms_burst", "IP 刷验证码", bundle.DimBehavior, "F.ip_scene_1m >= 5 || F.ip_scene_1h >= 30", 80, "", "IP 请求验证码过于频繁"),
