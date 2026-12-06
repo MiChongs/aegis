@@ -44,7 +44,18 @@ const (
 	// aiRelayImageOutputEstimate gpt-image 系列按 token 计价时，每张图的输出 token 按最大档估（1536 尺寸高质量）。
 	aiRelayImageOutputEstimate = 6240
 	aiRelayMaxImages           = 10
+	// aiRelayDefaultImageSize 生图、改图没带 size 或写 auto 时补上的尺寸。OpenAI 接口里 size 可以不传，但部分上游按尺寸
+	// 计费、缺了直接报错（new-api「图片尺寸计费需要传 size，格式为 1024x1024」，2026-12-06 起 gpt-image-2 全部失败）。
+	aiRelayDefaultImageSize = "1024x1024"
 )
+
+// imageSizeOrDefault 请求里的 size；没有或是 auto 时换成 [aiRelayDefaultImageSize]。
+func imageSizeOrDefault(size string) string {
+	if size == "" || strings.EqualFold(size, "auto") {
+		return aiRelayDefaultImageSize
+	}
+	return size
+}
 
 // aiRelayToken 凭据：Authorization Bearer（OpenAI SDK）、x-api-key（Anthropic SDK）、api-key（Azure 客户端）。
 func aiRelayToken(c *gin.Context) string {
@@ -521,7 +532,8 @@ func (h *Handler) AIRelayImageGenerations(c *gin.Context) {
 		return
 	}
 	model := rawString(payload["model"])
-	size, quality := rawString(payload["size"]), rawString(payload["quality"])
+	size, quality := imageSizeOrDefault(rawString(payload["size"])), rawString(payload["quality"])
+	payload["size"], _ = json.Marshal(size)
 	h.relayImages(c, principal, aigateway.EndpointImageGenerate, "images/generations", model,
 		jsonBuilder(payload), jsonDescriber(payload), imageEstimate(n, size, quality, rawString(payload["prompt"])), size, quality)
 }
@@ -543,9 +555,9 @@ func (h *Handler) AIRelayImageEdits(c *gin.Context) {
 				apperrors.New(40223, http.StatusBadRequest, fmt.Sprintf("n 应在 1-%d 之间", aiRelayMaxImages)))
 			return
 		}
-		size, quality := form.value("size", ""), form.value("quality", "")
+		size, quality := imageSizeOrDefault(form.value("size", "")), form.value("quality", "")
 		h.relayImages(c, principal, aigateway.EndpointImageEdit, "images/edits", form.value("model", ""),
-			form.builder(nil), form.describer(), imageEstimate(n, size, quality, form.value("prompt", "")), size, quality)
+			form.builder(map[string]string{"size": size}), form.describer(), imageEstimate(n, size, quality, form.value("prompt", "")), size, quality)
 		return
 	}
 	payload, ok := h.readAIRelayJSON(c, aidomain.ProtocolOpenAI)
@@ -558,7 +570,8 @@ func (h *Handler) AIRelayImageEdits(c *gin.Context) {
 			apperrors.New(40223, http.StatusBadRequest, fmt.Sprintf("n 应在 1-%d 之间", aiRelayMaxImages)))
 		return
 	}
-	size, quality := rawString(payload["size"]), rawString(payload["quality"])
+	size, quality := imageSizeOrDefault(rawString(payload["size"])), rawString(payload["quality"])
+	payload["size"], _ = json.Marshal(size)
 	h.relayImages(c, principal, aigateway.EndpointImageEdit, "images/edits", rawString(payload["model"]),
 		jsonBuilder(payload), jsonDescriber(payload), imageEstimate(n, size, quality, rawString(payload["prompt"])), size, quality)
 }
