@@ -9,11 +9,17 @@ import { parseDesignColor, rgbaCss } from "./color";
  * 存储没开 CORS 时退回普通加载，照样能画，只是导出预览图会失败（发布流程里如实提示）。
  *
  * 图片到达时通知订阅者重绘，静态设计稿也能等到素材加载完再画最终的样子。
+ *
+ * - 解码完才算就绪：序列帧整张图有几 MB，交给 `decode()` 在后台解码，第一次 drawImage 不再卡住主线程。
+ * - 失败不是终态：`retryImages` 清掉失败的地址重新取，界面上的「重试」走这里。
+ * - `imageStatus` 给加载中占位与失败提示用；状态变化同样通知订阅者。
  */
+
+export type ImageStatus = "loading" | "ready" | "error";
 
 type Entry = {
   image: HTMLImageElement;
-  status: "loading" | "ready" | "error";
+  status: ImageStatus;
   /** 是否带 CORS 加载成功（导出预览图要求） */
   clean: boolean;
 };
@@ -45,10 +51,16 @@ function load(url: string, cors: boolean): Entry {
   if (cors) image.crossOrigin = "anonymous";
   image.decoding = "async";
   image.onload = () => {
-    entry.status = "ready";
-    notify();
+    const ready = () => {
+      if (entries.get(url) !== entry) return;
+      entry.status = "ready";
+      notify();
+    };
+    // decode() 失败（个别格式、超大图）时图片本身仍可画，照样算就绪
+    image.decode().then(ready, ready);
   };
   image.onerror = () => {
+    if (entries.get(url) !== entry) return;
     if (cors) {
       // 没有 CORS 头时带 crossOrigin 会直接失败：退回普通加载
       entries.set(url, load(url, false));
@@ -59,6 +71,40 @@ function load(url: string, cors: boolean): Entry {
   };
   image.src = url;
   return entry;
+}
+
+/** 一张图此刻的状态；还没取过的视为加载中（并触发加载） */
+export function imageStatus(rawUrl?: string | null): ImageStatus {
+  if (typeof window === "undefined") return "loading";
+  const url = resolveAssetUrl(rawUrl);
+  if (!url) return "ready";
+  getImage(url);
+  return entries.get(url)?.status ?? "loading";
+}
+
+/** 一组图片合起来的状态：有失败即失败，否则有未就绪即加载中 */
+export function imagesStatus(urls: string[]): ImageStatus {
+  let loading = false;
+  for (const url of urls) {
+    const status = imageStatus(url);
+    if (status === "error") return "error";
+    if (status === "loading") loading = true;
+  }
+  return loading ? "loading" : "ready";
+}
+
+/** 丢掉失败的记录重新取 */
+export function retryImages(urls: string[]) {
+  let changed = false;
+  for (const raw of urls) {
+    const url = resolveAssetUrl(raw);
+    if (entries.get(url)?.status === "error") {
+      entries.delete(url);
+      getImage(url);
+      changed = true;
+    }
+  }
+  if (changed) notify();
 }
 
 /** 取一张已经加载好的图片；还在加载或失败时返回 null（并触发加载） */

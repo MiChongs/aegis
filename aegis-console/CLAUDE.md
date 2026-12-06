@@ -1733,6 +1733,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `components/users/detail/user-activity-tab.tsx` | 活动地图 / 活跃会话 / 登录记录 / 会话事件 / 风控评估 |
 | `components/users/detail/user-risk-tab.tsx` | 风控：顶部结论（等级、最高风险分、被拦、关联账号、名单，「处置」「解除」）+ 关系网络 + 五个子页签（`?sub=decisions\|network\|rules\|alerts\|events`），各块在 `detail/risk/` |
 | `components/risk/graph/risk-graph.tsx` | 关系图画布（sigma 4 + graphology，WebGL），见下方「关系图画布」 |
+| `components/users/detail/user-cosmetics-tab.tsx` | 装扮：顶部概况（已佩戴、持有中、已结束或收回、会员与等级，「发放装扮」）+ 客户端预览与槽位格 + 持有记录，各块在 `detail/cosmetics/`，见下方「装扮页签」 |
 | `components/users/detail/user-activity-map.tsx` | 活动地图（deck.gl ⋈ MapLibre）：活动点 / 密度热力 / 位移轨迹 |
 | `lib/geo/private-network.ts` | 内网 / 回环 / CGNAT 识别（"服务器地址"的判据） |
 | `lib/geo/server-location.ts` | 服务端端点位置，与攻击飞线图共用一份 |
@@ -1801,6 +1802,28 @@ graphology-layout-forceatlas2 与 graphology-layout-noverlap。
    并沿用已有位置。拖动过的点记住新位置。
 5. **页面里滚轮交给页面**（`gestureTarget: "shared"`，按住 Ctrl / ⌘ 滚轮缩放），全屏时改成 `"graph"`。
    不用毛玻璃：叠层一律 `bg-card` / `bg-popover` 实色底。
+
+## 装扮页签（components/users/detail/cosmetics/）
+
+| 文件 | 职责 |
+|---|---|
+| `profile-preview.tsx` | 客户端预览：照 App「我的」页资料卡（`MineProfileCard.kt`）还原，用户真实的头像、号码、会员名与有效期 |
+| `slot-grid.tsx` | 槽位格：单戴槽位各一格、勋章按位置各一格；生效的实时渲染，不生效的用静态预览图并标原因；空格点了发放并预选槽位 |
+| `ownership-list.tsx` | 持有记录：状态（持有中 / 已结束 / 已收回）与槽位筛选、收回 |
+| `grant-dialog.tsx` | 发放：缩略图网格（静态预览图）+ 戴上后的预览 + 期限 + 发放时佩戴 |
+| `cosmetic-kit.tsx` | 会员文案、`usePlayback`（减少动态时默认暂停）、`AssetGate`（加载中占位 / 失败重试）、`CosmeticThumb` |
+
+1. **叠放顺序显式写 z。** 资料卡画布 `z-0`、压暗层 `z-[1]`、头像与文字 `z-[2]`，外层 `isolate`。以前头像用负外边距压到
+   资料卡上，绝对定位的资料卡画布按定位元素后画，盖住了没有定位的默认头像。
+2. **资料卡按客户端画法铺满裁切**（`DesignCanvas cover`），196 高整块；头像框溢出头像盒子，所在那一层不能 `overflow-hidden`。
+3. **铭牌按真实值写字。** 号码铭牌只在用户有号码时出现；会员铭牌只在有效会员时出现，并替换会员标签与有效期那一行。
+4. **列表与网格只用静态预览图**（`CosmeticThumb`），不取设计稿、不下素材；实时渲染只给预览卡、槽位格与弹窗里选中的那一件。
+   以前选择器给每一项取单件设计稿，一屏几十个请求外加每件几 MB 的序列帧。
+5. **素材加载走 `renderer/images.ts`：** 解码完（`decode()`）才算就绪；失败不是终态，`retryImages` 重新取；
+   `useImagesStatus` 给 `AssetGate` 用。画布都带 `label`（读屏读名字），不给 `label` 的画布对读屏隐藏。
+6. **跨域取图依赖服务端每个响应都回 `Vary: Origin`**（`internal/middleware/cors.go`）。只在带 `Origin` 时回的话，
+   浏览器先用普通 `<img>` 缓存了不带跨域头的响应，画布再按 `crossOrigin=anonymous` 取同一地址就命中这份缓存、跨域失败，
+   退回普通加载又多下一遍。
 
 ## 地图底图：多供应商 + 跟随浏览器语言
 

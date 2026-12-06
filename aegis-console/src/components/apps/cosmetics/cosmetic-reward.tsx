@@ -123,6 +123,7 @@ export function CosmeticPicker({
                             width={item.slot === "name_style" || isPlateSlot(item.slot) ? 72 : 36}
                             height={36}
                             nameText={item.name}
+                            still
                           />
                         ) : null}
                       </span>

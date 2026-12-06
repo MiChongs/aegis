@@ -19,6 +19,7 @@ export function CosmeticItemPreview({
   height,
   prefer = "published",
   nameText,
+  still = false,
   className
 }: {
   appKey: string;
@@ -28,6 +29,8 @@ export function CosmeticItemPreview({
   /** 画已发布的版本还是草稿 */
   prefer?: "published" | "draft";
   nameText?: string;
+  /** 有静态预览图时只用预览图，不取设计稿、不下素材（长列表用） */
+  still?: boolean;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -49,9 +52,11 @@ export function CosmeticItemPreview({
     return () => observer.disconnect();
   }, [seen]);
 
-  const detail = useCosmeticItemQuery(appKey, item.id, seen);
-  const design =
-    prefer === "draft"
+  const live = !(still && item.preview);
+  const detail = useCosmeticItemQuery(appKey, item.id, seen && live);
+  const design = !live
+    ? null
+    : prefer === "draft"
       ? (detail.data?.draft ?? detail.data?.design ?? null)
       : (detail.data?.design ?? detail.data?.draft ?? null);
 

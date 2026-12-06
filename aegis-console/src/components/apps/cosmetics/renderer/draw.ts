@@ -267,6 +267,20 @@ function assetUrlOf(design: Design, key: string | undefined, options: RenderOpti
   return ref.url || (ref.id ? (options.assetUrl?.(ref.id) ?? "") : "");
 }
 
+/** 一份设计稿实际会画到的素材地址（不画的隐藏图层不算） */
+export function designAssetUrls(design: Design | null | undefined, assetUrl?: (id: number) => string | undefined): string[] {
+  if (!design) return [];
+  const urls = new Set<string>();
+  const options = { assetUrl } as RenderOptions;
+  for (const layer of design.layers ?? []) {
+    if (layer.hidden) continue;
+    const key = layer.type === "particles" ? (layer.particles?.shape === "image" ? layer.particles.asset : undefined) : layer.asset;
+    const url = assetUrlOf(design, key, options);
+    if (url) urls.add(url);
+  }
+  return [...urls];
+}
+
 function fitRect(fit: string | undefined, sw: number, sh: number, w: number, h: number) {
   if (fit === "fill" || !(sw > 0) || !(sh > 0)) return { x: 0, y: 0, w, h };
   const scale = fit === "cover" ? Math.max(w / sw, h / sh) : Math.min(w / sw, h / sh);

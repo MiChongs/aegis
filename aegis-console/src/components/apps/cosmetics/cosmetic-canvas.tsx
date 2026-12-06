@@ -1,17 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Design, NameStyle } from "@/lib/api/cosmetics";
 import { cn } from "@/lib/utils";
 import {
   designAnimates,
   designDisplaySize,
   drawNameStyle,
+  imagesStatus,
   measureName,
   renderDesign,
   subscribeImages,
-  type AvatarPainter
+  type AvatarPainter,
+  type ImageStatus
 } from "./renderer";
+
+/** 一组素材合起来的加载状态（加载中占位、失败重试用）；地址列表按内容比较，调用方不必记忆化 */
+export function useImagesStatus(urls: string[]): ImageStatus {
+  const key = urls.join("\n");
+  const read = useCallback(() => imagesStatus(key ? key.split("\n") : []), [key]);
+  return useSyncExternalStore(subscribeImages, read, () => "loading" as const);
+}
 
 /**
  * 设计稿的实时渲染组件。卡片、选择器、预览场景、版本历史、用户详情都用它（设计器画布另有一份
@@ -100,8 +109,14 @@ export function DesignCanvas({
   style,
   time,
   playing = true,
-  title
+  title,
+  label,
+  cover = false
 }: Common & {
+  /** 读屏读到的名字；不给时整块对读屏隐藏（纯装饰） */
+  label?: string;
+  /** 铺满 width × height 并居中裁掉多出的部分（客户端资料卡的画法）；默认完整放下 */
+  cover?: boolean;
   style?: React.CSSProperties;
   design: Design | null | undefined;
   width: number;
@@ -123,7 +138,7 @@ export function DesignCanvas({
   const cw = display.width || 1;
   const ch = display.height || 1;
   const boxHeight = height ?? (width * ch) / cw;
-  const scale = Math.min(width / cw, boxHeight / ch);
+  const scale = cover ? Math.max(width / cw, boxHeight / ch) : Math.min(width / cw, boxHeight / ch);
   const drawW = cw * scale;
   const drawH = ch * scale;
   const animated = playing && designAnimates(design);
@@ -161,8 +176,15 @@ export function DesignCanvas({
   });
 
   return (
-    <div className={cn("relative flex items-center justify-center", className)} style={{ ...style, width, height: boxHeight }} title={title}>
-      <canvas ref={canvasRef} style={{ width: drawW, height: drawH }} className="block" />
+    <div
+      className={cn("relative flex items-center justify-center", cover && "overflow-hidden", className)}
+      style={{ ...style, width, height: boxHeight }}
+      title={title}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      <canvas ref={canvasRef} style={{ width: drawW, height: drawH }} className="block shrink-0" />
     </div>
   );
 }
@@ -182,16 +204,18 @@ export function AvatarFrameCanvas({
   avatarUrl,
   className,
   time,
-  playing
-}: Common & { design: Design | null | undefined; size: number; avatarUrl?: string | null }) {
+  playing,
+  label
+}: Common & { design: Design | null | undefined; size: number; avatarUrl?: string | null; label?: string }) {
   const avatar = design?.avatar;
+  const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": true };
   if (!design || !avatar || !(avatar.size > 0)) {
-    return <div className={cn("shrink-0 rounded-full bg-muted", className)} style={{ width: size, height: size }} />;
+    return <div className={cn("shrink-0 rounded-full bg-muted", className)} style={{ width: size, height: size }} {...a11y} />;
   }
   const k = size / avatar.size;
   const outer = design.canvas.width * k;
   return (
-    <div className={cn("relative shrink-0", className)} style={{ width: size, height: size }}>
+    <div className={cn("relative shrink-0", className)} style={{ width: size, height: size }} {...a11y}>
       <DesignCanvas
         design={design}
         width={outer}
@@ -246,6 +270,7 @@ export function NameStyleCanvas({
       ref={canvasRef}
       className={cn("block shrink-0", className)}
       style={{ width: cssW, height: cssH, margin: `${-pad}px` }}
+      role="img"
       aria-label={text}
     />
   );
