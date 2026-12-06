@@ -194,7 +194,7 @@
     "fontSize": 40,                                // 画布像素；一行放不下时等比缩小到刚好放下，不换行、不省略
     "fontWeight": 700,                             // 100–900
     "letterSpacing": 0.04,                         // em，-0.2–1
-    "font": "sans"                                 // sans / serif / mono
+    "font": "sans"                                 // 保留字段（sans / serif / mono）：客户端不再使用，文字字体跟随 App 的字体设置
   },
   "nameStyle": { /* 文字的颜色与动态效果，规格同昵称样式，必填 */ }
 }
@@ -224,7 +224,9 @@
 - `plate` 只出现在这两个槽位（其他槽位带了报错）；这两个槽位必须有 `plate` 与 `nameStyle`。不进自定义工坊。
 - `Loadout` 多两项 `idPlate?`、`vipPlate?`；`PUT /cosmetics/me` 的 slot 可取这两个值。
 - 目录与校验的细节：`catalog.slots` 里铭牌的 `plate = true`、`workshop = false`（工坊首页 `slots` 不列出铭牌，零件也不能用在铭牌上）；
-  `vocabulary.plateAligns` / `plateFonts` 是两个枚举，`limits.maxPlateTemplateRunes = 32`。字号上限 1024；字重以 `plate.fontWeight` 为准
+  `vocabulary.plateAligns` / `plateFonts` 是两个枚举，`limits.maxPlateTemplateRunes = 32`。
+  铭牌文字的字体跟随 App 的字体设置（与页面上其他文字一致）：`plate.font` 只为兼容旧稿保留，客户端不读，控制台设计器不提供这一项、预览按系统无衬线字体画。
+  字号上限 1024；字重以 `plate.fontWeight` 为准
   （`nameStyle.fontWeight` 仍须合法，缺省跟 plate 一致）。新建铭牌的空白稿：plate `{24, 18, 312, 60}`、`stretch {24, 336}`，号码铭牌模板 `ID {value}`、会员铭牌 `{value}`。
 
 ### 上界

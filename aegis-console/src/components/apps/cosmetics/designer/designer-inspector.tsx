@@ -17,7 +17,6 @@ import type {
   ParticleShape,
   Particles,
   Plate,
-  PlateFont,
   ShapeKind,
   TextAlign,
   TrackProperty
@@ -70,7 +69,6 @@ const ALIGN_LABEL: Record<TextAlign, string> = { left: "左对齐", center: "居
 const EMITTER_LABEL: Record<EmitterKind, string> = { point: "中心点", ring: "圆环", rect: "矩形区域" };
 const PARTICLE_LABEL: Record<ParticleShape, string> = { circle: "圆点", star: "星星", spark: "火花", image: "图片" };
 const AVATAR_SHAPE_LABEL: Record<AvatarShape, string> = { circle: "圆形", rounded: "圆角方形", square: "方形" };
-const PLATE_FONT_LABEL: Record<PlateFont, string> = { sans: "无衬线", serif: "衬线", mono: "等宽" };
 export const NAME_EFFECT_LABEL: Record<NameEffect, string> = {
   none: "纯色",
   shimmer: "流光",
@@ -810,9 +808,7 @@ function PlateInspector({
           onChange={(align) => set({ align }, "align")}
         />
       </FieldRow>
-      <FieldRow label="字体">
-        <SelectField value={plate.font} disabled={readOnly} options={opts(vocabulary?.plateFonts, PLATE_FONT_LABEL)} onChange={(font) => set({ font }, "font")} />
-      </FieldRow>
+      {/* 铭牌文字的字体跟随 App 的字体设置（与页面其他文字一致），这里不提供字体选项 */}
       <FieldRow label="字重">
         <SelectField value={String(plate.fontWeight || 700)} disabled={readOnly} options={WEIGHTS} onChange={(value) => set({ fontWeight: Number(value) }, "fontWeight")} />
       </FieldRow>

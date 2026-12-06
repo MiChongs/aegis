@@ -1,4 +1,4 @@
-import type { AvatarSlot, Design, Layer, NameStyle, Plate, PlateFont } from "@/lib/api/cosmetics";
+import type { AvatarSlot, Design, Layer, NameStyle, Plate } from "@/lib/api/cosmetics";
 import { mixColor, parseDesignColor, rgbaCss, scaleBrightness, type RGBA } from "./color";
 import { getImage, resolveAssetUrl, tintedImage } from "./images";
 import { sampleParticles } from "./particles";
@@ -15,13 +15,6 @@ import { layerMatrix, layerStateAt, loopTime, type LayerState } from "./timeline
 
 export const DESIGN_FONT =
   '"PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif';
-
-/** 铭牌 font 的三个取值对应的 CSS 字体族 */
-export const PLATE_FONT_FAMILY: Record<PlateFont, string> = {
-  sans: DESIGN_FONT,
-  serif: '"Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif',
-  mono: '"SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace'
-};
 
 /** 铭牌没有给 nameStyle 时的兜底文字样式 */
 const PLATE_STYLE_FALLBACK: NameStyle = { color: "#FFFFFFFF", effect: "none", fontWeight: 700, speed: 2400 };
@@ -736,7 +729,8 @@ function plateMetrics(plate: Plate, style: NameStyle | undefined | null, value: 
   // 量字宽用替换后的整串
   const text = plateText(plate.template, value, tier);
   const textStyle = style ?? PLATE_STYLE_FALLBACK;
-  const family = PLATE_FONT_FAMILY[plate.font] ?? DESIGN_FONT;
+  // App 里铭牌文字跟随用户的字体设置（默认是系统字体），预览按系统无衬线字体画；设计稿的 plate.font 不参与
+  const family = DESIGN_FONT;
   const base = plate.fontSize > 0 ? plate.fontSize : 24;
   const em = plate.letterSpacing ?? 0;
   const width = text ? measureName(text, textStyle, base, { letterSpacing: em * base, fontWeight: plate.fontWeight, fontFamily: family }) : 0;
