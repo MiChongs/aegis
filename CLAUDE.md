@@ -91,7 +91,7 @@ graph TD
 | `internal/repository/` | Postgres / Redis / LegacyMySQL 数据访问 | [CLAUDE.md](internal/repository/CLAUDE.md) |
 | `internal/service/` | 所有业务逻辑服务 | [CLAUDE.md](internal/service/CLAUDE.md) |
 | `internal/transport/http/` | Gin 路由、Handler、DTO、OpenAPI | [CLAUDE.md](internal/transport/http/CLAUDE.md) |
-| **平台治理** | 全站应用的冻结 / 封禁 / 限制 / 申诉（超管与平台管理员） | [docs](docs/platform-governance.md) |
+| **平台治理** | 全站应用的冻结 / 封禁 / 限制（超管与平台管理员）；一次违规按案件办理：立案取证、整改通知（逾期自动升级）、处置（可预约）、申诉（多轮对话、部分通过、二级复审、处理时限）、结案记分与信用分、关注标签、异常信号、治理策略 | [docs](docs/platform-governance.md) |
 | `pkg/clientip/` | **真实客户端 IP**：受信代理网段 + 平台探测 + 转发链判定 | [docs](docs/client-ip.md) |
 | `pkg/egress/` | **出海代理网关**：域名后缀路由 + 多协议端点 + 健康检查 | [docs](docs/egress-gateway.md) |
 | `pkg/httpserve/` | **HTTPS + HTTP/3（QUIC）**：自己终止 TLS 时同端口号 TCP/UDP 双监听、Alt-Svc 宣告、证书热加载 / ACME、0-RTT 非幂等请求回 425；CDN 后面不必开 | [docs](docs/http3.md) |
@@ -291,6 +291,10 @@ docker build -f deploy/docker/console.Dockerfile \
 
 `/api/admin/platform/*` 全前缀恒按**全局作用域**鉴权：一旦变成应用级，
 被冻结应用自己的管理员就能给自己解封。这条有测试钉住。
+
+案件、整改通知、记分、计划治理、申诉都**不新增判定入口**：限制的生效只经 `Apply` 写状态表。
+应用侧治理中心（`/api/admin/apps/:appkey/governance/` 下的写接口）豁免管理端只读闸门，
+证据与申诉附件存平台存储 —— 停运的应用仍能申诉、答复整改、提交材料。
 
 ## 配置的两种作用域
 

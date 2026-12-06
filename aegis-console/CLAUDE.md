@@ -823,6 +823,30 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization 头里，
 裸 `<a href>` 直链拿不到身份，后端会 401。
 
+## 平台治理（/platform）
+
+全局作用域、没有应用选择器。契约与状态机见后端 [docs/platform-governance.md](../docs/platform-governance.md)。
+
+| 文件 | 职责 |
+|---|---|
+| `(console)/platform/page.tsx` | 八个页签（`?tab=overview|apps|cases|appeals|notices|records|actions|settings`），申诉页签 `&appeal=ID`，应用页签 `&state=` / `&focus=` |
+| `(console)/platform/apps/[appKey]/page.tsx` | 单应用工作台（`?notice=ID` 高亮一份整改通知） |
+| `(console)/platform/cases/[caseId]/page.tsx` | 案件卷宗 |
+| `components/governance/governance-kit.tsx` | **唯一的**口径：状态 / 动作 / 申诉 / 整改 / 案件 / 严重度 / 信号的名称与配色、徽标、信用分环、截止时刻、附件展示与上传 |
+| `components/governance/governance-dialogs.tsx` | **唯一的**治理动作面板（立即 / 批量 / 预约同一套表单）与立案、整改、验收、延期、记分、结案、证据、带理由确认 |
+| `components/governance/governance-{dashboard,apps-panel,cases-panel,appeals-desk,notices-panel,records-panel,actions-panel,settings-panel}.tsx` | 各页签 |
+| `components/governance/governance-workspace.tsx` / `governance-case-view.tsx` | 工作台与卷宗 |
+| `components/apps/governance/app-governance-panel.tsx` | 应用侧治理中心（应用详情 `?tab=governance`），横幅 `components/apps/app-governance-notice.tsx` 链接到它 |
+| `lib/api/platform-governance.ts` / `lib/platform-governance-hooks.ts` | API 与 hooks；任何写操作一次失效整棵 `platform-governance` 子树与 `apps` |
+
+约束：
+
+1. **状态颜色与轻重一一对应**（正常绿、受限琥珀、冻结天蓝、停运紫、封禁玫红、归档灰），平台侧与应用侧都从 kit 取，不在页面里另写一份。
+2. 有危险权限要求的档位在没有权限时**直接禁用卡片**，复审不能裁决时裁决区换成一句原因，不让人点了才吃 403。
+3. 应用侧只用后端 `ForApp` 之后的数据，不要在前端再拼平台内部信息（内部备注、操作者、证据）。
+4. 附件一律经 `AttachmentPicker` 上传到平台存储（应用侧走应用作用域的上传接口），提交时只带 `ref`。
+5. 截止时刻的「剩多久」用 `useNow`（`components/firewall/bans/ban-format.tsx`），渲染期不直接读时钟（`react-hooks/purity`）。
+
 ## 风控中心（/risk-control）
 
 七个页签同步到 URL（`?tab=dashboard|assessments|reviews|rules|lists|entities|simulator`），
