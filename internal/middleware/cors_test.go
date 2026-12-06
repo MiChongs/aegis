@@ -77,6 +77,32 @@ func TestConfiguredOriginAllowsWrites(t *testing.T) {
 	}
 }
 
+// 同一地址带不带 Origin 都要回 Vary: Origin，且只回一次：浏览器缓存靠它区分
+// 「普通 <img> 取到的响应」和「跨域取图要的响应」。
+func TestVaryOriginOnEveryResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(CORS(config.CORSConfig{Enabled: true, AllowOrigins: []string{"https://console.example.com"}}))
+	router.GET("/api/avatars/x", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/avatars/x", nil))
+	if got := rec.Header().Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+		t.Fatalf("不带 Origin 的响应应回一次 Vary: Origin，实得 %q", got)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/avatars/x", nil)
+	req.Header.Set("Origin", "https://console.example.com")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if got := rec.Header().Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+		t.Fatalf("带 Origin 的响应应回一次 Vary: Origin，实得 %q", got)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "https://console.example.com" {
+		t.Fatalf("登记过的来源应回跨域头")
+	}
+}
+
 // 告警只在「会静默拒绝写请求」的那一种配置下出现，其余情况必须闭嘴 ——
 // 一条对所有部署都亮的告警会被训练成背景噪音。
 func TestCORSGuardWarningOnlyFiresWhenItWouldBlock(t *testing.T) {

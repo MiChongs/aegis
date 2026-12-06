@@ -55,7 +55,16 @@ func CORS(cfg config.CORSConfig) gin.HandlerFunc {
 		corsConfig.AllowOriginFunc = func(string) bool { return false }
 	}
 
-	return corslib.New(corsConfig)
+	handler := corslib.New(corsConfig)
+	return func(c *gin.Context) {
+		// 跨域头只在带 Origin 的请求上回，所以每个响应都要声明随 Origin 变化，库只在带 Origin 时才写。
+		// 不写的话：浏览器先用普通 <img>（不带 Origin）取到某张图并缓存了不带跨域头的响应，
+		// 之后画布按跨域方式（crossOrigin=anonymous）取同一地址就命中这份缓存、跨域校验失败。
+		if c.GetHeader("Origin") == "" {
+			c.Writer.Header().Add("Vary", "Origin")
+		}
+		handler(c)
+	}
 }
 
 // CORSGuardWarning 在配置会静默拒绝所有写请求时返回一句可直接展示的告警，
