@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { TonalIcon, type KitTone } from "@/components/apps/detail/app-detail-kit";
 import { CardEmpty } from "@/components/overview/overview-kit";
 import { DecisionDetailDialog, useSceneName } from "@/components/risk/decisions";
-import { analyze, displayName, narrative, peopleDegree } from "@/components/risk/graph/graph-model";
+import { analyze, displayName, failedDegree, narrative, peopleDegree } from "@/components/risk/graph/graph-model";
 import { NodeDetail } from "@/components/risk/graph/node-detail";
 import { RelationList, RelationNarrative } from "@/components/risk/graph/relation-summary";
 import { RiskGraph } from "@/components/risk/graph/risk-graph";
@@ -180,6 +180,7 @@ function RiskGraphPanel({ appKey, appId, graph, days, name, loading, error }: {
 
   const stats = useMemo(() => (shown ? analyze(shown) : null), [shown]);
   const degree = useMemo(() => (shown ? peopleDegree(shown) : new Map<string, number>()), [shown]);
+  const failed = useMemo(() => (shown ? failedDegree(shown) : new Map<string, number>()), [shown]);
   const centerNode = shown?.nodes.find((n) => n.id === shown.center);
   const centerName = center && centerNode ? displayName(centerNode) : name;
   const expand = (n: GraphNode) => {
@@ -234,6 +235,7 @@ function RiskGraphPanel({ appKey, appId, graph, days, name, loading, error }: {
                 <NodeDetail
                   node={selected}
                   degree={degree.get(selected.id) ?? 0}
+                  failed={failed.get(selected.id) ?? 0}
                   appKey={appKey}
                   appId={appId}
                   onClose={() => setSelected(null)}

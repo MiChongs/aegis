@@ -3,7 +3,8 @@
 // 点：user（应用用户）、account（登录名）、device、ip、subnet、phone、email、
 // identity（第三方登录身份，如 QQ / Google）、payer（付款账号）、passkey（通行密钥）、client（用户授权过的第三方应用）。
 // 边：uses_device、uses_ip、in_subnet、has_phone、has_email、account_of、invited、targets、
-// registered_from（注册 IP）、registered_on（注册设备）、bound_identity、paid_with、has_passkey、authorized。
+// registered_from（注册 IP）、registered_on（注册设备）、bound_identity、paid_with、has_passkey、authorized、
+// login_failed（有人在这台设备 / 这个 IP 上用这个账号登录、密码没对上）。
 // 边上记 first_seen / last_seen（秒）与 count。点 ID 带类型前缀，用户按应用隔离：u:<应用>:<用户>。
 package graph
 
@@ -53,12 +54,17 @@ const (
 	EdgePaidWith       = "paid_with"
 	EdgeHasPasskey     = "has_passkey"
 	EdgeAuthorized     = "authorized"
+	// EdgeLoginFailed 用户 → 设备 / IP：有人在这台设备、这个 IP 上登录这个账号失败了。
+	// 登录失败时后端能按输入的账号认出是谁，但登录的人不一定是账号本人：知道账号或号码的任何人
+	// 输错一次密码就会留下这条记录。它与 uses_device / uses_ip 分开存，不参与关联账号、
+	// 同设备 / 同 IP 账号数与被封邻居这类判定，只在关系图上画出来供人查看。
+	EdgeLoginFailed = "login_failed"
 )
 
 // Edges 全部边类型
 func Edges() []string {
 	return []string{EdgeUsesDevice, EdgeUsesIP, EdgeInSubnet, EdgeHasPhone, EdgeHasEmail, EdgeAccountOf, EdgeInvited, EdgeTargets,
-		EdgeRegisteredFrom, EdgeRegisteredOn, EdgeBoundIdentity, EdgePaidWith, EdgeHasPasskey, EdgeAuthorized}
+		EdgeRegisteredFrom, EdgeRegisteredOn, EdgeBoundIdentity, EdgePaidWith, EdgeHasPasskey, EdgeAuthorized, EdgeLoginFailed}
 }
 
 // Schema 建空间之后执行的 DDL（IF NOT EXISTS，可重复执行）

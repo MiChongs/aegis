@@ -26,6 +26,11 @@ export function RelationNarrative({ text, stats }: { text: string; stats: Relati
   if (v6) chips.push({ label: "IPv6 线路", value: String(v6) });
   if (stats.identities.length) chips.push({ label: "第三方账号", value: [...new Set(stats.identities.map((i) => providerName(String(i.props?.provider ?? ""))))].join("、") });
   if (stats.payers.length) chips.push({ label: "付款账号", value: String(stats.payers.length) });
+  const failed = [
+    stats.failedDevices.length ? `${stats.failedDevices.length} 台设备` : "",
+    stats.failedIPs.length ? `${stats.failedIPs.length} 个 IP` : "",
+  ].filter(Boolean);
+  if (failed.length) chips.push({ label: "登录失败", value: failed.join("、") });
   chips.push({ label: "关联的人", value: String(stats.relations.length) });
   return (
     <div className="rounded-xl bg-muted/40 p-4">

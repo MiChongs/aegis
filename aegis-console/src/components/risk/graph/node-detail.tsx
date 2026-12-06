@@ -17,17 +17,19 @@ export function parseUserVid(id: string) {
 
 /** 选中节点的说明卡：一句话身份 + 若干条人话事实 + 操作 */
 export function NodeDetail({
-  node, degree, appKey, appId, onClose, onExpand, className,
+  node, degree, failed = 0, appKey, appId, onClose, onExpand, className,
 }: {
   node: GraphNode;
   degree: number;
+  /** 在这台设备 / 这个 IP 上登录失败过的账号数 */
+  failed?: number;
   appKey?: string;
   appId?: number;
   onClose?: () => void;
   onExpand?: (n: GraphNode) => void;
   className?: string;
 }) {
-  const d = describe(node, degree);
+  const d = describe(node, degree, failed);
   const banned = isBanned(node);
   const weak = isWeakIP(node);
   const user = node.kind === "user" ? parseUserVid(node.id) : null;

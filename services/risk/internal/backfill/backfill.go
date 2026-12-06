@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,12 +50,14 @@ type Progress struct {
 	// SkippedDeleted 来源表里属于已删除账号、没有写进图的点与边数
 	SkippedDeleted int64 `json:"skippedDeleted"`
 	// DeletedUsers 回灌之后的清扫：关系图里还留着、主库里已经删除的账号数（收尾后从图里删掉）
-	DeletedUsers int64  `json:"deletedUsers"`
-	V6Lines      int64  `json:"v6Lines"`    // IPv6 线路（/64）数
-	V6Addrs      int64  `json:"v6Addrs"`    // 这些线路上出现过的 IPv6 地址数（合并前每个地址一个点）
-	HostingIPs   int64  `json:"hostingIps"` // 标成机房 / 云主机出口的 IP 数
-	SharedIPs    int64  `json:"sharedIps"`  // 标成共享出口的 IP 数
-	Error        string `json:"error,omitempty"`
+	DeletedUsers int64 `json:"deletedUsers"`
+	V6Lines      int64 `json:"v6Lines"`    // IPv6 线路（/64）数
+	V6Addrs      int64 `json:"v6Addrs"`    // 这些线路上出现过的 IPv6 地址数（合并前每个地址一个点）
+	HostingIPs   int64 `json:"hostingIps"` // 标成机房 / 云主机出口的 IP 数
+	SharedIPs    int64 `json:"sharedIps"`  // 标成共享出口的 IP 数
+	// FailedOnlyEdges 以前把登录失败也记成「用过」的设备 / IP 边：这些端点之间只有失败记录，回灌末尾删掉
+	FailedOnlyEdges int64  `json:"failedOnlyEdges"`
+	Error           string `json:"error,omitempty"`
 }
 
 // Runner 执行一次回灌
@@ -80,7 +83,13 @@ type Runner struct {
 	users map[int64]int64
 	// deadRows 因属于已删除账号而跳过的写入（行级判断处计数，写入层再挡下的算在 batch.Skipped）
 	deadRows int64
+	// used 本次回灌按「用过」写出的 uses_device / uses_ip 边；failed 登录失败涉及的同端点 uses_* 边。
+	// 在 failed 里而不在 used 里的，是以前把登录失败当成「用过」写进图的，收尾时删掉（见 purgeFailedOnly）
+	used, failed map[edgeKey]struct{}
 }
+
+// edgeKey 一条边（类型 + 两端点 ID）
+type edgeKey struct{ edge, src, dst string }
 
 type ipInfo struct {
 	users                           map[string]struct{} // 用过它的不同用户（应用:用户）
@@ -149,6 +158,7 @@ func (r *Runner) Run(ctx context.Context) (Progress, error) {
 	r.proxies = map[string]bool{}
 	r.badDevs = map[string]bool{}
 	r.v6Addrs = map[string]map[string]struct{}{}
+	r.used, r.failed = map[edgeKey]struct{}{}, map[edgeKey]struct{}{}
 	r.prog = Progress{Status: "running", StartedAt: time.Now(), Written: map[string]int64{}}
 	for _, s := range sources {
 		r.prog.Steps = append(r.prog.Steps, Step{Key: s.key, Label: s.label, Detail: s.detail, Status: "pending"})
@@ -317,7 +327,75 @@ func (r *Runner) useIP(edge string, appID, uid int64, ip string, first, last, co
 		return nil
 	}
 	r.noteIP(ip, first, last).addUser(appID, uid)
-	return r.batch.Edge(edge, graph.UserVID(appID, uid), graph.IPVID(ip), first, last, count)
+	src, dst := graph.UserVID(appID, uid), graph.IPVID(ip)
+	if edge == graph.EdgeUsesIP {
+		r.used[edgeKey{edge, src, dst}] = struct{}{}
+	}
+	return r.batch.Edge(edge, src, dst, first, last, count)
+}
+
+// failedLoginIP 有人从这个 IP 登录这个账号失败（login_failed）。
+// 不计入「用过这个 IP 的不同用户」：登录的人不一定是账号本人，算进去会让共享出口的判定跟着偏移。
+func (r *Runner) failedLoginIP(appID, uid int64, ip string, first, last, count int64) error {
+	ip = r.clientIP(ip)
+	if ip == "" || appID <= 0 || uid <= 0 || !r.alive(appID, uid) {
+		return nil
+	}
+	r.noteIP(ip, first, last)
+	src, dst := graph.UserVID(appID, uid), graph.IPVID(ip)
+	r.failed[edgeKey{graph.EdgeUsesIP, src, dst}] = struct{}{}
+	return r.batch.Edge(graph.EdgeLoginFailed, src, dst, first, last, count)
+}
+
+// failedLoginDevice 有人在这台设备上登录这个账号失败（login_failed）。
+// 设备只收型号等属性，不把这个账号记成设备的使用者（设备向量里的使用者账号）。
+func (r *Runner) failedLoginDevice(appID, uid int64, deviceID string, first, last, count int64) error {
+	if deviceID = r.deviceKey(deviceID); deviceID == "" || appID <= 0 || uid <= 0 || !r.alive(appID, uid) {
+		return nil
+	}
+	r.noteDevice(appID, 0, deviceID, first, last, nil)
+	src, dst := graph.UserVID(appID, uid), graph.DeviceVID(deviceID)
+	r.failed[edgeKey{graph.EdgeUsesDevice, src, dst}] = struct{}{}
+	return r.batch.Edge(graph.EdgeLoginFailed, src, dst, first, last, count)
+}
+
+// purgeFailedOnly 删掉只由登录失败写出的 uses_device / uses_ip 边。
+// 以前回灌与实时事件都把登录失败当成「用过」：别人在自己设备上输错一次某个账号的密码，
+// 这个账号就和那台设备、那个 IP 连成「用过」，进而被关联账号、被封邻居这类判定算进去。
+// 现在这类记录写成 login_failed；同一对端点上没有任何「用过」的来源时，旧的 uses_* 边删掉。
+func (r *Runner) purgeFailedOnly() error {
+	if err := r.batch.Flush(); err != nil {
+		return err
+	}
+	byEdge := r.failedOnlyEdges()
+	var n int64
+	for edge, pairs := range byEdge {
+		slices.Sort(pairs)
+		for i := 0; i < len(pairs); i += 50 {
+			if _, err := r.Graph.Exec("DELETE EDGE " + edge + " " + strings.Join(pairs[i:min(i+50, len(pairs))], ", ")); err != nil {
+				return err
+			}
+		}
+		n += int64(len(pairs))
+	}
+	r.prog.FailedOnlyEdges = n
+	if r.Logf != nil && n > 0 {
+		r.Logf("关系图回灌：删除只由登录失败写出的设备 / IP「用过」边 %d 条（改记为 login_failed）", n)
+	}
+	return nil
+}
+
+// failedOnlyEdges 要删的 uses_* 边：按边类型分组，每条写成 nGQL 的 "起点" -> "终点"。
+// 本次回灌里有「用过」来源的端点对不删；已删除账号的边由删号清扫负责，这里不碰
+func (r *Runner) failedOnlyEdges() map[string][]string {
+	byEdge := map[string][]string{}
+	for k := range r.failed {
+		if _, ok := r.used[k]; ok || r.deletedVID(k.src) {
+			continue
+		}
+		byEdge[k.edge] = append(byEdge[k.edge], graph.Quote(k.src)+" -> "+graph.Quote(k.dst))
+	}
+	return byEdge
 }
 
 func (i *ipInfo) addUser(appID, uid int64) {
@@ -358,7 +436,11 @@ func (r *Runner) useDevice(edge string, appID, uid int64, deviceID string, first
 	if uid <= 0 {
 		return nil
 	}
-	return r.batch.Edge(edge, graph.UserVID(appID, uid), graph.DeviceVID(deviceID), first, last, count)
+	src, dst := graph.UserVID(appID, uid), graph.DeviceVID(deviceID)
+	if edge == graph.EdgeUsesDevice {
+		r.used[edgeKey{edge, src, dst}] = struct{}{}
+	}
+	return r.batch.Edge(edge, src, dst, first, last, count)
 }
 
 func (r *Runner) noteDevice(appID, uid int64, deviceID string, first, last int64, attrs map[string]string) *deviceInfo {

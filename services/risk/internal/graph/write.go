@@ -41,7 +41,8 @@ func Statements(e events.Event) string {
 		if e.Type == events.TypeDecision && e.Action != "" {
 			sets = append(sets, setStr("last_action", e.Action), setStr("risk_level", e.Level))
 		}
-		if e.Account != "" {
+		// 登录失败时的账号是对方输入的标识（号码、邮箱……），不拿它改用户名
+		if e.Account != "" && e.Type != events.TypeLoginFail {
 			sets = append(sets, setStr("name", e.Account))
 		}
 		switch e.Type {
@@ -62,6 +63,11 @@ func Statements(e events.Event) string {
 	default:
 		subject = ""
 	}
+	// 登录失败：认出的账号不一定是登录的人，设备与 IP 记成 login_failed，不当作「用过」
+	usesDevice, usesIP := EdgeUsesDevice, EdgeUsesIP
+	if e.Type == events.TypeLoginFail && e.UserID > 0 {
+		usesDevice, usesIP = EdgeLoginFailed, EdgeLoginFailed
+	}
 
 	if e.DeviceID != "" {
 		dv := DeviceVID(e.DeviceID)
@@ -79,7 +85,7 @@ func Statements(e events.Event) string {
 		}
 		upsertVertex(&b, TagDevice, dv, ts, sets...)
 		if subject != "" {
-			upsertEdge(&b, EdgeUsesDevice, subject, dv, ts)
+			upsertEdge(&b, usesDevice, subject, dv, ts)
 		}
 	}
 	// 代理 / CDN / 内网地址不是用户的出口，不进图（否则会把大量无关用户连在一起）
@@ -114,7 +120,7 @@ func Statements(e events.Event) string {
 		}
 		upsertVertex(&b, TagIP, iv, ts, sets...)
 		if subject != "" {
-			upsertEdge(&b, EdgeUsesIP, subject, iv, ts)
+			upsertEdge(&b, usesIP, subject, iv, ts)
 		}
 		if e.IPSubnet != "" && !IsV6Net(key) { // IPv6 的点本身就是 /64，不再挂网段
 			sv := SubnetVID(e.IPSubnet)

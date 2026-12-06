@@ -24,7 +24,7 @@ import type { GraphNode, Subgraph } from "@/lib/api/risk";
 import { cn } from "@/lib/utils";
 
 import {
-  KIND_COLOR, KIND_LABEL, KIND_ORDER, WEAK_COLOR, buildView, describe, describeEdge, peopleDegree, providerName,
+  KIND_COLOR, KIND_LABEL, KIND_ORDER, WEAK_COLOR, buildView, describe, describeEdge, failedDegree, isFailedLogin, peopleDegree, providerName,
   type ViewEdge, type ViewKind, type ViewNode,
 } from "./graph-model";
 
@@ -42,7 +42,10 @@ const ICONS: Record<ViewKind, ComponentType<LucideProps>> = {
 };
 
 const DANGER = "#ef4444";
+/** 登录失败的连线：红色虚线，与「用过」的实线分开 */
+const FAILED_COLOR = "#e11d48";
 const EDGE_COLOR: Record<string, string> = {
+  login_failed: FAILED_COLOR,
   invited: "#f59e0b", uses_device: KIND_COLOR.device, registered_on: KIND_COLOR.device, uses_ip: KIND_COLOR.ip,
   registered_from: KIND_COLOR.ip, bound_identity: KIND_COLOR.identity, has_phone: KIND_COLOR.phone, has_email: KIND_COLOR.email,
   paid_with: KIND_COLOR.payer, account_of: KIND_COLOR.account, has_passkey: KIND_COLOR.passkey, authorized: KIND_COLOR.client,
@@ -155,6 +158,8 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
 
   const view = useMemo(() => buildView(graph, hidden, expanded), [graph, hidden, expanded]);
   const degree = useMemo(() => peopleDegree(graph), [graph]);
+  const failed = useMemo(() => failedDegree(graph), [graph]);
+  const hasFailed = useMemo(() => view.edges.some(isFailedLogin), [view]);
   const counts = useMemo(() => {
     const m = new Map<ViewKind, number>();
     for (const n of graph.nodes) m.set(n.kind, (m.get(n.kind) ?? 0) + 1);
@@ -162,14 +167,17 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
   }, [graph]);
 
   // 回调与查找表放进 ref：G6 实例只建一次，事件里读最新值
-  const live = useRef({ view, onSelect, onExpand, degree, nodes: new Map<string, ViewNode>(), edges: new Map<string, ViewEdge>() });
+  const live = useRef({ view, onSelect, onExpand, degree, failed, nodes: new Map<string, ViewNode>(), edges: new Map<string, ViewEdge>() });
   useEffect(() => {
     live.current = {
-      view, onSelect, onExpand, degree,
+      view, onSelect, onExpand, degree, failed,
       nodes: new Map(view.nodes.map((n) => [n.id, n])),
       edges: new Map(view.edges.map((e) => [e.id, e])),
     };
-  }, [view, onSelect, onExpand, degree]);
+  }, [view, onSelect, onExpand, degree, failed]);
+  // 进出全屏后画布换了尺寸，下一次尺寸变化时把整张图重新放进视口
+  const refitOnResize = useRef(false);
+  const fullRef = useRef(false);
 
   const palette = useMemo(
     () => ({ fg: dark ? "#e5e7eb" : "#111827", muted: dark ? "#94a3b8" : "#6b7280", surface: dark ? "#0b0c10" : "#ffffff" }),
@@ -180,6 +188,8 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
   useEffect(() => {
     let disposed = false;
     let instance: Graph | null = null;
+    let observer: ResizeObserver | null = null;
+    let frame = 0;
     (async () => {
       const { Graph } = await import("@antv/g6");
       const host = canvasRef.current;
@@ -188,7 +198,9 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
       const { fg, muted, surface } = palette;
       instance = new Graph({
         container: host,
-        autoResize: true,
+        // G6 的 autoResize 只听窗口 resize：进全屏时浏览器先发 resize、后切全屏，读到的还是旧尺寸，
+        // 侧栏收起、面板展开这类只改容器的变化也收不到。尺寸改由下面的 ResizeObserver 盯着容器本身
+        autoResize: false,
         background: "transparent",
         theme: dark ? "dark" : "light",
         zoomRange: [0.15, 4],
@@ -245,17 +257,18 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
           type: (d: EdgeData) => ((d.data as EdgeMeta).view.kind === "invited" ? "quadratic" : "line"),
           style: (d: EdgeData) => {
             const e = (d.data as EdgeMeta).view;
-            const color = e.weak ? WEAK_COLOR : (EDGE_COLOR[e.kind] ?? (dark ? "#475569" : "#cbd5e1"));
+            const failedLogin = isFailedLogin(e);
+            const color = failedLogin ? FAILED_COLOR : e.weak ? WEAK_COLOR : (EDGE_COLOR[e.kind] ?? (dark ? "#475569" : "#cbd5e1"));
             const arrow = e.kind === "invited" || e.kind === "paid_with";
             return {
               stroke: color,
-              lineWidth: e.weak ? 1 : Math.min(3.5, 1 + Math.log10(Math.max(1, e.count)) * 0.9),
-              strokeOpacity: e.weak ? 0.45 : 0.6,
-              lineDash: e.weak || e.kind === "account_of" ? [4, 3] : 0,
+              lineWidth: failedLogin ? 1.5 : e.weak ? 1 : Math.min(3.5, 1 + Math.log10(Math.max(1, e.count)) * 0.9),
+              strokeOpacity: failedLogin ? 0.85 : e.weak ? 0.45 : 0.6,
+              lineDash: failedLogin ? [6, 4] : e.weak || e.kind === "account_of" ? [4, 3] : 0,
               endArrow: arrow,
               endArrowSize: 8,
-              labelText: e.kind === "invited" ? "邀请" : undefined,
-              labelFill: "#d97706",
+              labelText: e.kind === "invited" ? "邀请" : failedLogin ? `登录失败 ${Math.max(e.count, 1)} 次` : undefined,
+              labelFill: failedLogin ? FAILED_COLOR : "#d97706",
               labelFontSize: 10,
               labelBackground: true,
               labelBackgroundFill: surface,
@@ -281,7 +294,13 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
             size: [150, 96],
             position: "right-bottom",
             padding: 8,
+            // G6 只在创建小地图时按当时的画布尺寸算一次 left / top 像素值，之后画布变大小地图也不动，
+            // 会停在图中间压住节点。这里改成贴着容器右下角定位（containerStyle 在 G6 算出的位置之后合并）
             containerStyle: {
+              left: "auto",
+              top: "auto",
+              right: "0",
+              bottom: "0",
               border: `1px solid ${dark ? "#27272a" : "#e5e7eb"}`,
               borderRadius: "10px",
               background: surface,
@@ -316,8 +335,8 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
           return;
         }
         if (!v.node) return;
-        const d = describe(v.node, live.current.degree.get(v.id) ?? 0);
-        setHover({ x, y, w, title: d.title, subtitle: d.subtitle, lines: d.facts.slice(0, 4).map((f) => `${f.label}：${f.value}`) });
+        const d = describe(v.node, live.current.degree.get(v.id) ?? 0, live.current.failed.get(v.id) ?? 0);
+        setHover({ x, y, w, title: d.title, subtitle: d.subtitle, lines: d.facts.slice(0, 5).map((f) => `${f.label}：${f.value}`) });
       });
       instance.on("edge:pointerenter", (e: IElementEvent) => {
         const ed = live.current.edges.get(e.target.id);
@@ -352,9 +371,26 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
       }
       g6.current = instance;
       setReady((n) => n + 1);
+
+      // 容器尺寸一变（全屏、侧栏收起、窗口缩放）就按容器的新尺寸重设画布，同一帧里只做一次
+      const graph = instance;
+      observer = new ResizeObserver(() => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          if (disposed) return;
+          graph.resize();
+          if (refitOnResize.current) {
+            refitOnResize.current = false;
+            void graph.fitView();
+          }
+        });
+      });
+      observer.observe(host);
     })();
     return () => {
       disposed = true;
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
       g6.current = null;
       instance?.destroy();
     };
@@ -394,7 +430,12 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
   }, [selectedId, view, ready]);
 
   useEffect(() => {
-    const onChange = () => setFull(document.fullscreenElement === wrapRef.current);
+    const onChange = () => {
+      const mine = document.fullscreenElement === wrapRef.current;
+      if (mine !== fullRef.current) refitOnResize.current = true;
+      fullRef.current = mine;
+      setFull(mine);
+    };
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
@@ -446,6 +487,13 @@ export function RiskGraph({ graph, height = 560, selectedId, onSelect, onExpand,
             </button>
           );
         })}
+        {hasFailed ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border bg-background/85 px-2.5 py-1 text-xs backdrop-blur">
+            <span className="w-4 border-t-2 border-dashed" style={{ borderColor: FAILED_COLOR }} />
+            登录失败
+            <span className="text-muted-foreground">不代表本人用过</span>
+          </span>
+        ) : null}
       </div>
 
       {/* 工具栏 */}

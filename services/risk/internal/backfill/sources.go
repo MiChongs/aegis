@@ -134,25 +134,35 @@ func srcRegister(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 	})
 }
 
+// srcLoginAudit 登录记录。成功的记成「用过」这台设备、这个 IP；失败的（密码没对上）记成 login_failed：
+// 失败记录也挂在账号上（后端按输入的账号认出了是谁），但登录的人不一定是账号本人。
 func srcLoginAudit(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
-	n1, err := query(ctx, conn, `SELECT appid, user_id, host(login_ip), `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`, count(*)
-		FROM login_audit_logs WHERE user_id > 0 AND login_ip IS NOT NULL GROUP BY 1, 2, 3`, func(row pgx.Rows) error {
+	n1, err := query(ctx, conn, `SELECT appid, user_id, host(login_ip), status = 'failed', `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`, count(*)
+		FROM login_audit_logs WHERE user_id > 0 AND login_ip IS NOT NULL GROUP BY 1, 2, 3, 4`, func(row pgx.Rows) error {
 		var appID, uid, first, last, n int64
 		var ip string
-		if err := row.Scan(&appID, &uid, &ip, &first, &last, &n); err != nil {
+		var failed bool
+		if err := row.Scan(&appID, &uid, &ip, &failed, &first, &last, &n); err != nil {
 			return err
+		}
+		if failed {
+			return r.failedLoginIP(appID, uid, ip, first, last, n)
 		}
 		return r.useIP(graph.EdgeUsesIP, appID, uid, ip, first, last, n)
 	})
 	if err != nil {
 		return n1, err
 	}
-	n2, err := query(ctx, conn, `SELECT appid, user_id, device_id, `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`, count(*)
-		FROM login_audit_logs WHERE user_id > 0 AND coalesce(device_id, '') <> '' GROUP BY 1, 2, 3`, func(row pgx.Rows) error {
+	n2, err := query(ctx, conn, `SELECT appid, user_id, device_id, status = 'failed', `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`, count(*)
+		FROM login_audit_logs WHERE user_id > 0 AND coalesce(device_id, '') <> '' GROUP BY 1, 2, 3, 4`, func(row pgx.Rows) error {
 		var appID, uid, first, last, n int64
 		var dev string
-		if err := row.Scan(&appID, &uid, &dev, &first, &last, &n); err != nil {
+		var failed bool
+		if err := row.Scan(&appID, &uid, &dev, &failed, &first, &last, &n); err != nil {
 			return err
+		}
+		if failed {
+			return r.failedLoginDevice(appID, uid, dev, first, last, n)
 		}
 		return r.useDevice(graph.EdgeUsesDevice, appID, uid, dev, first, last, n, nil)
 	})
@@ -525,6 +535,9 @@ func srcFinalize(ctx context.Context, _ *pgx.Conn, r *Runner) (int64, error) {
 		return n, err
 	}
 	if err := r.purgeBadDevices(); err != nil {
+		return n, err
+	}
+	if err := r.purgeFailedOnly(); err != nil {
 		return n, err
 	}
 	for ip, info := range r.ips {

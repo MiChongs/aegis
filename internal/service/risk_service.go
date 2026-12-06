@@ -425,6 +425,9 @@ func (s *RiskService) ObserveHook(hookName string, data map[string]any, meta plu
 	if v, ok := data["ip"].(string); ok && e.IP == "" {
 		e.IP = v
 	}
+	if v, ok := data["deviceId"].(string); ok {
+		e.DeviceID = v
+	}
 	switch hookName {
 	case HookAuthLoginFailed:
 		e.Type, e.Scene = riskevents.TypeLoginFail, securitydomain.SceneLogin

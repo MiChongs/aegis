@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { errorText } from "./decisions";
 import { AppScopeSelect } from "./kit/app-scope";
 import { NODE_KIND_LABEL } from "./kit/labels";
-import { analyze, displayName, isBanned, narrative, peopleDegree } from "./graph/graph-model";
+import { analyze, displayName, failedDegree, isBanned, isFailedLogin, narrative, peopleDegree } from "./graph/graph-model";
 import { NodeDetail, parseUserVid } from "./graph/node-detail";
 import { RelationList, RelationNarrative } from "./graph/relation-summary";
 import { RiskGraph } from "./graph/risk-graph";
@@ -184,17 +184,20 @@ function GraphView({ graph, onExpand, refreshing, days }: { graph: Subgraph; onE
   const center = byId.get(graph.center) ?? null;
   const selected = (selectedId ? byId.get(selectedId) : null) ?? center;
   const degree = useMemo(() => peopleDegree(graph), [graph]);
+  const failed = useMemo(() => failedDegree(graph), [graph]);
   const stats = useMemo(() => (center?.kind === "user" ? analyze(graph) : null), [graph, center]);
 
-  // 中心不是用户（设备、IP……）时：直接连着它的用户
-  const users = useMemo(() => {
-    if (!center || center.kind === "user") return [];
-    const ids = new Set<string>();
+  // 中心不是用户（设备、IP……）时：直接连着它的用户。在这里登录失败过的账号单列，它们不算用过
+  const { users, failedUsers } = useMemo(() => {
+    if (!center || center.kind === "user") return { users: [], failedUsers: [] };
+    const used = new Set<string>();
+    const tried = new Set<string>();
     for (const l of graph.links) {
-      if (l.source === graph.center) ids.add(l.target);
-      if (l.target === graph.center) ids.add(l.source);
+      const other = l.source === graph.center ? l.target : l.target === graph.center ? l.source : null;
+      if (other) (isFailedLogin(l) ? tried : used).add(other);
     }
-    return [...ids].map((id) => byId.get(id)).filter((n): n is GraphNode => !!n && n.kind === "user");
+    const pick = (ids: Iterable<string>) => [...ids].map((id) => byId.get(id)).filter((n): n is GraphNode => !!n && n.kind === "user");
+    return { users: pick(used), failedUsers: pick([...tried].filter((id) => !used.has(id))) };
   }, [graph, center, byId]);
 
   const appKeyOf = (n: GraphNode) => {
@@ -231,6 +234,7 @@ function GraphView({ graph, onExpand, refreshing, days }: { graph: Subgraph; onE
             <NodeDetail
               node={selected}
               degree={degree.get(selected.id) ?? 0}
+              failed={failed.get(selected.id) ?? 0}
               {...appKeyOf(selected)}
               onClose={selected.id !== graph.center ? () => setSelectedId(null) : undefined}
               onExpand={selected.id !== graph.center ? onExpand : undefined}
@@ -245,26 +249,40 @@ function GraphView({ graph, onExpand, refreshing, days }: { graph: Subgraph; onE
               {users.length === 0 ? (
                 <p className="text-sm text-muted-foreground">没有</p>
               ) : (
-                <ul className="flex flex-col gap-1">
-                  {users.map((n) => (
-                    <li key={n.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(n.id)}
-                        className={cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent", selectedId === n.id && "bg-accent")}
-                      >
-                        <span className={cn("min-w-0 flex-1 truncate", isBanned(n) && "text-red-600 dark:text-red-400")}>{displayName(n)}</span>
-                        {isBanned(n) ? <Badge variant="danger" size="sm">已封禁</Badge> : null}
-                        <span className="shrink-0 text-xs text-muted-foreground">应用 #{parseUserVid(n.id).app}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <UserList users={users} selectedId={selectedId} onSelect={setSelectedId} />
               )}
+              {failedUsers.length ? (
+                <div className="mt-3 border-t pt-3">
+                  <p className="mb-1.5 text-xs text-muted-foreground">
+                    {center.kind === "device" ? "有人在这台设备上登录这些账号失败" : "有人从这里登录这些账号失败"}（密码错误，登录的人不一定是账号本人，不算用过）
+                  </p>
+                  <UserList users={failedUsers} selectedId={selectedId} onSelect={setSelectedId} />
+                </div>
+              ) : null}
             </Panel>
           ) : null}
         </div>
       </div>
     </div>
+  );
+}
+
+function UserList({ users, selectedId, onSelect }: { users: GraphNode[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  return (
+    <ul className="flex flex-col gap-1">
+      {users.map((n) => (
+        <li key={n.id}>
+          <button
+            type="button"
+            onClick={() => onSelect(n.id)}
+            className={cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent", selectedId === n.id && "bg-accent")}
+          >
+            <span className={cn("min-w-0 flex-1 truncate", isBanned(n) && "text-red-600 dark:text-red-400")}>{displayName(n)}</span>
+            {isBanned(n) ? <Badge variant="danger" size="sm">已封禁</Badge> : null}
+            <span className="shrink-0 text-xs text-muted-foreground">应用 #{parseUserVid(n.id).app}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -13,13 +13,15 @@ import (
 // 登录记录是唯一完整记下「哪台设备、什么型号、谁在用」的地方：会话会过期，
 // 设备 ID 却会被发布中心的内测、排除名单长期引用。只看近 365 天，太旧的设备不再出现在搜索里，
 // 但按 ID 批量取时不受这个限制 —— 名单里存着的设备总要能认出来。
+// 只算登录成功的记录：密码输错的记录也挂在账号上，但那是别人在自己设备上试这个账号，
+// 算进来会让账号的设备列表里出现陌生设备、设备的「最近使用者」变成被试的账号。
 func (r *Repository) ListAppDevices(ctx context.Context, appID int64, query userdomain.AdminDeviceQuery) ([]userdomain.AdminDeviceItem, error) {
 	limit := query.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 30
 	}
 	args := []any{appID}
-	where := []string{"l.appid = $1", "l.device_id IS NOT NULL", "l.device_id <> ''"}
+	where := []string{"l.appid = $1", "l.status = 'success'", "l.device_id IS NOT NULL", "l.device_id <> ''"}
 	if len(query.IDs) > 0 {
 		ids := query.IDs
 		if len(ids) > 200 {
@@ -58,7 +60,7 @@ FROM d
 JOIN LATERAL (
     SELECT l.metadata, l.user_agent, l.login_ip, l.user_id
     FROM login_audit_logs l
-    WHERE l.appid = $1 AND l.device_id = d.device_id
+    WHERE l.appid = $1 AND l.device_id = d.device_id AND l.status = 'success'
     ORDER BY l.created_at DESC
     LIMIT 1
 ) latest ON TRUE

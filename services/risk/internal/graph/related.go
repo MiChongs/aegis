@@ -237,7 +237,8 @@ func (c *Client) RelatedUsers(appID int64, userIDs []int64, o RelatedOptions) ([
 func relatedEdges() string {
 	var kinds []string
 	for _, e := range Edges() {
-		if e == EdgeInSubnet || e == EdgeAuthorized {
+		// 登录失败不说明是同一个人：知道账号的陌生人输错一次密码就会留下它
+		if e == EdgeInSubnet || e == EdgeAuthorized || e == EdgeLoginFailed {
 			continue
 		}
 		kinds = append(kinds, e)

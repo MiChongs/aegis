@@ -58,7 +58,18 @@ export const EDGE_VERB: Record<string, string> = {
   uses_device: "使用过设备", uses_ip: "用过 IP", in_subnet: "属于网段", has_phone: "绑定手机号", has_email: "绑定邮箱",
   account_of: "的登录名是", invited: "邀请了", targets: "互动过", registered_from: "注册时的 IP 是", registered_on: "注册时用的设备是",
   bound_identity: "绑定了第三方账号", paid_with: "付款账号是", has_passkey: "登记了通行密钥", authorized: "授权过应用",
+  login_failed: "登录失败",
 };
+
+/**
+ * 登录失败（用户 → 设备 / IP）：有人在这台设备、这个 IP 上登录这个账号，密码没对上。
+ * 后端按输入的账号认出了是谁，但登录的人不一定是账号本人，所以它不算「用过」，也不作为关联依据，只画出来供人查看。
+ */
+export const FAILED_LOGIN = "login_failed";
+
+export function isFailedLogin(l: { kind: string }) {
+  return l.kind === FAILED_LOGIN;
+}
 
 export function isBanned(n?: GraphNode) {
   return !!n && (n.props?.banned === true || n.props?.status === "banned");
@@ -139,13 +150,14 @@ export function displayName(n: GraphNode): string {
  */
 export function buildView(g: Subgraph, hidden: ReadonlySet<ViewKind>, expanded: ReadonlySet<string>): { nodes: ViewNode[]; edges: ViewEdge[]; groups: number } {
   const byId = new Map(g.nodes.map((n) => [n.id, n]));
-  // 每个 IP 的「主人」：除网段外只连着一个用户 / 登录名
+  // 每个 IP 的「主人」：除网段外只连着一个用户 / 登录名。登录失败的 IP 不算 TA 用过，不收进 TA 的 IP 历史
   const neighbors = new Map<string, Set<string>>();
   const touch = (a: string, b: string) => {
     if (!neighbors.has(a)) neighbors.set(a, new Set());
     neighbors.get(a)!.add(b);
   };
   for (const l of g.links) {
+    if (isFailedLogin(l)) continue;
     touch(l.source, l.target);
     touch(l.target, l.source);
   }
@@ -241,6 +253,9 @@ export interface RelationStats {
   weakIPs: GraphNode[];
   identities: GraphNode[];
   payers: GraphNode[];
+  /** 有人在上面登录 TA 的账号失败的设备 / IP（不算 TA 用过） */
+  failedDevices: GraphNode[];
+  failedIPs: GraphNode[];
   relations: Relation[];
   byReason: Map<ReasonKind, number>;
 }
@@ -257,7 +272,12 @@ export function analyze(g: Subgraph): RelationStats {
   }
   const other = (l: GraphLink, me: string) => (l.source === me ? l.target : l.source);
   const center = g.center;
-  const mine = (kind: GraphNodeKind) => (adj.get(center) ?? []).map((l) => byId.get(other(l, center))).filter((n): n is GraphNode => !!n && n.kind === kind);
+  const linked = (kind: GraphNodeKind, failed: boolean) =>
+    (adj.get(center) ?? [])
+      .filter((l) => isFailedLogin(l) === failed)
+      .map((l) => byId.get(other(l, center)))
+      .filter((n): n is GraphNode => !!n && n.kind === kind);
+  const mine = (kind: GraphNodeKind) => linked(kind, false);
   const uniq = (xs: GraphNode[]) => [...new Map(xs.map((x) => [x.id, x])).values()];
 
   const rel = new Map<string, Relation>();
@@ -272,7 +292,7 @@ export function analyze(g: Subgraph): RelationStats {
 
   for (const l of adj.get(center) ?? []) {
     const x = byId.get(other(l, center));
-    if (!x) continue;
+    if (!x || isFailedLogin(l)) continue;
     if (x.kind === "user") {
       if (l.kind === "invited") add(x.id, { kind: l.source === center ? "invited" : "invited_by", lastSeen: l.lastSeen });
       else add(x.id, { kind: "target", lastSeen: l.lastSeen });
@@ -281,6 +301,8 @@ export function analyze(g: Subgraph): RelationStats {
     const reason = VIA_REASON[x.kind];
     if (!reason || isWeakIP(x)) continue;
     for (const l2 of adj.get(x.id) ?? []) {
+      // 别人在这台设备上登录失败过的账号，不算和 TA 用同一台设备
+      if (isFailedLogin(l2)) continue;
       const y = other(l2, x.id);
       if (y !== center) add(y, { kind: reason, via: x, lastSeen: Math.min(l.lastSeen || l2.lastSeen, l2.lastSeen || l.lastSeen) });
     }
@@ -291,9 +313,14 @@ export function analyze(g: Subgraph): RelationStats {
     for (const k of new Set(r.reasons.map((x) => x.kind))) byReason.set(k, (byReason.get(k) ?? 0) + 1);
   }
   const ips = uniq(mine("ip"));
+  const devices = uniq(mine("device"));
+  const used = new Set([...devices, ...ips].map((n) => n.id));
   return {
-    devices: uniq(mine("device")), ips, weakIPs: ips.filter(isWeakIP), identities: uniq(mine("identity")),
+    devices, ips, weakIPs: ips.filter(isWeakIP), identities: uniq(mine("identity")),
     payers: uniq(mine("payer")), relations, byReason,
+    // 本人也用过的设备 / IP 不再单列：那只是 TA 自己输错了密码
+    failedDevices: uniq(linked("device", true)).filter((n) => !used.has(n.id)),
+    failedIPs: uniq(linked("ip", true)).filter((n) => !used.has(n.id)),
   };
 }
 
@@ -310,7 +337,7 @@ export function narrative(name: string, days: number | null, s: RelationStats): 
   if (s.identities.length) head += `，绑定了 ${[...new Set(s.identities.map((i) => providerName(str(i.props?.provider))))].join("、")} 账号`;
   head += "。";
   if (!s.relations.length) {
-    return head + "没有发现与其他用户的关联。" + weakNote(s);
+    return head + "没有发现与其他用户的关联。" + weakNote(s) + failedNote(s);
   }
   const order: ReasonKind[] = ["device", "phone", "identity", "payer", "invited", "invited_by", "email", "account", "ip", "target"];
   const phrase: Record<ReasonKind, (n: number) => string> = {
@@ -319,11 +346,20 @@ export function narrative(name: string, days: number | null, s: RelationStats): 
     email: (n) => `${n} 位用同一个邮箱`, account: (n) => `${n} 位用过同一个登录名`, ip: (n) => `${n} 位用过同一个 IP 或同一条 IPv6 线路`, target: (n) => `${n} 位和 TA 有过互动`,
   };
   const bits = order.filter((k) => s.byReason.get(k)).map((k) => phrase[k](s.byReason.get(k)!));
-  return `${head}与 ${s.relations.length} 位用户存在关联：${bits.join("，")}。${weakNote(s)}`;
+  return `${head}与 ${s.relations.length} 位用户存在关联：${bits.join("，")}。${weakNote(s)}${failedNote(s)}`;
 }
 
 function weakNote(s: RelationStats) {
   return s.weakIPs.length ? `另有 ${s.weakIPs.length} 个 IP 是多人共用的出口或机房、代理地址，已从关联中排除。` : "";
+}
+
+function failedNote(s: RelationStats) {
+  const parts: string[] = [];
+  if (s.failedDevices.length) parts.push(`${s.failedDevices.length} 台设备`);
+  if (s.failedIPs.length) parts.push(`${s.failedIPs.length} 个 IP`);
+  return parts.length
+    ? `另有 ${parts.join("、")}：有人在上面登录 TA 的账号时密码错误（图上红色虚线），登录的人不一定是 TA 本人，这些不算 TA 用过，也不作为关联依据。`
+    : "";
 }
 
 // ── 节点说明 ──
@@ -334,8 +370,11 @@ export interface Fact {
   tone?: "danger" | "warning" | "muted";
 }
 
-/** 节点的说明：标题、一句副标题、若干条事实 */
-export function describe(n: GraphNode, degree: number): { title: string; subtitle: string; facts: Fact[] } {
+/**
+ * 节点的说明：标题、一句副标题、若干条事实。
+ * degree：用过它的用户数（peopleDegree）；failed：在它上面登录失败过的账号数（failedDegree，设备与 IP 才有）。
+ */
+export function describe(n: GraphNode, degree: number, failed = 0): { title: string; subtitle: string; facts: Fact[] } {
   const p = n.props ?? {};
   const facts: Fact[] = [];
   const push = (label: string, value: string, tone?: Fact["tone"]) => {
@@ -366,6 +405,7 @@ export function describe(n: GraphNode, degree: number): { title: string; subtitl
       if (p.rooted === true) push("系统权限", "已 Root", "warning");
       if (isBanned(n)) push("状态", "在设备黑名单里", "danger");
       if (degree > 1) push("使用过的账号", `${degree} 个`, degree >= 3 ? "warning" : undefined);
+      if (failed) push("在这台设备上登录失败的账号", `${failed} 个（密码错误，不算用过）`, "warning");
       break;
     }
     case "ip": {
@@ -377,6 +417,7 @@ export function describe(n: GraphNode, degree: number): { title: string; subtitl
       }
       push("运营商", [str(p.isp), num(p.asn) ? `AS${num(p.asn)}` : ""].filter(Boolean).join("，"));
       if (num(p.users)) push("用过它的用户", `${num(p.users)} 位`, num(p.users) >= 5 ? "warning" : undefined);
+      if (failed) push("从这里登录失败的账号", `${failed} 个（密码错误，不算用过）`, "warning");
       if (p.shared === true) push("判断", "多人共用的出口，不作为关联依据", "muted");
       else if (p.hosting === true) push("判断", "机房或代理出口，不作为关联依据", "muted");
       if (p.vpn === true) push("网络", "VPN", "warning");
@@ -425,18 +466,39 @@ export function describe(n: GraphNode, degree: number): { title: string; subtitl
 
 /** 关系的说明：「川意 使用过设备 小米 24031PN0DC，12 次，最近 3 天前」 */
 export function describeEdge(e: ViewEdge, from?: string, to?: string): string {
+  const src = from ?? e.source;
+  const dst = to ?? e.target;
+  const when = e.lastSeen ? `，最近一次 ${seen(e.lastSeen)}` : "";
+  if (isFailedLogin(e)) {
+    const where = e.target.startsWith("d:") ? `在设备 ${dst} 上` : `从 ${dst} `;
+    return `有人${where}登录 ${src} 失败 ${Math.max(e.count, 1)} 次${when}。密码错误，登录的人不一定是账号本人，不算 ${src} 用过，也不作为关联依据`;
+  }
+  // 登录名直接连着设备 / IP：评估登录、注册请求时还不知道是谁，只记下了提交的登录名
+  if (e.source.startsWith("a:") && (e.kind === "uses_device" || e.kind === "uses_ip")) {
+    const where = e.kind === "uses_device" ? `在设备 ${dst} 上` : `从 ${dst} `;
+    return `有人${where}用登录名「${src}」提交过登录或注册请求${e.count > 1 ? `，共 ${e.count} 次` : ""}${when}。只说明输入过这个登录名，不代表登录成功`;
+  }
   const verb = EDGE_VERB[e.kind] ?? "关联";
   const times = e.count > 1 ? `，共 ${e.count} 次` : "";
-  const when = e.lastSeen ? `，最近一次 ${seen(e.lastSeen)}` : "";
   const weak = e.weak ? "（多人共用的出口，不作为关联依据）" : "";
-  return `${from ?? e.source} ${verb} ${to ?? e.target}${times}${when}${weak}`;
+  return `${src} ${verb} ${dst}${times}${when}${weak}`;
 }
 
-/** 每个点连着多少个用户 / 登录名（设备、手机号等「被几个人用过」） */
+/** 每个点连着多少个用户（设备、手机号等「被几个人用过」）；登录失败不算用过，见 failedDegree */
 export function peopleDegree(g: Subgraph): Map<string, number> {
+  return degreeOf(g, (l) => !isFailedLogin(l));
+}
+
+/** 每台设备 / 每个 IP 上有多少个账号登录失败过 */
+export function failedDegree(g: Subgraph): Map<string, number> {
+  return degreeOf(g, isFailedLogin);
+}
+
+function degreeOf(g: Subgraph, keep: (l: GraphLink) => boolean): Map<string, number> {
   const kind = new Map(g.nodes.map((n) => [n.id, n.kind]));
   const people = new Map<string, Set<string>>();
   for (const l of g.links) {
+    if (!keep(l)) continue;
     for (const [a, b] of [[l.source, l.target], [l.target, l.source]] as const) {
       const k = kind.get(b);
       if (k === "user") {
