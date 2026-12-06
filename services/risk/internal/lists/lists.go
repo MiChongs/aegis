@@ -22,6 +22,7 @@ import (
 
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/internal/engine"
+	"aegis/services/risk/netclass"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -60,6 +61,26 @@ func (e Entry) applies(appID int64, scene string) bool {
 		}
 	}
 	return false
+}
+
+// targetLists 处置命令的对象 → 名单类型
+var targetLists = map[string]string{"device": bundle.ListDevice, "ip": bundle.ListIP, "account": bundle.ListAccount, "user": bundle.ListUser}
+
+// Target 处置命令的对象与取值 → 写进哪种名单、规范化后的取值。
+// IPv6 地址写成所在 /64 的网段名单：后 64 位由设备自己生成、隔一阵就换，只拉黑一个地址等于没拉黑。
+// 对象类型不支持或取值不合法时返回错误。
+func Target(target, value string) (listType, normalized string, err error) {
+	listType = targetLists[target]
+	if listType == "" {
+		return "", "", errors.New("对象类型不支持")
+	}
+	if listType == bundle.ListIP {
+		if line := netclass.Line(value); strings.Contains(line, "/") {
+			listType, value = bundle.ListCIDR, line
+		}
+	}
+	normalized, err = Normalize(listType, value)
+	return listType, normalized, err
 }
 
 // Normalize 规范化取值：IP 规范写法、账号与域名小写、网段规范成网络地址

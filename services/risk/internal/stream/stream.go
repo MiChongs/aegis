@@ -64,10 +64,10 @@ func entityExpr(entity string) (expr, notEmpty string, err error) {
 	case bundle.EntityDevice:
 		return "device_id", "device_id <> ''", nil
 	case bundle.EntityIP:
-		// 国内运营商共享出口上按「地址 + 设备」计（事件的 ip_key，取法同 engine.CounterValue），其余按地址
+		// 事件的 ip_key（取法同 engine.CounterValue）：共享出口上按「地址 + 设备」、IPv6 按 /64，其余按地址
 		return "coalesce(nullif(ip_key, ''), ip)", "ip <> ''", nil
 	case bundle.EntityIPSubnet:
-		// 共享出口的网段里是整片基站或小区的用户，不按网段计
+		// 事件的 ip_subnet 对大陆接入网已经是空（netclass.Subnet）；ip_shared 条件留给升级前发出、还在回填窗口里的事件
 		return "ip_subnet", "ip_subnet <> '' AND NOT coalesce(ip_shared, false)", nil
 	case bundle.EntityPhone:
 		return "phone", "phone <> ''", nil
@@ -167,13 +167,14 @@ func (o Object) Sink() string   { return o.Base + "_sink" }
 func ObjectFor(f bundle.Feature) Object {
 	// V 生成规则的版本：规则一变（2 = 反连接遗忘表），所有特征的对象都要重建
 	// A 登录名主体的取法版本（1 = 按账号 ID 归并）。只放在登录名主体的特征里，其余特征的对象名不变、不用重建
-	// N 地址与网段主体的取法版本（1 = 国内运营商共享出口按地址 + 设备、网段不计）。同样只放在这两种主体的特征里
+	// N 地址与网段主体的取法版本（1 = 国内运营商共享出口按地址 + 设备、网段不计；2 = 机房地址不算共享出口，
+	// IPv6 按 /64 计、网段 /56，大陆接入网不按网段计，见 netclass）。同样只放在这两种主体的特征里
 	a, n := 0, 0
 	switch f.Entity {
 	case bundle.EntityAccount:
 		a = 1
 	case bundle.EntityIP, bundle.EntityIPSubnet:
-		n = 1
+		n = 2
 	}
 	raw, _ := json.Marshal(struct {
 		E string

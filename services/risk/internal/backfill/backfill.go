@@ -9,13 +9,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"aegis/services/risk/events"
-	"aegis/services/risk/internal/engine"
 	"aegis/services/risk/internal/graph"
 	"aegis/services/risk/internal/proxyip"
 	"aegis/services/risk/internal/vector"
@@ -55,6 +55,8 @@ type Progress struct {
 	V6Addrs      int64 `json:"v6Addrs"`    // 这些线路上出现过的 IPv6 地址数（合并前每个地址一个点）
 	HostingIPs   int64 `json:"hostingIps"` // 标成机房 / 云主机出口的 IP 数
 	SharedIPs    int64 `json:"sharedIps"`  // 标成共享出口的 IP 数
+	// AccessSubnets 以前给大陆接入网地址建的网段点（/24）：网段里是同一出口池的陌生人，回灌删掉
+	AccessSubnets int64 `json:"accessSubnets"`
 	// FailedOnlyEdges 以前把登录失败也记成「用过」的设备 / IP 边：这些端点之间只有失败记录，回灌末尾删掉
 	FailedOnlyEdges int64 `json:"failedOnlyEdges"`
 	// StaleAccounts 不对应任何现有用户名的登录名点（第三方昵称、输入的号码 / 邮箱、改名前的旧名），回灌末尾删掉
@@ -98,9 +100,7 @@ type edgeKey struct{ edge, src, dst string }
 type ipInfo struct {
 	users                           map[string]struct{} // 用过它的不同用户（应用:用户）
 	first, last                     int64
-	country, province, city, isp    string
-	asn                             int64
-	proxy, vpn, tor, dc, hasRiskRow bool
+	proxy, vpn, tor, dc, hasRiskRow bool // 主服务外部 IP 情报（ip_risk_records）
 }
 
 type deviceInfo struct {
@@ -537,7 +537,7 @@ func cleanIP(ip string) string {
 	if i := strings.IndexByte(ip, '/'); i > 0 { // inet 文本可能带掩码
 		ip = ip[:i]
 	}
-	if engine.Subnet(ip) == "" {
+	if _, err := netip.ParseAddr(ip); err != nil {
 		return ""
 	}
 	return ip

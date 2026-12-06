@@ -27,6 +27,7 @@ import (
 	"aegis/services/risk/internal/sources"
 	"aegis/services/risk/internal/vector"
 	"aegis/services/risk/kitex_gen/aegis/risk/v1/decisionservice"
+	"aegis/services/risk/netgeo"
 
 	"github.com/cloudwego/kitex/pkg/limit"
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
@@ -49,6 +50,8 @@ func main() {
 
 func run(log *slog.Logger, logf func(string, ...any)) error {
 	cfg := config.Load()
+	// 决策的超时只有几百毫秒，ASN 表在开始服务前读进内存
+	netgeo.Warm()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

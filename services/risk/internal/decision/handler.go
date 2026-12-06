@@ -192,11 +192,7 @@ func (h *Handler) execute(ctx context.Context, req engine.Request, decisionID st
 	now := time.Now().UTC()
 	for _, c := range cmds {
 		if c.Kind == engine.CmdListAdd {
-			listType := map[string]string{"device": bundle.ListDevice, "ip": bundle.ListIP, "account": bundle.ListAccount, "user": bundle.ListUser}[c.Target]
-			if listType == "" {
-				continue
-			}
-			value, err := lists.Normalize(listType, c.Value)
+			listType, value, err := lists.Target(c.Target, c.Value)
 			if err != nil {
 				continue
 			}
@@ -236,8 +232,7 @@ func (h *Handler) publish(ctx context.Context, req engine.Request, res *engine.R
 	env := res.Env
 	e := events.Event{
 		ID: id, Type: events.TypeDecision, Scene: req.Scene, TS: req.Now.UnixMilli(), AppID: req.AppID, UserID: req.UserID,
-		Account: req.Account, IP: req.IP, DeviceID: req.Device.ID, UA: req.UserAgent, Country: req.Geo.Country, Province: req.Geo.Province,
-		City: req.Geo.City, ISP: req.Geo.ISP, ASN: req.Geo.ASN, Phone: req.Phone, Email: req.Email, Amount: req.Amount,
+		Account: req.Account, IP: req.IP, DeviceID: req.Device.ID, UA: req.UserAgent, Phone: req.Phone, Email: req.Email, Amount: req.Amount,
 		TargetUserID: req.TargetUserID, Action: res.Action, Level: res.Level, Score: res.Score, Release: version,
 		Reasons: res.Reasons, Latency: latency.Microseconds(), Device: req.Device.Fingerprint(), Features: res.Features,
 		Models: res.Models, Shadow: shadow, Props: req.Extra,
@@ -246,7 +241,9 @@ func (h *Handler) publish(ctx context.Context, req engine.Request, res *engine.R
 		e.TS = time.Now().UnixMilli()
 	}
 	if env != nil {
-		e.IPSubnet, e.PhonePrefix, e.EmailDomain = env.Net.Subnet, env.PhonePrefix, env.EmailDomain
+		// 属地与 ASN 取引擎查到的那份（netgeo），流水、关系图、看板与规则看到的是同一个结果
+		e.Country, e.Province, e.City, e.ISP, e.ASN = env.Net.Country, env.Net.Province, env.Net.City, env.Net.ISP, env.Net.ASN
+		e.PhonePrefix, e.EmailDomain = env.PhonePrefix, env.EmailDomain
 	}
 	for _, hit := range res.Hits {
 		e.Hits = append(e.Hits, hit.Key)

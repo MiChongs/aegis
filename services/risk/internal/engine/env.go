@@ -2,12 +2,12 @@ package engine
 
 import (
 	"encoding/json"
-	"net/netip"
 	"strings"
 	"time"
 
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/netclass"
+	"aegis/services/risk/netgeo"
 
 	uaparser "github.com/mileusna/useragent"
 )
@@ -28,7 +28,11 @@ type Device struct {
 	Attrs      map[string]string `json:"attrs,omitempty"`
 }
 
-// Geo 网络情报
+// Geo 调用方给出的网络情报。
+//
+// 属地与 ASN（Country、Province、City、ISP、ASN）平时由风控按 IP 离线查（netgeo），调用方不传；
+// 控制台模拟器要假设属地时才传，传了任一项就整组以调用方为准（HasLocation）。
+// 代理、VPN、Tor、机房与情报分是主服务接的外部 IP 情报，与风控自己的判定（netclass）取并集。
 type Geo struct {
 	Country    string `json:"country,omitempty"`
 	Province   string `json:"province,omitempty"`
@@ -40,6 +44,11 @@ type Geo struct {
 	Tor        bool   `json:"tor,omitempty"`
 	Datacenter bool   `json:"datacenter,omitempty"`
 	IPScore    int    `json:"ipScore,omitempty"`
+}
+
+// HasLocation 调用方给了属地（见 Geo）
+func (g Geo) HasLocation() bool {
+	return g.Country != "" || g.Province != "" || g.City != "" || g.ISP != "" || g.ASN != 0
 }
 
 // Request 一次评估的输入（与 RPC 契约解耦，测试与模拟直接构造）
@@ -92,24 +101,28 @@ type ClientEnv struct {
 	Length   int    `expr:"length" json:"length"`
 }
 
-// NetEnv 表达式里的 net.*
+// NetEnv 表达式里的 net.*（属地与 ASN 见 netgeo，网络类别见 netclass）
 type NetEnv struct {
-	Country    string `expr:"country" json:"country"`
-	Province   string `expr:"province" json:"province"`
-	City       string `expr:"city" json:"city"`
-	ISP        string `expr:"isp" json:"isp"`
-	ASN        int64  `expr:"asn" json:"asn"`
-	Proxy      bool   `expr:"proxy" json:"proxy"`
-	VPN        bool   `expr:"vpn" json:"vpn"`
-	Tor        bool   `expr:"tor" json:"tor"`
+	Country  string `expr:"country" json:"country"` // ISO 代码，港澳台是 HK / MO / TW
+	Province string `expr:"province" json:"province"`
+	City     string `expr:"city" json:"city"`
+	ISP      string `expr:"isp" json:"isp"`
+	ASN      int64  `expr:"asn" json:"asn"`
+	ASName   string `expr:"as_name" json:"as_name"`
+	Proxy    bool   `expr:"proxy" json:"proxy"`
+	VPN      bool   `expr:"vpn" json:"vpn"`
+	Tor      bool   `expr:"tor" json:"tor"`
+	// Datacenter 机房出口：云主机、IDC、CDN、VPN 与代理服务（netclass.Hosting，或外部情报这样判定）
 	Datacenter bool   `expr:"datacenter" json:"datacenter"`
 	Score      int    `expr:"score" json:"score"`
 	IPv6       bool   `expr:"ipv6" json:"ipv6"`
 	Private    bool   `expr:"private" json:"private"`
-	Subnet     string `expr:"subnet" json:"subnet"`
-	// Operator 国内运营商（chinanet / cmcc / unicom / cernet / cstnet / drpeng），不在国内运营商地址段里为空
+	Subnet     string `expr:"subnet" json:"subnet"` // 见 netclass.Subnet：大陆接入网为空
+	// Operator 国内运营商（chinanet / cmcc / unicom / cernet / cstnet / drpeng，IPv4 与 IPv6），不在这几家的地址段里为空
 	Operator string `expr:"operator" json:"operator"`
-	// Shared 国内运营商的 IPv4 共享出口（运营商级 NAT，多人共用一个地址），见 netclass
+	// Mainland 中国大陆的地址（按 BGP 宣告，港澳台不在内）
+	Mainland bool `expr:"mainland" json:"mainland"`
+	// Shared 大陆接入网的 IPv4 共享出口（运营商级 NAT 或单位 NAT，多人共用一个地址），见 netclass
 	Shared bool `expr:"shared" json:"shared"`
 }
 
@@ -174,34 +187,19 @@ func Variables() []Variable {
 		{"client.browser", "string", "浏览器"}, {"client.version", "string", "浏览器版本"}, {"client.os", "string", "操作系统"},
 		{"client.mobile", "bool", "移动端"}, {"client.bot", "bool", "爬虫"}, {"client.headless", "bool", "无头浏览器"},
 		{"client.empty", "bool", "空 UA"}, {"client.length", "int", "UA 长度"},
-		{"net.country", "string", "国家（ISO 代码）"}, {"net.province", "string", "省份"}, {"net.city", "string", "城市"},
-		{"net.isp", "string", "运营商"}, {"net.asn", "int", "ASN"}, {"net.proxy", "bool", "代理"}, {"net.vpn", "bool", "VPN"},
-		{"net.tor", "bool", "Tor"}, {"net.datacenter", "bool", "机房 IP"}, {"net.score", "int", "IP 情报分"},
-		{"net.ipv6", "bool", "IPv6"}, {"net.private", "bool", "内网地址"}, {"net.subnet", "string", "网段（/24 或 /64）"},
+		{"net.country", "string", "国家或地区（ISO 代码，香港 HK、澳门 MO、台湾 TW）"}, {"net.province", "string", "省份（全称）"}, {"net.city", "string", "城市"},
+		{"net.isp", "string", "运营商（移动、联通、电信、阿里……）"}, {"net.asn", "int", "ASN"}, {"net.as_name", "string", "ASN 机构名"},
+		{"net.proxy", "bool", "代理（外部情报）"}, {"net.vpn", "bool", "VPN（外部情报）"},
+		{"net.tor", "bool", "Tor 出口"}, {"net.datacenter", "bool", "机房出口（云主机、IDC、CDN、VPN 与代理服务）"}, {"net.score", "int", "IP 情报分"},
+		{"net.ipv6", "bool", "IPv6"}, {"net.private", "bool", "内网地址"},
+		{"net.subnet", "string", "网段（IPv4 /24、IPv6 /56；大陆家宽、手机、校园网的地址为空，网段里是互不相关的用户）"},
 		{"net.operator", "string", "国内运营商（chinanet 电信 / cmcc 移动 / unicom 联通 / cernet 教育网 / cstnet 科技网 / drpeng 鹏博士，其余为空）"},
-		{"net.shared", "bool", "运营商共享出口（国内运营商的 IPv4，多人共用一个地址；以 IP 为主体的计数改按地址 + 设备）"},
+		{"net.mainland", "bool", "中国大陆地址"},
+		{"net.shared", "bool", "共享出口（大陆家宽、手机、校园网的 IPv4，多人共用一个地址；以 IP 为主体的计数改按地址 + 设备）"},
 		{"list.block", "bool", "命中黑名单"}, {"list.allow", "bool", "命中白名单"}, {"list.watch", "bool", "命中观察名单"},
 		{"list.types", "[]string", "命中的名单类型"},
 		{"extra", "map", "场景入参（extra.<字段>）"}, {"F", "map", "特征（F.<键>）"}, {"M", "map", "模型分（M.<键>）"},
 	}
-}
-
-// Subnet 网段：IPv4 取 /24、IPv6 取 /64
-func Subnet(ip string) string {
-	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil {
-		return ""
-	}
-	addr = addr.Unmap()
-	bits := 24
-	if addr.Is6() {
-		bits = 64
-	}
-	prefix, err := addr.Prefix(bits)
-	if err != nil {
-		return ""
-	}
-	return prefix.String()
 }
 
 // PhonePrefix 手机号段：去掉国家码与符号后的前 7 位
@@ -301,25 +299,41 @@ func BuildEnv(r Request) Env {
 			Present: r.Device.ID != "",
 		},
 		Client: parseClient(r.UserAgent),
-		Net: NetEnv{
-			Country: r.Geo.Country, Province: r.Geo.Province, City: r.Geo.City, ISP: r.Geo.ISP, ASN: r.Geo.ASN,
-			Proxy: r.Geo.Proxy, VPN: r.Geo.VPN, Tor: r.Geo.Tor, Datacenter: r.Geo.Datacenter, Score: r.Geo.IPScore,
-			Subnet: Subnet(r.IP), Operator: string(netclass.Classify(r.IP)),
-		},
-		Extra: r.Extra,
-		F:     map[string]float64{},
-		M:     map[string]float64{},
+		Net:    BuildNet(r.IP, r.Geo),
+		Extra:  r.Extra,
+		F:      map[string]float64{},
+		M:      map[string]float64{},
 	}
 	if env.Extra == nil {
 		env.Extra = map[string]any{}
 	}
-	if addr, err := netip.ParseAddr(r.IP); err == nil {
-		addr = addr.Unmap()
-		env.Net.IPv6 = addr.Is6()
-		env.Net.Private = addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast()
-	}
-	env.Net.Shared = env.Net.Operator != ""
 	return env
+}
+
+// BuildNet 地址的网络事实：属地与 ASN 按地址离线查（调用方给了属地时用调用方的，见 Geo），
+// 网络类别按 netclass，机房、Tor 与外部情报取并集
+func BuildNet(ip string, geo Geo) NetEnv {
+	out := NetEnv{Proxy: geo.Proxy, VPN: geo.VPN, Tor: geo.Tor, Datacenter: geo.Datacenter, Score: geo.IPScore}
+	if geo.HasLocation() {
+		out.Country, out.Province, out.City, out.ISP, out.ASN = geo.Country, geo.Province, geo.City, geo.ISP, geo.ASN
+	}
+	addr := netclass.Parse(ip)
+	if !addr.IsValid() {
+		return out
+	}
+	if !geo.HasLocation() {
+		info := netgeo.Lookup(addr)
+		out.Country, out.Province, out.City, out.ISP, out.ASN, out.ASName = info.Country, info.Province, info.City, info.ISP, info.ASN, info.ASName
+	}
+	out.IPv6 = addr.Is6()
+	out.Private = addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast()
+	out.Operator = string(netclass.Lookup(addr))
+	out.Mainland = netclass.Mainland(addr)
+	out.Shared = netclass.SharedAddr(addr)
+	out.Datacenter = out.Datacenter || netclass.Hosting(addr)
+	out.Tor = out.Tor || netclass.Tor(addr)
+	out.Subnet = netclass.Subnet(ip)
+	return out
 }
 
 // EntityValue 特征主体在本次请求里的取值（空串 = 这次请求没有这个主体，特征取默认值）
@@ -370,9 +384,9 @@ func (env *Env) asMap() map[string]any {
 		},
 		"net": map[string]any{
 			"country": env.Net.Country, "province": env.Net.Province, "city": env.Net.City, "isp": env.Net.ISP, "asn": env.Net.ASN,
-			"proxy": env.Net.Proxy, "vpn": env.Net.VPN, "tor": env.Net.Tor, "datacenter": env.Net.Datacenter, "score": env.Net.Score,
-			"ipv6": env.Net.IPv6, "private": env.Net.Private, "subnet": env.Net.Subnet,
-			"operator": env.Net.Operator, "shared": env.Net.Shared,
+			"as_name": env.Net.ASName, "proxy": env.Net.Proxy, "vpn": env.Net.VPN, "tor": env.Net.Tor, "datacenter": env.Net.Datacenter,
+			"score": env.Net.Score, "ipv6": env.Net.IPv6, "private": env.Net.Private, "subnet": env.Net.Subnet,
+			"operator": env.Net.Operator, "mainland": env.Net.Mainland, "shared": env.Net.Shared,
 		},
 		"list":  map[string]any{"block": env.List.Block, "allow": env.List.Allow, "watch": env.List.Watch, "types": types},
 		"extra": plainValue(env.Extra),

@@ -110,6 +110,52 @@ func TestSharedEgressCounters(t *testing.T) {
 	if k := sq["subnet_reg"]; !strings.HasSuffix(k, ":203.0.113.0/24") {
 		t.Fatalf("subnet_reg 键 = %q", k)
 	}
+
+	// 运营商地址段里的机房（北京电信 IDC 里的 UCloud）：不是共享出口，按地址、按网段照常计
+	vq, _, res = run("106.75.0.1", "dev-a")
+	if res.Env.Net.Shared || !res.Env.Net.Datacenter {
+		t.Fatalf("net = %+v，应为机房、不是共享出口", res.Env.Net)
+	}
+	if q := vq["ip_accounts"]; strings.Contains(q.Key, "#d:") {
+		t.Fatalf("机房地址 ip_accounts 键 = %q，应按地址", q.Key)
+	}
+	if q, ok := vq["subnet_accounts"]; !ok || q.Subject != "n:106.75.0.0/24" {
+		t.Fatalf("机房地址 subnet_accounts = %+v，应按网段计", q)
+	}
+
+	// IPv6 接入网：按所在的 /64 计（换隐私地址不换主体），不按网段计
+	vq, sq, res = run("240e:3b7:3272:d8d0:db09:c067:8d59:539e", "dev-a")
+	if res.Env.Net.Shared || !res.Env.Net.IPv6 || res.Env.Net.Operator != "chinanet" || res.Env.Net.Subnet != "" {
+		t.Fatalf("net = %+v", res.Env.Net)
+	}
+	if q := vq["ip_accounts"]; !strings.Contains(q.Key, "240e:3b7:3272:d8d0::/64") {
+		t.Fatalf("IPv6 ip_accounts 键 = %q，应按 /64", q.Key)
+	}
+	if k := sq["ip_reg"]; !strings.HasSuffix(k, ":240e:3b7:3272:d8d0::/64") {
+		t.Fatalf("IPv6 ip_reg 键 = %q，应按 /64", k)
+	}
+	if _, ok := vq["subnet_accounts"]; ok {
+		t.Fatal("IPv6 接入网不应按网段计数")
+	}
+}
+
+// 属地、ASN、机房与 Tor 按地址离线查；调用方给了属地时整组用调用方的（控制台模拟器）
+func TestBuildNet(t *testing.T) {
+	n := BuildNet("47.100.87.160", Geo{})
+	if n.Country != "CN" || n.Province != "上海市" || n.ISP != "阿里" || n.ASN != 37963 || n.ASName == "" || !n.Datacenter || !n.Mainland || n.Shared || n.Subnet != "47.100.87.0/24" {
+		t.Fatalf("阿里云：%+v", n)
+	}
+	n = BuildNet("223.104.196.131", Geo{})
+	if n.Province != "山东省" || n.City != "威海市" || n.ISP != "移动" || n.Datacenter || !n.Shared || n.Subnet != "" {
+		t.Fatalf("移动出口：%+v", n)
+	}
+	n = BuildNet("223.104.196.131", Geo{Country: "US", Proxy: true})
+	if n.Country != "US" || n.Province != "" || n.ASN != 0 || !n.Proxy || !n.Shared {
+		t.Fatalf("调用方给了属地：%+v", n)
+	}
+	if n = BuildNet("", Geo{Datacenter: true}); !n.Datacenter || n.Country != "" {
+		t.Fatalf("没有地址：%+v", n)
+	}
 }
 
 func TestSharedEgressExpression(t *testing.T) {

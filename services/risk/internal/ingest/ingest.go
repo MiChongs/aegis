@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -294,9 +295,11 @@ func (w *Worker) handleAlerts(ctx context.Context, msgs []jetstream.Msg) error {
 				case "device":
 					listType, value = bundle.ListDevice, a.DeviceID
 				case "ip":
-					// 国内运营商的共享出口不拉黑：地址后面是整片基站或小区的用户（netclass）
+					// 大陆接入网的共享出口不拉黑：地址后面是整片基站或小区的用户（netclass）；IPv6 拉黑所在的 /64（lists.Target）
 					if !netclass.Shared(a.IP) {
-						listType, value = bundle.ListIP, a.IP
+						if lt, v, err := lists.Target("ip", a.IP); err == nil {
+							listType, value = lt, v
+						}
 					}
 				case "user":
 					if a.UserID > 0 {
@@ -364,6 +367,13 @@ func (w *Worker) markBanned(ctx context.Context, es []lists.Entry, banned bool) 
 			if err := w.Graph.SetBanned(graph.IPVID(e.Value), banned); err != nil {
 				return err
 			}
+		case bundle.ListCIDR:
+			// IPv6 的一条线路（/64）在图里就是一个 IP 点
+			if p, err := netip.ParsePrefix(e.Value); err == nil && p.Addr().Is6() && p.Bits() == netclass.V6LineBits {
+				if err := w.Graph.SetBanned(graph.IPVID(e.Value), banned); err != nil {
+					return err
+				}
+			}
 		case bundle.ListUser:
 			if uid, err := strconv.ParseInt(e.Value, 10, 64); err == nil && e.AppID > 0 {
 				if err := w.Graph.SetBanned(graph.UserVID(e.AppID, uid), banned); err != nil {
@@ -375,8 +385,6 @@ func (w *Worker) markBanned(ctx context.Context, es []lists.Entry, banned bool) 
 	return nil
 }
 
-var targetList = map[string]string{"device": bundle.ListDevice, "ip": bundle.ListIP, "account": bundle.ListAccount, "user": bundle.ListUser}
-
 func (w *Worker) handleCommands(ctx context.Context, msgs []jetstream.Msg) error {
 	var adds []lists.Entry
 	var records []analytics.CommandRecord
@@ -386,12 +394,7 @@ func (w *Worker) handleCommands(ctx context.Context, msgs []jetstream.Msg) error
 		if err := json.Unmarshal(m.Data(), &c); err != nil || c.ID == "" {
 			continue
 		}
-		listType := targetList[c.Target]
-		if listType == "" {
-			records = append(records, analytics.CommandRecord{Command: c, Status: "skipped", Detail: "对象类型不支持"})
-			continue
-		}
-		value, err := lists.Normalize(listType, c.Value)
+		listType, value, err := lists.Target(c.Target, c.Value)
 		if err != nil {
 			records = append(records, analytics.CommandRecord{Command: c, Status: "skipped", Detail: err.Error()})
 			continue

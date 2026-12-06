@@ -446,10 +446,14 @@ func (s *RegisterIPService) evaluate(ctx context.Context, req RegisterIPRequest,
 	}
 	// 放行名单与观察模式：照样数、照样占位（台账与窗口都该记上这一笔），只是谁也挡不住
 	bypass := final
-	// 共享出口上带了设备标识时惩罚期只落在设备上：罚一个运营商出口等于罚它后面的所有人
-	if ok && !addr.CountsByDevice(dev) {
+	// 共享出口、接入网网段上带了设备标识时惩罚期只落在设备上：罚一个运营商出口等于罚它后面的所有人
+	penaltyScope := regip.ScopeIP
+	if policy.Penalty.Scope == regip.ScopeSubnet {
+		penaltyScope = regip.ScopeSubnet
+	}
+	if ok && !addr.YieldsToDevice(penaltyScope, dev) {
 		eval.penalty = addr.Host.String()
-		if policy.Penalty.Scope == regip.ScopeSubnet {
+		if penaltyScope == regip.ScopeSubnet {
 			eval.penalty = addr.Subnet.String()
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -42,18 +43,22 @@ func LoginGuardAccountKey(account string, userID int64) string {
 	return v
 }
 
-// LoginGuardIPKey IP 维度的计数主体。
+// LoginGuardIPKey IP 维度的计数主体，与风控平台以 IP 为主体的计数同一个取法（netclass.Key）。
 //
-// 国内运营商的 IPv4 共享出口（运营商级 NAT）后面是整片基站或小区里互不相关的用户：按地址计失败次数，
-// 别人输错几次密码就会把同一出口上的所有人一起锁在外面。所以这类地址上带了设备码时按「地址#d:设备码」计，
-// 与风控平台以 IP 为主体的计数同一个取法（netclass.Key）；其余地址、没带设备码时按地址本身计。
+// 大陆家宽、手机的 IPv4 共享出口（运营商级 NAT）后面是整片基站或小区里互不相关的用户：按地址计失败次数，
+// 别人输错几次密码就会把同一出口上的所有人一起锁在外面。所以这类地址上带了设备码时按「地址#d:设备码」计；
+// IPv6 按所在的 /64 计（后 64 位由设备自己生成、隔一阵就换，按单个地址计等于换个地址就重新开始）；
+// 其余地址、没带设备码时按地址本身计。
 func LoginGuardIPKey(ip, deviceID string) string {
 	return netclass.Key(ip, devicedomain.NormalizeID(deviceID))
 }
 
-// loginGuardIPOf 从 IP 维度主体里取回地址本身（日志与上报风控用）
+// loginGuardIPOf 从 IP 维度主体里取回地址（日志与上报风控用）：IPv6 的 /64 主体取这段的首地址，与原地址同一条线路
 func loginGuardIPOf(subject string) string {
 	ip, _, _ := strings.Cut(subject, netclass.KeyDeviceSep)
+	if p, err := netip.ParsePrefix(ip); err == nil {
+		return p.Addr().String()
+	}
 	return ip
 }
 
@@ -196,12 +201,15 @@ func (s *LoginGuardService) ResetAccount(ctx context.Context, appID int64, accou
 }
 
 // ResetIP 清掉一个地址的失败计数、锁定与退避级别（解除风控时用）。
-// 共享出口上按设备分开的主体要给出设备码才找得到，devices 是这次一并解除的设备
+// IPv6 清所在 /64 的主体；共享出口上按设备分开的主体要给出设备码才找得到，devices 是这次一并解除的设备
 func (s *LoginGuardService) ResetIP(ctx context.Context, appID int64, ip string, devices ...string) {
 	if s == nil || s.redis == nil || strings.TrimSpace(ip) == "" {
 		return
 	}
 	_ = s.redis.ResetSubject(ctx, loginGuardKindIP, appID, ip)
+	if line := LoginGuardIPKey(ip, ""); line != ip {
+		_ = s.redis.ResetSubject(ctx, loginGuardKindIP, appID, line)
+	}
 	for _, d := range devices {
 		if k := LoginGuardIPKey(ip, d); k != ip {
 			_ = s.redis.ResetSubject(ctx, loginGuardKindIP, appID, k)

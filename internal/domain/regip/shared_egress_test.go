@@ -17,7 +17,7 @@ func TestSharedEgressCountsByDevice(t *testing.T) {
 	dev := ParseDevice("a1b2c3d4e5f60718", 8)
 
 	f := factsFor(t, p, "223.104.196.131")
-	if !f.Address.Shared || !f.Address.CountsByDevice(dev) {
+	if !f.Address.Shared || !f.Address.YieldsToDevice(ScopeIP, dev) {
 		t.Fatalf("应识别为共享出口：%+v", f.Address)
 	}
 	for _, scope := range []string{ScopeIP, ScopeSubnet, ScopeIPDevices} {
@@ -62,8 +62,18 @@ func TestSharedEgressCountsByDevice(t *testing.T) {
 		t.Fatalf("普通地址：%+v", plain.Address)
 	}
 
-	// IPv6 不是共享出口
-	if v6 := factsFor(t, p, "240e:446:375c:7285::1"); v6.Address.Shared {
-		t.Fatal("IPv6 不应是共享出口")
+	// IPv6 接入网：单个地址（/64）照常统计，网段让给设备规则
+	v6 := factsFor(t, p, "240e:446:375c:7285::1")
+	if v6.Address.Shared || !v6.Address.Access {
+		t.Fatalf("IPv6 接入网：%+v", v6.Address)
+	}
+	if SubjectKey(ScopeIP, v6.Address, dev, Location{}) == "" || SubjectKey(ScopeSubnet, v6.Address, dev, Location{}) != "" {
+		t.Fatal("IPv6 接入网带设备时：单个地址照常，网段让给设备规则")
+	}
+
+	// 机房地址（阿里云）：不是接入网，地址规则照常，带设备也一样
+	idc := factsFor(t, p, "47.100.87.160")
+	if idc.Address.Shared || idc.Address.Access || SubjectKey(ScopeIP, idc.Address, dev, Location{}) != "47.100.87.160/32" {
+		t.Fatalf("机房地址：%+v", idc.Address)
 	}
 }

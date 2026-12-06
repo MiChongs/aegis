@@ -56,7 +56,6 @@ type RiskService struct {
 	prefix string
 
 	mu           sync.RWMutex
-	location     *LocationService
 	ipRep        IPReputationProvider
 	captchaProbe func(ctx context.Context, appID int64) bool
 	accountBans  riskAccountBanner
@@ -128,13 +127,6 @@ func buildIPReputationProvider(cfg config.RiskIPReputationConfig) IPReputationPr
 
 // Enabled 风控平台是否接上
 func (s *RiskService) Enabled() bool { return s != nil && s.client != nil }
-
-// SetLocationService 接 IP 归属地（评估请求里的国家 / 省 / 市 / 运营商）
-func (s *RiskService) SetLocationService(location *LocationService) {
-	s.mu.Lock()
-	s.location = location
-	s.mu.Unlock()
-}
 
 // SetCaptchaProbe 接「应用有没有可用的图形验证码」判定
 func (s *RiskService) SetCaptchaProbe(probe func(ctx context.Context, appID int64) bool) {
@@ -341,22 +333,13 @@ func (s *RiskService) buildRequest(ctx context.Context, req securitydomain.RiskE
 	in.Device = dev
 
 	s.mu.RLock()
-	location, ipRep, probe := s.location, s.ipRep, s.captchaProbe
+	ipRep, probe := s.ipRep, s.captchaProbe
 	s.mu.RUnlock()
+	// 属地、运营商、ASN 与机房判定由风控按 IP 离线查（services/risk/netgeo、netclass）；这里只带外部 IP 情报
 	geo := &riskv1.Geo{}
-	if in.Ip != "" && location != nil {
-		if loc, ok := location.GetCached(ctx, in.Ip); ok {
-			geo.Country, geo.Province, geo.City, geo.Isp = loc.CountryCode, loc.Region, loc.City, loc.ISP
-		} else {
-			location.RefreshAsync(in.Ip)
-		}
-	}
 	if in.Ip != "" && ipRep != nil {
 		if rec, ok := s.cachedIPReputation(ctx, in.Ip); ok {
 			geo.Proxy, geo.Vpn, geo.Tor, geo.Datacenter, geo.IpScore = rec.IsProxy, rec.IsVPN, rec.IsTor, rec.IsDatacenter, int32(rec.RiskScore)
-			if geo.Isp == "" {
-				geo.Isp = rec.ISP
-			}
 		}
 	}
 	in.Geo = geo
@@ -517,9 +500,6 @@ func (s *RiskService) Report(ctx context.Context, e riskevents.Event) {
 	}
 	if e.TS == 0 {
 		e.TS = time.Now().UnixMilli()
-	}
-	if e.IP != "" && e.IPSubnet == "" {
-		e.IPSubnet = ipSubnet(e.IP)
 	}
 	if e.Email != "" && e.EmailDomain == "" {
 		if at := strings.LastIndexByte(e.Email, '@'); at > 0 {

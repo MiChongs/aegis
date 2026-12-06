@@ -446,7 +446,7 @@ func TestRegisterIPIntegration(t *testing.T) {
 
 	t.Run("设备：运营商共享出口上地址规则让给设备规则", func(t *testing.T) {
 		// 60.0.0.1 是联通的 IPv4（运营商级 NAT）：同一出口后面本来就有成百上千台互不相关的手机，
-		// 带了有效设备标识时「地址下的设备数」不参与，由设备一侧的规则统计（regip.Address.CountsByDevice）
+		// 带了有效设备标识时「地址下的设备数」不参与，由设备一侧的规则统计（regip.Address.YieldsToDevice）
 		if ok, limited := farmRound("60.0.0.1"); ok != 20 || limited != 0 {
 			t.Fatalf("运营商出口上不该按地址下的设备数拒绝：放行 %d、拒绝 %d", ok, limited)
 		}

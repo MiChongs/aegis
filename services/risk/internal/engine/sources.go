@@ -73,8 +73,8 @@ const AccountPrefix = bundle.AccountKeyPrefix
 // CounterValue 计数（滑窗、流式特征）里主体的取值。
 // 登录名、邮箱、手机号可能都绑在同一个账号上：账号确认存在时一律按账号 ID 归成一个主体（#<ID>），
 // 否则才用输入的登录名（这时滑窗只读，见 RecordsVelocity）。
-// 地址是国内运营商共享出口时按「地址 + 设备」计（netclass.Key，与事件的 ip_key 同一个取法），
-// 网段不计：同一个出口、同一个 /24 后面是整片基站或小区里互不相关的用户。其余主体同 EntityValue。
+// 地址按 netclass.Key 计（与事件的 ip_key 同一个取法）：IPv6 按所在的 /64，大陆接入网的共享出口按「地址 + 设备」；
+// 网段是 net.subnet，大陆接入网没有网段（同一个出口池、地址池里是互不相关的用户）。其余主体同 EntityValue。
 func CounterValue(env *Env, entity string) string {
 	switch entity {
 	case bundle.EntityAccount:
@@ -84,10 +84,6 @@ func CounterValue(env *Env, entity string) string {
 		return bundle.LoginNameKey(env.Account)
 	case bundle.EntityIP:
 		return netclass.Key(env.IP, env.DeviceID)
-	case bundle.EntityIPSubnet:
-		if env.Net.Shared {
-			return ""
-		}
 	}
 	return EntityValue(env, entity)
 }

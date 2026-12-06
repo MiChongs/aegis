@@ -20,13 +20,22 @@ type Address struct {
 	Host netip.Prefix
 	// Subnet 「网段」主体
 	Subnet netip.Prefix
-	// Shared 国内运营商的 IPv4 共享出口（运营商级 NAT，同一地址后面是很多互不相关的用户，见 netclass）。
+	// Shared 大陆接入网的 IPv4 共享出口（运营商级 NAT 或单位 NAT，同一地址后面是很多互不相关的用户，见 netclass）。
 	// 这类地址上带了有效设备标识时，地址一侧的规则（单个地址、网段、地址下的设备）不参与，由设备规则统计。
 	Shared bool
+	// Access 大陆接入网（家宽、手机、校园网、单位专线；机房不算）。IPv6 的单个地址规则按 /64 区分到户照常统计，
+	// 网段里是同一地址池的其他用户，带了有效设备标识时网段规则让给设备规则。
+	Access bool
 }
 
-// CountsByDevice 地址一侧的规则这次让给设备规则：共享出口，且带了有效设备标识
-func (a Address) CountsByDevice(dev Device) bool { return a.Shared && dev.Valid }
+// YieldsToDevice 这条地址一侧的规则这次让给设备规则：带了有效设备标识，并且地址是共享出口（单个地址、网段、地址下的设备都让），
+// 或是大陆接入网（只让网段）
+func (a Address) YieldsToDevice(scope string, dev Device) bool {
+	if !dev.Valid || !IPScope(scope) {
+		return false
+	}
+	return a.Shared || a.Access && scope == ScopeSubnet
+}
 
 // Valid 是否拿到了可用的公网或内网地址。
 func (a Address) Valid() bool { return a.Addr.IsValid() }
@@ -66,7 +75,7 @@ func AddressOf(addr netip.Addr, network Network) Address {
 	}
 	host, _ := addr.Prefix(hostBits)
 	subnet, _ := addr.Prefix(subnetBits)
-	return Address{Addr: addr, Host: host, Subnet: subnet, Shared: netclass.Lookup(addr) != ""}
+	return Address{Addr: addr, Host: host, Subnet: subnet, Shared: netclass.SharedAddr(addr), Access: netclass.Access(addr)}
 }
 
 // Prefix 某个统计主体对应的网段；city / app 没有网段。
@@ -83,7 +92,7 @@ func (a Address) Prefix(scope string) (netip.Prefix, bool) {
 // SubjectKey 计数键里的主体部分。网段写成 CIDR，设备写成 device:<标识>，属地写成「国家/省/市」，应用就是 app。
 // 返回空串表示这条规则这次无从统计（例如属地查不到、没有有效设备标识、共享出口改由设备统计），不参与判定。
 func SubjectKey(scope string, addr Address, dev Device, loc Location) string {
-	if IPScope(scope) && addr.CountsByDevice(dev) {
+	if addr.YieldsToDevice(scope, dev) {
 		return ""
 	}
 	switch scope {

@@ -247,9 +247,6 @@ func TestVariablesMatchEnv(t *testing.T) {
 }
 
 func TestHelpers(t *testing.T) {
-	if Subnet("1.2.3.4") != "1.2.3.0/24" || Subnet("2001:db8::1") != "2001:db8::/64" || Subnet("bad") != "" {
-		t.Fatal("subnet")
-	}
 	if PhonePrefix("+86 138-0013-8000") != "1380013" || EmailDomain("A@QQ.com") != "qq.com" {
 		t.Fatal("phone/email")
 	}

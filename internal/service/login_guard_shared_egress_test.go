@@ -45,4 +45,24 @@ func TestLoginGuardSharedEgressByDevice(t *testing.T) {
 	if got := loginGuardIPOf(attacker); got != egress {
 		t.Fatalf("取回地址 = %q", got)
 	}
+
+	// IPv6 按所在的 /64 计：换一个隐私地址不会重新开始计数
+	v6a, v6b := "240e:3b7:3272:d8d0:db09:c067:8d59:539e", "240e:3b7:3272:d8d0:1111:2222:3333:4444"
+	line := LoginGuardIPKey(v6a, "a1b2c3d4e5f60718")
+	if line != "240e:3b7:3272:d8d0::/64" || LoginGuardIPKey(v6b, "") != line {
+		t.Fatalf("IPv6 主体 = %q", line)
+	}
+	for i := 0; i < 5; i++ {
+		svc.RegisterFailure(ctx, appID, fmt.Sprintf("v6-victim-%d", i), LoginGuardIPKey(v6a, ""))
+	}
+	if err := svc.Check(ctx, appID, "someone", LoginGuardIPKey(v6b, "")); err == nil {
+		t.Fatal("同一条 IPv6 线路换地址后仍应被锁")
+	}
+	if got := loginGuardIPOf(line); got != "240e:3b7:3272:d8d0::" {
+		t.Fatalf("IPv6 取回地址 = %q", got)
+	}
+	svc.ResetIP(ctx, appID, v6a)
+	if err := svc.Check(ctx, appID, "someone", line); err != nil {
+		t.Fatalf("按地址解除也应清掉所在 /64 的锁：%v", err)
+	}
 }

@@ -77,29 +77,61 @@ PostgreSQL（独立库 `aegis_risk`）是配置与名单的权威存储；NATS J
 之后：处置命令（名单立即写 Redis、持久化与封号走 `risk.command.*`），决策事件同步发 JetStream（NATS 不可用时
 落本地 bbolt 待发队列，恢复后补发，`Nats-Msg-Id` 去重）。
 
-### 国内运营商共享出口
+### 国内网络
 
-国内移动网络与大部分家庭宽带的 IPv4 都经过运营商级 NAT：成百上千个互不相关的用户共用一个公网地址（例如中国移动的 `223.104.196.131`），
-同一个人几分钟后又会换到另一个出口地址。按单个 IPv4 数「出现了多少个账号」「注册了多少个」「失败了多少次」，数到的是同一基站、同一小区里的陌生人。
+风控对一个地址的全部网络判断都离线完成，数据随代码嵌入，不调外部接口。两个包：
 
-`services/risk/netclass` 用 [gaoyifan/china-operator-ip](https://github.com/gaoyifan/china-operator-ip)（MIT，按 BGP 宣告把前缀归到运营商）判断地址是不是电信、移动、联通、教育网、科技网、鹏博士的 IPv4，
-数据随代码嵌入（`netclass/cidr`），用 `scripts/update-china-operator-ip.sh` 从作者的国内镜像刷新。这类地址（共享出口）在各处的处理一致：
+- `services/risk/netclass`（主服务也用）：地址属于哪类网络。
+- `services/risk/netgeo`（只在风控服务里）：属地与 ASN。
+
+数据用 `scripts/update-network-data.sh` 刷新，来源与许可见 `netclass/cidr/NOTICE.md`、`netgeo/db/NOTICE.md`：
+
+| 数据 | 来源 | 用途 |
+| --- | --- | --- |
+| 各运营商与大陆地址段（IPv4、IPv6） | [gaoyifan/china-operator-ip](https://github.com/gaoyifan/china-operator-ip)（MIT，按 BGP 路径归类） | `net.operator`、`net.mainland`、接入网判定 |
+| 机房地址段 `hosting.txt` | `netclass/gen` 生成：[IPtoASN](https://iptoasn.com)（PDDL）的 ASN 与机构名 + [ip2region](https://github.com/lionsoul2014/ip2region)（Apache-2.0 / MIT）的运营商名，规则见 `gen/rules.go` | `net.datacenter`、关系图 `hosting` |
+| Tor 出口 | Tor Project | `net.tor` |
+| 属地 xdb（IPv4、IPv6 到城市） | ip2region | `net.country/province/city/isp`，关系图与流水里的属地 |
+| ASN 与机构名 | IPtoASN | `net.asn`、`net.as_name` |
+
+国内地址分两类，处理正好相反：
+
+- **接入网**（`netclass.Access`）：大陆地址里不是机房的部分，包括家庭宽带、手机、校园网、单位专线、广电宽带。
+  - IPv4 几乎都经过运营商级 NAT 或单位 NAT：成百上千个互不相关的人共用一个公网地址（例如中国移动的 `223.104.196.131`），同一个人几分钟后又换到另一个出口。
+  - 这类 IPv4 是**共享出口**（`net.shared`）。
+  - IPv6 运营商给每部手机、每户宽带一整段 /64（家宽前缀代理分到 /56 或 /60，家里的设备通常都在第一段 /64），后 64 位隔一阵就换。所以 IPv6 一律按 /64 这条线路计数。
+  - 接入网的网段里是同一出口池、地址池的陌生人，**不按网段计数**，`net.subnet` 为空。
+- **机房**（`netclass.Hosting`）：云主机、IDC、CDN、VPN 与代理服务，境内外都算。
+  - 各地运营商的 IDC 大多用运营商自己的地址段，例如北京电信 IDC 的 `106.75.0.0/17`、金山云的 `120.92.0.0/18`。所以运营商地址先排除机房，剩下的才是接入网。
+  - 机房地址后面通常只有一个操作者：按地址、按网段照常计数，也照常可以拉黑。
+
+一部分 IDC 直接挂在省网的地址段与 ASN 下，公开数据里认不出来，这部分按接入网处理。
+
+各处的处理：
 
 | 位置 | 处理 |
 | --- | --- |
-| 滑窗计数、流式特征、CEP（以 IP 为主体） | 带了设备码时主体是「地址#d:设备码」（`netclass.Key`），各台设备各算各的；没带设备码时按地址。滑窗的索引标签仍是 `i:<地址>`，解除一个地址时它名下各台设备的计数一起清掉 |
-| 以网段为主体的计数 | 不计 |
+| 滑窗计数、流式特征、CEP（以 IP 为主体） | 主体是 `netclass.Key`：<br>- 共享出口带了设备码时是「地址#d:设备码」，各台设备各算各的；没带设备码时按地址<br>- IPv6 是所在的 /64<br>- 其余是地址本身<br>滑窗的索引标签仍是 `i:<地址>`，解除一个地址时它名下各台设备的计数一起清掉 |
+| 以网段为主体的计数 | 主体是 `netclass.Subnet`：IPv4 /24、IPv6 /56；接入网不计 |
 | 去重成员（例如「账号 1 天用过的 IP 数」） | 仍是地址本身 |
-| 表达式 | `net.operator`（运营商代号）、`net.shared`（是不是共享出口），规则可以按网络类型另设阈值 |
-| 自动处置 | 场景处置对象与策略命令里的 IP 拉黑、防火墙封禁都跳过，CEP 告警也不拉黑这类地址；只处置设备与账号。控制台上管理员手动封禁不受限 |
-| 关系图 | IP 点写入时当场标 `shared`（以前要等每日回灌数到 5 个用户），「同 IP 其他账号」「两跳内被封账号」与账号处置的关联查找都不经它 |
-| 主服务注册准入、登录防爆破 | 见 [register-ip.md](register-ip.md)；登录防爆破的 IP 维度同样按「地址#d:设备码」计（`LoginGuardIPKey`） |
+| 表达式 | `net.operator`、`net.mainland`、`net.shared`、`net.datacenter`、`net.tor`、`net.asn`、`net.as_name`，说明见控制台的变量目录（`engine.Variables`） |
+| 自动处置 | 共享出口：场景处置对象与策略命令里的 IP 拉黑、防火墙封禁都跳过，CEP 告警也不拉黑，只处置设备与账号<br>IPv6：拉黑写成所在 /64 的网段名单（`lists.Target`）<br>机房地址照常处置<br>控制台上管理员手动封禁不受限 |
+| 关系图 | IP 点的属地、ASN 按 netgeo 写，与决策同一个结果<br>`hosting` 按 netclass 当场标，`shared` 当场标共享出口（其余地址等每日回灌数到 5 个用户）<br>接入网地址不挂网段点，回灌删掉以前建的（`accessSubnets`）<br>「同 IP 其他账号」「两跳内被封账号」与账号处置的关联查找都不经共享出口 |
+| 主服务注册准入、登录防爆破 | 见 [register-ip.md](register-ip.md)：<br>- 注册准入的共享出口让出全部地址规则，IPv6 接入网让出网段规则<br>- 登录防爆破的 IP 维度同样按 `netclass.Key` 计（`LoginGuardIPKey`） |
 
-IPv6 运营商给每户一整段 /64（关系图按 /64 建点），本来就能区分到户，不在此列。电信、联通的机房地址段也由运营商自己宣告，会被当成共享出口；
-机房出口仍由 `hosting` 标记、IP 情报的 `datacenter` 与「高危网络」规则识别。
+属地以风控自己查的为准：
 
-事件在 `Bus.PublishEvent` 里统一补 `ip_key`（共享出口上带设备码时才有值）与 `ip_shared`；RisingWave 以 IP 为主体的视图按 `coalesce(nullif(ip_key, ''), ip)` 分组，
-以网段为主体的视图排除 `ip_shared`。这两类特征的对象名带取法版本 `N=1`，部署后 risk-admin 启动时（`SyncStreamsOnStart`）重建并从事件流回填 7 天，其余特征不重建。
+- 主服务给风控的评估请求只带外部 IP 情报（代理、VPN、Tor、机房、情报分），与 netclass 的判定取并集。
+- 控制台模拟器填了属地时，整组属地以模拟器的为准（`engine.Geo.HasLocation`）。
+- ip2region 把香港、澳门、台湾写在「中国」下，`net.country` 分别写成 `HK`、`MO`、`TW`。
+- 简称的自治区写成全称，例如「广西壮族自治区」。
+
+事件在 `Bus.PublishEvent` 里统一填 `ip_key`、`ip_shared`、`ip_subnet`（`Event.FillNetwork`）。RisingWave 的分组：
+
+- 以 IP 为主体的视图按 `coalesce(nullif(ip_key, ''), ip)` 分组。
+- 以网段为主体的视图按 `ip_subnet` 分组，并排除 `ip_shared`，留给升级前发出的事件。
+
+这两类特征的对象名带取法版本 `N=2`。部署后 risk-admin 启动时（`SyncStreamsOnStart`）重建这两类视图，并从事件流回填 7 天，其余特征不重建。
 
 ### 计数可回退（解除风控、删除账号或设备时）
 

@@ -19,20 +19,26 @@ func TestContains(t *testing.T) {
 	}
 }
 
-func TestIsHosting(t *testing.T) {
+func TestIsHostingAndShared(t *testing.T) {
 	cases := []struct {
-		isp  string
-		asn  int64
-		want bool
+		ip              string
+		hosting, shared bool
 	}{
-		{"Oracle", 0, true}, {"Hytron Network Services Limited", 151407, true}, {"Cloudinnovation", 0, true},
-		{"TermRat Network Limited", 154648, true}, {"Alibaba (US) Technology Co., Ltd.", 45102, true},
-		{"移动", 9808, false}, {"中国电信", 4134, false}, {"Far EastTone Telecommunication Co., Ltd.", 9674, false},
-		{"KDDI", 2516, false}, {"教育网", 4538, false}, {"", 0, false}, {"OVH SAS", 16276, true}, {"阿里云", 0, true},
+		{"47.100.87.160", true, false},             // 阿里云
+		{"106.75.0.1", true, false},                // 北京电信 IDC
+		{"223.104.196.131", false, true},           // 移动手机出口
+		{"240e:3b7:3272:d8d0::/64", false, false}, // 关系图里 IPv6 线路的键
+		{"not-an-ip", false, false},
 	}
 	for _, c := range cases {
-		if got := IsHosting(c.isp, c.asn); got != c.want {
-			t.Errorf("%q/%d: got %v want %v", c.isp, c.asn, got, c.want)
+		if got := IsHosting(c.ip); got != c.hosting {
+			t.Errorf("IsHosting(%s) = %v，应为 %v", c.ip, got, c.hosting)
 		}
+		if got := IsShared(c.ip, 0); got != c.shared {
+			t.Errorf("IsShared(%s) = %v，应为 %v", c.ip, got, c.shared)
+		}
+	}
+	if !IsShared("203.0.113.7", SharedUsers) {
+		t.Fatal("用户数达到门槛的地址是共享出口")
 	}
 }

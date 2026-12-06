@@ -3,6 +3,7 @@ package backfill
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -10,6 +11,8 @@ import (
 	"aegis/services/risk/internal/graph"
 	"aegis/services/risk/internal/proxyip"
 	"aegis/services/risk/internal/vector"
+	"aegis/services/risk/netclass"
+	"aegis/services/risk/netgeo"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -19,10 +22,10 @@ func epoch(col string) string { return fmt.Sprintf("coalesce(extract(epoch from 
 
 var sources = []source{
 	{key: "users", label: "用户与资料", detail: "账号、昵称、邮箱、手机号、注册 IP、账号状态", run: srcUsers},
-	{key: "register", label: "注册记录", detail: "注册时的 IP、设备与地区", run: srcRegister},
+	{key: "register", label: "注册记录", detail: "注册时的 IP 与设备", run: srcRegister},
 	{key: "login_audit", label: "登录记录", detail: "每次登录的 IP 与设备", run: srcLoginAudit},
 	{key: "sessions", label: "会话活动", detail: "令牌签发、刷新与访问时的 IP", run: srcSessions},
-	{key: "login_geo", label: "登录地理", detail: "登录 IP 的国家、地区与运营商", run: srcLoginGeo},
+	{key: "login_geo", label: "登录地理", detail: "登录用过的 IP 与设备", run: srcLoginGeo},
 	{key: "login_devices", label: "登录设备", detail: "设备型号、系统版本、首次与最近登录", run: srcLoginDevices},
 	{key: "fingerprints", label: "浏览器与设备指纹", detail: "网页端设备、浏览器与指纹标签", run: srcFingerprints},
 	{key: "installs", label: "客户端安装", detail: "安装包所在设备与上报 IP", run: srcInstalls},
@@ -31,24 +34,23 @@ var sources = []source{
 	{key: "invites", label: "邀请关系", detail: "谁邀请了谁，以及被邀请时的 IP 与设备", run: srcInvites},
 	{key: "payments", label: "支付订单", detail: "下单 IP 与付款账号", run: srcPayments},
 	{key: "activity", label: "业务活动", detail: "抽奖、签到、积分兑换、激励广告、卡密、AI 调用里的 IP 与设备", run: srcActivity},
-	{key: "ip_intel", label: "IP 情报", detail: "代理、VPN、机房 IP 与运营商", run: srcIPIntel},
-	{key: "finalize", label: "写入 IP、设备与相似向量", detail: "IP 点与所属网段、设备点、设备相似度向量", run: srcFinalize},
+	{key: "ip_intel", label: "IP 情报", detail: "外部情报标出的代理、VPN、Tor、机房 IP", run: srcIPIntel},
+	{key: "finalize", label: "写入 IP、设备与相似向量", detail: "IP 点（属地、ASN、机房与共享出口按离线数据判定）与所属网段、设备点、设备相似度向量", run: srcFinalize},
 }
 
 func srcUsers(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 	sql := `SELECT u.appid, u.id, coalesce(u.account, ''), u.enabled, (u.disabled_end_time IS NULL OR u.disabled_end_time > now()) AS ban_active,
 		` + epoch("u.created_at") + `, ` + epoch("coalesce(u.updated_at, u.created_at)") + `,
 		coalesce(p.nickname, ''), coalesce(p.email, ''), coalesce(p.phone, ''), coalesce(p.register_ip, ''),
-		coalesce(p.register_province, ''), coalesce(p.register_city, ''), coalesce(p.register_isp, ''),
 		` + epoch("coalesce(p.register_time, u.created_at)") + `
 		FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id ORDER BY u.id`
 	return query(ctx, conn, sql, func(row pgx.Rows) error {
 		var (
-			appID, uid, created, updated, regAt                 int64
-			account, nick, email, phone, regIP, prov, city, isp string
-			enabled, banActive                                  bool
+			appID, uid, created, updated, regAt int64
+			account, nick, email, phone, regIP  string
+			enabled, banActive                  bool
 		)
-		if err := row.Scan(&appID, &uid, &account, &enabled, &banActive, &created, &updated, &nick, &email, &phone, &regIP, &prov, &city, &isp, &regAt); err != nil {
+		if err := row.Scan(&appID, &uid, &account, &enabled, &banActive, &created, &updated, &nick, &email, &phone, &regIP, &regAt); err != nil {
 			return err
 		}
 		banned := !enabled && banActive
@@ -93,11 +95,7 @@ func srcUsers(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 			}
 		}
 		if ip := r.clientIP(regIP); ip != "" {
-			info := r.noteIP(ip, regAt, regAt)
-			info.addUser(appID, uid)
-			if info.province == "" {
-				info.province, info.city, info.isp = prov, city, isp
-			}
+			r.noteIP(ip, regAt, regAt).addUser(appID, uid)
 			return r.batch.Edge(graph.EdgeRegisteredFrom, uv, graph.IPVID(ip), regAt, regAt, 1)
 		}
 		return nil
@@ -105,28 +103,21 @@ func srcUsers(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 }
 
 func srcRegister(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
-	sql := `SELECT appid, coalesce(user_id, 0), coalesce(host(ip), ''), coalesce(device_id, ''), coalesce(country, ''), coalesce(province, ''),
-		coalesce(city, ''), coalesce(isp, ''), ` + epoch("created_at") + ` FROM register_ip_ledger WHERE coalesce(user_id, 0) > 0`
+	sql := `SELECT appid, coalesce(user_id, 0), coalesce(host(ip), ''), coalesce(device_id, ''), ` + epoch("created_at") +
+		` FROM register_ip_ledger WHERE coalesce(user_id, 0) > 0`
 	return query(ctx, conn, sql, func(row pgx.Rows) error {
 		var (
-			appID, uid, ts                    int64
-			ip, dev, country, prov, city, isp string
+			appID, uid, ts int64
+			ip, dev        string
 		)
-		if err := row.Scan(&appID, &uid, &ip, &dev, &country, &prov, &city, &isp, &ts); err != nil {
+		if err := row.Scan(&appID, &uid, &ip, &dev, &ts); err != nil {
 			return err
 		}
 		if !r.alive(appID, uid) {
 			return nil
 		}
 		if ip = r.clientIP(ip); ip != "" {
-			info := r.noteIP(ip, ts, ts)
-			info.addUser(appID, uid)
-			if info.country == "" {
-				info.country = country
-			}
-			if info.province == "" {
-				info.province, info.city, info.isp = prov, city, isp
-			}
+			r.noteIP(ip, ts, ts).addUser(appID, uid)
 			if err := r.batch.Edge(graph.EdgeRegisteredFrom, graph.UserVID(appID, uid), graph.IPVID(ip), ts, ts, 1); err != nil {
 				return err
 			}
@@ -197,32 +188,15 @@ func srcSessions(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 
 func srcLoginGeo(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 	// 分区父表：各月份分区一起查
-	n1, err := query(ctx, conn, `SELECT host(ip), max(coalesce(country, '')), max(coalesce(region, '')), max(coalesce(city, '')), max(coalesce(isp, '')),
-		max(coalesce(asn, '')), `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`
+	n1, err := query(ctx, conn, `SELECT host(ip), `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`
 		FROM login_geo_events WHERE ip IS NOT NULL GROUP BY 1`, func(row pgx.Rows) error {
-		var ip, country, region, city, isp, asn string
+		var ip string
 		var first, last int64
-		if err := row.Scan(&ip, &country, &region, &city, &isp, &asn, &first, &last); err != nil {
+		if err := row.Scan(&ip, &first, &last); err != nil {
 			return err
 		}
-		if ip = r.clientIP(ip); ip == "" {
-			return nil
-		}
-		info := r.noteIP(ip, first, last)
-		if country != "" {
-			info.country = country
-		}
-		if region != "" {
-			info.province = region
-		}
-		if city != "" {
-			info.city = city
-		}
-		if isp != "" {
-			info.isp = isp
-		}
-		if a := parseASN(asn); a > 0 {
-			info.asn = a
+		if ip = r.clientIP(ip); ip != "" {
+			r.noteIP(ip, first, last)
 		}
 		return nil
 	})
@@ -497,13 +471,11 @@ func srcActivity(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 }
 
 func srcIPIntel(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
-	sql := `SELECT ip, coalesce(country, ''), coalesce(region, ''), coalesce(isp, ''), coalesce(asn, ''), coalesce(is_proxy, false), coalesce(is_vpn, false),
-		coalesce(is_tor, false), coalesce(is_datacenter, false), ` + epoch("first_seen_at") + `, ` + epoch("last_seen_at") + ` FROM ip_risk_records`
+	sql := `SELECT ip, coalesce(is_proxy, false), coalesce(is_vpn, false), coalesce(is_tor, false), coalesce(is_datacenter, false) FROM ip_risk_records`
 	return query(ctx, conn, sql, func(row pgx.Rows) error {
-		var ip, country, region, isp, asn string
+		var ip string
 		var proxy, vpn, tor, dc bool
-		var first, last int64
-		if err := row.Scan(&ip, &country, &region, &isp, &asn, &proxy, &vpn, &tor, &dc, &first, &last); err != nil {
+		if err := row.Scan(&ip, &proxy, &vpn, &tor, &dc); err != nil {
 			return err
 		}
 		ip = r.clientIP(ip)
@@ -513,18 +485,6 @@ func srcIPIntel(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
 		}
 		info.hasRiskRow = true
 		info.proxy, info.vpn, info.tor, info.dc = proxy, vpn, tor, dc
-		if info.country == "" {
-			info.country = country
-		}
-		if info.province == "" {
-			info.province = region
-		}
-		if info.isp == "" {
-			info.isp = isp
-		}
-		if a := parseASN(asn); a > 0 && info.asn == 0 {
-			info.asn = a
-		}
 		return nil
 	})
 }
@@ -545,10 +505,12 @@ func srcFinalize(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 		return n, err
 	}
 	for ip, info := range r.ips {
-		sets := graph.Sets(graph.Set("addr", ip), graph.Set("country", info.country), graph.Set("province", info.province),
-			graph.Set("city", info.city), graph.Set("isp", info.isp))
-		if info.asn > 0 {
-			sets = append(sets, graph.SetInt("asn", info.asn))
+		// 属地与 ASN 按地址离线查（netgeo），与实时写图、决策同一个结果
+		geo := netgeo.LookupIP(ip)
+		sets := graph.Sets(graph.Set("addr", ip), graph.Set("country", geo.Country), graph.Set("province", geo.Province),
+			graph.Set("city", geo.City), graph.Set("isp", geo.ISP))
+		if geo.ASN > 0 {
+			sets = append(sets, graph.SetInt("asn", geo.ASN))
 		}
 		if info.hasRiskRow {
 			sets = append(sets, graph.SetBool("proxy", info.proxy), graph.SetBool("vpn", info.vpn), graph.SetBool("tor", info.tor), graph.SetBool("datacenter", info.dc))
@@ -557,7 +519,7 @@ func srcFinalize(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 			sets = append(sets, graph.SetBool("v6", true), graph.SetInt("addrs", int64(len(addrs))))
 		}
 		users := int64(len(info.users))
-		hosting := proxyip.IsHosting(info.isp, info.asn) || info.proxy || info.vpn || info.tor || info.dc
+		hosting := proxyip.IsHosting(ip) || info.proxy || info.vpn || info.tor || info.dc
 		shared := proxyip.IsShared(ip, users)
 		sets = append(sets, graph.SetInt("users", users), graph.SetBool("hosting", hosting), graph.SetBool("shared", shared))
 		if hosting {
@@ -569,7 +531,7 @@ func srcFinalize(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 		if err := r.batch.Vertex(graph.TagIP, graph.IPVID(ip), info.first, info.last, sets...); err != nil {
 			return n, err
 		}
-		if sn := engine.Subnet(ip); sn != "" {
+		if sn := subnetOf(ip); sn != "" {
 			sv := graph.SubnetVID(sn)
 			if err := r.batch.Vertex(graph.TagSubnet, sv, info.first, info.last, graph.Set("cidr", sn)); err != nil {
 				return n, err
@@ -615,31 +577,25 @@ func srcFinalize(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 	return n, flushVec()
 }
 
-func parseASN(s string) int64 {
-	s = strings.TrimSpace(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "AS"))
-	var n int64
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			break
-		}
-		n = n*10 + int64(c-'0')
-	}
-	return n
-}
-
 // purgeProxies 删除代理 / CDN / 内网地址的 IP 点（连同它们的边），以及只由这些地址组成的网段点。
 // 这些地址是历史上被误记成用户 IP 的，留在图上会把大量无关用户连在一起。
-// 也删掉以前按单个 IPv6 地址建的点和 IPv6 的 /64 网段点：IPv6 现在整条 /64 线路是一个 IP 点（见 graph.IPKey）。
+// 也删掉以前按单个 IPv6 地址建的点和 IPv6 的 /64 网段点：IPv6 现在整条 /64 线路是一个 IP 点（见 graph.IPKey）；
+// 以及以前给大陆接入网地址建的 /24 网段点：网段里是同一出口池的陌生人，现在不建（netclass.Subnet）。
 func (r *Runner) purgeProxies() error {
-	if len(r.proxies) == 0 && len(r.v6Addrs) == 0 {
+	userSubnets := map[string]bool{}
+	accessSubnets := map[string]bool{}
+	for ip := range r.ips {
+		if sn := subnetOf(ip); sn != "" {
+			userSubnets[sn] = true
+		} else if addr, err := netip.ParseAddr(ip); err == nil && addr.Is4() {
+			accessSubnets[netip.PrefixFrom(addr, netclass.V4SubnetBits).Masked().String()] = true
+		}
+	}
+	if len(r.proxies) == 0 && len(r.v6Addrs) == 0 && len(accessSubnets) == 0 {
 		return nil
 	}
 	if err := r.batch.Flush(); err != nil {
 		return err
-	}
-	userSubnets := map[string]bool{}
-	for ip := range r.ips {
-		userSubnets[engine.Subnet(ip)] = true
 	}
 	var vids []string
 	subnets := map[string]bool{}
@@ -651,9 +607,16 @@ func (r *Runner) purgeProxies() error {
 				vids = append(vids, graph.Quote("ip:"+key))
 			}
 		}
-		if sn := engine.Subnet(ip); sn != "" && !userSubnets[sn] && !subnets[sn] {
+		if sn := subnetOf(ip); sn != "" && !userSubnets[sn] && !subnets[sn] {
 			subnets[sn] = true
 			vids = append(vids, graph.Quote(graph.SubnetVID(sn)))
+		}
+	}
+	for sn := range accessSubnets {
+		// 同一个 /24 里也有机房地址时网段点还在用（机房地址照常按网段统计）
+		if !userSubnets[sn] {
+			vids = append(vids, graph.Quote(graph.SubnetVID(sn)))
+			r.prog.AccessSubnets++
 		}
 	}
 	var v6Addrs int
@@ -672,9 +635,18 @@ func (r *Runner) purgeProxies() error {
 	}
 	r.prog.ProxyIPs = int64(len(r.proxies))
 	if r.Logf != nil {
-		r.Logf("关系图回灌：删除代理 / CDN 地址 %d 个、网段 %d 个；%d 个 IPv6 地址合并成 %d 条 /64 线路", len(r.proxies), len(subnets), v6Addrs, len(r.v6Addrs))
+		r.Logf("关系图回灌：删除代理 / CDN 地址 %d 个、网段 %d 个、接入网网段 %d 个；%d 个 IPv6 地址合并成 %d 条 /64 线路",
+			len(r.proxies), len(subnets), r.prog.AccessSubnets, v6Addrs, len(r.v6Addrs))
 	}
 	return nil
+}
+
+// subnetOf 图里 IP 点（IPv4 地址或 IPv6 /64 线路）所属的网段（netclass.Subnet）；大陆接入网没有网段
+func subnetOf(key string) string {
+	if p, err := netip.ParsePrefix(key); err == nil {
+		return netclass.Subnet(p.Addr().String())
+	}
+	return netclass.Subnet(key)
 }
 
 // purgeBadDevices 删掉以前按占位值、UA 摘要建的设备点（连同边）。向量集合按设备码重建，本来就不收这类值。

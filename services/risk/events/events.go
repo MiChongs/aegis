@@ -95,9 +95,9 @@ type Event struct {
 	UserID       int64              `json:"user_id,omitempty"`
 	Account      string             `json:"account,omitempty"`
 	IP           string             `json:"ip,omitempty"`
-	IPSubnet     string             `json:"ip_subnet,omitempty"`
+	IPSubnet     string             `json:"ip_subnet,omitempty"` // 以网段为主体的计数主体，见 FillNetwork
 	IPKey        string             `json:"ip_key,omitempty"`    // 以 IP 为主体的计数主体，见 FillNetwork
-	IPShared     bool               `json:"ip_shared,omitempty"` // 国内运营商共享出口，见 FillNetwork
+	IPShared     bool               `json:"ip_shared,omitempty"` // 大陆接入网的 IPv4 共享出口，见 FillNetwork
 	DeviceID     string             `json:"device_id,omitempty"`
 	UA           string             `json:"ua,omitempty"`
 	Country      string             `json:"country,omitempty"`
@@ -126,12 +126,14 @@ type Event struct {
 	Shadow       bool               `json:"shadow,omitempty"`
 }
 
-// FillNetwork 按地址与设备码补齐 IPShared、IPKey（PublishEvent 发送前统一调用，发送方不用自己填）。
+// FillNetwork 按地址与设备码填 IPShared、IPKey、IPSubnet（PublishEvent 发送前统一调用，发送方不用自己填）。
 //
-// IPShared：地址是国内运营商的 IPv4 共享出口（netclass.Shared），网段计数不收这类事件。
-// IPKey：以 IP 为主体的流式特征与 CEP 模式的计数主体（netclass.Key）。共享出口上带了设备码时是「地址#d:设备码」，
-// 其余情况为空，按 IP 本身计。
+// IPShared：地址是大陆接入网的 IPv4 共享出口（netclass.Shared）。
+// IPKey：以 IP 为主体的流式特征与 CEP 模式的计数主体（netclass.Key）：共享出口上带了设备码时是「地址#d:设备码」，
+// IPv6 是所在的 /64；与地址本身相同时为空，按 IP 本身计。
+// IPSubnet：以网段为主体的计数主体（netclass.Subnet）：IPv4 /24、IPv6 /56，大陆接入网为空，不按网段计。
 func (e *Event) FillNetwork() {
+	e.IPShared, e.IPKey, e.IPSubnet = false, "", ""
 	if e.IP == "" {
 		return
 	}
@@ -139,6 +141,7 @@ func (e *Event) FillNetwork() {
 	if k := netclass.Key(e.IP, NormalizeDeviceID(e.DeviceID)); k != e.IP {
 		e.IPKey = k
 	}
+	e.IPSubnet = netclass.Subnet(e.IP)
 }
 
 // Subject 事件发到哪个主题

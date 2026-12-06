@@ -672,7 +672,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 风控平台（services/risk，docs/risk-platform.md）：Guard 经 etcd 发现 risk-decision，业务事件进 RISK 流，
 	// 封号 / 封 IP / 踢下线命令从 RISK_CMD 回到这里执行。没配 RISK_ETCD_ENDPOINTS 时 Guard 一律放行。
 	riskService := service.NewRiskService(cfg.Risk, log, "aegis-api", cfg.NATS.URL, redisClient, cfg.Redis.KeyPrefix)
-	riskService.SetLocationService(locationService)
 	loginGuardService.SetRiskService(riskService)
 	pg.SetRiskScorer(func(ctx context.Context, appID, userID int64) int {
 		return riskService.UserMaxScore(ctx, appID, userID, 30)

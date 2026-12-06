@@ -268,23 +268,6 @@ func (s *RiskService) refreshIPReputation(ip string) {
 
 // ── 小工具 ──
 
-func ipSubnet(ip string) string {
-	addr, err := netip.ParseAddr(ip)
-	if err != nil {
-		return ""
-	}
-	addr = addr.Unmap()
-	bits := 24
-	if addr.Is6() {
-		bits = 64
-	}
-	p, err := addr.Prefix(bits)
-	if err != nil {
-		return ""
-	}
-	return p.String()
-}
-
 func toFloat64(v any) float64 {
 	switch x := v.(type) {
 	case float64:

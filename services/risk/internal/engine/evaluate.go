@@ -581,7 +581,8 @@ func (p *Program) runPolicy(ctx context.Context, input map[string]any) (map[stri
 }
 
 // commands 最终为 ban 时按场景的处置对象出命令；策略给的命令一并带上。
-// 国内运营商共享出口不拉黑、不封禁（地址后面是整片基站或小区的用户），只处置设备与账号。
+// 大陆接入网的共享出口不拉黑、不封禁（地址后面是整片基站或小区的用户，netclass.Shared），只处置设备与账号；
+// 机房地址照常处置。
 func (p *Program) commands(decisionID string, env *Env, action string, extra []any) []Command {
 	var out []Command
 	enf := p.Bundle.Scene.Enforcement
