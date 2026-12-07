@@ -25,11 +25,12 @@ import {
   CommandSeparator,
   CommandShortcut
 } from "@/components/ui/command";
-import type { TicketItem, TicketPriority, TicketStatus } from "@/lib/api/tickets";
+import type { ProposalPhase, TicketItem, TicketPriority, TicketStatus } from "@/lib/api/tickets";
 import { PRIORITY_LABEL, STATUS_LABEL, StatusDot, isTerminalStatus } from "@/components/tickets/ticket-shared";
 import { copyText } from "@/components/tickets/ticket-shared";
 import type { DeskActions } from "./use-desk-actions";
-import { deskLink, useDesk } from "./desk-context";
+import { deskLink, proposalLink, useDesk } from "./desk-context";
+import { PROPOSAL_PHASES, PROPOSAL_PHASE_LABEL, PhaseDot } from "./desk-proposal-phase";
 
 /** 需要二次确认的动作：关闭、不采纳（带理由）、删除 */
 export type DeskConfirm = "close" | "reject" | "delete";
@@ -49,7 +50,8 @@ export function DeskActionMenu({
   onCompose,
   onResolve,
   onShowUser,
-  onConfirm
+  onConfirm,
+  onProposalPhase
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -59,10 +61,15 @@ export function DeskActionMenu({
   onResolve: () => void;
   onShowUser: () => void;
   onConfirm: (kind: DeskConfirm) => void;
+  /** 新功能提议：解决、重开、改状态与关闭都换成改阶段（null 表示无权修改） */
+  onProposalPhase?: ((phase: ProposalPhase) => void) | null;
 }) {
   const desk = useDesk();
   const perms = ticket.permissions;
+  const proposal = ticket.proposal;
+  // 提议不走反馈状态：下面「解决」「重新打开」「状态」「关闭」几项对提议都不出现
   const terminal = isTerminalStatus(ticket.status);
+  const statusPerms = proposal ? undefined : perms;
 
   // 先收起菜单再执行：后续动作可能要聚焦别处（回复框、解决说明）
   const run = (action: () => void) => () => {
@@ -91,14 +98,14 @@ export function DeskActionMenu({
               <CommandShortcut>N</CommandShortcut>
             </CommandItem>
           ) : null}
-          {perms?.changeStatus && !terminal ? (
+          {statusPerms?.changeStatus && !terminal ? (
             <CommandItem onSelect={run(onResolve)}>
               <CheckCircle2 />
               标记为已解决
               <CommandShortcut>E</CommandShortcut>
             </CommandItem>
           ) : null}
-          {terminal && perms?.reopen ? (
+          {terminal && statusPerms?.reopen ? (
             <CommandItem onSelect={run(() => void actions.changeStatus("processing"))}>
               <RotateCcw />
               重新打开
@@ -119,7 +126,21 @@ export function DeskActionMenu({
           ) : null}
         </CommandGroup>
 
-        {perms?.changeStatus && !terminal ? (
+        {proposal && onProposalPhase ? (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="提议阶段">
+              {PROPOSAL_PHASES.filter((phase) => phase !== proposal.phase).map((phase) => (
+                <CommandItem key={phase} value={`阶段 ${PROPOSAL_PHASE_LABEL[phase]}`} onSelect={run(() => onProposalPhase(phase))}>
+                  <PhaseDot phase={phase} className="mx-1" />
+                  改为{PROPOSAL_PHASE_LABEL[phase]}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </>
+        ) : null}
+
+        {statusPerms?.changeStatus && !terminal ? (
           <>
             <CommandSeparator />
             <CommandGroup heading="状态">
@@ -160,7 +181,11 @@ export function DeskActionMenu({
             <Copy />
             复制编号
           </CommandItem>
-          <CommandItem onSelect={run(() => void copyText(`${window.location.origin}${deskLink(desk, ticket.id)}`, "链接"))}>
+          <CommandItem
+            onSelect={run(
+              () => void copyText(`${window.location.origin}${proposal ? proposalLink(ticket.id) : deskLink(desk, ticket.id)}`, "链接")
+            )}
+          >
             <Link2 />
             复制链接
           </CommandItem>
@@ -170,7 +195,7 @@ export function DeskActionMenu({
               {ticket.locked ? "解除锁定" : "锁定"}
             </CommandItem>
           ) : null}
-          {perms?.close && ticket.status !== "closed" ? (
+          {statusPerms?.close && ticket.status !== "closed" ? (
             <CommandItem onSelect={run(() => onConfirm("close"))}>
               <XCircle />
               关闭{desk.noun}

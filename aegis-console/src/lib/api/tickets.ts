@@ -214,7 +214,21 @@ export type ProposalStats = {
   phaseText: string;
   /** 用户端公开列表里看得到（投票中、待做、已上线） */
   public: boolean;
+  /** 当前阶段是处理人在提议页直接定的（待做、未通过），不是投票结果 */
+  decided?: boolean;
 };
+
+/**
+ * 处理人在提议页改阶段，返回改完的详情。note：已上线时是解决说明、未通过时是理由，都发给提议人。
+ * 投票中会重开已有结论的工单并在投票期已过时重新开放 7 天；待做、未通过会结束投票；已结束会关闭工单。
+ */
+export function setProposalPhase(token: string, id: number, payload: { phase: ProposalPhase; note?: string }) {
+  return apiRequest<TicketItem>(`/api/admin/tickets/${id}/proposal-phase`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload)
+  });
+}
 
 export type ProposalSort = "latest" | "want" | "votes";
 
@@ -502,6 +516,8 @@ export type TicketListParams = {
   tz?: string;
   /** 带关键词的第一页回传按状态分的命中数（search.facets） */
   facets?: boolean;
+  /** exclude：不含新功能提议（意见反馈的反馈台用，提议在提议页处理） */
+  proposals?: "exclude";
   page?: number;
   limit?: number;
 };
@@ -602,8 +618,9 @@ export function getTicket(token: string, id: number | string) {
   return apiRequest<TicketItem>(`/api/admin/tickets/${id}`, { token });
 }
 
-export function getTicketStats(token: string, appid?: number, kind?: TicketKind) {
-  return apiRequest<TicketStats>(`/api/admin/tickets/stats${buildQuery({ appid, kind })}`, { token });
+/** proposals=exclude 不算新功能提议（意见反馈的反馈台用） */
+export function getTicketStats(token: string, appid?: number, kind?: TicketKind, proposals?: "exclude") {
+  return apiRequest<TicketStats>(`/api/admin/tickets/stats${buildQuery({ appid, kind, proposals })}`, { token });
 }
 
 /** 搜索框补全：可见范围内某个键的常用取值 */
@@ -614,8 +631,9 @@ export function suggestTicketSearchValues(token: string, params: TicketSearchSug
   );
 }
 
-export function getTicketApps(token: string, kind?: TicketKind) {
-  return apiRequest<TicketAppSummary[]>(`/api/admin/tickets/apps${buildQuery({ kind })}`, { token });
+/** proposals=exclude 不算新功能提议（反馈台的应用栏用） */
+export function getTicketApps(token: string, kind?: TicketKind, proposals?: "exclude") {
+  return apiRequest<TicketAppSummary[]>(`/api/admin/tickets/apps${buildQuery({ kind, proposals })}`, { token });
 }
 
 export function getTicketTrend(token: string, days = 30, appid?: number, kind?: TicketKind) {

@@ -35,6 +35,7 @@ import {
   saveTicketGroup,
   saveTicketQuickReply,
   saveTicketSLAPolicy,
+  setProposalPhase,
   setTicketGroupMembers,
   setTicketWatchers,
   suggestTicketSearchValues,
@@ -49,6 +50,7 @@ import {
   type TicketKind,
   type TicketListParams,
   type ProposalListParams,
+  type ProposalPhase,
   type TicketQuickReplyPayload,
   type TicketReplyPayload,
   type TicketSLAPayload,
@@ -189,22 +191,23 @@ export function useTicketRequesterQuery(id?: number | null) {
   });
 }
 
-export function useTicketStatsQuery(appid?: number, kind?: TicketKind) {
+/** proposals=exclude 不算新功能提议（意见反馈的反馈台用，提议在提议页处理） */
+export function useTicketStatsQuery(appid?: number, kind?: TicketKind, proposals?: "exclude") {
   const token = useToken();
   return useQuery({
-    queryKey: ["ticket-stats", token, appid, kind],
-    queryFn: () => getTicketStats(token as string, appid, kind),
+    queryKey: ["ticket-stats", token, appid, kind, proposals],
+    queryFn: () => getTicketStats(token as string, appid, kind, proposals),
     enabled: Boolean(token),
     staleTime: 30_000
   });
 }
 
-/** 按应用汇总的计数，工作台左侧应用栏与配置页的应用选择器共用 */
-export function useTicketAppsQuery(kind?: TicketKind) {
+/** 按应用汇总的计数，工作台左侧应用栏与配置页的应用选择器共用；proposals=exclude 不算新功能提议 */
+export function useTicketAppsQuery(kind?: TicketKind, proposals?: "exclude") {
   const token = useToken();
   return useQuery({
-    queryKey: ["ticket-apps", token, kind],
-    queryFn: () => getTicketApps(token as string, kind),
+    queryKey: ["ticket-apps", token, kind, proposals],
+    queryFn: () => getTicketApps(token as string, kind, proposals),
     enabled: Boolean(token),
     staleTime: 30_000
   });
@@ -324,6 +327,17 @@ export function useChangeTicketStatusMutation() {
         solution: args.solution,
         reward: args.reward
       }),
+    onSuccess: () => invalidateTickets(qc)
+  });
+}
+
+/** 新功能提议改阶段（投票中 / 待做 / 已上线 / 未通过 / 已结束），工单状态由后端跟着改 */
+export function useSetProposalPhaseMutation() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: number; phase: ProposalPhase; note?: string }) =>
+      setProposalPhase(token as string, args.id, { phase: args.phase, note: args.note }),
     onSuccess: () => invalidateTickets(qc)
   });
 }

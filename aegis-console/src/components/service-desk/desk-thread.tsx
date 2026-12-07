@@ -20,6 +20,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Rocket,
   RotateCcw,
   Send,
   Star,
@@ -50,7 +51,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAdminOptions, useTicketCategoriesQuery, useTicketDetailQuery } from "@/lib/ticket-hooks";
-import type { TicketEvent, TicketItem, TicketMessage, TicketPriority, TicketStatus } from "@/lib/api/tickets";
+import type { ProposalPhase, TicketEvent, TicketItem, TicketMessage, TicketPriority, TicketStatus } from "@/lib/api/tickets";
 import { cn } from "@/lib/utils";
 import {
   Kbd,
@@ -75,6 +76,7 @@ import { AppMark } from "./desk-app-rail";
 import { useDesk } from "./desk-context";
 import { QUEUE_EVENT_LABEL } from "./desk-queue-kit";
 import { ThreadSearchHighlights } from "./desk-thread-search";
+import { ProposalPhaseMenu, VotePanel, useProposalPhaseRequest } from "./desk-proposal-phase";
 
 // 详情（工单与反馈共用）：页头 + 会话 + 回复框。
 //
@@ -206,7 +208,10 @@ function ThreadHeader({
   const [rewardPoints, setRewardPoints] = useState<string | null>(null);
   const [rewardRequestId, setRewardRequestId] = useState(newRewardRequestId);
 
-  const canResolve = Boolean(perms?.changeStatus) && !terminal;
+  // 新功能提议按阶段处理（desk-proposal-phase.tsx），不给反馈的「解决」与改状态
+  const isProposal = Boolean(ticket.proposal);
+  const proposalPhase = useProposalPhaseRequest(ticket, actions);
+  const canResolve = Boolean(perms?.changeStatus) && !terminal && !isProposal;
   const rewardInfo = ticket.reward;
   const rewardable = canGrantReward(ticket) && rewardInfo !== undefined;
   const suggestedPoints = rewardInfo
@@ -222,7 +227,10 @@ function ThreadHeader({
         : rewardPointsError(Number(rewardText), rewardInfo)
       : "";
 
-  useHotkeys("e", () => setResolveOpen(true), { enabled: canResolve, preventDefault: true });
+  useHotkeys("e", () => (isProposal ? proposalPhase.request("done") : setResolveOpen(true)), {
+    enabled: canResolve || (isProposal && proposalPhase.editable && ticket.proposal?.phase !== "done"),
+    preventDefault: true
+  });
   useHotkeys("a", () => void actions.assignToMe(), { enabled: Boolean(perms?.assign) && ticket.assigneeAdminId !== actions.operatorId });
   useHotkeys("period", () => setMenuOpen(true), { preventDefault: true });
 
@@ -323,7 +331,21 @@ function ThreadHeader({
           </h2>
         )}
 
-        {canResolve ? (
+        {isProposal ? (
+          proposalPhase.editable && ticket.proposal?.phase !== "done" ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="sm" className="shrink-0" onClick={() => proposalPhase.request("done")}>
+                  <Rocket />
+                  标为已上线
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                工单同时改为已解决 <Kbd className="ml-1">E</Kbd>
+              </TooltipContent>
+            </Tooltip>
+          ) : null
+        ) : canResolve ? (
           <Popover open={resolveOpen} onOpenChange={setResolveOpen}>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -398,7 +420,14 @@ function ThreadHeader({
         ) : null}
       </div>
 
-      <PropertyBar ticket={ticket} actions={actions} onRequestConfirm={setConfirm} />
+      <PropertyBar
+        ticket={ticket}
+        actions={actions}
+        onRequestConfirm={setConfirm}
+        proposal={isProposal ? { editable: proposalPhase.editable, onSelect: proposalPhase.request } : undefined}
+      />
+      {ticket.proposal ? <VotePanel stats={ticket.proposal} className="mt-3 md:w-full md:max-w-md" /> : null}
+      {proposalPhase.dialog}
 
       <DeskActionMenu
         open={menuOpen}
@@ -409,6 +438,7 @@ function ThreadHeader({
         onResolve={() => setResolveOpen(true)}
         onShowUser={onShowUser}
         onConfirm={setConfirm}
+        onProposalPhase={isProposal && proposalPhase.editable ? proposalPhase.request : null}
       />
 
       <AlertDialog
@@ -470,12 +500,15 @@ function ThreadHeader({
 function PropertyBar({
   ticket,
   actions,
-  onRequestConfirm
+  onRequestConfirm,
+  proposal
 }: {
   ticket: TicketItem;
   actions: DeskActions;
   /** 关闭与不采纳先确认（不采纳要填理由），不在胶囊里直接改 */
   onRequestConfirm: (kind: DeskConfirm) => void;
+  /** 新功能提议：状态胶囊换成阶段胶囊 */
+  proposal?: { editable: boolean; onSelect: (phase: ProposalPhase) => void };
 }) {
   const perms = ticket.permissions;
   const admins = useAdminOptions();
@@ -514,20 +547,24 @@ function PropertyBar({
 
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-      <PropertyMenu
-        label="状态"
-        value={ticket.status}
-        options={statusOptions}
-        editable={Boolean(perms?.changeStatus)}
-        onSelect={(value) => {
-          if (value === "closed") onRequestConfirm("close");
-          else if (value === "rejected") onRequestConfirm("reject");
-          else void actions.changeStatus(value as TicketStatus);
-        }}
-      >
-        <StatusDot status={ticket.status} />
-        {STATUS_LABEL[ticket.status]}
-      </PropertyMenu>
+      {proposal ? (
+        <ProposalPhaseMenu ticket={ticket} editable={proposal.editable} onSelect={proposal.onSelect} />
+      ) : (
+        <PropertyMenu
+          label="状态"
+          value={ticket.status}
+          options={statusOptions}
+          editable={Boolean(perms?.changeStatus)}
+          onSelect={(value) => {
+            if (value === "closed") onRequestConfirm("close");
+            else if (value === "rejected") onRequestConfirm("reject");
+            else void actions.changeStatus(value as TicketStatus);
+          }}
+        >
+          <StatusDot status={ticket.status} />
+          {STATUS_LABEL[ticket.status]}
+        </PropertyMenu>
+      )}
 
       <PropertyMenu
         label="分类"
@@ -630,7 +667,9 @@ const INLINE_EVENTS = new Set([
   "queue_pinned",
   "queue_unpinned",
   "queue_claimed",
-  "queue_dispatched"
+  "queue_dispatched",
+  // 新功能提议改阶段（投票中 → 待做 等）
+  "proposal_phase"
 ]);
 
 const RETRACT_REASON_MAX = 200;
@@ -957,7 +996,8 @@ const EVENT_ICON: Record<string, typeof ArrowRightLeft> = {
   queue_pinned: Pin,
   queue_unpinned: PinOff,
   queue_claimed: Hand,
-  queue_dispatched: Send
+  queue_dispatched: Send,
+  proposal_phase: Rocket
 };
 
 function EventLine({ event }: { event: TicketEvent }) {

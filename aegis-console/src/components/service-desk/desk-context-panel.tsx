@@ -24,7 +24,6 @@ import { HandlingFields, QueueBlock, SlaMeter, TagEditor, Timeline, Watchers } f
 import { Fact, Facts, PanelSection } from "./desk-kit";
 import { AppMark } from "./desk-app-rail";
 import { DeskRewardSection } from "./desk-reward";
-import { VotePanel } from "./desk-proposals";
 import { deskLink, useDesk } from "./desk-context";
 
 // 服务台详情右栏（工单与反馈共用）。
@@ -307,13 +306,11 @@ function DetailTab({ ticket }: { ticket: TicketItem }) {
             </Link>
           }
         >
-          <div className="space-y-2">
-            <VotePanel stats={ticket.proposal} className="md:w-full" />
-            <p className="text-xs text-muted-foreground">
-              {ticket.proposal.public ? "用户在新功能提议里看得到这一条。" : "已不再对用户公开。"}
-              {ticket.proposal.phase === "planned" ? "标为已解决后对用户显示已上线。" : null}
-            </p>
-          </div>
+          {/* 阶段与票数在页头（阶段胶囊与票数条），这里只说对用户是否公开 */}
+          <p className="text-xs leading-5 text-muted-foreground">
+            {ticket.proposal.public ? "用户在新功能提议里看得到这一条。" : "已不再对用户公开。"}
+            {ticket.proposal.phase === "planned" ? "做好后标为已上线，用户会看到「已上线」。" : null}
+          </p>
         </PanelSection>
       ) : null}
 

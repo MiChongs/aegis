@@ -8,14 +8,16 @@ import {
   useChangeTicketStatusMutation,
   useDeleteTicketMutation,
   useRetractTicketMessageMutation,
+  useSetProposalPhaseMutation,
   useUpdateTicketMutation
 } from "@/lib/ticket-hooks";
-import type { TicketItem, TicketPriority, TicketStatus } from "@/lib/api/tickets";
+import type { ProposalPhase, TicketItem, TicketPriority, TicketStatus } from "@/lib/api/tickets";
 import type { FeedbackRewardGrantPayload, FeedbackRewardRevokePayload } from "@/lib/api/feedback-rewards";
 import { useGrantFeedbackRewardMutation, useRevokeFeedbackRewardMutation } from "@/lib/feedback-reward-hooks";
 import { usePinQueuedTicketMutation } from "@/lib/ticket-queue-hooks";
 import { PRIORITY_LABEL, STATUS_LABEL } from "@/components/tickets/ticket-shared";
 import { useDesk } from "./desk-context";
+import { PROPOSAL_PHASE_LABEL } from "./desk-proposal-phase";
 
 // 对一条工单 / 反馈能做的全部写操作。
 //
@@ -56,7 +58,23 @@ export function useDeskActions(ticket: TicketItem) {
   const retractMut = useRetractTicketMessageMutation();
   const grantMut = useGrantFeedbackRewardMutation();
   const revokeMut = useRevokeFeedbackRewardMutation();
+  const phaseMut = useSetProposalPhaseMutation();
   const queuePin = useQueuePin();
+
+  /**
+   * 新功能提议改阶段：工单状态由后端跟着改（已上线即已解决、未通过即不采纳、已结束即关闭）。
+   * note 在已上线时是解决说明、未通过时是理由，都发给提议人。
+   */
+  const setProposalPhase = async (phase: ProposalPhase, note?: string) => {
+    try {
+      await phaseMut.mutateAsync({ id: ticket.id, phase, note });
+      notify.success(`已改为「${PROPOSAL_PHASE_LABEL[phase]}」`);
+      return true;
+    } catch (error) {
+      notify.error(message(error, "阶段更新失败"));
+      return false;
+    }
+  };
 
   /**
    * solution 随「已解决」提交；reason 随「不采纳」等提交，不采纳时后端会通知提单人 / 反馈人。
@@ -179,7 +197,9 @@ export function useDeskActions(ticket: TicketItem) {
       deleteMut.isPending ||
       retractMut.isPending ||
       grantMut.isPending ||
-      revokeMut.isPending,
+      revokeMut.isPending ||
+      phaseMut.isPending,
+    setProposalPhase,
     retractMessage,
     retracting: retractMut.isPending,
     /** 队列置顶 / 取消置顶（要能指派这张单，后端判定） */

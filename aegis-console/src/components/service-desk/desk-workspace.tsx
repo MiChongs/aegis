@@ -97,11 +97,14 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
   const keyword = useDebouncedValue(state.q.trim(), 300);
   const catalog = useTicketSearchSyntax();
   const hasText = useMemo(() => hasSearchText(keyword, catalog), [keyword, catalog]);
-  const params = useMemo(() => deskListParams(desk.kind, state, keyword, hasText), [desk.kind, state, keyword, hasText]);
+  const params = useMemo(
+    () => deskListParams(desk.kind, state, keyword, hasText, desk.proposals),
+    [desk.kind, state, keyword, hasText, desk.proposals]
+  );
   const listQuery = useTicketsInfiniteQuery(params);
   const items = useMemo(() => listQuery.data?.pages.flatMap((page) => page.items) ?? [], [listQuery.data]);
   const total = listQuery.data?.pages[0]?.total ?? 0;
-  const statsQuery = useTicketStatsQuery(state.app ?? undefined, desk.kind);
+  const statsQuery = useTicketStatsQuery(state.app ?? undefined, desk.kind, desk.proposals);
   // 搜索解读（认出的条件、高亮词、按状态分的命中数）；清空搜索后不再沿用上一句的
   const search = keyword ? listQuery.data?.pages[0]?.search : undefined;
   const searchTerms = useMemo(() => search?.terms ?? [], [search]);

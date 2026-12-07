@@ -462,7 +462,8 @@ export function DeskComposer({ ticket, ref }: { ticket: TicketItem; ref?: Ref<De
                   <Kbd>Ctrl</Kbd> <Kbd>Enter</Kbd>
                 </TooltipContent>
               </Tooltip>
-              {!internal && perms?.changeStatus ? (
+              {/* 新功能提议按阶段处理（页头的阶段胶囊），回复时不顺带改状态 */}
+              {!internal && perms?.changeStatus && !ticket.proposal ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button size="icon-sm" className="border-l border-primary-foreground/20" aria-label="发送后状态">

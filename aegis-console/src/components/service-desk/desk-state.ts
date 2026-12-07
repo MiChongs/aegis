@@ -72,10 +72,18 @@ export function countDeskFilters(state: DeskState) {
  * keyword 是一整句搜索（关键词 + 限定条件），由后端解析（docs/ticket-search.md）。
  * 搜索里自己写了状态、或只是按编号 / 单号找单时，后端让视图的状态限制让位（回传 search.statusFromQuery），这里照常传视图参数。
  */
-export function deskListParams(kind: TicketKind, state: DeskState, keyword: string, hasText: boolean): Omit<TicketListParams, "page"> {
+export function deskListParams(
+  kind: TicketKind,
+  state: DeskState,
+  keyword: string,
+  hasText: boolean,
+  /** exclude：不含新功能提议（意见反馈的反馈台，见 DeskConfig.proposals） */
+  proposals?: "exclude"
+): Omit<TicketListParams, "page"> {
   const sortBy = state.sort === "auto" ? (keyword && hasText ? "relevance" : undefined) : state.sort === "updated" ? undefined : state.sort;
   const params: Omit<TicketListParams, "page"> = {
     kind,
+    proposals,
     keyword: keyword || undefined,
     // 「今天」「2026-11-01」按浏览器时区解读；搜索时第一页带回按状态分的命中数，页签计数改用它
     tz: keyword ? browserTimeZone() : undefined,

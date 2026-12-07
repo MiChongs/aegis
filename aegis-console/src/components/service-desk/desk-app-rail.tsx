@@ -56,8 +56,8 @@ function sum(items: TicketAppSummary[]): Totals {
 }
 
 export function useDeskApps() {
-  const { kind } = useDesk();
-  const query = useTicketAppsQuery(kind);
+  const { kind, proposals } = useDesk();
+  const query = useTicketAppsQuery(kind, proposals);
   const apps = useMemo(() => query.data ?? [], [query.data]);
   const owned = useMemo(() => apps.filter((app) => app.owned), [apps]);
   const others = useMemo(() => apps.filter((app) => !app.owned), [apps]);
