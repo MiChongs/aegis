@@ -697,6 +697,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("PATCH", "/api/admin/tickets/{ticketId}"):                                                                 TicketUpdateRequest{},                    // AdminUpdateTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/assign"):                                                           TicketAssignRequest{},                    // AdminAssignTicket
 		routeKey("DELETE", "/api/admin/tickets/{ticketId}/messages/{messageId}"):                                           TicketMessageRetractRequest{},            // AdminRetractTicketMessage
+		routeKey("POST", "/api/admin/tickets/{ticketId}/proposal-phase"):                                                   AdminProposalPhaseRequest{},              // AdminSetProposalPhase
 		routeKey("POST", "/api/admin/tickets/{ticketId}/queue/pin"):                                                        TicketQueuePinRequest{},                  // AdminPinQueuedTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/replies"):                                                          TicketReplyRequest{},                     // AdminReplyTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/reward"):                                                           FeedbackRewardGrantRequest{},             // AdminGrantFeedbackReward

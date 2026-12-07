@@ -11,7 +11,7 @@ import (
 // TicketListQuery 管理端列表查询参数。
 // 逗号分隔的多值字段（status/priority/tags）在 handler 里拆分。
 type TicketListQuery struct {
-	AppID         *int64 `form:"appid"`
+	AppID *int64 `form:"appid"`
 	// Kind ticket / feedback，缺省为全部（仅管理端生效，用户端入口固定类型）
 	Kind          string `form:"kind"`
 	Status        string `form:"status"`
@@ -36,8 +36,10 @@ type TicketListQuery struct {
 	// Owned 只看我创建的应用；OwnedFirst 我创建的应用排前面
 	Owned      bool `form:"owned"`
 	OwnedFirst bool `form:"ownedFirst"`
-	Page       int  `form:"page"`
-	Limit      int  `form:"limit"`
+	// Proposals=exclude 不含新功能提议（意见反馈的反馈台用，提议在提议页单独处理）
+	Proposals string `form:"proposals"`
+	Page      int    `form:"page"`
+	Limit     int    `form:"limit"`
 	// TZ 解读 keyword 里「今天」「2026-11-01」所用的时区（IANA 名，如 Asia/Shanghai）
 	TZ string `form:"tz"`
 	// Facets=true 时带关键词的第一页回传按状态分的命中数（search.facets）
@@ -176,18 +178,18 @@ type TicketCancelRequest struct {
 
 // TicketCategoryRequest 分类新建/更新。
 type TicketCategoryRequest struct {
-	AppID           int64                   `json:"appid"`
+	AppID int64 `json:"appid"`
 	// Kind ticket / feedback。新建缺省 ticket，更新缺省保持原值
-	Kind            string                  `json:"kind"`
-	ParentID        *int64                  `json:"parentId"`
-	Key             string                  `json:"key" binding:"required"`
-	Name            string                  `json:"name" binding:"required"`
-	Description     string                  `json:"description"`
-	DefaultPriority string                  `json:"defaultPriority"`
-	DefaultGroupID  *int64                  `json:"defaultGroupId"`
-	SLAPolicyID     *int64                  `json:"slaPolicyId"`
+	Kind            string                   `json:"kind"`
+	ParentID        *int64                   `json:"parentId"`
+	Key             string                   `json:"key" binding:"required"`
+	Name            string                   `json:"name" binding:"required"`
+	Description     string                   `json:"description"`
+	DefaultPriority string                   `json:"defaultPriority"`
+	DefaultGroupID  *int64                   `json:"defaultGroupId"`
+	SLAPolicyID     *int64                   `json:"slaPolicyId"`
 	FormSchema      []ticketdomain.FormField `json:"formSchema"`
-	UserSubmittable *bool                   `json:"userSubmittable"`
+	UserSubmittable *bool                    `json:"userSubmittable"`
 	// Proposal 公开提议（只对反馈分类有效）。更新时不传表示保持原值
 	Proposal *bool `json:"proposal"`
 	Sort     int   `json:"sort"`

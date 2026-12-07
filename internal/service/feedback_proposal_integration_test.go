@@ -235,7 +235,7 @@ VALUES ('pp-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 		t.Fatal(err)
 	}
 	for i := range rows {
-		goPhase := ticketdomain.ProposalPhase(rows[i].Ticket.Status, rows[i].Ticket.ResolvedAt, rows[i].WantCount, rows[i].UnwantCount, rows[i].VotingEndsAt, timeNow())
+		goPhase := ticketdomain.ProposalPhase(rows[i].Ticket.Status, rows[i].Ticket.ResolvedAt, rows[i].Decision, rows[i].WantCount, rows[i].UnwantCount, rows[i].VotingEndsAt, timeNow())
 		if rows[i].SQLPhase != goPhase {
 			t.Fatalf("#%d：库里判定 %s，Go 判定 %s", rows[i].Ticket.ID, rows[i].SQLPhase, goPhase)
 		}
@@ -255,8 +255,8 @@ VALUES ('pp-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, sessC.UserID); err != nil {
 		t.Fatal(err)
 	}
-	if want, unwant, _, _, err := pg.ProposalStats(ctx, first); err != nil || want != 2 || unwant != 0 {
-		t.Fatalf("注销后 C 的票应删除，得到 %d / %d / %v", want, unwant, err)
+	if votes, err := pg.ProposalStats(ctx, first); err != nil || votes == nil || votes.Want != 2 || votes.Unwant != 0 {
+		t.Fatalf("注销后 C 的票应删除，得到 %+v / %v", votes, err)
 	}
 
 	// ── 分类开关：不传保持原值；工单分类不能开 ──

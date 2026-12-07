@@ -138,6 +138,10 @@ func ticketPersonalClause(scope ticketdomain.Scope, args *[]any) string {
 	return "(" + strings.Join(personal, " OR ") + ")"
 }
 
+// ticketNotProposal 不是新功能提议的工单。意见反馈的反馈台、统计与按应用计数用它把提议分出去，
+// 提议在提议页（feedback_proposal_repository.go）单独处理；排队也不收提议（ticketQueueWaiting）。
+const ticketNotProposal = `NOT EXISTS (SELECT 1 FROM feedback_proposals np WHERE np.ticket_id = t.id)`
+
 // ticketFilterClauses 把查询条件翻译成 WHERE 片段。
 func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope, args *[]any) []string {
 	clauses := make([]string, 0, 12)
@@ -205,6 +209,9 @@ func ticketFilterClauses(query ticketdomain.ListQuery, scope ticketdomain.Scope,
 	if query.Owned {
 		*args = append(*args, scope.AdminID)
 		clauses = append(clauses, fmt.Sprintf("ap.created_by = $%d", len(*args)))
+	}
+	if query.ExcludeProposals {
+		clauses = append(clauses, ticketNotProposal)
 	}
 	if query.Rated != nil {
 		if *query.Rated {
@@ -1688,9 +1695,9 @@ func (r *Repository) IncrTicketQuickReplyUsage(ctx context.Context, id int64) er
 
 // TicketStats 概览统计（受 Scope 约束）。
 // kind 为空表示不区分类型。
-func (r *Repository) TicketStats(ctx context.Context, appID *int64, kind string, scope ticketdomain.Scope) (*ticketdomain.Stats, error) {
+func (r *Repository) TicketStats(ctx context.Context, appID *int64, kind string, excludeProposals bool, scope ticketdomain.Scope) (*ticketdomain.Stats, error) {
 	args := make([]any, 0, 6)
-	clauses := make([]string, 0, 3)
+	clauses := make([]string, 0, 4)
 	if c := ticketScopeClause(scope, &args); c != "" {
 		clauses = append(clauses, c)
 	}
@@ -1701,6 +1708,9 @@ func (r *Repository) TicketStats(ctx context.Context, appID *int64, kind string,
 	if kind != "" {
 		args = append(args, kind)
 		clauses = append(clauses, fmt.Sprintf("t.kind = $%d", len(args)))
+	}
+	if excludeProposals {
+		clauses = append(clauses, ticketNotProposal)
 	}
 	where := ""
 	if len(clauses) > 0 {
@@ -1767,6 +1777,9 @@ func (r *Repository) TicketStats(ctx context.Context, appID *int64, kind string,
 		catArgs = append(catArgs, kind)
 		catClauses = append(catClauses, fmt.Sprintf("t.kind = $%d", len(catArgs)))
 	}
+	if excludeProposals {
+		catClauses = append(catClauses, ticketNotProposal)
+	}
 	catWhere := ""
 	if len(catClauses) > 0 {
 		catWhere = " WHERE " + strings.Join(catClauses, " AND ")
@@ -1791,15 +1804,18 @@ func (r *Repository) TicketStats(ctx context.Context, appID *int64, kind string,
 }
 
 // TicketAppSummaries 按应用汇总可见范围内的工单计数，并补上自己创建但还没有工单的应用。
-func (r *Repository) TicketAppSummaries(ctx context.Context, kind string, scope ticketdomain.Scope) ([]ticketdomain.AppSummary, error) {
+func (r *Repository) TicketAppSummaries(ctx context.Context, kind string, excludeProposals bool, scope ticketdomain.Scope) ([]ticketdomain.AppSummary, error) {
 	args := make([]any, 0, 6)
-	clauses := make([]string, 0, 2)
+	clauses := make([]string, 0, 3)
 	if c := ticketScopeClause(scope, &args); c != "" {
 		clauses = append(clauses, c)
 	}
 	if kind != "" {
 		args = append(args, kind)
 		clauses = append(clauses, fmt.Sprintf("t.kind = $%d", len(args)))
+	}
+	if excludeProposals {
+		clauses = append(clauses, ticketNotProposal)
 	}
 	where := ""
 	if len(clauses) > 0 {

@@ -47,11 +47,20 @@ const (
 	VoteNone   = "none" // 撤回自己的票
 )
 
+// 处理人结论（feedback_proposals.decision）：处理人在提议页直接定阶段时记下，空为没定过。
+// 已上线、已结束、投票中由工单状态与截止时刻表达，不需要另记。
+const (
+	ProposalDecisionPlanned  = "planned"  // 直接定为待做，不等投票结束
+	ProposalDecisionDeclined = "declined" // 定为未通过，工单同时改为不采纳
+)
+
 // ProposalPhase 算出一条提议当前的阶段。
 //
-// 次序：先看工单结论（已解决算已上线，不采纳、撤销、未解决就关闭算已结束），
-// 再看投票期是否结束，最后比票数。截止时刻本身已算期满。
-func ProposalPhase(status string, resolvedAt *time.Time, want, unwant int64, votingEndsAt, now time.Time) string {
+// 次序：先看工单结论（已解决算已上线；处理人定为未通过的不采纳算未通过；其余不采纳、撤销、
+// 未解决就关闭算已结束），再看处理人是否定为待做，然后看投票期是否结束，最后比票数。
+// 截止时刻本身已算期满。处理人结论只在工单状态与它相符时起作用：定为未通过后又被重开、
+// 定为待做后又被关闭，都回到按状态与票数判定。
+func ProposalPhase(status string, resolvedAt *time.Time, decision string, want, unwant int64, votingEndsAt, now time.Time) string {
 	switch status {
 	case StatusResolved:
 		return ProposalDone
@@ -60,8 +69,16 @@ func ProposalPhase(status string, resolvedAt *time.Time, want, unwant int64, vot
 			return ProposalDone
 		}
 		return ProposalClosed
-	case StatusRejected, StatusCancelled:
+	case StatusRejected:
+		if decision == ProposalDecisionDeclined {
+			return ProposalDeclined
+		}
 		return ProposalClosed
+	case StatusCancelled:
+		return ProposalClosed
+	}
+	if decision == ProposalDecisionPlanned {
+		return ProposalPlanned
 	}
 	if now.Before(votingEndsAt) {
 		return ProposalVoting
@@ -85,15 +102,41 @@ type ProposalStats struct {
 	Phase        string    `json:"phase"`
 	PhaseText    string    `json:"phaseText"`
 	Public       bool      `json:"public"`
+	// Decided 当前阶段是处理人在提议页直接定的（待做、未通过），不是投票结果
+	Decided bool `json:"decided"`
 }
 
-// NewProposalStats 按票数与工单状态填好阶段。
-func NewProposalStats(item *Ticket, want, unwant int64, votingEndsAt, now time.Time) *ProposalStats {
-	phase := ProposalPhase(item.Status, item.ResolvedAt, want, unwant, votingEndsAt, now)
+// NewProposalStats 按票数、工单状态与处理人结论填好阶段。
+func NewProposalStats(item *Ticket, decision string, want, unwant int64, votingEndsAt, now time.Time) *ProposalStats {
+	phase := ProposalPhase(item.Status, item.ResolvedAt, decision, want, unwant, votingEndsAt, now)
 	return &ProposalStats{
 		WantCount: want, UnwantCount: unwant, VotingEndsAt: votingEndsAt,
 		Phase: phase, PhaseText: ProposalPhaseLabel(phase), Public: ProposalPublic(phase),
+		Decided: ProposalDecisionInForce(item.Status, decision),
 	}
+}
+
+// ProposalDecisionInForce 处理人结论此刻是否起作用：待做要求工单还没有结论，未通过要求工单是不采纳。
+func ProposalDecisionInForce(status, decision string) bool {
+	switch decision {
+	case ProposalDecisionPlanned:
+		return status != StatusResolved && status != StatusClosed && status != StatusRejected && status != StatusCancelled
+	case ProposalDecisionDeclined:
+		return status == StatusRejected
+	}
+	return false
+}
+
+// ProposalPhaseCommand 处理人在提议页把提议改到某个阶段。
+//
+//   - voting 投票中：清掉处理人结论；投票期已过的重新开放 ProposalVotingPeriod；已有结论的工单重开为处理中
+//   - planned 待做：结论记为待做，投票就此结束；已有结论的工单重开为处理中
+//   - done 已上线：工单改为已解决，Note 作为解决说明发给提议人
+//   - declined 未通过：结论记为未通过，投票就此结束，工单改为不采纳，Note 作为不采纳理由告知提议人
+//   - closed 已结束：清掉处理人结论，工单改为已关闭
+type ProposalPhaseCommand struct {
+	Phase string `json:"phase"`
+	Note  string `json:"note,omitempty"`
 }
 
 // ProposalAdminQuery 管理端提议列表。

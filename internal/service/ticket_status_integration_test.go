@@ -108,7 +108,7 @@ VALUES ('feedback', $1, $2, 'user', $3, '用户', $4, 'app') RETURNING id`, "TS-
 			t.Fatal("默认列表（不含已结束）不应包含不采纳的反馈")
 		}
 	}
-	stats, err := svc.Stats(ctx, admin, ptrInt64(appID), ticketdomain.KindFeedback)
+	stats, err := svc.Stats(ctx, admin, ptrInt64(appID), ticketdomain.KindFeedback, false)
 	if err != nil || stats.Rejected != 1 || stats.Processing != 1 || stats.Pending != 0 {
 		t.Fatalf("统计应有 1 条不采纳、1 条处理中，得到 %+v / %v", stats, err)
 	}

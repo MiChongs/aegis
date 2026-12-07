@@ -378,7 +378,7 @@ VALUES ('ticket', 'LEGACY-1', $1, 'user', $2, '改绑手机', 'app') RETURNING i
 			t.Fatalf("管理端列表的计数不对：images=%d files=%d kind=%s", item.ImageCount, item.AttachmentCount, item.Kind)
 		}
 	}
-	stats, err := svc.Stats(ctx, admin, nil, "feedback")
+	stats, err := svc.Stats(ctx, admin, nil, "feedback", false)
 	if err != nil || stats.Total != 21 {
 		t.Fatalf("反馈统计应为 21，得到 %+v / %v", stats, err)
 	}

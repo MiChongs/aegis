@@ -126,6 +126,8 @@ const (
 	EventMerged          = "merged"
 	// EventMessageRetracted 撤回了一条回复或内部备注（软删除，原文留档）
 	EventMessageRetracted = "message_retracted"
+	// EventProposalPhase 处理人在提议页改了新功能提议的阶段
+	EventProposalPhase = "proposal_phase"
 )
 
 // ValidStatuses 是否为受支持的工单状态。
@@ -412,11 +414,11 @@ type Category struct {
 	// Proposal 公开提议：用户在这个分类下提交的反馈进入「新功能提议」，同应用的用户都能看到并投票（只对反馈分类有效）
 	Proposal bool `json:"proposal"`
 	// ProposalPatch 保存请求里的 proposal；nil 表示请求没带，更新时保持原值
-	ProposalPatch *bool `json:"-"`
-	Sort          int   `json:"sort"`
-	Enabled         bool        `json:"enabled"`
-	CreatedAt       time.Time   `json:"createdAt"`
-	UpdatedAt       time.Time   `json:"updatedAt"`
+	ProposalPatch *bool     `json:"-"`
+	Sort          int       `json:"sort"`
+	Enabled       bool      `json:"enabled"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // FormField 分类自定义表单字段定义，前端据此动态渲染提单表单。
@@ -526,6 +528,8 @@ type ListQuery struct {
 	Owned bool `json:"owned,omitempty"`
 	// OwnedFirst=true 时我创建的应用排在前面，再按 SortBy 排。不改变可见范围，只改顺序
 	OwnedFirst bool `json:"ownedFirst,omitempty"`
+	// ExcludeProposals=true 时不含新功能提议（意见反馈的反馈台用；提议在提议页单独处理）
+	ExcludeProposals bool `json:"excludeProposals,omitempty"`
 	// TZ 解读搜索里「今天」「2026-11-01」所用的时区（IANA 名，控制台传浏览器时区）；空为服务器时区
 	TZ string `json:"tz,omitempty"`
 	// Facets=true 且有搜索时，回传按状态分的命中数

@@ -124,6 +124,46 @@ func (h *Handler) AdminListProposals(c *gin.Context) {
 	response.Success(c, http.StatusOK, "获取成功", result)
 }
 
+// AdminProposalPhaseRequest 处理人在提议页改阶段。
+type AdminProposalPhaseRequest struct {
+	// Phase voting / planned / done / declined / closed
+	Phase string `json:"phase" binding:"required"`
+	// Note 已上线时是解决说明，未通过时是理由，都会发给提议人；其余阶段记在时间线
+	Note string `json:"note"`
+}
+
+// AdminSetProposalPhase 把一条新功能提议改到某个阶段，返回改完的详情
+// POST /api/admin/tickets/:ticketId/proposal-phase
+func (h *Handler) AdminSetProposalPhase(c *gin.Context) {
+	session, ok := adminAccessSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
+		return
+	}
+	ticketID, err := pathInt64(c, "ticketId")
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, "无效的工单标识")
+		return
+	}
+	var req AdminProposalPhaseRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	ctx := c.Request.Context()
+	if err := h.ticket.SetProposalPhase(ctx, session, ticketID, ticketdomain.ProposalPhaseCommand{Phase: req.Phase, Note: req.Note}); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	item, err := h.ticket.Detail(ctx, session, ticketID, requestBaseURL(c.Request))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	h.resolveTicketDetailAvatars(c, item)
+	response.Success(c, http.StatusOK, "操作成功", item)
+}
+
 // resolveProposalAuthor 回填提议人头像的出网地址。
 func (h *Handler) resolveProposalAuthor(c *gin.Context, item *service.ProposalSummary) {
 	if h.avatar == nil || item == nil || !item.AuthorKnown {

@@ -211,13 +211,13 @@ func (s *TicketService) AdminAvatarRefs(ctx context.Context, adminIDs []int64) (
 	return s.pg.ListAdminAvatarRefs(ctx, adminIDs)
 }
 
-// Stats 工单概览统计。kind 为空表示工单与反馈合计。
-func (s *TicketService) Stats(ctx context.Context, access *admindomain.AccessContext, appID *int64, kind string) (*ticketdomain.Stats, error) {
+// Stats 工单概览统计。kind 为空表示工单与反馈合计；excludeProposals 不算新功能提议（反馈台用）。
+func (s *TicketService) Stats(ctx context.Context, access *admindomain.AccessContext, appID *int64, kind string, excludeProposals bool) (*ticketdomain.Stats, error) {
 	scope, err := s.ResolveScope(ctx, access)
 	if err != nil {
 		return nil, err
 	}
-	return s.pg.TicketStats(ctx, appID, normalizeTicketKind(kind), scope)
+	return s.pg.TicketStats(ctx, appID, normalizeTicketKind(kind), excludeProposals, scope)
 }
 
 // Trend 工单趋势。
@@ -249,12 +249,13 @@ func (s *TicketService) Export(ctx context.Context, access *admindomain.AccessCo
 }
 
 // AppSummaries 按应用汇总可见范围内的计数。排序：我创建的应用在前，其次未结多的、最近有动静的。
-func (s *TicketService) AppSummaries(ctx context.Context, access *admindomain.AccessContext, kind string) ([]ticketdomain.AppSummary, error) {
+// excludeProposals 不算新功能提议（反馈台的应用栏用）。
+func (s *TicketService) AppSummaries(ctx context.Context, access *admindomain.AccessContext, kind string, excludeProposals bool) ([]ticketdomain.AppSummary, error) {
 	scope, err := s.ResolveScope(ctx, access)
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.pg.TicketAppSummaries(ctx, normalizeTicketKind(kind), scope)
+	items, err := s.pg.TicketAppSummaries(ctx, normalizeTicketKind(kind), excludeProposals, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -453,7 +454,8 @@ func (s *TicketService) create(ctx context.Context, cmd ticketdomain.CreateComma
 	// 开启了排队的类型：新单先进队列，由领取 / 自动派单按排队顺序落到人（见 ticket_queue_service.go）；
 	// 管理员建单时明确指了受理人的不排队。队列满了拒收。
 	queue := s.activeQueuePolicy(ctx, cmd.AppID, cmd.Kind)
-	if queue != nil && cmd.AssigneeAdminID != nil {
+	// 新功能提议靠投票推进、在提议页处理，不排队
+	if queue != nil && (cmd.AssigneeAdminID != nil || cmd.ProposalVotingEndsAt != nil) {
 		queue = nil
 	}
 	if err := s.checkQueueCapacity(ctx, queue, cmd.Kind); err != nil {

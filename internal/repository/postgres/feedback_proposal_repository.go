@@ -27,7 +27,9 @@ const proposalJoins = `
 // proposalPhaseSQL 阶段表达式；%s 是「此刻」的占位符（例如 $3）。
 const proposalPhaseSQL = `(CASE
 	WHEN t.status = 'resolved' OR (t.status = 'closed' AND t.resolved_at IS NOT NULL) THEN 'done'
+	WHEN t.status = 'rejected' AND fp.decision = 'declined' THEN 'declined'
 	WHEN t.status IN ('rejected', 'cancelled', 'closed') THEN 'closed'
+	WHEN fp.decision = 'planned' THEN 'planned'
 	WHEN fp.voting_ends_at > %s THEN 'voting'
 	WHEN pv.want > pv.unwant THEN 'planned'
 	ELSE 'declined' END)`
@@ -38,6 +40,8 @@ type ProposalRow struct {
 	WantCount    int64
 	UnwantCount  int64
 	VotingEndsAt time.Time
+	// Decision 处理人结论（ticketdomain.ProposalDecision*），空为没定过
+	Decision string
 	// MyVote 当前用户的票：1 想要、-1 不想要、0 没投（管理端列表恒为 0）
 	MyVote int16
 	// SQLPhase 库里按 proposalPhaseSQL 判定的阶段（只有管理端列表带），用来核对与 Go 的判定一致
@@ -75,7 +79,7 @@ func insertFeedbackProposal(ctx context.Context, tx pgx.Tx, ticketID, appID int6
 
 func scanProposalRow(rows pgx.Row, withMyVote bool) (*ProposalRow, error) {
 	row := &ProposalRow{}
-	extra := []any{&row.WantCount, &row.UnwantCount, &row.VotingEndsAt}
+	extra := []any{&row.WantCount, &row.UnwantCount, &row.VotingEndsAt, &row.Decision}
 	if withMyVote {
 		extra = append(extra, &row.MyVote)
 	} else {
@@ -112,7 +116,7 @@ func (r *Repository) ListPublicProposals(ctx context.Context, q PublicProposalQu
 		order = " ORDER BY (pv.want + pv.unwant) DESC, t.created_at DESC, t.id DESC"
 	}
 	args = append(args, q.UserID, q.Limit, (q.Page-1)*q.Limit)
-	listSQL := "SELECT " + ticketColumns + `, pv.want, pv.unwant, fp.voting_ends_at,
+	listSQL := "SELECT " + ticketColumns + `, pv.want, pv.unwant, fp.voting_ends_at, COALESCE(fp.decision, ''),
 		COALESCE((SELECT mv.vote FROM feedback_proposal_votes mv WHERE mv.ticket_id = t.id AND mv.user_id = $4), 0) ` +
 		ticketJoins + proposalJoins + where + order + " LIMIT $5 OFFSET $6"
 	rows, err := r.pool.Query(ctx, listSQL, args...)
@@ -133,7 +137,7 @@ func (r *Repository) ListPublicProposals(ctx context.Context, q PublicProposalQu
 
 // GetProposal 一条提议（不论阶段、不做应用校验，由服务层判定）；不是提议时返回 nil。
 func (r *Repository) GetProposal(ctx context.Context, ticketID, userID int64) (*ProposalRow, error) {
-	row := r.pool.QueryRow(ctx, "SELECT "+ticketColumns+`, pv.want, pv.unwant, fp.voting_ends_at,
+	row := r.pool.QueryRow(ctx, "SELECT "+ticketColumns+`, pv.want, pv.unwant, fp.voting_ends_at, COALESCE(fp.decision, ''),
 		COALESCE((SELECT mv.vote FROM feedback_proposal_votes mv WHERE mv.ticket_id = t.id AND mv.user_id = $2), 0) `+
 		ticketJoins+proposalJoins+" WHERE t.id = $1", ticketID, userID)
 	item, err := scanProposalRow(row, true)
@@ -168,20 +172,56 @@ func (r *Repository) SetProposalVote(ctx context.Context, ticketID, userID int64
 	return tag.RowsAffected() > 0, nil
 }
 
-// ProposalStats 管理端详情用：票数与截止时刻；不是提议时 found 为假。
-func (r *Repository) ProposalStats(ctx context.Context, ticketID int64) (want, unwant int64, votingEndsAt time.Time, found bool, err error) {
-	err = r.pool.QueryRow(ctx, `
-		SELECT fp.voting_ends_at,
+// ProposalVotes 一条提议的票数、截止时刻与处理人结论（管理端详情用）。
+type ProposalVotes struct {
+	Want         int64
+	Unwant       int64
+	VotingEndsAt time.Time
+	Decision     string
+}
+
+// ProposalStats 管理端详情用：票数、截止时刻与处理人结论；不是提议时返回 nil。
+func (r *Repository) ProposalStats(ctx context.Context, ticketID int64) (*ProposalVotes, error) {
+	out := &ProposalVotes{}
+	err := r.pool.QueryRow(ctx, `
+		SELECT fp.voting_ends_at, COALESCE(fp.decision, ''),
 			(SELECT COUNT(*) FROM feedback_proposal_votes v WHERE v.ticket_id = fp.ticket_id AND v.vote = 1),
 			(SELECT COUNT(*) FROM feedback_proposal_votes v WHERE v.ticket_id = fp.ticket_id AND v.vote = -1)
-		FROM feedback_proposals fp WHERE fp.ticket_id = $1`, ticketID).Scan(&votingEndsAt, &want, &unwant)
+		FROM feedback_proposals fp WHERE fp.ticket_id = $1`, ticketID).Scan(&out.VotingEndsAt, &out.Decision, &out.Want, &out.Unwant)
 	if err == pgx.ErrNoRows {
-		return 0, 0, time.Time{}, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return 0, 0, time.Time{}, false, err
+		return nil, err
 	}
-	return want, unwant, votingEndsAt, true, nil
+	return out, nil
+}
+
+// SetProposalDecision 记下处理人结论并按需调整投票截止时刻。decision 为空表示清掉结论。
+// endVoting：截止时刻提前到 now（定为待做、未通过时投票就此结束）；reopenVoting：已过截止的重新开放到 reopenUntil。
+func (r *Repository) SetProposalDecision(ctx context.Context, ticketID int64, decision string, now time.Time, endVoting bool, reopenUntil *time.Time) error {
+	var value any
+	if decision != "" {
+		value = decision
+	}
+	var until any
+	if reopenUntil != nil {
+		until = *reopenUntil
+	}
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE feedback_proposals SET decision = $2,
+			voting_ends_at = CASE
+				WHEN $4 THEN LEAST(voting_ends_at, $3)
+				WHEN $5::timestamptz IS NOT NULL AND voting_ends_at <= $3 THEN $5::timestamptz
+				ELSE voting_ends_at END
+		WHERE ticket_id = $1`, ticketID, value, now, endVoting, until)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 // ListAdminProposals 管理端列表：可见范围内的提议，可按应用与阶段筛选；另给出各阶段的条数（不受阶段筛选影响）。
@@ -241,7 +281,7 @@ func (r *Repository) ListAdminProposals(ctx context.Context, q ticketdomain.Prop
 		order = " ORDER BY (pv.want + pv.unwant) DESC, t.created_at DESC, t.id DESC"
 	}
 	args = append(args, q.Limit, (q.Page-1)*q.Limit)
-	listSQL := "SELECT " + ticketColumns + ", pv.want, pv.unwant, fp.voting_ends_at, " + phase + " " + ticketJoins + proposalJoins + where + order +
+	listSQL := "SELECT " + ticketColumns + ", pv.want, pv.unwant, fp.voting_ends_at, COALESCE(fp.decision, ''), " + phase + " " + ticketJoins + proposalJoins + where + order +
 		fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := r.pool.Query(ctx, listSQL, args...)
 	if err != nil {

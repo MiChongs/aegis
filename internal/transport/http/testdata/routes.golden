@@ -1494,6 +1494,7 @@ POST	/api/admin/system/user-master/tags/remove	AdminRemoveTag
 POST	/api/admin/system/user-master/user-lists	AdminCreateUserListEntry
 POST	/api/admin/tickets	AdminCreateTicket
 POST	/api/admin/tickets/:ticketId/assign	AdminAssignTicket
+POST	/api/admin/tickets/:ticketId/proposal-phase	AdminSetProposalPhase
 POST	/api/admin/tickets/:ticketId/queue/pin	AdminPinQueuedTicket
 POST	/api/admin/tickets/:ticketId/replies	AdminReplyTicket
 POST	/api/admin/tickets/:ticketId/reward	AdminGrantFeedbackReward

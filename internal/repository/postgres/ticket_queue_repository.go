@@ -15,13 +15,14 @@ import (
 
 // 工单排队（docs/ticket-queue.md）。
 //
-// 「在队列里」= queued_at 非空 + status = 'open' + 没有受理人，三处 SQL 共用 ticketQueueWaiting。
+// 「在队列里」= queued_at 非空 + status = 'open' + 没有受理人 + 不是新功能提议，各处 SQL 共用 ticketQueueWaiting。
+// 新功能提议靠投票推进、在提议页处理，不排队；建单时就不入队，早先入过队的也由这一条排除。
 // 顺序一律是 queue_pinned DESC, queue_rank DESC, queue_order_at ASC, id ASC；
 // 「排在我前面」写成行比较 ((NOT pinned)::int, -rank, order_at, id) < 我的同一组值，与 ORDER BY 等价。
 // 领取与派单都是比较交换（WHERE status = 'open' AND assignee_admin_id IS NULL），
 // 两个处理人同时点「领取下一张」不会领到同一张，输的一方换下一张。
 
-const ticketQueueWaiting = `t.queued_at IS NOT NULL AND t.status = 'open' AND t.assignee_admin_id IS NULL`
+const ticketQueueWaiting = `t.queued_at IS NOT NULL AND t.status = 'open' AND t.assignee_admin_id IS NULL AND ` + ticketNotProposal
 
 const ticketQueueOrder = `t.queue_pinned DESC, t.queue_rank DESC, COALESCE(t.queue_order_at, t.queued_at) ASC, t.id ASC`
 

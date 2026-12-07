@@ -30,29 +30,30 @@ func (h *Handler) AdminListTickets(c *gin.Context) {
 	_ = c.ShouldBindQuery(&q)
 
 	query := ticketdomain.ListQuery{
-		AppID:         q.AppID,
-		Kind:          q.Kind,
-		Statuses:      splitCSV(q.Status),
-		Priorities:    splitCSV(q.Priority),
-		CategoryID:    q.CategoryID,
-		GroupID:       q.GroupID,
-		AssigneeID:    q.AssigneeID,
-		Unassigned:    q.Unassigned,
-		RequesterID:   q.RequesterID,
-		Keyword:       q.Keyword,
-		Tags:          splitCSV(q.Tags),
-		SLAState:      q.SLAState,
-		OverdueOnly:   q.OverdueOnly,
-		Rated:         q.Rated,
-		SortBy:        q.SortBy,
-		SortDir:       q.SortDir,
-		IncludeClosed: q.IncludeClosed,
-		Owned:         q.Owned,
-		OwnedFirst:    q.OwnedFirst,
-		Page:          q.Page,
-		Limit:         q.Limit,
-		TZ:            q.TZ,
-		Facets:        q.Facets,
+		AppID:            q.AppID,
+		Kind:             q.Kind,
+		Statuses:         splitCSV(q.Status),
+		Priorities:       splitCSV(q.Priority),
+		CategoryID:       q.CategoryID,
+		GroupID:          q.GroupID,
+		AssigneeID:       q.AssigneeID,
+		Unassigned:       q.Unassigned,
+		RequesterID:      q.RequesterID,
+		Keyword:          q.Keyword,
+		Tags:             splitCSV(q.Tags),
+		SLAState:         q.SLAState,
+		OverdueOnly:      q.OverdueOnly,
+		Rated:            q.Rated,
+		SortBy:           q.SortBy,
+		SortDir:          q.SortDir,
+		IncludeClosed:    q.IncludeClosed,
+		Owned:            q.Owned,
+		OwnedFirst:       q.OwnedFirst,
+		ExcludeProposals: strings.EqualFold(strings.TrimSpace(q.Proposals), "exclude"),
+		Page:             q.Page,
+		Limit:            q.Limit,
+		TZ:               q.TZ,
+		Facets:           q.Facets,
 	}
 	if from, err := parseOptionalDateTime(q.CreatedFrom); err == nil {
 		query.CreatedFrom = from
@@ -97,15 +98,20 @@ func (h *Handler) AdminGetTicket(c *gin.Context) {
 	response.Success(c, http.StatusOK, "获取成功", item)
 }
 
+// excludeProposalsQuery ?proposals=exclude：不含新功能提议（意见反馈的反馈台用，提议在提议页单独处理）。
+func excludeProposalsQuery(c *gin.Context) bool {
+	return strings.EqualFold(strings.TrimSpace(c.Query("proposals")), "exclude")
+}
+
 // AdminTicketStats 工单概览统计
-// GET /api/admin/tickets/stats?appid=&kind=ticket|feedback
+// GET /api/admin/tickets/stats?appid=&kind=ticket|feedback&proposals=exclude
 func (h *Handler) AdminTicketStats(c *gin.Context) {
 	session, ok := adminAccessSession(c)
 	if !ok {
 		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
 		return
 	}
-	stats, err := h.ticket.Stats(c.Request.Context(), session, optionalQueryInt64(c, "appid"), c.Query("kind"))
+	stats, err := h.ticket.Stats(c.Request.Context(), session, optionalQueryInt64(c, "appid"), c.Query("kind"), excludeProposalsQuery(c))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -137,14 +143,14 @@ func (h *Handler) AdminTicketSearchSuggest(c *gin.Context) {
 }
 
 // AdminTicketApps 按应用汇总的计数（我创建的应用在前）
-// GET /api/admin/tickets/apps?kind=ticket|feedback
+// GET /api/admin/tickets/apps?kind=ticket|feedback&proposals=exclude
 func (h *Handler) AdminTicketApps(c *gin.Context) {
 	session, ok := adminAccessSession(c)
 	if !ok {
 		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
 		return
 	}
-	items, err := h.ticket.AppSummaries(c.Request.Context(), session, c.Query("kind"))
+	items, err := h.ticket.AppSummaries(c.Request.Context(), session, c.Query("kind"), excludeProposalsQuery(c))
 	if err != nil {
 		h.writeError(c, err)
 		return

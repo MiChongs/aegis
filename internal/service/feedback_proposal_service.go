@@ -233,7 +233,7 @@ func (s *TicketService) requireUserProposal(ctx context.Context, session *authdo
 }
 
 func proposalPhaseOf(row *pgrepo.ProposalRow, now time.Time) string {
-	return ticketdomain.ProposalPhase(row.Ticket.Status, row.Ticket.ResolvedAt, row.WantCount, row.UnwantCount, row.VotingEndsAt, now)
+	return ticketdomain.ProposalPhase(row.Ticket.Status, row.Ticket.ResolvedAt, row.Decision, row.WantCount, row.UnwantCount, row.VotingEndsAt, now)
 }
 
 func proposalSummary(row *pgrepo.ProposalRow, userID int64, now time.Time) ProposalSummary {
@@ -306,7 +306,7 @@ func (s *TicketService) ListAdminProposals(ctx context.Context, access *admindom
 	items := make([]ticketdomain.Ticket, 0, len(rows))
 	for i := range rows {
 		item := rows[i].Ticket
-		item.Proposal = ticketdomain.NewProposalStats(&item, rows[i].WantCount, rows[i].UnwantCount, rows[i].VotingEndsAt, now)
+		item.Proposal = ticketdomain.NewProposalStats(&item, rows[i].Decision, rows[i].WantCount, rows[i].UnwantCount, rows[i].VotingEndsAt, now)
 		items = append(items, item)
 	}
 	return &AdminProposalList{
@@ -320,11 +320,109 @@ func (s *TicketService) attachProposalStats(ctx context.Context, item *ticketdom
 	if item == nil || item.Kind != ticketdomain.KindFeedback {
 		return nil
 	}
-	want, unwant, endsAt, found, err := s.pg.ProposalStats(ctx, item.ID)
-	if err != nil || !found {
+	votes, err := s.pg.ProposalStats(ctx, item.ID)
+	if err != nil || votes == nil {
 		return err
 	}
-	item.Proposal = ticketdomain.NewProposalStats(item, want, unwant, endsAt, timeutil.Now())
+	item.Proposal = ticketdomain.NewProposalStats(item, votes.Decision, votes.Want, votes.Unwant, votes.VotingEndsAt, timeutil.Now())
+	return nil
+}
+
+// SetProposalPhase 处理人在提议页把一条提议改到某个阶段（规则见 ticketdomain.ProposalPhaseCommand）。
+//
+// 先记结论与截止时刻，再按需改工单状态：改状态走 ChangeStatus，权限、重开、通知提议人、
+// 解决说明与不采纳理由的留言都和服务台里改状态一致。改状态失败时结论已经写下，
+// 处理人重试同一个阶段即可（两步都是幂等的）。
+func (s *TicketService) SetProposalPhase(ctx context.Context, access *admindomain.AccessContext, ticketID int64, cmd ticketdomain.ProposalPhaseCommand) error {
+	item, _, actions, err := s.requireTicketAccess(ctx, access, ticketID)
+	if err != nil {
+		return err
+	}
+	phase := strings.TrimSpace(cmd.Phase)
+	if _, ok := ticketdomain.ProposalPhaseLabels[phase]; !ok {
+		return apperrors.New(40000, http.StatusBadRequest, "无效的提议阶段")
+	}
+	votes, err := s.pg.ProposalStats(ctx, ticketID)
+	if err != nil {
+		return err
+	}
+	if votes == nil {
+		return apperrors.New(errCodeProposalNotFound, http.StatusNotFound, "这条反馈不是新功能提议")
+	}
+	now := timeutil.Now()
+	before := ticketdomain.ProposalPhase(item.Status, item.ResolvedAt, votes.Decision, votes.Want, votes.Unwant, votes.VotingEndsAt, now)
+	note := strings.TrimSpace(cmd.Note)
+
+	// 每个阶段：要写的结论、是否结束投票、是否重新开放投票、工单要改成的状态（空为不动）
+	var (
+		decision    string
+		endVoting   bool
+		reopenUntil *time.Time
+		status      string
+		statusCmd   ticketdomain.StatusCommand
+	)
+	finished := ticketdomain.IsFinished(item.Status)
+	switch phase {
+	case ticketdomain.ProposalVoting:
+		until := now.Add(ticketdomain.ProposalVotingPeriod)
+		reopenUntil = &until
+		if finished {
+			status = ticketdomain.StatusProcessing
+		}
+	case ticketdomain.ProposalPlanned:
+		decision, endVoting = ticketdomain.ProposalDecisionPlanned, true
+		if finished {
+			status = ticketdomain.StatusProcessing
+		}
+	case ticketdomain.ProposalDone:
+		decision = votes.Decision
+		status = ticketdomain.StatusResolved
+		statusCmd.Solution = note
+	case ticketdomain.ProposalDeclined:
+		decision, endVoting = ticketdomain.ProposalDecisionDeclined, true
+		status = ticketdomain.StatusRejected
+		statusCmd.Reason = note
+	case ticketdomain.ProposalClosed:
+		status = ticketdomain.StatusClosed
+		statusCmd.Reason = note
+	}
+	// 已上线的（已解决、解决后关闭）直接关闭仍带着解决时间，还是已上线：先重开再关闭
+	reopenFirst := phase == ticketdomain.ProposalClosed && before == ticketdomain.ProposalDone
+
+	// 权限与 ChangeStatus 同一套：已有结论的改回进行中算重开，其余算改状态。先判定再写，免得结论写了状态却改不了
+	if reopenFirst || (finished && status != "" && !ticketdomain.IsFinished(status)) {
+		if !actions.Reopen {
+			return apperrors.New(40311, http.StatusForbidden, "无权重开该工单")
+		}
+	} else if !actions.ChangeStatus {
+		return apperrors.New(40311, http.StatusForbidden, "无权修改该提议")
+	}
+
+	if err := s.pg.SetProposalDecision(ctx, ticketID, decision, now, endVoting, reopenUntil); err != nil {
+		return err
+	}
+	if reopenFirst {
+		if _, err := s.ChangeStatus(ctx, access, ticketID, ticketdomain.StatusCommand{Status: ticketdomain.StatusProcessing}); err != nil {
+			return err
+		}
+		item.Status = ticketdomain.StatusProcessing
+	}
+	if status != "" && status != item.Status {
+		statusCmd.Status = status
+		if _, err := s.ChangeStatus(ctx, access, ticketID, statusCmd); err != nil {
+			return err
+		}
+	}
+
+	// 时间线记一条阶段变化（状态变化另有 ChangeStatus 记的那条）
+	if before != phase {
+		adminID := access.AdminID
+		_ = s.pg.AddTicketEvent(ctx, ticketdomain.Event{
+			TicketID: ticketID, Event: ticketdomain.EventProposalPhase, ActorType: "admin", ActorID: &adminID,
+			ActorName: adminDisplayName(access), FromValue: before, ToValue: phase,
+			Summary: "提议阶段 " + ticketdomain.ProposalPhaseLabel(before) + " → " + ticketdomain.ProposalPhaseLabel(phase),
+		})
+	}
 	return nil
 }
 

@@ -54,7 +54,7 @@ func TestTicketAppSummaryIntegration(t *testing.T) {
 	insert("ZZTAS-5", mineApp, "resolved", nil)
 
 	scope := ticketdomain.Scope{All: true, AdminID: me}
-	items, err := repo.TicketAppSummaries(ctx, ticketdomain.KindFeedback, scope)
+	items, err := repo.TicketAppSummaries(ctx, ticketdomain.KindFeedback, false, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestTicketAppSummaryIntegration(t *testing.T) {
 	if s, ok := got[emptyApp]; !ok || !s.Owned || s.Total != 0 || s.LastAt != nil {
 		t.Fatalf("我建的空应用应列出且计数为 0：%+v ok=%v", s, ok)
 	}
-	if _, err := repo.TicketAppSummaries(ctx, ticketdomain.KindFeedback, ticketdomain.Scope{AdminID: me, AppIDs: []int64{mineApp}}); err != nil {
+	if _, err := repo.TicketAppSummaries(ctx, ticketdomain.KindFeedback, false, ticketdomain.Scope{AdminID: me, AppIDs: []int64{mineApp}}); err != nil {
 		t.Fatalf("应用范围下汇总：%v", err)
 	}
 
