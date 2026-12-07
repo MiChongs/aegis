@@ -308,6 +308,14 @@ type Loadout struct {
 	VIPPlate *View `json:"vipPlate,omitempty"`
 }
 
+// Membership 会员铭牌上那一行要用的会员事实：套餐名填 {tier}，永久或到期时间由客户端写成 {value}
+// （「永久有效」或到期日，与「我的」页同一套文字）。
+type Membership struct {
+	PlanName string     `json:"planName"`
+	Lifetime bool       `json:"lifetime"`
+	ExpireAt *time.Time `json:"expireAt,omitempty"`
+}
+
 // Empty 身上什么都没戴。
 func (l Loadout) Empty() bool {
 	return l.AvatarFrame == nil && l.ProfileCard == nil && l.NameStyle == nil && len(l.Badges) == 0 &&

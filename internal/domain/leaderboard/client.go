@@ -56,7 +56,12 @@ type ClientRow struct {
 	LevelName string `json:"levelName,omitempty"`
 	// Cosmetics 这个人身上的装扮（头像框、昵称样式、勋章；docs/cosmetics.md），由传输层并进来；
 	// 匿名上榜、没戴装扮或应用未开启装扮时省略
+	// 号码铭牌、会员铭牌按会员档位自动换成本档专属里最高级的一件（领航者不用自己佩戴）
 	Cosmetics *cosmetic.Loadout `json:"cosmetics,omitempty"`
+	// Number 这个人的用户号码；Member 会员铭牌上那一行的会员事实，只在戴着会员铭牌时给。
+	// 都由传输层并进来，匿名上榜的人省略
+	Number string               `json:"number,omitempty"`
+	Member *cosmetic.Membership `json:"member,omitempty"`
 	// AvatarOwner / RawAvatar 由传输层翻成永久头像地址（匿名的人为 0，不出头像）
 	AvatarOwner int64  `json:"-"`
 	RawAvatar   string `json:"-"`

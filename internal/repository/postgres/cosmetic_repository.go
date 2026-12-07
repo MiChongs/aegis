@@ -993,8 +993,12 @@ func (r *Repository) ClearUserCosmeticEquip(ctx context.Context, appID, userID i
 type CosmeticUserFacts struct {
 	UserID   int64
 	PublicID int64
-	Facts    cosmetic.Facts
-	Equips   []cosmetic.Equip
+	// Number 本应用里的用户号码（展示用）
+	Number string
+	Facts  cosmetic.Facts
+	Equips []cosmetic.Equip
+	// Membership 查过会员事实且是会员时才有
+	Membership *cosmetic.Membership
 }
 
 // GetCosmeticUserFacts 批量取判定事实：会员（与 /vip/status 同一份事实、同一个判定）、等级、持有、佩戴。
@@ -1007,7 +1011,7 @@ func (r *Repository) GetCosmeticUserFacts(ctx context.Context, appID int64, user
 	if len(userIDs) == 0 {
 		return out, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT u.id, u.public_id, COALESCE(l.current_level, 0)
+	rows, err := r.pool.Query(ctx, `SELECT u.id, u.public_id, u.number, COALESCE(l.current_level, 0)
 FROM users u LEFT JOIN user_level_records l ON l.user_id = u.id AND l.appid = u.appid
 WHERE u.appid = $1 AND u.id = ANY($2)`, appID, userIDs)
 	if err != nil {
@@ -1015,7 +1019,7 @@ WHERE u.appid = $1 AND u.id = ANY($2)`, appID, userIDs)
 	}
 	for rows.Next() {
 		f := &CosmeticUserFacts{Facts: cosmetic.Facts{Owned: map[int64]*time.Time{}}}
-		if err := rows.Scan(&f.UserID, &f.PublicID, &f.Facts.Level); err != nil {
+		if err := rows.Scan(&f.UserID, &f.PublicID, &f.Number, &f.Facts.Level); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -1099,6 +1103,7 @@ GROUP BY user_id, cosmetic_id`, appID, userIDs)
 		f.Facts.IsVIP = ent.IsVIP
 		f.Facts.Features = ent.Features
 		if ent.IsVIP {
+			f.Membership = &cosmetic.Membership{PlanName: ent.PlanName, Lifetime: ent.IsLifetime, ExpireAt: ent.ExpireAt}
 			for _, seg := range facts.Segments {
 				if seg.TierID != nil {
 					f.Facts.TierIDs = append(f.Facts.TierIDs, *seg.TierID)

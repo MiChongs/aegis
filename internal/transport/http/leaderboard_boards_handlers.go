@@ -148,15 +148,19 @@ func (h *Handler) resolveLeaderboardRows(c *gin.Context, appID int64, rows []lea
 			owners = append(owners, rows[i].AvatarOwner)
 		}
 	}
-	// 装扮跟头像走：匿名上榜的人 AvatarOwner 为 0，既不出头像也不出装扮（装扮能认出人）
+	// 装扮、号码跟头像走：匿名上榜的人 AvatarOwner 为 0，既不出头像也不出装扮与号码（都能认出人）
 	if h.cosmetic == nil || len(owners) == 0 {
 		return
 	}
-	loadouts := h.cosmetic.LookupByUserIDs(c.Request.Context(), appID, owners, requestBaseURL(c.Request))
+	identities := h.cosmetic.LookupLeaderboard(c.Request.Context(), appID, owners, requestBaseURL(c.Request))
 	for i := range rows {
-		if loadout, ok := loadouts[rows[i].AvatarOwner]; ok && rows[i].AvatarOwner > 0 {
-			rows[i].Cosmetics = &loadout
+		identity, ok := identities[rows[i].AvatarOwner]
+		if !ok || rows[i].AvatarOwner <= 0 {
+			continue
 		}
+		rows[i].Cosmetics = identity.Loadout
+		rows[i].Number = identity.Number
+		rows[i].Member = identity.Membership
 	}
 }
 

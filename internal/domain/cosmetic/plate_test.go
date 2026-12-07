@@ -255,3 +255,50 @@ func TestWorkshopRejectsPlates(t *testing.T) {
 		}
 	}
 }
+
+func TestTierPlate(t *testing.T) {
+	design := plateDesign(t, SlotVIPPlate)
+	plate := func(id int64, rarity string, sort int, tiers ...int64) Item {
+		return Item{ID: id, Slot: SlotVIPPlate, Status: StatusActive, Revision: 1, Design: &design, Rarity: rarity, SortOrder: sort,
+			Unlock: Unlock{Mode: UnlockVIP, TierIDs: tiers}}
+	}
+	navigator := Facts{IsVIP: true, TierIDs: []int64{2}}
+	pick := func(name string, items []Item, facts Facts, wantID int64) {
+		t.Helper()
+		got, ok := TierPlate(items, SlotVIPPlate, facts)
+		if wantID == 0 {
+			if ok {
+				t.Fatalf("%s：不应选出铭牌，得到 %d", name, got.ID)
+			}
+			return
+		}
+		if !ok || got.ID != wantID {
+			t.Fatalf("%s：期望 %d，得到 (%d, %v)", name, wantID, got.ID, ok)
+		}
+	}
+
+	pick("稀有度高的优先", []Item{plate(1, RarityEpic, 1, 2), plate(2, RarityLegendary, 9, 2)}, navigator, 2)
+	pick("同稀有度取排序靠前", []Item{plate(3, RarityLegendary, 9, 2), plate(4, RarityLegendary, 1, 2)}, navigator, 4)
+	pick("同稀有度同排序取编号小", []Item{plate(6, RarityLegendary, 1, 2), plate(5, RarityLegendary, 1, 2)}, navigator, 5)
+	pick("档位不符", []Item{plate(1, RarityLegendary, 1, 5)}, navigator, 0)
+	pick("非会员", []Item{plate(1, RarityLegendary, 1, 2)}, Facts{TierIDs: []int64{2}}, 0)
+
+	anyMember := plate(1, RarityMythic, 1)
+	pick("不限档位的会员铭牌不算档位专属", []Item{anyMember}, navigator, 0)
+
+	free := plate(1, RarityMythic, 1, 2)
+	free.Unlock = Unlock{Mode: UnlockFree}
+	pick("免费铭牌不算档位专属", []Item{free}, navigator, 0)
+
+	archived := plate(1, RarityMythic, 1, 2)
+	archived.Status = StatusArchived
+	pick("已下架的不选", []Item{archived, plate(2, RarityRare, 1, 2)}, navigator, 2)
+
+	idPlate := plate(1, RarityMythic, 1, 2)
+	idPlate.Slot = SlotIDPlate
+	pick("槽位不符", []Item{idPlate}, navigator, 0)
+
+	if _, ok := TierPlate([]Item{plate(1, RarityLegendary, 1, 2)}, SlotBadge, navigator); ok {
+		t.Fatal("非铭牌槽位不应选出装扮")
+	}
+}

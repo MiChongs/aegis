@@ -1239,6 +1239,73 @@ func (s *CosmeticService) LookupByUserIDs(ctx context.Context, appID int64, user
 	return out
 }
 
+// LeaderboardIdentity 排行榜一行的身份展示：身上的装扮（档位专属铭牌已换上）、号码、会员铭牌那一行的会员事实。
+type LeaderboardIdentity struct {
+	Loadout    *cosmetic.Loadout
+	Number     string
+	Membership *cosmetic.Membership
+}
+
+// LookupLeaderboard 排行榜按主键批量取身份展示。与 [CosmeticService.LookupByUserIDs] 的区别：
+//   - 号码铭牌、会员铭牌两个槽位按会员档位自动换成本档专属里最高级的一件（[cosmetic.TierPlate]），
+//     领航者这类档位不用自己去装扮中心佩戴；不在任何专属档位里的人照旧显示自己戴的。
+//   - 带出号码；只在戴着会员铭牌时带出会员事实（铭牌上的会员名与有效期那一行要用）。
+//
+// 装扮未开启时只带号码。键是主键。
+func (s *CosmeticService) LookupLeaderboard(ctx context.Context, appID int64, userIDs []int64, baseURL string) map[int64]LeaderboardIdentity {
+	out := make(map[int64]LeaderboardIdentity, len(userIDs))
+	if s == nil || len(userIDs) == 0 {
+		return out
+	}
+	entry, err := s.live(ctx, appID)
+	if err != nil {
+		s.log.Warn("load cosmetics for leaderboard failed", zap.Int64("appid", appID), zap.Error(err))
+		return out
+	}
+	enabled := entry.settings.Enabled
+	// 装扮开启时每个人都要判会员档位（没戴任何东西的领航者也要换上专属铭牌）
+	facts, err := s.pg.GetCosmeticUserFacts(ctx, appID, userIDs, !enabled)
+	if err != nil {
+		s.log.Warn("lookup leaderboard identities failed", zap.Int64("appid", appID), zap.Error(err))
+		return out
+	}
+	var workshop map[int64]cosmetic.Item
+	if enabled {
+		all := make([]*pgrepo.CosmeticUserFacts, 0, len(facts))
+		for _, f := range facts {
+			all = append(all, f)
+		}
+		workshop = s.workshopItemsFor(ctx, appID, entry, all...)
+	}
+	now := time.Now()
+	for uid, f := range facts {
+		identity := LeaderboardIdentity{Number: f.Number}
+		if enabled {
+			loadout := s.loadoutOf(entry, workshop, f, 0, now, baseURL)
+			for _, slot := range []string{cosmetic.SlotIDPlate, cosmetic.SlotVIPPlate} {
+				item, ok := cosmetic.TierPlate(entry.items, slot, f.Facts)
+				if !ok {
+					continue
+				}
+				view := absoluteView(item, baseURL)
+				if slot == cosmetic.SlotIDPlate {
+					loadout.IDPlate = &view
+				} else {
+					loadout.VIPPlate = &view
+				}
+			}
+			if !loadout.Empty() {
+				identity.Loadout = &loadout
+			}
+			if loadout.VIPPlate != nil {
+				identity.Membership = f.Membership
+			}
+		}
+		out[uid] = identity
+	}
+	return out
+}
+
 // checkCosmeticRef 各系统配置奖励时核对引用的装扮：必须存在且已上架、发布过（否则发放时整笔失败）。
 func checkCosmeticRef(ctx context.Context, pg *pgrepo.Repository, appID, cosmeticID int64) error {
 	refs, err := pg.CosmeticRefs(ctx, appID)

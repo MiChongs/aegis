@@ -223,6 +223,7 @@
   - 校验：0 ≤ x0 < x1 ≤ canvas.width。没有 stretch 时按固定宽度、字放不下再缩小（上面一条）。
 - `plate` 只出现在这两个槽位（其他槽位带了报错）；这两个槽位必须有 `plate` 与 `nameStyle`。不进自定义工坊。
 - `Loadout` 多两项 `idPlate?`、`vipPlate?`；`PUT /cosmetics/me` 的 slot 可取这两个值。
+- **档位专属铭牌**：获取方式为 vip 且限定了档位（`unlock.tierIds` 非空）的铭牌是那些档位的专属铭牌。排行榜上两个铭牌槽位按此人所在档位自动显示本档专属里稀有度最高的一件（同稀有度取 sortOrder 小的、再取编号小的；`cosmetic.TierPlate`、`CosmeticService.LookupLeaderboard`），不看佩戴；其他地方仍按佩戴显示。
 - 目录与校验的细节：`catalog.slots` 里铭牌的 `plate = true`、`workshop = false`（工坊首页 `slots` 不列出铭牌，零件也不能用在铭牌上）；
   `vocabulary.plateAligns` / `plateFonts` 是两个枚举，`limits.maxPlateTemplateRunes = 32`。
   铭牌文字的字体跟随 App 的字体设置（与页面上其他文字一致）：`plate.font` 只为兼容旧稿保留，客户端不读，控制台设计器不提供这一项、预览按系统无衬线字体画。
