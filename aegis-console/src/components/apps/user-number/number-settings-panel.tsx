@@ -197,7 +197,13 @@ export function NumberSettingsPanel({
         </div>
       </SectionCard>
 
-      <ShortPolicyCard value={settings.short} shortMax={shortMax} disabled={readOnly} onChange={(value) => patch("short", value)} />
+      <ShortPolicyCard
+        value={settings.short}
+        shortMax={shortMax}
+        audiences={audiencesOf(catalog?.rules)}
+        disabled={readOnly}
+        onChange={(value) => patch("short", value)}
+      />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <RetentionCard value={settings.retention} disabled={readOnly} onChange={(value) => patch("retention", value)} />

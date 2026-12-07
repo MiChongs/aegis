@@ -37,11 +37,13 @@ const toInt = (value: string) => {
 export function ShortPolicyCard({
   value,
   shortMax = NUMBER_LIMITS.shortMaxLength,
+  audiences,
   disabled,
   onChange
 }: {
   value?: NumberShortPolicy;
   shortMax?: number;
+  audiences: NumberAudience[];
   disabled: boolean;
   onChange: (next: NumberShortPolicy) => void;
 }) {
@@ -91,7 +93,13 @@ export function ShortPolicyCard({
             ))}
           </div>
         </FieldGroup>
-        <ShortApplyFields value={policy.apply} lengths={lengths} disabled={disabled} onChange={(apply) => patch({ apply })} />
+        <ShortApplyFields
+          value={policy.apply}
+          lengths={lengths}
+          audiences={audiences}
+          disabled={disabled}
+          onChange={(apply) => patch({ apply })}
+        />
       </div>
     </SectionCard>
   );
@@ -99,16 +107,18 @@ export function ShortPolicyCard({
 
 /**
  * 短号申请：用户在号码页提交、管理员在意见反馈的「短号申请」页签里发放。与上面的「对用户开放」互相独立，
- * 只开申请时用户自选与摇号仍拿不到短号。
+ * 只开申请时用户自选与摇号仍拿不到短号。「谁能申请」与号码规则同一套受众，不在受众里的人看不到申请入口。
  */
 function ShortApplyFields({
   value,
   lengths,
+  audiences,
   disabled,
   onChange
 }: {
   value?: NumberShortApplyPolicy;
   lengths: number[];
+  audiences: NumberAudience[];
   disabled: boolean;
   onChange: (next: NumberShortApplyPolicy) => void;
 }) {
@@ -123,6 +133,15 @@ function ShortApplyFields({
         disabled={disabled}
         onChange={(enabled) => patch({ enabled })}
       />
+      <FieldGroup label="谁能申请" hint="不在其中的用户看不到申请入口">
+        <AudienceSelect
+          audiences={audiences}
+          value={{ audience: apply.audience ?? "all", tierId: apply.tierId }}
+          used={[]}
+          disabled={disabled || !apply.enabled}
+          onChange={(next) => patch({ audience: next.audience, tierId: next.audience === "tier" ? next.tierId : undefined })}
+        />
+      </FieldGroup>
       <FieldGroup label="可申请的位数">
         <ChipMultiSelect
           options={lengths.map((length) => ({ value: length, label: `${length} 位` }))}
@@ -312,6 +331,7 @@ export function validatePolicy(s: {
       return `不发放后再次申请的间隔须在 0–${MAX_APPLY_REJECT_COOLDOWN} 小时之间`;
     }
     if (apply.enabled && (apply.lengths ?? []).length === 0) return "开放短号申请时至少要选一种位数";
+    if (apply.audience === "tier" && !(apply.tierId && apply.tierId > 0)) return "短号申请限定「会员档位」时要选一个档位";
   }
   const profiles = s.profiles ?? [];
   if (profiles.length > MAX_PROFILES) return `档位方案最多 ${MAX_PROFILES} 条`;

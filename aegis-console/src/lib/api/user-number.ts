@@ -246,10 +246,14 @@ export type NumberShortApplyPolicy = {
   holdDays: number;
   /** 不发放后隔几小时才能再申请（0–720，0 不限） */
   rejectCooldownHours: number;
+  /** 谁能申请（受众同号码规则，缺省所有人）；不在受众里的人看不到申请入口，老后端没有 */
+  audience?: NumberAudienceKind;
+  /** 受众为 tier 时的会员档位 */
+  tierId?: number;
 };
 
 export function defaultShortApplyPolicy(): NumberShortApplyPolicy {
-  return { enabled: false, lengths: [1, 2, 3, 4], holdDays: 7, rejectCooldownHours: 24 };
+  return { enabled: false, lengths: [1, 2, 3, 4], holdDays: 7, rejectCooldownHours: 24, audience: "all" };
 }
 
 /** 判定号码规则用的会员事实 */
