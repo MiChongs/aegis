@@ -67,7 +67,7 @@ func (h *Handler) AppFreeUserNumberApply(c *gin.Context) {
 		return
 	}
 	length, _ := strconv.Atoi(c.Query("length"))
-	items, err := h.userNumber.ApplyFree(c.Request.Context(), session.AppID, length, parsePositiveInt(c.Query("count"), 12))
+	items, err := h.userNumber.ApplyFree(c.Request.Context(), session.AppID, session.UserID, length, parsePositiveInt(c.Query("count"), 12))
 	if err != nil {
 		h.writeError(c, err)
 		return

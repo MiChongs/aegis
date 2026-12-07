@@ -435,6 +435,8 @@ async def save_rule_settings(
     apply_lengths: Annotated[list[Annotated[int, Field(ge=1, le=4)]] | None, Field(description="开放申请的短号位数（1–4）")] = None,
     apply_hold_days: Annotated[int | None, Field(ge=1, le=30, description="提交后号码锁定几天，到期没处理自动过期、号码放出")] = None,
     apply_reject_cooldown_hours: Annotated[int | None, Field(ge=0, le=720, description="不发放后隔几小时才能再申请（0 不限）")] = None,
+    apply_audience: Annotated[Literal["all", "nonmember", "member", "lifetime", "tier"] | None, Field(description="谁能申请短号（缺省所有人）；tier 要同时给 apply_tier_id。不在其中的用户看不到申请入口、提交被拒")] = None,
+    apply_tier_id: Annotated[int | None, Field(gt=0, description="apply_audience 为 tier 时的会员档位 ID（vip_tiers 可查）")] = None,
 ) -> Any:
     """修改短号设置、短号申请、档位方案与默认保留策略（只改给出的项），返回保存后的整份设置。执行前向用户复述改动。"""
     current = await SETTINGS(appkey=app)
@@ -445,9 +447,13 @@ async def save_rule_settings(
             short[key] = value
     apply = dict(short.get("apply") or {})
     for key, value in (("enabled", apply_enabled), ("lengths", apply_lengths), ("holdDays", apply_hold_days),
-                       ("rejectCooldownHours", apply_reject_cooldown_hours)):
+                       ("rejectCooldownHours", apply_reject_cooldown_hours), ("audience", apply_audience)):
         if value is not None:
             apply[key] = value
+    if apply_audience is not None and apply_audience != "tier":
+        apply.pop("tierId", None)
+    if apply_tier_id is not None:
+        apply["tierId"] = apply_tier_id
     if apply:
         short["apply"] = apply
     changed = short != (body.get("short") or {})

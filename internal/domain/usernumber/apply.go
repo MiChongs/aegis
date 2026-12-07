@@ -23,6 +23,15 @@ type ApplyPolicy struct {
 	HoldDays int `json:"holdDays"`
 	// RejectCooldownHours 不发放之后隔几小时才能再申请（0–720，0 不限）；撤回不受限
 	RejectCooldownHours int `json:"rejectCooldownHours"`
+	// Audience 谁能申请（受众同号码规则：all / nonmember / member / lifetime / tier），缺省所有人；
+	// TierID 受众为 tier 时的会员档位。不在受众里的人看不到申请入口，提交也被拒
+	Audience string `json:"audience"`
+	TierID   int64  `json:"tierId,omitempty"`
+}
+
+// OpenFor 这个人能不能申请：开放了、有开放的位数、并且在受众里。
+func (p ApplyPolicy) OpenFor(m Membership) bool {
+	return p.Enabled && len(p.Lengths) > 0 && audienceIncludes(p.Audience, p.TierID, m)
 }
 
 // 申请设置的边界。
@@ -34,9 +43,9 @@ const (
 	MaxApplyDecisionRunes = 200
 )
 
-// DefaultApplyPolicy 默认关闭；打开后四种位数都能申请，锁 7 天，不发放后隔 24 小时再申请。
+// DefaultApplyPolicy 默认关闭；打开后所有人都能申请四种位数，锁 7 天，不发放后隔 24 小时再申请。
 func DefaultApplyPolicy() ApplyPolicy {
-	return ApplyPolicy{Lengths: []int{1, 2, 3, 4}, HoldDays: 7, RejectCooldownHours: 24}
+	return ApplyPolicy{Lengths: []int{1, 2, 3, 4}, HoldDays: 7, RejectCooldownHours: 24, Audience: AudienceAll}
 }
 
 func (p *ApplyPolicy) normalize() {
@@ -50,6 +59,12 @@ func (p *ApplyPolicy) normalize() {
 	if p.HoldDays == 0 {
 		p.HoldDays = DefaultApplyPolicy().HoldDays
 	}
+	if p.Audience == "" {
+		p.Audience = AudienceAll
+	}
+	if p.Audience != AudienceTier {
+		p.TierID = 0
+	}
 }
 
 func (p ApplyPolicy) validate() error {
@@ -61,6 +76,15 @@ func (p ApplyPolicy) validate() error {
 	}
 	if p.Enabled && len(p.Lengths) == 0 {
 		return errors.New("开放短号申请时至少要选一种位数")
+	}
+	switch p.Audience {
+	case AudienceAll, AudienceNonMember, AudienceMember, AudienceLifetime:
+	case AudienceTier:
+		if p.TierID <= 0 {
+			return errors.New("短号申请限定「会员档位」时要选一个档位")
+		}
+	default:
+		return errors.New("短号申请里不认识的受众：" + p.Audience)
 	}
 	return nil
 }

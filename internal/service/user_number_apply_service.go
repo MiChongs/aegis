@@ -79,9 +79,29 @@ func (s *UserNumberService) applyZero(st *usernumber.Settings) bool {
 	return st.LeadingZero == "" || st.LeadingZero == usernumber.LeadingZeroAllow
 }
 
+// applySettings 用户端申请用的设置：按这个人的会员身份换算（不在受众里时 Apply.Enabled 为假）。
+// 第二个返回值是申请开放了、但他不在受众里时给他看的说明（「短号申请仅对领航者开放」），其余情况为空。
+func (s *UserNumberService) applySettings(ctx context.Context, appID, userID int64) (usernumber.Settings, string, error) {
+	st, err := s.settings(ctx, appID)
+	if err != nil {
+		return st, "", err
+	}
+	member, err := s.pg.GetUserNumberMembership(ctx, appID, userID)
+	if err != nil {
+		return st, "", s.mapErr(err)
+	}
+	policy := st.Short.Apply
+	effective := st.ForMember(member)
+	closed := ""
+	if policy.Enabled && len(policy.Lengths) > 0 && !effective.Short.Apply.Enabled {
+		closed = "短号申请仅对" + s.audienceNames(ctx, appID).label(policy.Audience, policy.TierID) + "开放"
+	}
+	return effective, closed, nil
+}
+
 // ApplyState 申请页。
 func (s *UserNumberService) ApplyState(ctx context.Context, appID, userID int64) (*UserNumberApplyState, error) {
-	st, err := s.settings(ctx, appID)
+	st, _, err := s.applySettings(ctx, appID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -128,9 +148,9 @@ func (s *UserNumberService) decorateApplication(st *usernumber.Settings, a *user
 	a.Tier, a.TierName = cls.Tier, cls.TierName
 }
 
-// ApplyFree 随机取一批空闲短号：length 为 0 时在全部开放位数里取，否则只取这个位数（没开放时为空）。
-func (s *UserNumberService) ApplyFree(ctx context.Context, appID int64, length, count int) ([]string, error) {
-	st, err := s.settings(ctx, appID)
+// ApplyFree 随机取一批空闲短号：length 为 0 时在全部开放位数里取，否则只取这个位数（没开放或不在受众里时为空）。
+func (s *UserNumberService) ApplyFree(ctx context.Context, appID, userID int64, length, count int) ([]string, error) {
+	st, _, err := s.applySettings(ctx, appID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -151,11 +171,15 @@ func (s *UserNumberService) ApplyFree(ctx context.Context, appID int64, length, 
 
 // ApplyCheck 申请页查号：能不能申请；不能时给一批相关的空闲短号。
 func (s *UserNumberService) ApplyCheck(ctx context.Context, appID, userID int64, raw string) (*UserNumberApplyCheck, error) {
-	st, err := s.settings(ctx, appID)
+	st, closed, err := s.applySettings(ctx, appID, userID)
 	if err != nil {
 		return nil, err
 	}
 	out := &UserNumberApplyCheck{Related: []UserNumberApplyRelated{}}
+	if closed != "" {
+		out.Reason, out.Message = usernumber.ApplyReasonClosed, closed
+		return out, nil
+	}
 	number, err := usernumber.ParseNumber(raw)
 	if err != nil || len(number) > usernumber.ShortMaxLength {
 		out.Reason, out.Message = usernumber.ApplyReasonFormat, "短号须为 1–4 位数字"
@@ -245,9 +269,12 @@ func (s *UserNumberService) relatedFree(ctx context.Context, appID int64, q stri
 
 // Apply 提交申请：号码立即锁定给申请人，等管理员审核。
 func (s *UserNumberService) Apply(ctx context.Context, appID, userID int64, raw, reason string) (*usernumber.Application, error) {
-	st, err := s.settings(ctx, appID)
+	st, closed, err := s.applySettings(ctx, appID, userID)
 	if err != nil {
 		return nil, err
+	}
+	if closed != "" {
+		return nil, apperrors.New(errCodeUserNumberApplyClosed, http.StatusForbidden, closed)
 	}
 	number, err := usernumber.ParseNumber(raw)
 	if err != nil || len(number) > usernumber.ShortMaxLength {

@@ -129,11 +129,11 @@ func TestUserNumberApplyIntegration(t *testing.T) {
 	if s := state.Stocks[0]; s.Length != 1 || s.Total != 10 || s.Free != 9 {
 		t.Fatalf("1-digit stock: %+v", s)
 	}
-	free, err := numbers.ApplyFree(ctx, appID, 1, 30)
+	free, err := numbers.ApplyFree(ctx, appID, alice, 1, 30)
 	if err != nil || len(free) != 9 || slices.Contains(free, "1") {
 		t.Fatalf("free 1-digit: %v %v", free, err)
 	}
-	if free, _ = numbers.ApplyFree(ctx, appID, 5, 10); len(free) != 0 {
+	if free, _ = numbers.ApplyFree(ctx, appID, alice, 5, 10); len(free) != 0 {
 		t.Fatalf("5 digits is not open: %v", free)
 	}
 
@@ -299,5 +299,46 @@ func TestUserNumberApplyIntegration(t *testing.T) {
 	inv, err := numbers.Inventory(ctx, appID)
 	if err != nil || !inv[3].Open || inv[3].Remaining != 0 {
 		t.Fatalf("inventory 4 digits: %+v %v", inv[3], err)
+	}
+
+	// 受众：只对领航者档位开放。不在档位里的人看不到入口、查号与提交都说明只对领航者开放、拿不到空闲短号
+	var navigator int64
+	if err := pool.QueryRow(ctx, `INSERT INTO vip_tiers (appid, name) VALUES ($1, '领航者') RETURNING id`, appID).Scan(&navigator); err != nil {
+		t.Fatal(err)
+	}
+	st.Short.Quotas = [usernumber.ShortMaxLength]int{}
+	st.Short.Apply.Audience, st.Short.Apply.TierID = usernumber.AudienceTier, navigator
+	if _, err := numbers.SaveSettings(ctx, appID, st, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	const closedMessage = "短号申请仅对领航者开放"
+	if me, _ = numbers.Me(ctx, appID, bob); me.Rules.ApplyEnabled {
+		t.Fatalf("non-navigator sees the apply entry: %+v", me.Rules)
+	}
+	if check, _ = numbers.ApplyCheck(ctx, appID, bob, "8"); check.Reason != usernumber.ApplyReasonClosed || check.Message != closedMessage {
+		t.Fatalf("non-navigator check: %+v", check)
+	}
+	if _, err := numbers.Apply(ctx, appID, bob, "8", ""); code(err) != errCodeUserNumberApplyClosed {
+		t.Fatalf("non-navigator apply: %v", err)
+	}
+	if free, _ = numbers.ApplyFree(ctx, appID, bob, 1, 10); len(free) != 0 {
+		t.Fatalf("non-navigator free numbers: %v", free)
+	}
+	if state, _ = numbers.ApplyState(ctx, appID, bob); state.Enabled {
+		t.Fatalf("non-navigator apply state: %+v", state)
+	}
+	mustExec(t, ctx, pool, `INSERT INTO vip_transactions (transaction_no, user_id, appid, plan_name, duration_days, pay_channel, tier_id, lifetime)
+VALUES ('UNA-VT-1', $1, $2, '领航者', 0, 'admin', $3, TRUE)`, bob, appID, navigator)
+	mustExec(t, ctx, pool, `UPDATE users SET vip_lifetime_at = NOW() WHERE id = $1`, bob)
+	if me, _ = numbers.Me(ctx, appID, bob); !me.Rules.ApplyEnabled {
+		t.Fatalf("navigator sees the apply entry: %+v", me.Rules)
+	}
+	if _, err := numbers.Apply(ctx, appID, bob, "8", ""); err != nil {
+		t.Fatalf("navigator apply: %v", err)
+	}
+	// 受众限定档位时必须选档位
+	st.Short.Apply.TierID = 0
+	if _, err := numbers.SaveSettings(ctx, appID, st, "admin"); err == nil {
+		t.Fatal("tier audience without a tier should be rejected")
 	}
 }

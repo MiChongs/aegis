@@ -537,6 +537,8 @@ func (s *Settings) CooldownFor(m Membership) int {
 // ForMember 换上这个人的冷却之后的设置副本（冷却判定、nextChangeAt 都拿它算）。
 func (s Settings) ForMember(m Membership) Settings {
 	s.CooldownDays = s.CooldownFor(m)
+	// 短号申请不在受众里的人：对他就是没开放
+	s.Short.Apply.Enabled = s.Short.Apply.OpenFor(m)
 	return s
 }
 

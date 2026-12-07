@@ -245,3 +245,15 @@ async def test_save_apply_settings(backend, call):
     assert backend.last().method == "PUT"
     assert sent["short"]["apply"] == {"enabled": True, "lengths": [3, 4], "holdDays": 3, "rejectCooldownHours": 24}
     assert sent["short"]["enabled"] is False and sent["cooldownDays"] == 7
+
+
+async def test_save_apply_audience(backend, call):
+    backend.reply("GET", f"{BASE}/settings", {**CURRENT, "short": {"enabled": False, "lengths": [], "grant": False, "quotas": [0, 0, 0, 0],
+                                                                  "apply": {"enabled": True, "lengths": [1, 2, 3, 4], "holdDays": 7,
+                                                                            "rejectCooldownHours": 24, "audience": "tier", "tierId": 2}}})
+    await call("numbers_save_rule_settings", {"app": "demo", "apply_audience": "member"})
+    assert backend.last().json["short"]["apply"] == {"enabled": True, "lengths": [1, 2, 3, 4], "holdDays": 7,
+                                                     "rejectCooldownHours": 24, "audience": "member"}
+    await call("numbers_save_rule_settings", {"app": "demo", "apply_audience": "tier", "apply_tier_id": 5})
+    assert backend.last().json["short"]["apply"]["audience"] == "tier"
+    assert backend.last().json["short"]["apply"]["tierId"] == 5
