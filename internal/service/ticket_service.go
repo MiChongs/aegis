@@ -629,7 +629,10 @@ func (s *TicketService) ReplyByAdmin(ctx context.Context, access *admindomain.Ac
 }
 
 // replyByRequester 反馈人追加回复。应用用户只有意见反馈一个入口，工单不对用户开放。
-func (s *TicketService) replyByRequester(ctx context.Context, session *authdomain.Session, cmd ticketdomain.ReplyCommand) (*ticketdomain.Message, error) {
+// replyByRequester 提单人追加回复。[client] 是这次回复时的客户端（可选）：记进消息的 metadata.client；
+// 与工单上的不同时，同一事务里把工单的 metadata.client 换成它（第一次换时原来的留在 metadata.firstClient），
+// 事件摘要写明版本变化。用户在旧版本反馈、升级后回复「还有这个问题」，工单上显示的就是新版本。
+func (s *TicketService) replyByRequester(ctx context.Context, session *authdomain.Session, cmd ticketdomain.ReplyCommand, client *FeedbackClient) (*ticketdomain.Message, error) {
 	item, err := s.requireUserFeedback(ctx, session, cmd.TicketID)
 	if err != nil {
 		return nil, err
@@ -650,7 +653,7 @@ func (s *TicketService) replyByRequester(ctx context.Context, session *authdomai
 	}
 
 	userID := session.UserID
-	message, err := s.pg.AddTicketMessage(ctx, pgrepo.AddTicketMessageInput{
+	input := pgrepo.AddTicketMessageInput{
 		TicketID:        cmd.TicketID,
 		AuthorType:      ticketdomain.AuthorRequester,
 		AuthorUserID:    &userID,
@@ -660,13 +663,26 @@ func (s *TicketService) replyByRequester(ctx context.Context, session *authdomai
 		ContentType:     contentType,
 		AttachmentIDs:   cmd.AttachmentIDs,
 		AttachmentOwner: &ticketdomain.AttachmentOwner{Type: "user", ID: userID},
-	})
+	}
+	summary := "提单人追加了回复"
+	if merged, changed := mergeFeedbackClient(item.Metadata, client); merged != nil {
+		input.Metadata = map[string]any{"client": merged}
+		if changed {
+			input.RequesterClient = merged
+			previous, _ := item.Metadata["client"].(map[string]any)
+			before, after := feedbackClientLabel(previous), feedbackClientLabel(merged)
+			if before != "" && after != "" && before != after {
+				summary = fmt.Sprintf("提单人在 %s 追加了回复（此前是 %s）", after, before)
+			}
+		}
+	}
+	message, err := s.pg.AddTicketMessage(ctx, input)
 	if err != nil {
 		return nil, mapTicketAttachmentError(err)
 	}
 	_ = s.pg.AddTicketEvent(ctx, ticketdomain.Event{
 		TicketID: cmd.TicketID, Event: ticketdomain.EventReplied, ActorType: "user", ActorID: &userID,
-		ActorName: item.RequesterName, Summary: "提单人追加了回复",
+		ActorName: item.RequesterName, Summary: summary,
 	})
 	refreshed, _ := s.pg.GetTicketByID(ctx, cmd.TicketID)
 	if refreshed != nil {

@@ -39,11 +39,13 @@ type FeedbackCreateRequest struct {
 	Client        *FeedbackClientInfo `json:"client"`
 }
 
-// FeedbackReplyRequest 追加反馈回复。
+// FeedbackReplyRequest 追加反馈回复。Client 是回复时的客户端信息（可选）：用户升级后再回复，
+// 工单上显示的版本跟着换成这一条的。
 type FeedbackReplyRequest struct {
-	Content       string  `json:"content" binding:"required"`
-	ImageIDs      []int64 `json:"imageIds"`
-	AttachmentIDs []int64 `json:"attachmentIds"`
+	Content       string              `json:"content" binding:"required"`
+	ImageIDs      []int64             `json:"imageIds"`
+	AttachmentIDs []int64             `json:"attachmentIds"`
+	Client        *FeedbackClientInfo `json:"client"`
 }
 
 // AppFeedbackCategories 反馈分类
@@ -183,9 +185,13 @@ func (h *Handler) AppReplyFeedback(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	detail, err := h.ticket.ReplyFeedback(c.Request.Context(), session, feedbackID, service.FeedbackReplyInput{
+	input := service.FeedbackReplyInput{
 		Content: req.Content, ImageIDs: req.ImageIDs, AttachmentIDs: req.AttachmentIDs,
-	})
+	}
+	if req.Client != nil {
+		input.Client = &service.FeedbackClient{Platform: req.Client.Platform, Version: req.Client.Version, Device: req.Client.Device}
+	}
+	detail, err := h.ticket.ReplyFeedback(c.Request.Context(), session, feedbackID, input)
 	if err != nil {
 		h.writeError(c, err)
 		return

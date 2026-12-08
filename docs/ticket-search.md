@@ -49,7 +49,7 @@
 | `sla` | 时效 | 正常 / 预警 / 超时 / 达标 / 已暂停 |
 | `source` | 来源、渠道 | 应用内 / 官网 / 控制台 / 接口 / 邮件 / 机器人 / 导入 |
 | `contact` | 联系方式 | 包含即可 |
-| `platform` / `version` / `device` | 平台 / 版本 / 设备、机型 | 反馈提交时的客户端信息（`metadata.client`），包含即可 |
+| `platform` / `version` / `device` | 平台 / 版本 / 设备、机型 | 提单人最近一次提交或回复时的客户端信息（`metadata.client`，见下文「客户端版本」），包含即可 |
 | `is` | 是 | 状态值同 `status`；超时、未指派、已指派、待回复（最后一条是对方说的且未结）、已锁定、排队中、重开过、已评价、我受理的、我关注的 |
 | `has` | 有、含 | 图片、附件、文件、评价、内部备注、客服回复、标签 |
 | `in` | 只搜、范围 | 关键词只在 标题 / 对话内容 / 内部备注 / 提单人 里找；写了 `in:` 就不再顺带匹配编号与单号 |
@@ -126,3 +126,13 @@
 关键词是 `ILIKE '%词%'`。迁移 000188 给 `tickets.title`、`tickets.requester_name` 与 `ticket_messages.content`（未撤回的）
 建了三元组 GIN 索引，三个及以上字符的词可以走索引；更短的词与 `facets` 那一次分组计数都走可见范围与 `kind` 的现有索引。
 相关度与命中片段只在列表那一句里算，计数不带。
+
+## 客户端版本
+
+`metadata.client`（platform、version、device）是提单人**最近一次**提交或回复时的客户端：
+
+- 提交反馈（`POST /feedback`）时写入；提单人回复（`POST /feedback/:id/replies`）时请求体可带同样的 `client`。
+- 回复带的 client 与工单上的不同时，同一事务里换成新的（没给的字段保留原值）；第一次换时，提交时的那份存进 `metadata.firstClient`，之后不再改。
+- 每条回复的 client 也记在消息的 `metadata.client` 上；事件流里这条回复写成「提单人在 Android v1.1.1 追加了回复（此前是 Android v1.0.26）」。
+- 用途：用户在旧版本反馈、已解决后升级再回复「还有这个问题」时，控制台工单上显示的是新版本，按版本搜索也按新版本命中。
+- 客户端：Kotlin SDK `replyFeedback(..., platform, version, device)`；远航安卓与电脑版在提交时附带了设备信息的反馈上回复时带，崩溃报告的追加回复总是带。

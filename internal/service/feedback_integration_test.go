@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -301,6 +302,44 @@ VALUES ('ticket', 'LEGACY-1', $1, 'user', $2, '改绑手机', 'app') RETURNING i
 	}
 	if _, err := svc.RateFeedback(ctx, sessA, created.ID, ticketdomain.RatingCommand{Rating: 3}); errCode(err) != 40901 {
 		t.Fatalf("只能评价一次，得到 %v", err)
+	}
+
+	// ── 已解决后用户升级到新版本再回复：工单上的版本跟着换，提交时的版本留在 firstClient ──
+	if _, err := svc.ReplyFeedback(ctx, sessA, created.ID, FeedbackReplyInput{
+		Content: "升级后还是闪退", Client: &FeedbackClient{Platform: "web", Version: "1.4.1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, _ := pg.GetTicketByID(ctx, created.ID)
+	if client, _ := upgraded.Metadata["client"].(map[string]any); client["version"] != "1.4.1" || client["device"] != "Chrome 140 / Windows" {
+		t.Fatalf("metadata.client 应换成回复时的版本、未给的字段保留，得到 %v", upgraded.Metadata)
+	}
+	if first, _ := upgraded.Metadata["firstClient"].(map[string]any); first["version"] != "1.4.0" {
+		t.Fatalf("提交时的版本应留在 firstClient，得到 %v", upgraded.Metadata)
+	}
+	if upgraded.Status != "processing" {
+		t.Fatalf("已解决后提单人回复应重新打开，得到 %s", upgraded.Status)
+	}
+	upgradedMessages, _ := pg.ListTicketMessages(ctx, created.ID, true, true)
+	if last := upgradedMessages[len(upgradedMessages)-1]; last.Metadata["client"] == nil {
+		t.Fatalf("回复的客户端信息应记在消息上，得到 %v", last.Metadata)
+	}
+	events, _ := pg.ListTicketEvents(ctx, created.ID)
+	if !slices.ContainsFunc(events, func(e ticketdomain.Event) bool { return e.Summary == "提单人在 web v1.4.1 追加了回复（此前是 web v1.4.0）" }) {
+		t.Fatalf("事件摘要应写明版本变化：%+v", events)
+	}
+	// 再升一次：firstClient 仍是最初提交时的版本。
+	if _, err := svc.ReplyFeedback(ctx, sessA, created.ID, FeedbackReplyInput{
+		Content: "1.4.2 也一样", Client: &FeedbackClient{Platform: "web", Version: "1.4.2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := pg.GetTicketByID(ctx, created.ID)
+	if client, _ := again.Metadata["client"].(map[string]any); client["version"] != "1.4.2" {
+		t.Fatalf("第二次升级后应是 1.4.2，得到 %v", again.Metadata)
+	}
+	if first, _ := again.Metadata["firstClient"].(map[string]any); first["version"] != "1.4.0" {
+		t.Fatalf("firstClient 只在第一次换版本时写，得到 %v", again.Metadata)
 	}
 	cancelled, err := svc.CancelFeedback(ctx, sessA, created.ID, "不用了")
 	if err != nil || cancelled.Status != "cancelled" {

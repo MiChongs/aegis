@@ -718,6 +718,9 @@ type AddTicketMessageInput struct {
 	AttachmentOwner *ticketdomain.AttachmentOwner
 	// NextStatus 非空时同事务切换状态
 	NextStatus string
+	// RequesterClient 非空时同事务把工单的 metadata.client 换成它；工单上原来有 client 且还没有 firstClient 时，
+	// 原来那份先存进 firstClient（提交反馈时的版本）。
+	RequesterClient map[string]any
 }
 
 // AddTicketMessage 追加消息，同事务维护工单冗余字段：
@@ -752,6 +755,21 @@ func (r *Repository) AddTicketMessage(ctx context.Context, input AddTicketMessag
 
 	if err := bindTicketAttachments(ctx, tx, input.TicketID, messageID, input.AttachmentIDs, input.AttachmentOwner); err != nil {
 		return nil, err
+	}
+
+	if input.RequesterClient != nil {
+		clientJSON, _ := json.Marshal(input.RequesterClient)
+		if _, err := tx.Exec(ctx, `
+			UPDATE tickets
+			SET metadata = CASE
+			        WHEN metadata ? 'client' AND NOT metadata ? 'firstClient'
+			            THEN metadata || jsonb_build_object('firstClient', metadata->'client', 'client', $2::jsonb)
+			        ELSE COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('client', $2::jsonb)
+			    END
+			WHERE id = $1::bigint`,
+			input.TicketID, clientJSON); err != nil {
+			return nil, err
+		}
 	}
 
 	// 内部备注不改变对外会话状态，也不计首响

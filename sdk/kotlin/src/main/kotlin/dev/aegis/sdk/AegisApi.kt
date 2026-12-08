@@ -1777,7 +1777,10 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
         return client.decodeAs(reward, AegisFeedbackReward.serializer())
     }
 
-    /** 补充反馈，返回最新的反馈详情。 */
+    /**
+     * 补充反馈，返回最新的反馈详情。[platform] / [version] / [device] 是这次回复时的客户端（都不给时不带 client）：
+     * 用户升级后再回复，服务端把工单上显示的版本换成这一份，提交时的版本留在 `firstClient`。
+     */
     @Throws(IOException::class)
     @JvmOverloads
     fun replyFeedback(
@@ -1785,11 +1788,22 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
         content: String,
         imageIds: List<Long>? = null,
         attachmentIds: List<Long>? = null,
-    ): JsonElement = client.call(
-        "POST", "/feedback/$feedbackId/replies",
-        buildBody("content" to content, "imageIds" to imageIds, "attachmentIds" to attachmentIds),
-        requireAuth = true,
-    )
+        platform: String? = null,
+        version: String? = null,
+        device: String? = null,
+    ): JsonElement {
+        val clientInfo = buildBody("platform" to platform, "version" to version, "device" to device)
+        return client.call(
+            "POST", "/feedback/$feedbackId/replies",
+            buildBody(
+                "content" to content,
+                "imageIds" to imageIds,
+                "attachmentIds" to attachmentIds,
+                "client" to clientInfo.ifEmpty { null },
+            ),
+            requireAuth = true,
+        )
+    }
 
     /** 评价处理结果（1–5 星），只能在已解决或已关闭后评价一次。 */
     @Throws(IOException::class)

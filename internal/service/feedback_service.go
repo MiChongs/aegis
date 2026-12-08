@@ -167,6 +167,9 @@ type FeedbackReplyInput struct {
 	Content       string
 	ImageIDs      []int64
 	AttachmentIDs []int64
+	// Client 回复时的客户端信息，可选。给了就记在这条消息上，并把工单的 metadata.client 换成它
+	// （见 replyByRequester）。
+	Client *FeedbackClient
 }
 
 // ─────────────── 查询 ───────────────
@@ -518,15 +521,61 @@ func (s *TicketService) ReplyFeedback(ctx context.Context, session *authdomain.S
 	if err := s.checkFeedbackAttachments(ctx, session.UserID, imageIDs, fileIDs); err != nil {
 		return nil, err
 	}
+	client, err := normalizeFeedbackClient(input.Client)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := s.replyByRequester(ctx, session, ticketdomain.ReplyCommand{
 		TicketID:      feedbackID,
 		Content:       content,
 		ContentType:   "text",
 		AttachmentIDs: append(append([]int64{}, imageIDs...), fileIDs...),
-	}); err != nil {
+	}, client); err != nil {
 		return nil, err
 	}
 	return s.FeedbackDetail(ctx, session, feedbackID)
+}
+
+// mergeFeedbackClient 把回复时的客户端信息 [client] 并进工单原有的 metadata.client：给了的字段覆盖，没给的照旧。
+// 返回合并后的 client 与它是否和原来不同；client 为空或与原来相同时 changed 为假。
+func mergeFeedbackClient(metadata map[string]any, client *FeedbackClient) (merged map[string]any, changed bool) {
+	if client == nil {
+		return nil, false
+	}
+	old, _ := metadata["client"].(map[string]any)
+	merged = map[string]any{}
+	for key, value := range old {
+		merged[key] = value
+	}
+	for key, value := range map[string]string{"platform": client.Platform, "version": client.Version, "device": client.Device} {
+		if value == "" {
+			continue
+		}
+		if current, _ := merged[key].(string); current != value {
+			changed = true
+		}
+		merged[key] = value
+	}
+	return merged, changed
+}
+
+// feedbackClientLabel 摘要里写的客户端：「Android v1.1.1 (1010199)」这类，没有版本时为空。
+func feedbackClientLabel(client map[string]any) string {
+	version, _ := client["version"].(string)
+	if version == "" {
+		return ""
+	}
+	label := "v" + strings.TrimPrefix(version, "v")
+	platform, _ := client["platform"].(string)
+	switch strings.ToLower(platform) {
+	case "":
+		return label
+	case "android":
+		platform = "Android"
+	case "ios":
+		platform = "iOS"
+	}
+	return platform + " " + label
 }
 
 // RateFeedback 评价反馈处理结果。
