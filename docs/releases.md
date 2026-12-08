@@ -143,6 +143,7 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 | `POST` | `/releases/assets/complete` | 直传完成：`{token, sha256?}` → 与 multipart 上传相同的结果。服务端 HEAD 一次确认对象存在且大小与申请时一致，令牌只能用一次 |
 | `POST` | `/releases/notes/preview` | 更新说明预览：`{format, markdown, notes}` → `{format, html, summary}`，与保存走同一条渲染与净化，不落库 |
 | `POST` | `/releases/simulate` | 模拟检测：`{versionCode, platform, userId, deviceId, abis, osVersion, deviceModel, locale, region}` → `{result, decisions}`，`decisions` 给出每个候选版本能否收到与原因 |
+| `POST` | `/releases/import` | 导入历史版本，保留原始发布时间（见下文「导入历史版本」）；权限同发布（`version:release:publish`） |
 | `GET` | `/releases/{rid}` | 详情 |
 | `PUT` | `/releases/{rid}` | 更新（字段缺省不修改；`assets` 提交即整组替换，带 `id` 的保留下载计数；`channelId` 为 `null` 或 `0` 表示不限渠道） |
 | `DELETE` | `/releases/{rid}` | 删除（下发中的不能删） |
@@ -172,6 +173,34 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 
 管理端视图在公开视图之外还有：`status`、`effectiveStatus`、`visibility`、`targeting`、`rolloutPct`、`minSupportedCode`、
 `publishAt`、`downloadCount`、`createdBy`、`createdAt`、`updatedAt`，以及安装包的落库地址 `url`。
+
+### 导入历史版本
+
+把发布中心之前就发过的版本（旧后台、应用商店、GitHub Releases 上的）补进来，发布时间保留原来的，官网版本历史与
+检测更新时的 `changelog` 按真实时间排列。
+
+```json
+{
+  "skipExisting": true,
+  "items": [
+    {"version": "0.8.0", "versionCode": 800, "title": "春季版", "notesFormat": "markdown", "notesMarkdown": "- 首个公开版",
+     "platform": "android", "publishedAt": "2026-03-01T08:00:00+08:00", "status": "published",
+     "assets": [{"abi": "universal", "url": "https://cdn.example.com/0.8.0.apk", "fileSize": 52428800}]},
+    {"version": "0.9.0", "versionCode": 900, "publishedAt": "2026-05-01T20:30:00+08:00", "status": "revoked"}
+  ]
+}
+```
+
+- 每一项的字段与新建相同、走同一套校验；另带 `publishedAt`（必填，不能晚于现在，要定时发布请新建后走 `publish`）
+  与 `status`（`published` / `paused` / `revoked`，缺省 `published`）。版本的 `publishedAt` 与 `createdAt` 都记成原始发布时间。
+- 一次 1–200 个。整批先逐项校验，全部通过才在一个事务里写入，任何一项出错整批不写，错误文案前面写「第 N 个版本」。
+  批内同平台、同渠道、同版本码不能重复。
+- 库里已有同平台同渠道同版本码的：`skipExisting` 为真时略过，列在结果的 `skipped`（`index` 是它在 `items` 里的位置，
+  从 0 起）；否则报 40936。
+- `published`、`paused` 要有安装包（`web` 平台除外，同 `publish`），没有安装包的只能以 `revoked` 导入（40937）。
+- 不推送 `release.changed` 实时事件：导入的是历史，不该让在线客户端据此弹更新。版本码高于现有版本的照样会被检测接口发出去，
+  导入前请确认。
+- 返回 `{imported: [管理端视图...], skipped: [{index, version, versionCode, platform, reason}]}`，HTTP 201。
 
 渠道沿用 `/channels` 接口，新增字段 `self_join`（允许用户自助加入）。渠道上旧的 `rollout_pct`、`rules`、
 `platforms`、`min/max_version_code` 不参与新的检测，灰度与定向一律设在版本上。

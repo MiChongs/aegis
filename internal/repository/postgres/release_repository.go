@@ -195,17 +195,7 @@ func (r *Repository) SaveRelease(ctx context.Context, item appdomain.Release, as
 
 	id := item.ID
 	if id == 0 {
-		err = tx.QueryRow(ctx, `INSERT INTO app_versions
-(appid, channel_id, version, version_code, title, release_notes, notes_summary, description, platform, min_os_version,
- update_type, force_update, min_supported_code, status, visibility, targeting, rollout_pct, publish_at, published_at, created_by,
- notes_format, notes_markdown, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7::text, $7::text, $8, $9, $10::text, $10::text = 'force', $11, $12, $13, $14, $15, $16, $17, $18,
- $19, $20, NOW(), NOW())
-RETURNING id`,
-			item.AppID, channelID, item.Version, item.VersionCode, item.Title, item.Notes, item.Summary, item.Platform, item.MinOSVersion,
-			item.UpdateType, item.MinSupportedCode, item.Status, item.Visibility, targeting, item.RolloutPct, item.PublishAt, item.PublishedAt, item.CreatedBy,
-			item.NotesFormat, item.NotesMarkdown,
-		).Scan(&id)
+		id, err = insertRelease(ctx, tx, item, nil)
 	} else {
 		var tag pgconnCommandTag
 		tag, err = tx.Exec(ctx, `UPDATE app_versions SET
@@ -235,6 +225,61 @@ WHERE appid = $1 AND id = $2`,
 		return 0, err
 	}
 	return id, nil
+}
+
+// insertRelease 插入一个版本，返回 ID。[createdAt] 为空时用当前时间（导入历史版本时传原始发布时间）。
+func insertRelease(ctx context.Context, tx pgx.Tx, item appdomain.Release, createdAt *time.Time) (int64, error) {
+	targeting, _ := json.Marshal(item.Targeting)
+	var channelID *int64
+	if item.Channel != nil {
+		channelID = &item.Channel.ID
+	}
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO app_versions
+(appid, channel_id, version, version_code, title, release_notes, notes_summary, description, platform, min_os_version,
+ update_type, force_update, min_supported_code, status, visibility, targeting, rollout_pct, publish_at, published_at, created_by,
+ notes_format, notes_markdown, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7::text, $7::text, $8, $9, $10::text, $10::text = 'force', $11, $12, $13, $14, $15, $16, $17, $18,
+ $19, $20, COALESCE($21::timestamptz, NOW()), NOW())
+RETURNING id`,
+		item.AppID, channelID, item.Version, item.VersionCode, item.Title, item.Notes, item.Summary, item.Platform, item.MinOSVersion,
+		item.UpdateType, item.MinSupportedCode, item.Status, item.Visibility, targeting, item.RolloutPct, item.PublishAt, item.PublishedAt, item.CreatedBy,
+		item.NotesFormat, item.NotesMarkdown, createdAt,
+	).Scan(&id)
+	return id, err
+}
+
+// ReleaseImportRow 导入的一个历史版本：已校验好的版本（状态与 PublishedAt 已定）与它的安装包。
+type ReleaseImportRow struct {
+	Item   appdomain.Release
+	Assets []appdomain.ReleaseAssetInput
+}
+
+// ImportReleases 在一个事务里插入一批历史版本，任何一个失败整批回滚。created_at 与 published_at 都取原始发布时间。
+// 返回的 ID 与 [rows] 一一对应。
+func (r *Repository) ImportReleases(ctx context.Context, rows []ReleaseImportRow) ([]int64, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		id, err := insertRelease(ctx, tx, row.Item, row.Item.PublishedAt)
+		if err != nil {
+			return nil, err
+		}
+		if len(row.Assets) > 0 {
+			if err := replaceReleaseAssets(ctx, tx, row.Item.AppID, id, row.Assets); err != nil {
+				return nil, err
+			}
+		}
+		ids = append(ids, id)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // pgconnCommandTag 只为拿 RowsAffected，避免在签名里直接依赖 pgconn 包。

@@ -41,6 +41,48 @@ type AdminReleaseSaveRequest struct {
 	Assets           []appdomain.ReleaseAssetInput `json:"assets"`
 }
 
+// mutation 换成服务层的 ReleaseMutation。channelId 大于 0 才挂渠道；清空渠道（显式 null 或 0）由调用方按原始请求体判断。
+func (req AdminReleaseSaveRequest) mutation(appID int64, releaseID int64, createdBy *int64) appdomain.ReleaseMutation {
+	mutation := appdomain.ReleaseMutation{
+		ID:               releaseID,
+		AppID:            appID,
+		Version:          req.Version,
+		VersionCode:      req.VersionCode,
+		Title:            req.Title,
+		Notes:            req.Notes,
+		NotesFormat:      req.NotesFormat,
+		NotesMarkdown:    req.NotesMarkdown,
+		Platform:         req.Platform,
+		MinOSVersion:     req.MinOSVersion,
+		UpdateType:       req.UpdateType,
+		MinSupportedCode: req.MinSupportedCode,
+		Visibility:       req.Visibility,
+		Targeting:        req.Targeting,
+		RolloutPct:       req.RolloutPct,
+		Assets:           req.Assets,
+		CreatedBy:        createdBy,
+	}
+	if req.ChannelID != nil && *req.ChannelID > 0 {
+		mutation.ChannelID = req.ChannelID
+	}
+	return mutation
+}
+
+// AdminReleaseImportItem 导入的一个历史版本：字段同新建，另带原始发布时间 publishedAt（必填，不能晚于现在）
+// 与导入后的状态 status（published / paused / revoked，缺省 published）。
+type AdminReleaseImportItem struct {
+	AdminReleaseSaveRequest
+	PublishedAt *time.Time `json:"publishedAt"`
+	Status      string     `json:"status"`
+}
+
+// AdminReleaseImportRequest 导入历史版本：items 一次 1–200 个；skipExisting 为真时库里已有同平台同渠道同版本码的
+// 略过（列在结果的 skipped 里），否则整批报错。
+type AdminReleaseImportRequest struct {
+	Items        []AdminReleaseImportItem `json:"items" binding:"required"`
+	SkipExisting bool                     `json:"skipExisting"`
+}
+
 // AdminReleasePublishRequest publishAt 为空或已过去表示立即发布。
 type AdminReleasePublishRequest struct {
 	PublishAt *time.Time `json:"publishAt"`
@@ -184,29 +226,8 @@ func (h *Handler) saveRelease(c *gin.Context, releaseID int64) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	mutation := appdomain.ReleaseMutation{
-		ID:               releaseID,
-		AppID:            appID,
-		Version:          req.Version,
-		VersionCode:      req.VersionCode,
-		Title:            req.Title,
-		Notes:            req.Notes,
-		NotesFormat:      req.NotesFormat,
-		NotesMarkdown:    req.NotesMarkdown,
-		Platform:         req.Platform,
-		MinOSVersion:     req.MinOSVersion,
-		UpdateType:       req.UpdateType,
-		MinSupportedCode: req.MinSupportedCode,
-		Visibility:       req.Visibility,
-		Targeting:        req.Targeting,
-		RolloutPct:       req.RolloutPct,
-		Assets:           req.Assets,
-		CreatedBy:        currentAdminID(c),
-	}
-	switch {
-	case req.ChannelID != nil && *req.ChannelID > 0:
-		mutation.ChannelID = req.ChannelID
-	case req.ChannelID != nil || explicitNullFields(raw, "channelId")["channelId"]:
+	mutation := req.mutation(appID, releaseID, currentAdminID(c))
+	if mutation.ChannelID == nil && (req.ChannelID != nil || explicitNullFields(raw, "channelId")["channelId"]) {
 		mutation.ClearChannel = true
 	}
 	item, err := h.release.Save(c.Request.Context(), mutation, requestBaseURL(c.Request))
@@ -219,6 +240,39 @@ func (h *Handler) saveRelease(c *gin.Context, releaseID int64) {
 		status = http.StatusCreated
 	}
 	response.Success(c, status, "保存成功", item)
+}
+
+// AdminImportReleases POST /api/admin/apps/:appkey/releases/import
+//
+// 导入历史版本，保留原始发布时间（见 docs/releases.md「导入历史版本」）。整批校验通过才写入，任何一项出错整批不写。
+func (h *Handler) AdminImportReleases(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.releaseReady(c) {
+		return
+	}
+	var req AdminReleaseImportRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	createdBy := currentAdminID(c)
+	items := make([]appdomain.ReleaseImportItem, 0, len(req.Items))
+	for _, entry := range req.Items {
+		item := appdomain.ReleaseImportItem{
+			Mutation: entry.AdminReleaseSaveRequest.mutation(appID, 0, createdBy),
+			Status:   strings.TrimSpace(entry.Status),
+		}
+		if entry.PublishedAt != nil {
+			item.PublishedAt = *entry.PublishedAt
+		}
+		items = append(items, item)
+	}
+	result, err := h.release.Import(c.Request.Context(), appID, items, req.SkipExisting, requestBaseURL(c.Request))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusCreated, "导入成功", result)
 }
 
 // AdminGetRelease GET /api/admin/apps/:appkey/releases/:rid

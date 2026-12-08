@@ -205,6 +205,29 @@ type ReleaseMutation struct {
 	CreatedBy        *int64
 }
 
+// ReleaseImportItem 导入的一个历史版本：字段同新建（[Mutation]），另带原始发布时间与导入后的状态
+// （published / paused / revoked）。
+type ReleaseImportItem struct {
+	Mutation    ReleaseMutation
+	PublishedAt time.Time
+	Status      string
+}
+
+// ReleaseImportResult 导入结果：新建的版本，以及选了「跳过已有」时因版本码已存在而略过的。
+type ReleaseImportResult struct {
+	Imported []Release           `json:"imported"`
+	Skipped  []ReleaseImportSkip `json:"skipped"`
+}
+
+// ReleaseImportSkip 略过的一个版本。Index 是它在请求 items 里的位置（从 0 起）。
+type ReleaseImportSkip struct {
+	Index       int    `json:"index"`
+	Version     string `json:"version"`
+	VersionCode int64  `json:"versionCode"`
+	Platform    string `json:"platform"`
+	Reason      string `json:"reason"`
+}
+
 // ReleaseListQuery 管理端列表过滤。
 type ReleaseListQuery struct {
 	Status    string

@@ -117,6 +117,150 @@ func (s *ReleaseService) Detail(ctx context.Context, appID int64, releaseID int6
 
 // Save 新建或更新。新建一律落在草稿，发布走 Publish。
 func (s *ReleaseService) Save(ctx context.Context, mutation appdomain.ReleaseMutation, baseURL string) (*appdomain.Release, error) {
+	prepared, err := s.prepareRelease(ctx, mutation)
+	if err != nil {
+		return nil, err
+	}
+	item, assets := prepared.item, prepared.assets
+	taken, err := s.pg.ReleaseVersionCodeTaken(ctx, item.AppID, item.Platform, releaseChannelID(item), item.VersionCode, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	if taken {
+		return nil, apperrors.New(40936, http.StatusConflict, fmt.Sprintf("同平台同渠道下已有版本码 %d 的版本", item.VersionCode))
+	}
+
+	id, err := s.pg.SaveRelease(ctx, item, assets)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, releaseNotFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.invalidate(item.AppID)
+	saved, err := s.Detail(ctx, item.AppID, id, baseURL)
+	if err == nil && saved.IsLive(time.Now()) {
+		s.publishEvent(ctx, saved, "updated")
+	}
+	return saved, err
+}
+
+// releaseImportMax 一次导入的版本数上限。
+const releaseImportMax = 200
+
+// Import 导入历史版本，保留原始发布时间。每一项的字段与新建相同（同一套校验），另带原始发布时间 publishedAt
+// （必填、不能晚于现在）与导入后的状态 published / paused / revoked（缺省 published）；
+// 版本的发布时间与创建时间都记成 publishedAt。
+//
+// 整批先逐项校验（批内同平台同渠道同版本码不能重复），全部通过才在一个事务里写入，任何一项出错整批不写；
+// 错误文案前面写「第 N 个版本」。库里已有同平台同渠道同版本码时，[skipExisting] 为真就略过它，否则报错。
+// 下发中、已暂停的版本要有安装包（同 Publish；web 平台除外），没有安装包的只能以 revoked 导入。
+// 导入的是历史，不推送 release.changed 实时事件，免得在线客户端据此弹更新。
+func (s *ReleaseService) Import(ctx context.Context, appID int64, items []appdomain.ReleaseImportItem, skipExisting bool, baseURL string) (*appdomain.ReleaseImportResult, error) {
+	if len(items) == 0 || len(items) > releaseImportMax {
+		return nil, apperrors.New(40045, http.StatusBadRequest, fmt.Sprintf("一次导入 1 到 %d 个版本", releaseImportMax))
+	}
+	now := time.Now()
+	result := &appdomain.ReleaseImportResult{Imported: []appdomain.Release{}, Skipped: []appdomain.ReleaseImportSkip{}}
+	rows := make([]pgrepo.ReleaseImportRow, 0, len(items))
+	seen := make(map[string]int, len(items))
+	for index, entry := range items {
+		mutation := entry.Mutation
+		mutation.ID = 0
+		mutation.AppID = appID
+		prepared, err := s.prepareRelease(ctx, mutation)
+		if err != nil {
+			return nil, releaseImportError(index, err)
+		}
+		item, assets := prepared.item, prepared.assets
+		status := strings.TrimSpace(entry.Status)
+		if status == "" {
+			status = appdomain.ReleaseStatusPublished
+		}
+		switch status {
+		case appdomain.ReleaseStatusPublished, appdomain.ReleaseStatusPaused, appdomain.ReleaseStatusRevoked:
+		default:
+			return nil, releaseImportError(index, apperrors.New(40045, http.StatusBadRequest, "导入后的状态只能是 published、paused 或 revoked"))
+		}
+		if entry.PublishedAt.IsZero() {
+			return nil, releaseImportError(index, apperrors.New(40045, http.StatusBadRequest, "缺少原始发布时间 publishedAt"))
+		}
+		if entry.PublishedAt.After(now.Add(time.Minute)) {
+			return nil, releaseImportError(index, apperrors.New(40045, http.StatusBadRequest, "原始发布时间不能晚于现在，要定时发布请新建后发布"))
+		}
+		if status != appdomain.ReleaseStatusRevoked && len(assets) == 0 && item.Platform != "web" {
+			return nil, releaseImportError(index, apperrors.New(40937, http.StatusConflict, "没有安装包的版本只能以 revoked 状态导入"))
+		}
+		channelID := releaseChannelID(item)
+		key := fmt.Sprintf("%s|%d|%d", item.Platform, derefInt64(channelID), item.VersionCode)
+		if first, ok := seen[key]; ok {
+			return nil, releaseImportError(index, apperrors.New(40936, http.StatusConflict, fmt.Sprintf("与第 %d 个版本的平台、渠道和版本码相同", first+1)))
+		}
+		seen[key] = index
+		taken, err := s.pg.ReleaseVersionCodeTaken(ctx, appID, item.Platform, channelID, item.VersionCode, 0)
+		if err != nil {
+			return nil, err
+		}
+		if taken {
+			reason := fmt.Sprintf("同平台同渠道下已有版本码 %d 的版本", item.VersionCode)
+			if !skipExisting {
+				return nil, releaseImportError(index, apperrors.New(40936, http.StatusConflict, reason))
+			}
+			result.Skipped = append(result.Skipped, appdomain.ReleaseImportSkip{
+				Index: index, Version: item.Version, VersionCode: item.VersionCode, Platform: item.Platform, Reason: reason,
+			})
+			continue
+		}
+		publishedAt := entry.PublishedAt
+		item.Status = status
+		item.PublishAt = nil
+		item.PublishedAt = &publishedAt
+		rows = append(rows, pgrepo.ReleaseImportRow{Item: item, Assets: assets})
+	}
+	if len(rows) == 0 {
+		return result, nil
+	}
+	ids, err := s.pg.ImportReleases(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	s.invalidate(appID)
+	for _, id := range ids {
+		saved, err := s.Detail(ctx, appID, id, baseURL)
+		if err != nil {
+			return nil, err
+		}
+		result.Imported = append(result.Imported, *saved)
+	}
+	return result, nil
+}
+
+// releaseImportError 在错误文案前写明是第几个版本（从 1 起），错误码不变。
+func releaseImportError(index int, err error) error {
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) {
+		return apperrors.New(appErr.Code, appErr.HTTPStatus, fmt.Sprintf("第 %d 个版本：%s", index+1, appErr.Message))
+	}
+	return err
+}
+
+func releaseChannelID(item appdomain.Release) *int64 {
+	if item.Channel == nil {
+		return nil
+	}
+	return &item.Channel.ID
+}
+
+func derefInt64(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+// prepareRelease 按 [mutation] 得出要保存的版本与安装包：新建从默认值起（草稿、android、可选更新、公开、全量），
+// 更新从库里的版本起；字段逐项校验。不查版本码冲突，也不落库。
+func (s *ReleaseService) prepareRelease(ctx context.Context, mutation appdomain.ReleaseMutation) (*preparedRelease, error) {
 	item := appdomain.Release{
 		AppID:      mutation.AppID,
 		Platform:   "android",
@@ -220,32 +364,13 @@ func (s *ReleaseService) Save(ctx context.Context, mutation appdomain.ReleaseMut
 		}
 		assets = normalized
 	}
+	return &preparedRelease{item: item, assets: assets}, nil
+}
 
-	var channelID *int64
-	if item.Channel != nil {
-		channelID = &item.Channel.ID
-	}
-	taken, err := s.pg.ReleaseVersionCodeTaken(ctx, item.AppID, item.Platform, channelID, item.VersionCode, item.ID)
-	if err != nil {
-		return nil, err
-	}
-	if taken {
-		return nil, apperrors.New(40936, http.StatusConflict, fmt.Sprintf("同平台同渠道下已有版本码 %d 的版本", item.VersionCode))
-	}
-
-	id, err := s.pg.SaveRelease(ctx, item, assets)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, releaseNotFound()
-	}
-	if err != nil {
-		return nil, err
-	}
-	s.invalidate(item.AppID)
-	saved, err := s.Detail(ctx, item.AppID, id, baseURL)
-	if err == nil && saved.IsLive(time.Now()) {
-		s.publishEvent(ctx, saved, "updated")
-	}
-	return saved, err
+// preparedRelease 校验过、待落库的版本与它的安装包（安装包为 nil 表示不动）。
+type preparedRelease struct {
+	item   appdomain.Release
+	assets []appdomain.ReleaseAssetInput
 }
 
 // Publish 立即发布，或在 publishAt 定时发布。

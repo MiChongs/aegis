@@ -596,6 +596,8 @@ func permissionTree() []PermissionNode {
 					rt(mPost, pApp+"/releases/:rid/publish"), rt(mPost, pApp+"/releases/:rid/pause"),
 					rt(mPost, pApp+"/releases/:rid/resume"), rt(mPost, pApp+"/releases/:rid/revoke"),
 					rt(mPut, pApp+"/releases/:rid/rollout"),
+					// 导入的历史版本直接是已发布状态，与发布同一档权限。
+					rt(mPost, pApp+"/releases/import"),
 				), danger()),
 				act("version:release:delete", "删除", LegacyVersionWrite, routes(under(mDelete, pApp+"/releases"))),
 				act("version:release:write", "编辑", LegacyVersionWrite, routes(under(mWrite, pApp+"/releases"))),

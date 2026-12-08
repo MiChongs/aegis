@@ -1239,6 +1239,7 @@ POST	/api/admin/apps/:appkey/releases/:rid/revoke	AdminRevokeRelease
 POST	/api/admin/apps/:appkey/releases/assets	AdminUploadReleaseAsset
 POST	/api/admin/apps/:appkey/releases/assets/complete	AdminCompleteReleaseAsset
 POST	/api/admin/apps/:appkey/releases/assets/presign	AdminPresignReleaseAsset
+POST	/api/admin/apps/:appkey/releases/import	AdminImportReleases
 POST	/api/admin/apps/:appkey/releases/notes/preview	AdminPreviewReleaseNotes
 POST	/api/admin/apps/:appkey/releases/simulate	AdminSimulateRelease
 POST	/api/admin/apps/:appkey/remote/devices/:remoteId/ban	AdminRemoteBanDevice
