@@ -311,9 +311,9 @@ func TestUserNumberApplyIntegration(t *testing.T) {
 	if _, err := numbers.SaveSettings(ctx, appID, st, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	const closedMessage = "短号申请仅对领航者开放"
-	if me, _ = numbers.Me(ctx, appID, bob); me.Rules.ApplyEnabled {
-		t.Fatalf("non-navigator sees the apply entry: %+v", me.Rules)
+	const closedMessage = "短号只有领航者用户可以申请"
+	if me, _ = numbers.Me(ctx, appID, bob); me.Rules.ApplyEnabled || me.Rules.ApplyNotice != closedMessage {
+		t.Fatalf("non-navigator should get the notice without the apply entry: %+v", me.Rules)
 	}
 	if check, _ = numbers.ApplyCheck(ctx, appID, bob, "8"); check.Reason != usernumber.ApplyReasonClosed || check.Message != closedMessage {
 		t.Fatalf("non-navigator check: %+v", check)
@@ -330,8 +330,8 @@ func TestUserNumberApplyIntegration(t *testing.T) {
 	mustExec(t, ctx, pool, `INSERT INTO vip_transactions (transaction_no, user_id, appid, plan_name, duration_days, pay_channel, tier_id, lifetime)
 VALUES ('UNA-VT-1', $1, $2, '领航者', 0, 'admin', $3, TRUE)`, bob, appID, navigator)
 	mustExec(t, ctx, pool, `UPDATE users SET vip_lifetime_at = NOW() WHERE id = $1`, bob)
-	if me, _ = numbers.Me(ctx, appID, bob); !me.Rules.ApplyEnabled {
-		t.Fatalf("navigator sees the apply entry: %+v", me.Rules)
+	if me, _ = numbers.Me(ctx, appID, bob); !me.Rules.ApplyEnabled || me.Rules.ApplyNotice != "" {
+		t.Fatalf("navigator sees the apply entry without a notice: %+v", me.Rules)
 	}
 	if _, err := numbers.Apply(ctx, appID, bob, "8", ""); err != nil {
 		t.Fatalf("navigator apply: %v", err)

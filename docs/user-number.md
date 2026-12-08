@@ -87,7 +87,7 @@ stateDiagram-v2
 | `lengths` | 开放申请的位数（1–4，默认全部） |
 | `holdDays` | 提交后号码锁定几天（1–30，默认 7）：到期没人处理的申请自动过期、号码放出 |
 | `rejectCooldownHours` | 不发放之后隔几小时才能再申请（0–720，默认 24，0 不限）；撤回不受限 |
-| `audience` / `tierId` | 谁能申请，受众与号码规则同一套（`all` / `nonmember` / `member` / `lifetime` / `tier`，默认 `all`；`tier` 必须给 `tierId`）。不在受众里的人 `/numbers/me` 的 `rules.applyEnabled` 为假、`/numbers/apply` 的 `enabled` 为假、空闲短号为空，查号返回 `closed` 与「短号申请仅对…开放」，提交报 `42942`；已提交的申请照常审核 |
+| `audience` / `tierId` | 谁能申请，受众与号码规则同一套（`all` / `nonmember` / `member` / `lifetime` / `tier`，默认 `all`；`tier` 必须给 `tierId`）。不在受众里的人 `/numbers/me` 的 `rules.applyEnabled` 为假、`rules.applyNotice` 为「短号只有…用户可以申请」（客户端照样显示入口，只写这句话），`/numbers/apply` 的 `enabled` 为假、空闲短号为空，查号返回 `closed` 与同一句话，提交报 `42942`；已提交的申请照常审核。申请没开放时 `applyNotice` 为空，客户端不显示入口 |
 
 规则：
 

@@ -106,9 +106,12 @@ type UserNumberRules struct {
 	FreezeDays      int `json:"freezeDays"`
 	DrawCandidates  int `json:"drawCandidates"`
 	DrawHoldMinutes int `json:"drawHoldMinutes"`
-	// ApplyEnabled 开放了短号申请（客户端据此显示「短号」页签）；ApplyLengths 开放申请的位数
+	// ApplyEnabled 这个人能申请短号；ApplyLengths 开放申请的位数
 	ApplyEnabled bool  `json:"applyEnabled"`
 	ApplyLengths []int `json:"applyLengths"`
+	// ApplyNotice 申请开放了、但这个人不在受众里时的说明（「短号只有领航者用户可以申请」），其余情况为空。
+	// 客户端在 ApplyEnabled 或 ApplyNotice 非空时显示「短号」页签，只有 ApplyNotice 时页签里只写这句话
+	ApplyNotice string `json:"applyNotice,omitempty"`
 }
 
 // UserNumberPatternView 一条生效的规律。
@@ -450,6 +453,7 @@ func (s *UserNumberService) Me(ctx context.Context, appID, userID int64) (*UserN
 		Frozen: []usernumber.Hold{}, Rules: rulesOf(effective), Tiers: usernumber.Tiers(), Catalog: catalogOf(&st),
 		Rule: ruleBrief(&st, rec.Rule), LapseAt: rec.LapseAt, Access: accessViews(&st, member, names),
 	}
+	view.Rules.ApplyNotice = applyAudienceNotice(st, effective, names)
 	if frozen, err := s.ownFrozen(ctx, appID, userID); err == nil {
 		view.Frozen = frozen
 	}

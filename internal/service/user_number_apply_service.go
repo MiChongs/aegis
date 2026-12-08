@@ -80,7 +80,7 @@ func (s *UserNumberService) applyZero(st *usernumber.Settings) bool {
 }
 
 // applySettings 用户端申请用的设置：按这个人的会员身份换算（不在受众里时 Apply.Enabled 为假）。
-// 第二个返回值是申请开放了、但他不在受众里时给他看的说明（「短号申请仅对领航者开放」），其余情况为空。
+// 第二个返回值是申请开放了、但他不在受众里时给他看的说明（「短号只有领航者用户可以申请」），其余情况为空。
 func (s *UserNumberService) applySettings(ctx context.Context, appID, userID int64) (usernumber.Settings, string, error) {
 	st, err := s.settings(ctx, appID)
 	if err != nil {
@@ -90,13 +90,18 @@ func (s *UserNumberService) applySettings(ctx context.Context, appID, userID int
 	if err != nil {
 		return st, "", s.mapErr(err)
 	}
-	policy := st.Short.Apply
 	effective := st.ForMember(member)
-	closed := ""
-	if policy.Enabled && len(policy.Lengths) > 0 && !effective.Short.Apply.Enabled {
-		closed = "短号申请仅对" + s.audienceNames(ctx, appID).label(policy.Audience, policy.TierID) + "开放"
+	return effective, applyAudienceNotice(st, effective, s.audienceNames(ctx, appID)), nil
+}
+
+// applyAudienceNotice 申请开放了、但这个人不在受众里时给他看的说明（「短号只有领航者用户可以申请」）；
+// 申请没开放或他在受众里时为空。[effective] 是按他的会员身份换算过的设置。
+func applyAudienceNotice(st, effective usernumber.Settings, names numberAudienceNames) string {
+	policy := st.Short.Apply
+	if !policy.Enabled || len(policy.Lengths) == 0 || effective.Short.Apply.Enabled {
+		return ""
 	}
-	return effective, closed, nil
+	return "短号只有" + names.label(policy.Audience, policy.TierID) + "用户可以申请"
 }
 
 // ApplyState 申请页。
