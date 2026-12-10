@@ -318,3 +318,13 @@ func findDiagnostic(diagnostics []functiondomain.Diagnostic, rule string) *funct
 	}
 	return nil
 }
+
+// aegis.files 属于函数本身，与 aegis.config 一样免声明，静态检查不报未知成员。
+func TestAnalyzerKnowsFunctionFiles(t *testing.T) {
+	result := AnalyzeFunctionScript("function handle(ctx) { var f = aegis.files.get(\"a.json\"); return { n: aegis.files.list().length, f: f }; }", nil)
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Rule == diagRuleUnknownMember || diagnostic.Rule == diagRuleCapability {
+			t.Fatalf("aegis.files 不应报诊断：%+v", diagnostic)
+		}
+	}
+}

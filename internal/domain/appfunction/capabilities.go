@@ -962,7 +962,7 @@ declare const console: {
 func BaseSDKMembers() []string {
 	return []string{
 		"log", "fail", "assert", "crypto", "time",
-		"text", "encoding", "decimal", "json", "validate", "ua", "config",
+		"text", "encoding", "decimal", "json", "validate", "ua", "config", "files",
 	}
 }
 
