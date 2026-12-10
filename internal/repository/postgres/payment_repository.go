@@ -162,8 +162,24 @@ func (r *Repository) ListUnsettledPaymentOrders(ctx context.Context, methods []s
 }
 
 func (r *Repository) GetPaymentOrderByOrderNoForUser(ctx context.Context, appID int64, userID int64, orderNo string) (*paymentdomain.Order, error) {
-	query := `SELECT id, appid, user_id, config_id, order_no, COALESCE(provider_order_no, ''), subject, COALESCE(body, ''), amount, payment_method, provider_type, status, notify_status, COALESCE(client_ip, ''), COALESCE(notify_url, ''), COALESCE(return_url, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(raw_callback, '{}'::jsonb), refunded_amount, refund_status, COALESCE(currency, ''), paid_at, expire_at, created_at, updated_at, paid_amount, COALESCE(review_reason, ''), COALESCE(review_note, ''), review_at, fulfillment_status, fulfilled_at FROM payment_orders WHERE appid = $1 AND user_id = $2 AND order_no = $3 LIMIT 1`
+	query := `SELECT id, appid, user_id, config_id, order_no, COALESCE(provider_order_no, ''), subject, COALESCE(body, ''), amount, payment_method, provider_type, status, notify_status, COALESCE(client_ip, ''), COALESCE(notify_url, ''), COALESCE(return_url, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(raw_callback, '{}'::jsonb), refunded_amount, refund_status, COALESCE(currency, ''), paid_at, expire_at, created_at, updated_at, paid_amount, COALESCE(review_reason, ''), COALESCE(review_note, ''), review_at, fulfillment_status, fulfilled_at FROM payment_orders WHERE appid = $1 AND user_id = $2 AND order_no = $3 AND ` + userVisibleOrder + ` LIMIT 1`
 	return scanPaymentOrder(r.pool.QueryRow(ctx, query, appID, userID, orderNo))
+}
+
+// userVisibleOrder 用户侧（我的订单、订单详情）能看到的订单：没被用户删除的，以及删除后迟到付款变成已支付的。
+const userVisibleOrder = `(user_hidden_at IS NULL OR status = 'paid')`
+
+// HidePaymentOrderForUser 用户删除自己的订单：记下删除时间，订单与账务不动，管理端照常可查。
+// 只对已过期、支付失败、已过有效期仍待支付的订单生效；返回是否删除了一行。
+func (r *Repository) HidePaymentOrderForUser(ctx context.Context, appID int64, userID int64, orderNo string) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `UPDATE payment_orders SET user_hidden_at = NOW()
+		WHERE appid = $1 AND user_id = $2 AND order_no = $3 AND user_hidden_at IS NULL
+		  AND (status IN ('expired', 'failed') OR (status = 'pending' AND expire_at IS NOT NULL AND expire_at <= NOW()))`,
+		appID, userID, orderNo)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 func (r *Repository) ListPaymentOrdersByUser(ctx context.Context, appID int64, userID int64, status string, page int, limit int) ([]paymentdomain.Order, int64, error) {
@@ -176,8 +192,8 @@ func (r *Repository) ListPaymentOrdersByUser(ctx context.Context, appID int64, u
 	offset := (page - 1) * limit
 
 	args := []any{appID, userID}
-	countQuery := `SELECT COUNT(*) FROM payment_orders WHERE appid = $1 AND user_id = $2`
-	listQuery := `SELECT id, appid, user_id, config_id, order_no, COALESCE(provider_order_no, ''), subject, COALESCE(body, ''), amount, payment_method, provider_type, status, notify_status, COALESCE(client_ip, ''), COALESCE(notify_url, ''), COALESCE(return_url, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(raw_callback, '{}'::jsonb), refunded_amount, refund_status, COALESCE(currency, ''), paid_at, expire_at, created_at, updated_at, paid_amount, COALESCE(review_reason, ''), COALESCE(review_note, ''), review_at, fulfillment_status, fulfilled_at FROM payment_orders WHERE appid = $1 AND user_id = $2`
+	countQuery := `SELECT COUNT(*) FROM payment_orders WHERE appid = $1 AND user_id = $2 AND ` + userVisibleOrder
+	listQuery := `SELECT id, appid, user_id, config_id, order_no, COALESCE(provider_order_no, ''), subject, COALESCE(body, ''), amount, payment_method, provider_type, status, notify_status, COALESCE(client_ip, ''), COALESCE(notify_url, ''), COALESCE(return_url, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(raw_callback, '{}'::jsonb), refunded_amount, refund_status, COALESCE(currency, ''), paid_at, expire_at, created_at, updated_at, paid_amount, COALESCE(review_reason, ''), COALESCE(review_note, ''), review_at, fulfillment_status, fulfilled_at FROM payment_orders WHERE appid = $1 AND user_id = $2 AND ` + userVisibleOrder
 	if status = strings.TrimSpace(status); status != "" {
 		args = append(args, status)
 		countQuery += fmt.Sprintf(" AND status = $%d", len(args))

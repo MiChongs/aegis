@@ -2255,6 +2255,11 @@ class AegisCommerceApi internal constructor(private val client: AegisClient) {
     @Throws(IOException::class)
     fun order(orderNo: String): JsonElement = client.call("GET", "/pay/orders/$orderNo", requireAuth = true)
 
+    /** 删除自己的订单（只限已过期、支付失败），之后「我的订单」不再显示它；其他状态回 40244。 */
+    @Throws(IOException::class)
+    fun deleteOrder(orderNo: String): JsonElement =
+        client.call("DELETE", "/pay/orders/${encodePathSegment(orderNo)}", requireAuth = true)
+
     // ── 优惠券与优惠活动（docs/coupons.md）──
 
     @Throws(IOException::class)

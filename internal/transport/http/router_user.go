@@ -266,6 +266,7 @@ func registerCommerceRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		pay.POST("/orders/create", h.CreatePaymentOrder)
 		pay.POST("/quote", h.PaymentQuote)
 		pay.GET("/orders/:orderNo", h.PaymentOrderDetail)
+		pay.DELETE("/orders/:orderNo", h.DeletePaymentOrder)
 		pay.GET("/orders/:orderNo/bill", h.ExportPaymentBill)
 		pay.POST("/orders/:orderNo/bill", h.ExportPaymentBill)
 		// 直接取 PDF：省掉「先创建再下载」两步，适合只想存一份文件的客户端

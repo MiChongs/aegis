@@ -757,6 +757,30 @@ func (s *PaymentService) GetUserOrder(ctx context.Context, session *authdomain.S
 	return order, nil
 }
 
+// HideUserOrder 用户删除自己的订单：之后「我的订单」与订单详情都不再显示它，订单与账务不动，管理端照常可查。
+// 只能删已过期、支付失败（含已过有效期仍待支付）的订单；删过的订单迟到付款变成已支付时重新显示。
+func (s *PaymentService) HideUserOrder(ctx context.Context, session *authdomain.Session, orderNo string) error {
+	if session == nil {
+		return apperrors.New(40170, http.StatusUnauthorized, "未认证")
+	}
+	orderNo = strings.TrimSpace(orderNo)
+	order, err := s.pg.GetPaymentOrderByOrderNoForUser(ctx, session.AppID, session.UserID, orderNo)
+	if err != nil {
+		return err
+	}
+	if order == nil {
+		return apperrors.New(40472, http.StatusNotFound, "订单不存在")
+	}
+	hidden, err := s.pg.HidePaymentOrderForUser(ctx, session.AppID, session.UserID, orderNo)
+	if err != nil {
+		return err
+	}
+	if !hidden {
+		return apperrors.New(40244, http.StatusConflict, "只能删除已过期或支付失败的订单")
+	}
+	return nil
+}
+
 func (s *PaymentService) ListUserOrders(ctx context.Context, session *authdomain.Session, query paymentdomain.OrderListQuery) (*paymentdomain.OrderListResult, error) {
 	if session == nil {
 		return nil, apperrors.New(40170, http.StatusUnauthorized, "未认证")

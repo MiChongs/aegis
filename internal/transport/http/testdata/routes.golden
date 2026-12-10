@@ -128,6 +128,7 @@ DELETE	/api/admin/user-settings/cleanup	AdminCleanupUserSettings
 DELETE	/api/ai/v1/jobs/:jobId	AIRelayCancelJob
 DELETE	/api/auth/oauth2/bindings/:provider	UnbindMyOAuthProvider
 DELETE	/api/notifications/:notificationId	DeleteNotification
+DELETE	/api/pay/orders/:orderNo	DeletePaymentOrder
 DELETE	/api/user/delete-site	DeleteSite
 DELETE	/api/user/passkey/:credentialId	DeletePasskey
 DELETE	/api/user/profile/avatar	RemoveUserAvatar
@@ -146,6 +147,7 @@ DELETE	/api/v1/apps/:appkey/me/sessions/:tokenHash	RevokeUserSession
 DELETE	/api/v1/apps/:appkey/music/feedback	AppMusicUndoFeedback
 DELETE	/api/v1/apps/:appkey/music/profile	AppMusicClearProfile
 DELETE	/api/v1/apps/:appkey/notifications/:notificationId	DeleteNotification
+DELETE	/api/v1/apps/:appkey/pay/orders/:orderNo	DeletePaymentOrder
 DELETE	/api/v1/apps/:appkey/remote/devices/:deviceId	AppRemoteUnbindDevice
 GET	/	Homepage
 GET	/announcements	AnnouncementsPage

@@ -338,6 +338,7 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayAuthed.GET("/pay/orders", h.PaymentOrders)
 		appGatewayAuthed.POST("/pay/orders", h.CreatePaymentOrder)
 		appGatewayAuthed.GET("/pay/orders/:orderNo", h.PaymentOrderDetail)
+		appGatewayAuthed.DELETE("/pay/orders/:orderNo", h.DeletePaymentOrder)
 		appGatewayAuthed.POST("/pay/quote", h.PaymentQuote)
 		// 优惠系统（docs/coupons.md）：领券中心 / 领取 / 我的券 / 活动与套餐活动价；用券在 /pay/quote 与 /pay/orders
 		appGatewayAuthed.GET("/coupons/center", h.AppCouponCenter)

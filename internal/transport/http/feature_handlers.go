@@ -409,6 +409,20 @@ func (h *Handler) PaymentOrderDetail(c *gin.Context) {
 	response.Success(c, 200, "获取成功", order)
 }
 
+// DeletePaymentOrder 用户删除自己的订单（已过期、支付失败），之后「我的订单」不再显示它。
+func (h *Handler) DeletePaymentOrder(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		respondSignInRequired(c)
+		return
+	}
+	if err := h.payment.HideUserOrder(c.Request.Context(), session, c.Param("orderNo")); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "删除成功", nil)
+}
+
 // ExportPaymentBill 生成支付凭证并返回一次性下载凭据。
 func (h *Handler) ExportPaymentBill(c *gin.Context) {
 	session, ok := authSession(c)

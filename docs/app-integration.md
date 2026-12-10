@@ -103,7 +103,7 @@ val profile = client.me.profile()
 | `GET` | `/points/*` | 积分 / 经验 / 等级与流水 |
 | `GET` | `/leaderboard/*` | 排行榜 |
 | `GET` `POST` `DELETE` | `/notifications/*` | 站内信 |
-| `GET` `POST` | `/wallet/*`、`/vip/*`、`/pay/methods`、`/pay/orders*` | 钱包 / 会员 / 支付（含试用与付款方式，见下节） |
+| `GET` `POST` `DELETE` | `/wallet/*`、`/vip/*`、`/pay/methods`、`/pay/orders*` | 钱包 / 会员 / 支付（含试用、付款方式与删除订单，见下节） |
 | `POST` | `/storage/upload`（`multipart`）、`/storage/object-link` | 存储 |
 | `GET` `POST` | `/feedback/*` | 意见反馈（工单只对管理员开放，网关没有 `/tickets`） |
 
@@ -258,6 +258,16 @@ val profile = client.me.profile()
 推荐 `{"purpose": "vip_purchase", "plan_id": 19}`、`{"purpose": "wallet_recharge", "package_id": 3}` 或
 `{"purpose": "wallet_recharge", "amount": "10"}`，金额与标题由服务端按套餐 / 档位定；SDK 用 `createVipOrder` /
 `createRechargeOrder`。`type: "vip"`、`metadata.planId` 这类写法也认，详见 [payment-fulfillment.md](payment-fulfillment.md)。
+
+### 删除订单
+
+`DELETE /pay/orders/{orderNo}`：用户把自己没付成的订单从「我的订单」里删掉（Kotlin SDK `commerce.deleteOrder(orderNo)`）。
+
+- 只能删**已过期**、**支付失败**的订单，以及过了有效期还没被置为过期的待支付订单；待支付（未到期）与已支付的回 `40244`，
+  查不到（别人的、已删过的）回 `40472`。
+- 删除只在订单上记 `user_hidden_at`，订单与账务都不动，管理端订单列表、报表、对账照常可见。之后 `/pay/orders` 与
+  `/pay/orders/{orderNo}` 都不再返回它。
+- 删过的订单迟到付款（上游补推送、查单核实）变成已支付时，用户侧重新显示：查询条件是 `user_hidden_at IS NULL OR status = 'paid'`。
 
 ### 服务端校验会员（接入方后端调用）
 
