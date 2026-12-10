@@ -37,6 +37,9 @@ const (
 	MaxSplashIntervalSeconds = 86400
 	MaxSplashDailyLimit      = 100
 	MaxSplashBatch           = 50
+	// 开屏播完时长的取值范围，与 adevent.MinSplashCompleteMs / MaxSplashCompleteMs 一致。
+	MinSplashCompleteMs = 1000
+	MaxSplashCompleteMs = 30000
 	MaxConsentVersion        = 1_000_000
 	// SplashEventMaxAge 离线攒下的开屏记录最多补报多久以前的。
 	SplashEventMaxAge = 7 * 24 * time.Hour
@@ -51,6 +54,9 @@ type SplashConfig struct {
 	MinIntervalSeconds int `json:"minIntervalSeconds"`
 	// DailyLimit 每人每天最多展示几次，0 表示不限。
 	DailyLimit int `json:"dailyLimit"`
+	// CompleteMs 展示多久算正常播完（指标里的正常播放率与跳过率按它判定），0 表示默认 4500 毫秒。
+	// 开屏的跳过按钮与倒计时结束走同一个关闭回调，客户端分不出来，只能按时长判定。
+	CompleteMs int `json:"completeMs"`
 }
 
 // Policy 一个应用的广告服务策略。
@@ -165,14 +171,16 @@ type ConsentLogQuery struct {
 
 // SplashEvent 一次开屏尝试。
 type SplashEvent struct {
-	ID           int64     `json:"id"`
-	AppID        int64     `json:"appid"`
-	UserID       int64     `json:"userId,omitempty"`
-	Account      string    `json:"account,omitempty"`
-	EventID      string    `json:"eventId"`
-	DeviceID     string    `json:"deviceId,omitempty"`
-	PlacementID  string    `json:"placementId"`
-	Status       string    `json:"status"`
+	ID          int64  `json:"id"`
+	AppID       int64  `json:"appid"`
+	UserID      int64  `json:"userId,omitempty"`
+	Account     string `json:"account,omitempty"`
+	EventID     string `json:"eventId"`
+	DeviceID    string `json:"deviceId,omitempty"`
+	PlacementID string `json:"placementId"`
+	Status      string `json:"status"`
+	// Outcome 细分的结局（adevent.Outcome*）：completed / skipped / clicked / load_failed / timeout / show_failed …
+	Outcome      string    `json:"outcome"`
 	ErrorCode    string    `json:"errorCode,omitempty"`
 	ErrorMessage string    `json:"errorMessage,omitempty"`
 	LoadMs       int       `json:"loadMs"`
@@ -180,6 +188,10 @@ type SplashEvent struct {
 	ClientIP     string    `json:"clientIp,omitempty"`
 	OccurredAt   time.Time `json:"occurredAt"`
 	CreatedAt    time.Time `json:"createdAt"`
+	NetworkName  string    `json:"networkName,omitempty"`
+	ECPM         float64   `json:"ecpm"`
+	AppVersion   string    `json:"appVersion,omitempty"`
+	BindSource   string    `json:"bindSource,omitempty"`
 }
 
 // SplashEventInput 客户端上报的一条开屏记录。
@@ -202,7 +214,12 @@ type SplashReportInput struct {
 	UserID   int64
 	DeviceID string
 	ClientIP string
-	Events   []SplashEventInput
+	// 请求头带来的客户端信息（X-App-Version 等），记到每条记录上。
+	AppVersion string
+	Platform   string
+	OSVersion  string
+	Brand      string
+	Events     []SplashEventInput
 	Now      time.Time
 }
 
@@ -237,6 +254,8 @@ type SplashSummary struct {
 	Failed      int64      `json:"failed"`
 	TodayShown  int64      `json:"todayShown"`
 	LastShownAt *time.Time `json:"lastShownAt,omitempty"`
+	Completed   int64      `json:"completed"`
+	Skipped     int64      `json:"skipped"`
 }
 
 // Page 分页结果。
@@ -313,6 +332,8 @@ type StatsDay struct {
 	Clicked     int64  `json:"clicked"`
 	Failed      int64  `json:"failed"`
 	SplashUsers int64  `json:"splashUsers"`
+	Completed   int64  `json:"completed"`
+	Skipped     int64  `json:"skipped"`
 	Accepted    int64  `json:"accepted"`
 	Declined    int64  `json:"declined"`
 }

@@ -145,6 +145,9 @@ func ValidatePolicy(policy Policy) error {
 	if policy.Splash.DailyLimit < 0 || policy.Splash.DailyLimit > MaxSplashDailyLimit {
 		return fmt.Errorf("开屏每日次数需在 0–%d 之间", MaxSplashDailyLimit)
 	}
+	if ms := policy.Splash.CompleteMs; ms != 0 && (ms < MinSplashCompleteMs || ms > MaxSplashCompleteMs) {
+		return fmt.Errorf("开屏播完时长需在 %d–%d 毫秒之间（0 为默认 4500）", MinSplashCompleteMs, MaxSplashCompleteMs)
+	}
 	return nil
 }
 

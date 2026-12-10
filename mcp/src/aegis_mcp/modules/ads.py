@@ -1,6 +1,7 @@
-"""广告：激励广告（配置与场景、观看 / 回调记录、补发、统计）与广告服务策略（条款版本、用户选择、开屏记录、统计、用户详情）。
+"""广告：激励广告（配置与场景、观看 / 回调记录、补发、统计）、广告服务策略（条款版本、用户选择、开屏记录、统计、用户详情）
+与广告数据（开屏与激励视频的漏斗指标看板、分组、事件明细、单个用户的广告情况）。
 
-权限：读需要 app:read，保存配置 / 补发需要 app:write。
+权限：读需要 app:read（广告数据为 app:ad_metrics:read），保存配置 / 补发需要 app:write。
 """
 
 from __future__ import annotations
@@ -29,6 +30,11 @@ CONSENT_LOGS = GET("/api/admin/apps/:appkey/ad-policy/consent-logs")
 SPLASH_EVENTS = GET("/api/admin/apps/:appkey/ad-policy/splash-events")
 POLICY_STATS = GET("/api/admin/apps/:appkey/ad-policy/stats")
 USER_POLICY = GET("/api/admin/apps/:appkey/users/:userId/ad-policy")
+
+METRICS = GET("/api/admin/apps/:appkey/ad-metrics/overview")
+METRICS_BREAKDOWN = GET("/api/admin/apps/:appkey/ad-metrics/breakdown")
+METRICS_EVENTS = GET("/api/admin/apps/:appkey/ad-metrics/events")
+USER_METRICS = GET("/api/admin/apps/:appkey/users/:userId/ad-metrics")
 
 OptionalUser = Annotated[int | None, Field(gt=0, description="只看这个用户（管理端用户 ID），留空为全部")]
 Keyword = Annotated[str, Field(description="关键词（账号、交易号、设备等），留空不限")]
@@ -259,6 +265,8 @@ async def save_policy(
     splash_placement_id: Annotated[str | None, Field(description="开屏广告位 ID")] = None,
     splash_min_interval_seconds: Annotated[int | None, Field(ge=0, description="两次开屏的最短间隔（秒）")] = None,
     splash_daily_limit: Annotated[int | None, Field(ge=0, description="每人每天最多展示几次开屏，0 为不限")] = None,
+    splash_complete_ms: Annotated[int | None, Field(ge=0, le=30000, description=(
+        "开屏展示多久算正常播完（毫秒，1000–30000），0 为默认 4500；广告数据里开屏的正常播放率与跳过率按它判定"))] = None,
 ) -> Any:
     """修改广告服务策略（含开屏广告）。只传要改的字段，其余沿用当前值（后端整体覆盖，这里先读后合并）。
 
@@ -274,6 +282,7 @@ async def save_policy(
     splash.update(body(
         enabled=splash_enabled, placementId=splash_placement_id,
         minIntervalSeconds=splash_min_interval_seconds, dailyLimit=splash_daily_limit,
+        completeMs=splash_complete_ms,
     ))
     merged["splash"] = splash
     return await POLICY_SAVE(appkey=app, body=merged)
@@ -324,3 +333,103 @@ async def policy_stats(app: AppRef, days: Days = 14) -> Any:
 async def user_policy(app: AppRef, user_id: UserID) -> Any:
     """一个用户的广告服务情况：当前选择、服务档位（full / basic）、是否豁免、开屏频控与统计。"""
     return await USER_POLICY(appkey=app, userId=user_id)
+
+
+# ── 广告数据（指标） ──
+
+Format = Annotated[Literal["", "splash", "rewarded"], Field(description="广告形式：splash 开屏 / rewarded 激励视频，留空为全部")]
+Outcome = Annotated[
+    Literal["", "completed", "skipped", "clicked", "load_failed", "timeout", "show_failed", "cancelled", "unavailable"],
+    Field(description="结局：completed 正常播完 / skipped 跳过 / clicked 点击离开 / load_failed / timeout / show_failed / cancelled / unavailable，留空为全部"),
+]
+Dimension = Annotated[
+    Literal["format", "scene", "placement", "network", "app_version", "platform", "brand", "outcome", "signed_in", "hour"],
+    Field(description="分组维度：形式 / 场景 / 广告位 / 广告网络 / 客户端版本 / 平台 / 设备品牌 / 结局 / 是否登录 / 一天中的小时"),
+]
+Timezone = Annotated[str, Field(description="分日与分小时用的 IANA 时区，如 Asia/Shanghai；留空为服务器默认时区")]
+
+
+def _metric_query(
+    days: int | None, start: str, end: str, tz: str, fmt: str, scene: str, placement_id: str,
+    network: str, app_version: str, platform: str, outcome: str, signed_in: bool | None,
+) -> dict[str, Any]:
+    return q(days=days, start=start, end=end, tz=tz, format=fmt, scene=scene, placementId=placement_id,
+             network=network, appVersion=app_version, platform=platform, outcome=outcome, signedIn=signed_in)
+
+
+@server.tool(**READ("ads"))
+async def metrics(
+    app: AppRef,
+    days: Annotated[int, Field(ge=1, le=90, description="最近 N 天（含今天）；给了 start 与 end 时以它们为准")] = 7,
+    start: DateBound = "",
+    end: DateBound = "",
+    interval: Annotated[Literal["", "day", "hour"], Field(description="趋势分桶，留空时 2 天以内按小时、更长按天")] = "",
+    tz: Timezone = "",
+    format: Format = "",
+    scene: Annotated[str, Field(description="场景（激励视频的场景 key，开屏为 launch），留空不限")] = "",
+    placement_id: Annotated[str, Field(description="广告位 ID，留空不限")] = "",
+    network: Annotated[str, Field(description="填充的广告网络名，留空不限")] = "",
+    app_version: Annotated[str, Field(description="客户端版本，留空不限")] = "",
+    platform: Annotated[str, Field(description="平台（android / ios …），留空不限")] = "",
+    signed_in: Annotated[bool | None, Field(description="true 只看登录用户 / false 只看未登录，留空为全部")] = None,
+) -> Any:
+    """广告数据看板：请求、填充、展示、点击、正常播完、跳过、奖励、到账、各类失败的次数，填充率 / 展示率 / 点击率 /
+    正常播放率 / 跳过率 / 奖励达成率 / 到账率 / 失败率 / 超时率 / 预加载命中率 / 人均展示 / 平均 eCPM / 预估收益，
+    与上一段同长窗口的对比（previous）、按天或按小时的趋势、各结局数量、展示时长与加载耗时分布、失败原因排行。"""
+    query = _metric_query(days, start, end, tz, format, scene, placement_id, network, app_version, platform, "", signed_in)
+    query.update(q(interval=interval))
+    return await METRICS(appkey=app, query=query)
+
+
+@server.tool(**READ("ads"))
+async def metrics_breakdown(
+    app: AppRef,
+    dimension: Dimension,
+    days: Annotated[int, Field(ge=1, le=90, description="最近 N 天（含今天）")] = 7,
+    start: DateBound = "",
+    end: DateBound = "",
+    tz: Timezone = "",
+    format: Format = "",
+    scene: Annotated[str, Field(description="场景，留空不限")] = "",
+    placement_id: Annotated[str, Field(description="广告位 ID，留空不限")] = "",
+    network: Annotated[str, Field(description="广告网络名，留空不限")] = "",
+    app_version: Annotated[str, Field(description="客户端版本，留空不限")] = "",
+    platform: Annotated[str, Field(description="平台，留空不限")] = "",
+    outcome: Outcome = "",
+    signed_in: Annotated[bool | None, Field(description="true 只看登录用户 / false 只看未登录")] = None,
+) -> Any:
+    """按一个维度分组的广告指标（每组一整套计数与比率，场景与广告位带控制台里配的名称），按尝试次数从多到少，最多 50 组。
+    适合回答「哪个广告网络填充最差」「哪个版本跳过率高」「哪个场景到账率低」。"""
+    query = _metric_query(days, start, end, tz, format, scene, placement_id, network, app_version, platform, outcome, signed_in)
+    query["dimension"] = dimension
+    return await METRICS_BREAKDOWN(appkey=app, query=query)
+
+
+@server.tool(**READ("ads"))
+async def events(
+    app: AppRef,
+    user_id: OptionalUser = None,
+    format: Format = "",
+    outcome: Outcome = "",
+    scene: Annotated[str, Field(description="场景，留空不限")] = "",
+    placement_id: Annotated[str, Field(description="广告位 ID，留空不限")] = "",
+    network: Annotated[str, Field(description="广告网络名，留空不限")] = "",
+    signed_in: Annotated[bool | None, Field(description="true 只看登录用户 / false 只看未登录")] = None,
+    keyword: Keyword = "",
+    start: DateBound = "",
+    end: DateBound = "",
+    page: Page = 1,
+    limit: Limit = 20,
+) -> Any:
+    """广告事件明细：每一次开屏 / 激励视频尝试的结局、各步是否发生（加载、展示、点击、播完、跳过、奖励）、失败阶段与原因、
+    加载与展示耗时、填充网络与 eCPM、交易号与服务端发放结论（rewardStatus）、账号与绑定来源（tag 发生时的账号 / token 上报令牌）、设备与版本。"""
+    return await METRICS_EVENTS(appkey=app, query=q(
+        userId=user_id, format=format, outcome=outcome, scene=scene, placementId=placement_id, network=network,
+        signedIn=signed_in, keyword=keyword, start=start, end=end, page=page, limit=limit,
+    ))
+
+
+@server.tool(**READ("ads"))
+async def user_metrics(app: AppRef, user_id: UserID) -> Any:
+    """一个用户的广告情况：全部 / 开屏 / 激励视频三组指标（展示、正常播完、跳过、点击、奖励、到账……）、最近 20 条记录、用过的设备与最近一次展示。"""
+    return await USER_METRICS(appkey=app, userId=user_id)

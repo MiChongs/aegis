@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { MonitorSmartphone } from "lucide-react";
+import { OutcomeBadge, formatYuan } from "@/components/apps/ad-metrics/ad-metrics-shared";
 import { AdPolicyPager } from "@/components/apps/ad-policy/ad-policy-pager";
 import {
   SPLASH_STATUS_OPTIONS,
@@ -139,7 +140,13 @@ export function AdPolicySplashPanel({ appKey }: { appKey: string }) {
                   ) : null}
                 </TableCell>
                 <TableCell>
-                  <SplashStatusBadge status={item.status} />
+                  {item.outcome ? <OutcomeBadge outcome={item.outcome} /> : <SplashStatusBadge status={item.status} />}
+                  {item.networkName ? (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      {item.networkName}
+                      {item.ecpm > 0 ? ` · eCPM ${formatYuan(item.ecpm / 100)}` : ""}
+                    </p>
+                  ) : null}
                   {item.errorCode || item.errorMessage ? (
                     <p
                       className="mt-1 max-w-48 truncate text-[11px] text-muted-foreground"

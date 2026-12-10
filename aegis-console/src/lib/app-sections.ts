@@ -145,7 +145,8 @@ export const appSectionGroups: AppSectionGroup[] = [
       { key: "item-grant", title: "物品发放", summary: "画布规则：手动、定时与事件触发发放", icon: PackagePlus },
       { key: "notification-campaigns", title: "站内信群发", summary: "一键全站、人群筛选、定时发送与撤回", icon: BellRing },
       { key: "rewarded-ad", title: "激励广告", summary: "看广告领奖励、回调验签与限次", icon: MonitorPlay },
-      { key: "ad-policy", title: "广告服务", summary: "同意要求、基础服务与开屏广告", icon: ShieldHalf }
+      { key: "ad-policy", title: "广告服务", summary: "同意要求、基础服务与开屏广告", icon: ShieldHalf },
+      { key: "ad-metrics", title: "广告数据", summary: "填充、展示、正常播放与跳过、到账、收益与失败原因", icon: BarChart3 }
     ]
   }
 ];

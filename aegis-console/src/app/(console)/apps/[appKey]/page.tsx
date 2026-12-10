@@ -24,6 +24,7 @@ import { AppNotificationCampaignPanel } from "@/components/apps/notification-cam
 import { AppLevelsPanel } from "@/components/apps/levels/app-levels-panel";
 import { AppRewardedAdPanel } from "@/components/apps/rewarded-ad/app-rewarded-ad-panel";
 import { AppAdPolicyPanel } from "@/components/apps/ad-policy/app-ad-policy-panel";
+import { AppAdMetricsPanel } from "@/components/apps/ad-metrics/app-ad-metrics-panel";
 import { AppCloudStoragePanel } from "@/components/apps/cloud-storage/app-cloud-storage-panel";
 import { AppAIGatewayPanel } from "@/components/apps/ai-gateway/app-ai-gateway-panel";
 import { AppOAuthPanel } from "@/components/apps/app-oauth-panel";
@@ -255,6 +256,8 @@ function AppSectionPanel({ section, app, onDelete }: { section: string; app: App
       return <AppRewardedAdPanel appKey={app.appKey} />;
     case "ad-policy":
       return <AppAdPolicyPanel appKey={app.appKey} />;
+    case "ad-metrics":
+      return <AppAdMetricsPanel appKey={app.appKey} />;
     case "points-store":
       return <AppPointsStorePanel appKey={app.appKey} />;
     case "cosmetics":

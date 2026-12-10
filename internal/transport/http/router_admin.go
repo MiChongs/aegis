@@ -317,6 +317,10 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.GET("/apps/:appkey/ad-policy/consent-logs", h.AdminListAdConsentLogs)
 		admin.GET("/apps/:appkey/ad-policy/splash-events", h.AdminListSplashAdEvents)
 		admin.GET("/apps/:appkey/ad-policy/stats", h.AdminAdPolicyStats)
+		// 广告数据（docs/ad-metrics.md）：只读，全部由广告事件聚合。
+		admin.GET("/apps/:appkey/ad-metrics/overview", h.AdminAdMetrics)
+		admin.GET("/apps/:appkey/ad-metrics/breakdown", h.AdminAdMetricsBreakdown)
+		admin.GET("/apps/:appkey/ad-metrics/events", h.AdminListAdEvents)
 		// 崩溃报告（docs/crash-reports.md）。批量操作用 POST 动词子路径，与 :crashId 同层的静态段先注册。
 		admin.GET("/apps/:appkey/crash-reports", h.AdminCrashReports)
 		admin.GET("/apps/:appkey/crash-reports/facets", h.AdminCrashReportFacets)
@@ -580,6 +584,7 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.POST("/apps/:appkey/users/:userId/account-deletion", h.AdminCreateUserAccountDeletion)
 		admin.GET("/apps/:appkey/users/:userId/cloud-storage", h.AdminCloudStorageUser)
 		admin.GET("/apps/:appkey/users/:userId/ad-policy", h.AdminUserAdPolicy)
+		admin.GET("/apps/:appkey/users/:userId/ad-metrics", h.AdminUserAdMetrics)
 		admin.GET("/apps/:appkey/users/:userId/feature-unlocks", h.AdminUserFeatureUnlocks)
 		admin.POST("/apps/:appkey/users/:userId/feature-unlocks", h.AdminGrantFeatureUnlock)
 		admin.POST("/apps/:appkey/users/:userId/feature-unlocks/:unlockId/revoke", h.AdminRevokeFeatureUnlock)

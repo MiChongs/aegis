@@ -44,6 +44,7 @@ type Draft = {
   splashPlacementId: string;
   splashMinIntervalSeconds: string;
   splashDailyLimit: string;
+  splashCompleteMs: string;
 };
 
 function seedDraft(scope: string, policy?: AdPolicy): Draft {
@@ -57,7 +58,8 @@ function seedDraft(scope: string, policy?: AdPolicy): Draft {
     splashEnabled: policy?.splash.enabled ?? true,
     splashPlacementId: policy?.splash.placementId ?? "",
     splashMinIntervalSeconds: String(policy?.splash.minIntervalSeconds ?? 0),
-    splashDailyLimit: String(policy?.splash.dailyLimit ?? 0)
+    splashDailyLimit: String(policy?.splash.dailyLimit ?? 0),
+    splashCompleteMs: String(policy?.splash.completeMs ?? 0)
   };
 }
 
@@ -113,7 +115,8 @@ export function AdPolicyConfigPanel({ appKey }: { appKey: string }) {
           enabled: current.splashEnabled,
           placementId: current.splashPlacementId.trim(),
           minIntervalSeconds: Number(current.splashMinIntervalSeconds) || 0,
-          dailyLimit: Number(current.splashDailyLimit) || 0
+          dailyLimit: Number(current.splashDailyLimit) || 0,
+          completeMs: Number(current.splashCompleteMs) || 0
         }
       });
       toast.success("广告服务策略已保存");
@@ -262,7 +265,7 @@ export function AdPolicyConfigPanel({ appKey }: { appKey: string }) {
             checked={current.splashEnabled}
             onChange={(value) => patch({ splashEnabled: value })}
           />
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <FieldGroup label="广告位 ID">
               <Input
                 className="h-8 font-mono text-xs"
@@ -288,6 +291,15 @@ export function AdPolicyConfigPanel({ appKey }: { appKey: string }) {
               hint="0 表示不限"
               value={current.splashDailyLimit}
               onChange={(value) => patch({ splashDailyLimit: value })}
+            />
+            <NumberField
+              label="播完时长"
+              unit="毫秒"
+              min={0}
+              max={30000}
+              hint="展示满这么久算正常播完，更短的算跳过；0 为默认 4500"
+              value={current.splashCompleteMs}
+              onChange={(value) => patch({ splashCompleteMs: value })}
             />
           </div>
         </div>

@@ -1560,6 +1560,26 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
             optionalAuth = true,
         )
 
+    /**
+     * 上报一批广告事件（开屏与激励视频的每一次尝试，每次最多 50 条），指标看板由它们算出。
+     *
+     * 每条记录的字段：`eventId`（客户端生成，8–64 位字母数字 `_` `-`，重传不会重复记录）、
+     * `format`（`splash` / `rewarded`）、`scene`、`placementId`、`adUserId`（这次广告发生时登录账号的
+     * 广告用户标识，未登录不带：记录按它挂到发生时的账号上）、`result`（`ok` / `failed` / `timeout` /
+     * `cancelled` / `unavailable`）、`stage`（`init` / `load` / `show`）、`loaded`、`cached`、`shown`、
+     * `clicked`、`completed`、`rewarded`、`verified`、`transId`、`errorCode`、`errorMessage`、`loadMs`、
+     * `showMs`、`networkId`、`networkName`、`networkPlacementId`、`ecpm`、`currency`、`appVersion`、
+     * `occurredAt`（RFC 3339）。结局（播完、跳过、点击离开、失败……）由服务端判定。
+     */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun reportAdEvents(events: List<Map<String, Any?>>, deviceId: String? = null): JsonElement =
+        client.call(
+            "POST", "/ads/events",
+            buildBody("events" to events, "deviceId" to deviceId),
+            optionalAuth = true,
+        )
+
     // ── 崩溃报告 ──
 
     /**

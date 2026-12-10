@@ -1,3 +1,4 @@
+import type { AdBindSource, AdOutcome } from "@/lib/api/ad-metrics";
 import { apiRequest, buildQuery } from "@/lib/api/client";
 
 /**
@@ -20,6 +21,8 @@ export type AdSplashConfig = {
   minIntervalSeconds: number;
   /** 每人每天最多展示几次，0 表示不限 */
   dailyLimit: number;
+  /** 展示多久算正常播完（毫秒，1000–30000），0 为默认 4500；广告数据里开屏的正常播放率与跳过率按它判定 */
+  completeMs: number;
 };
 
 export type AdPolicy = {
@@ -78,6 +81,8 @@ export type SplashAdEvent = {
   deviceId?: string;
   placementId: string;
   status: SplashAdStatus;
+  /** 细分的结局：正常播完 / 跳过 / 点击离开 / 各类失败（见 lib/api/ad-metrics.ts） */
+  outcome: AdOutcome;
   errorCode?: string;
   errorMessage?: string;
   loadMs: number;
@@ -85,6 +90,10 @@ export type SplashAdEvent = {
   clientIp?: string;
   occurredAt: string;
   createdAt: string;
+  networkName?: string;
+  ecpm: number;
+  appVersion?: string;
+  bindSource?: AdBindSource;
 };
 
 export type AdPolicyPage<T> = {
@@ -127,6 +136,8 @@ export type AdPolicyStatsDay = {
   clicked: number;
   failed: number;
   splashUsers: number;
+  completed: number;
+  skipped: number;
   accepted: number;
   declined: number;
 };
@@ -163,6 +174,8 @@ export type UserAdProfile = {
     failed: number;
     todayShown: number;
     lastShownAt?: string;
+    completed: number;
+    skipped: number;
   };
   recentSplash: SplashAdEvent[];
 };

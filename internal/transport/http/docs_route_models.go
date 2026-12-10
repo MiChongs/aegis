@@ -841,6 +841,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/user/two-factor/recovery-codes/regenerate"):                                                 RecoveryCodesRegenerateRequest{},         // RegenerateRecoveryCodes
 		routeKey("PUT", "/api/user/update-site"):                                                                           SiteUpdateRequest{},                      // UpdateSite
 		routeKey("POST", "/api/v1/apps/{appkey}/ads/consent"):                                                              AdConsentRequest{},                       // AppSaveAdConsent
+		routeKey("POST", "/api/v1/apps/{appkey}/ads/events"):                                                               AdEventReportRequest{},                   // AppReportAdEvents
 		routeKey("POST", "/api/v1/apps/{appkey}/ads/rewarded/claim"):                                                       RewardedAdClaimRequest{},                 // AppClaimRewardedAd
 		routeKey("GET", "/api/v1/apps/{appkey}/ads/rewarded/records"):                                                      PaginationQuery{},                        // AppRewardedAdRecords
 		routeKey("POST", "/api/v1/apps/{appkey}/ads/splash/events"):                                                        AdSplashReportRequest{},                  // AppReportSplashAd

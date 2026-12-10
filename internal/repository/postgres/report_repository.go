@@ -188,8 +188,9 @@ SELECT COALESCE(NULLIF(scene, ''), ''), '', COUNT(*), COUNT(DISTINCT user_id), 0
 FROM app_rewarded_ad_views WHERE appid = $1 AND created_at >= $2 AND created_at < $3
 GROUP BY 1`},
 	"engagement.splash": {sql: `
-SELECT COALESCE(NULLIF(status, ''), ''), '', COUNT(*), COUNT(DISTINCT COALESCE(user_id::text, device_id)), 0::float8, COALESCE(AVG(load_ms), 0)::float8
-FROM app_splash_ad_events WHERE appid = $1 AND occurred_at >= $2 AND occurred_at < $3
+SELECT CASE WHEN outcome = 'clicked' THEN 'clicked' WHEN shown THEN 'shown' WHEN outcome = 'timeout' THEN 'timeout' ELSE 'failed' END,
+       '', COUNT(*), COUNT(DISTINCT COALESCE(user_id::text, device_id)), 0::float8, COALESCE(AVG(load_ms), 0)::float8
+FROM app_ad_events WHERE appid = $1 AND format = 'splash' AND occurred_at >= $2 AND occurred_at < $3
 GROUP BY 1`},
 }
 

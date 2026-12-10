@@ -104,3 +104,32 @@ async def test_consents_logs_splash_stats_user(backend, call):
     assert (backend.last().path, backend.last().query) == (f"{AP}/stats", {"days": "14"})
     await call("ads_user_policy", {"app": "demo", "user_id": 7})
     assert backend.last().path == "/api/admin/apps/demo/users/7/ad-policy"
+
+
+AM = "/api/admin/apps/demo/ad-metrics"
+
+
+async def test_policy_save_complete_ms(backend, call):
+    current = {"enabled": True, "consentVersion": 1, "policyUrl": "", "vipExempt": True, "basicTools": [],
+               "splash": {"enabled": True, "placementId": "", "minIntervalSeconds": 0, "dailyLimit": 0, "completeMs": 0}}
+    backend.reply("GET", f"{AP}/config", current)
+    await call("ads_save_policy", {"app": "demo", "splash_complete_ms": 3000})
+    assert backend.find("PUT", f"{AP}/config").json["splash"]["completeMs"] == 3000
+
+
+async def test_metrics_breakdown_events_user(backend, call, call_error):
+    await call("ads_metrics", {"app": "demo"})
+    assert (backend.last().path, backend.last().query) == (f"{AM}/overview", {"days": "7"})
+    await call("ads_metrics", {"app": "demo", "days": 30, "tz": "Asia/Shanghai", "format": "rewarded",
+                               "scene": "vip_day", "network": "快手", "signed_in": False, "interval": "day"})
+    assert backend.last().query == {"days": "30", "tz": "Asia/Shanghai", "format": "rewarded", "scene": "vip_day",
+                                    "network": "快手", "signedIn": "false", "interval": "day"}
+    await call("ads_metrics_breakdown", {"app": "demo", "dimension": "app_version", "format": "splash", "outcome": "skipped"})
+    assert (backend.last().path, backend.last().query) == (
+        f"{AM}/breakdown", {"days": "7", "format": "splash", "outcome": "skipped", "dimension": "app_version"})
+    await call_error("ads_metrics_breakdown", {"app": "demo", "dimension": "colour"})
+    await call("ads_events", {"app": "demo", "user_id": 7, "outcome": "load_failed", "keyword": "6000"})
+    assert (backend.last().path, backend.last().query) == (
+        f"{AM}/events", {"userId": "7", "outcome": "load_failed", "keyword": "6000", "page": "1", "limit": "20"})
+    await call("ads_user_metrics", {"app": "demo", "user_id": 7})
+    assert backend.last().path == "/api/admin/apps/demo/users/7/ad-metrics"

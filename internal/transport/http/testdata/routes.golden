@@ -159,6 +159,9 @@ GET	/api/admin/apps/:appkey/account-deletion/settings	AdminAccountDeletionSettin
 GET	/api/admin/apps/:appkey/account-deletion/stats	AdminAccountDeletionStats
 GET	/api/admin/apps/:appkey/account-deletion/tombstones	AdminListAccountDeletionTombstones
 GET	/api/admin/apps/:appkey/account-setup	AdminAppAccountSetup
+GET	/api/admin/apps/:appkey/ad-metrics/breakdown	AdminAdMetricsBreakdown
+GET	/api/admin/apps/:appkey/ad-metrics/events	AdminListAdEvents
+GET	/api/admin/apps/:appkey/ad-metrics/overview	AdminAdMetrics
 GET	/api/admin/apps/:appkey/ad-policy/config	AdminAdPolicy
 GET	/api/admin/apps/:appkey/ad-policy/consent-logs	AdminListAdConsentLogs
 GET	/api/admin/apps/:appkey/ad-policy/consents	AdminListAdConsents
@@ -424,6 +427,7 @@ GET	/api/admin/apps/:appkey/users	AdminAppUsers
 GET	/api/admin/apps/:appkey/users/:userId	AdminAppUser
 GET	/api/admin/apps/:appkey/users/:userId/account-deletion	AdminUserAccountDeletion
 GET	/api/admin/apps/:appkey/users/:userId/account-setup	AdminAppUserAccountSetup
+GET	/api/admin/apps/:appkey/users/:userId/ad-metrics	AdminUserAdMetrics
 GET	/api/admin/apps/:appkey/users/:userId/ad-policy	AdminUserAdPolicy
 GET	/api/admin/apps/:appkey/users/:userId/audits/login	AdminAppUserLoginAudits
 GET	/api/admin/apps/:appkey/users/:userId/audits/sessions	AdminAppUserSessionAudits
@@ -1656,6 +1660,7 @@ POST	/api/user/two-factor/enroll	BeginTOTPEnrollment
 POST	/api/user/two-factor/recovery-codes	GenerateRecoveryCodes
 POST	/api/user/two-factor/recovery-codes/regenerate	RegenerateRecoveryCodes
 POST	/api/v1/apps/:appkey/ads/consent	AppSaveAdConsent
+POST	/api/v1/apps/:appkey/ads/events	AppReportAdEvents
 POST	/api/v1/apps/:appkey/ads/rewarded/claim	AppClaimRewardedAd
 POST	/api/v1/apps/:appkey/ads/splash/events	AppReportSplashAd
 POST	/api/v1/apps/:appkey/ai/keys	AppCreateAIKey

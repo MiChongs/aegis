@@ -37,21 +37,16 @@ App 不登录也能用，所以未登录时的选择由客户端记在本机，�
 
 ## 开屏广告
 
-一次开屏尝试结束后（展示后关闭、点击、加载失败或超时），客户端上报一条记录：
+一次开屏尝试结束后，客户端上报一条**广告事件**（`/ads/events`，`format: splash`），与激励视频同一张表、同一套判定与账号绑定，
+细节见 [ad-metrics.md](ad-metrics.md)：展示、点击、正常播完、跳过、加载失败、超时、展示失败都分得开，
+记录按自带的广告用户标识挂到发生时的账号上。老客户端的 `/ads/splash/events`（`status`：`shown` / `clicked` / `failed` / `timeout`，
+`anonymous` 声明不属于当前账号）照常可用，换成事实后写进同一张表。
 
-| status | 含义 |
-|---|---|
-| `shown` | 展示后关闭或跳过 |
-| `clicked` | 展示并被点击 |
-| `failed` | 加载或展示失败（`errorCode` / `errorMessage` 记平台给的原因） |
-| `timeout` | 加载超时 |
-
-- 带令牌时记到账号上，未登录时只有设备标识。账号只能来自上报时的令牌；这次开屏发生时没有登录、或登录的是另一个账号的记录，
-  客户端置 `anonymous: true`，只留设备标识 —— 否则未登录时攒下的记录在登录后补报，会被记到登录的账号上。
 - `eventId` 由客户端生成（8–64 位字母数字 `_` `-`），`UNIQUE(appid, event_id)` 保证离线重传不会记两笔。单条不合法时直接丢弃，不让整批失败。
 - `occurredAt` 超出「7 天前到 5 分钟后」的按收到时间记。
+- 开屏的跳过与倒计时结束分不出来，按展示时长不短于 `splash.completeMs`（0 为默认 4500 毫秒）算正常播完。
 
-频控只数 `shown` / `clicked`：登录用户按账号、未登录按设备。`splash.available` 是服务端的结论（开着、没被会员免除、
+频控只数展示过的（`shown`，含点击）：登录用户按账号、未登录按设备。`splash.available` 是服务端的结论（开着、没被会员免除、
 同意了、没超过每日次数与间隔）；未登录时服务端不知道本机的选择，同意这一条由客户端自己判断。
 
 开屏请求要把 `adUserId` 原样传给广告 SDK（Voyage 的开屏用 Apex 开屏，即 `ApexAdxSplashRequest` 的 `userId`），它与激励视频是同一个带签名的用户标识，
@@ -65,7 +60,8 @@ App 不登录也能用，所以未登录时的选择由客户端记在本机，�
 |---|---|---|---|---|
 | `adPolicy` | GET | `/ads/policy` | 可选 | 策略、基础服务清单、开屏配置与频控，以及当前账号的选择与 `mode` |
 | `adConsent` | POST | `/ads/consent` | 需要 | `{accepted, version?, ifAbsent?, source?, deviceId?}`，返回记录后的策略视图 |
-| `splashAdEvents` | POST | `/ads/splash/events` | 可选 | `{events: [...], deviceId?}`，每次最多 50 条 |
+| `adEvents` | POST | `/ads/events` | 可选 | 广告事件（开屏与激励视频），见 [ad-metrics.md](ad-metrics.md) |
+| `splashAdEvents` | POST | `/ads/splash/events` | 可选 | 老客户端的开屏记录 `{events: [...], deviceId?}`，每次最多 50 条 |
 
 `/ads/policy` 的返回体：
 
@@ -78,7 +74,7 @@ App 不登录也能用，所以未登录时的选择由客户端记在本机，�
   "vipExempt": true,
   "basicTools": ["todo", "stopwatch"],
   "splash": {
-    "enabled": true, "placementId": "…", "minIntervalSeconds": 600, "dailyLimit": 3,
+    "enabled": true, "placementId": "…", "minIntervalSeconds": 600, "dailyLimit": 3, "completeMs": 0,
     "todayCount": 1, "lastShownAt": "…", "nextAvailableAt": "…", "available": false
   },
   "signedIn": true,
@@ -112,7 +108,7 @@ App 不登录也能用，所以未登录时的选择由客户端记在本机，�
 | GET / PUT | `/api/admin/apps/{appKey}/ad-policy/config` | 策略；GET 在没配过时返回默认值与 `configured: false` |
 | GET | `/api/admin/apps/{appKey}/ad-policy/consents` | 用户当前的选择（`accepted` / `outdated` / `source` / `keyword`） |
 | GET | `/api/admin/apps/{appKey}/ad-policy/consent-logs` | 选择的变更历史（`userId` / `keyword`） |
-| GET | `/api/admin/apps/{appKey}/ad-policy/splash-events` | 开屏记录（`userId` / `status` / `keyword` / `start` / `end`） |
+| GET | `/api/admin/apps/{appKey}/ad-policy/splash-events` | 开屏记录（`userId` / `status` / `keyword` / `start` / `end`；`status` 也可以填细分结局，每条带 `outcome`、网络、eCPM、版本与绑定来源） |
 | GET | `/api/admin/apps/{appKey}/ad-policy/stats?days=14` | 选择分布、今日开屏与按天趋势（缺失日期补零） |
 | GET | `/api/admin/apps/{appKey}/users/{userId}/ad-policy` | 一个用户的选择、服务模式、变更历史与开屏记录（`app_user:read`） |
 
@@ -123,6 +119,7 @@ App 不登录也能用，所以未登录时的选择由客户端记在本机，�
 | `app_ad_policies` | 一应用一行；基础服务清单以 JSONB 整体保存 |
 | `user_ad_consents` | 用户当前的选择，`PRIMARY KEY (appid, user_id)` |
 | `user_ad_consent_logs` | 选择的变更历史，只追加 |
-| `app_splash_ad_events` | 开屏记录，`UNIQUE (appid, event_id)`；频控走 `status IN ('shown','clicked')` 的部分索引 |
+| `app_ad_events` | 广告事件（开屏为 `format = 'splash'`），`UNIQUE (appid, event_id)`；频控走 `format = 'splash' AND shown` 的部分索引 |
+| `app_splash_ad_events` | 开屏旧表，迁移 `000194` 起不再写入，已有的行搬进了 `app_ad_events` |
 
-迁移 `000093_ad_policy`。
+迁移 `000093_ad_policy`、`000194_ad_events`（广告事件与 `splash_complete_ms`）。

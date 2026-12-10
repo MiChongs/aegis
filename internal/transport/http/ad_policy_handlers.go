@@ -23,6 +23,8 @@ type AdSplashConfigRequest struct {
 	PlacementID        string `json:"placementId"`
 	MinIntervalSeconds int    `json:"minIntervalSeconds"`
 	DailyLimit         int    `json:"dailyLimit"`
+	// CompleteMs 展示多久算正常播完（1000–30000），0 或不传为默认 4500。
+	CompleteMs int `json:"completeMs"`
 }
 
 // SaveAdPolicyRequest 保存广告服务策略。
@@ -110,6 +112,7 @@ func (h *Handler) AdminSaveAdPolicy(c *gin.Context) {
 			PlacementID:        req.Splash.PlacementID,
 			MinIntervalSeconds: req.Splash.MinIntervalSeconds,
 			DailyLimit:         req.Splash.DailyLimit,
+			CompleteMs:         req.Splash.CompleteMs,
 		},
 		Operator: operator,
 	})
@@ -304,12 +307,17 @@ func (h *Handler) AppReportSplashAd(c *gin.Context) {
 			Anonymous:    item.Anonymous,
 		})
 	}
+	extra := deviceExtraFromHeaders(c)
 	result, err := h.adPolicy.ReportSplash(c.Request.Context(), adpolicy.SplashReportInput{
-		AppID:    app.ID,
-		UserID:   userID,
-		DeviceID: deviceID,
-		ClientIP: c.ClientIP(),
-		Events:   events,
+		AppID:      app.ID,
+		UserID:     userID,
+		DeviceID:   deviceID,
+		ClientIP:   c.ClientIP(),
+		AppVersion: extra.AppVersion,
+		Platform:   resolveDevicePlatform(c),
+		OSVersion:  extra.OSVersion,
+		Brand:      firstNonEmpty(extra.Brand, extra.Manufacturer),
+		Events:     events,
 	})
 	if err != nil {
 		h.writeError(c, err)

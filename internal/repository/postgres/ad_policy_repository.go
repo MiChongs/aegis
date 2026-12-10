@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"aegis/internal/domain/adevent"
 	"aegis/internal/domain/adpolicy"
 )
 
@@ -23,11 +24,12 @@ func (r *Repository) GetAdPolicy(ctx context.Context, appID int64) (*adpolicy.Po
 	var tools []byte
 	var updatedBy *string
 	err := r.pool.QueryRow(ctx, `SELECT appid, enabled, consent_version, policy_url, vip_exempt, basic_tools,
-splash_enabled, splash_placement_id, splash_min_interval_seconds, splash_daily_limit, updated_by, updated_at
+splash_enabled, splash_placement_id, splash_min_interval_seconds, splash_daily_limit, splash_complete_ms,
+updated_by, updated_at
 FROM app_ad_policies WHERE appid = $1`, appID).Scan(
 		&policy.AppID, &policy.Enabled, &policy.ConsentVersion, &policy.PolicyURL, &policy.VipExempt, &tools,
 		&policy.Splash.Enabled, &policy.Splash.PlacementID, &policy.Splash.MinIntervalSeconds,
-		&policy.Splash.DailyLimit, &updatedBy, &policy.UpdatedAt)
+		&policy.Splash.DailyLimit, &policy.Splash.CompleteMs, &updatedBy, &policy.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -56,8 +58,8 @@ func (r *Repository) SaveAdPolicy(ctx context.Context, policy adpolicy.Policy) (
 	}
 	_, err = r.pool.Exec(ctx, `INSERT INTO app_ad_policies
 (appid, enabled, consent_version, policy_url, vip_exempt, basic_tools, splash_enabled, splash_placement_id,
- splash_min_interval_seconds, splash_daily_limit, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
+ splash_min_interval_seconds, splash_daily_limit, splash_complete_ms, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
 ON CONFLICT (appid) DO UPDATE SET
   enabled = EXCLUDED.enabled,
   consent_version = EXCLUDED.consent_version,
@@ -68,11 +70,12 @@ ON CONFLICT (appid) DO UPDATE SET
   splash_placement_id = EXCLUDED.splash_placement_id,
   splash_min_interval_seconds = EXCLUDED.splash_min_interval_seconds,
   splash_daily_limit = EXCLUDED.splash_daily_limit,
+  splash_complete_ms = EXCLUDED.splash_complete_ms,
   updated_by = EXCLUDED.updated_by,
   updated_at = NOW()`,
 		policy.AppID, policy.Enabled, policy.ConsentVersion, policy.PolicyURL, policy.VipExempt, payload,
 		policy.Splash.Enabled, policy.Splash.PlacementID, policy.Splash.MinIntervalSeconds,
-		policy.Splash.DailyLimit, nullableString(policy.UpdatedBy))
+		policy.Splash.DailyLimit, policy.Splash.CompleteMs, nullableString(policy.UpdatedBy))
 	if err != nil {
 		return nil, err
 	}
@@ -270,43 +273,6 @@ l.source, l.device_id, l.client_ip, l.created_at`+from+clause+
 
 // ── 开屏广告 ──
 
-// RecordSplashEvents 落一批开屏记录，返回实际新增了几条（重复的 eventId 不算）。
-// 每条挂到哪个账号由服务层按上报时的令牌与记录上的 anonymous 定好（SplashEvent.UserID）。
-func (r *Repository) RecordSplashEvents(ctx context.Context, appID int64, deviceID, clientIP string,
-	events []adpolicy.SplashEvent) (int, error) {
-	if len(events) == 0 {
-		return 0, nil
-	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback(ctx)
-		}
-	}()
-	recorded := 0
-	for _, event := range events {
-		tag, err := tx.Exec(ctx, `INSERT INTO app_splash_ad_events
-(appid, user_id, event_id, device_id, placement_id, status, error_code, error_message, load_ms, shown_ms,
- client_ip, occurred_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-ON CONFLICT (appid, event_id) DO NOTHING`,
-			appID, nullableInt64(event.UserID), event.EventID, deviceID, event.PlacementID, event.Status,
-			event.ErrorCode, event.ErrorMessage, event.LoadMs, event.ShownMs, clientIP, event.OccurredAt)
-		if err != nil {
-			return 0, err
-		}
-		recorded += int(tag.RowsAffected())
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-	tx = nil
-	return recorded, nil
-}
-
 // SplashUsage 今天展示了几次、上次是什么时候。登录用户按账号数，未登录按设备数，两样都没有时为零。
 //
 // 间隔最长一天，所以「上次」只需要往回看一天；与今天零点取更早的那个，一条查询同时回答两个问题。
@@ -323,8 +289,8 @@ func (r *Repository) SplashUsage(ctx context.Context, appID, userID int64, devic
 		return usage, nil
 	}
 	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE occurred_at >= $3)::int, MAX(occurred_at)
-FROM app_splash_ad_events
-WHERE appid = $1 AND `+who+` AND status IN ('shown', 'clicked')
+FROM app_ad_events
+WHERE appid = $1 AND `+who+` AND format = 'splash' AND shown
   AND occurred_at >= LEAST($3::timestamptz, NOW() - INTERVAL '1 day')`,
 		appID, arg, dayStart).Scan(&usage.TodayCount, &usage.LastShownAt)
 	if err != nil {
@@ -333,31 +299,55 @@ WHERE appid = $1 AND `+who+` AND status IN ('shown', 'clicked')
 	return usage, nil
 }
 
+// 开屏记录读的是广告事件表里 format = 'splash' 的行（迁移 000194 接管了旧的 app_splash_ad_events）。
+// status 沿用老接口的四种（adevent.LegacySplashStatus），outcome 给出细分的结局。
 const splashEventColumns = `e.id, e.appid, COALESCE(e.user_id, 0), COALESCE(u.account, ''), e.event_id, e.device_id,
-e.placement_id, e.status, e.error_code, e.error_message, e.load_ms, e.shown_ms, e.client_ip, e.occurred_at, e.created_at`
+e.placement_id, e.outcome, e.error_code, e.error_message, e.load_ms, e.show_ms, e.client_ip, e.occurred_at, e.created_at,
+e.network_name, e.ecpm, e.app_version, e.bind_source`
 
 func scanSplashEvent(row interface{ Scan(dest ...any) error }) (*adpolicy.SplashEvent, error) {
 	var event adpolicy.SplashEvent
 	err := row.Scan(&event.ID, &event.AppID, &event.UserID, &event.Account, &event.EventID, &event.DeviceID,
-		&event.PlacementID, &event.Status, &event.ErrorCode, &event.ErrorMessage, &event.LoadMs, &event.ShownMs,
-		&event.ClientIP, &event.OccurredAt, &event.CreatedAt)
+		&event.PlacementID, &event.Outcome, &event.ErrorCode, &event.ErrorMessage, &event.LoadMs, &event.ShownMs,
+		&event.ClientIP, &event.OccurredAt, &event.CreatedAt, &event.NetworkName, &event.ECPM, &event.AppVersion,
+		&event.BindSource)
 	if err != nil {
 		return nil, err
 	}
+	event.Status = adevent.LegacySplashStatus(event.Outcome)
 	return &event, nil
+}
+
+// splashStatusOutcomes 老接口的 status 筛选换成结局。
+func splashStatusOutcomes(status string) []string {
+	switch status {
+	case adpolicy.SplashShown:
+		return []string{adevent.OutcomeCompleted, adevent.OutcomeSkipped}
+	case adpolicy.SplashClicked:
+		return []string{adevent.OutcomeClicked}
+	case adpolicy.SplashTimeout:
+		return []string{adevent.OutcomeTimeout}
+	case adpolicy.SplashFailed:
+		return []string{adevent.OutcomeLoadFailed, adevent.OutcomeShowFailed, adevent.OutcomeCancelled,
+			adevent.OutcomeUnavailable}
+	}
+	if adevent.ValidOutcome(status) {
+		return []string{status}
+	}
+	return []string{"-"}
 }
 
 // ListSplashEvents 开屏记录分页。
 func (r *Repository) ListSplashEvents(ctx context.Context, query adpolicy.SplashQuery) (*adpolicy.Page[adpolicy.SplashEvent], error) {
-	where := []string{"e.appid = $1"}
+	where := []string{"e.appid = $1", "e.format = 'splash'"}
 	args := []any{query.AppID}
 	if query.UserID > 0 {
 		args = append(args, query.UserID)
 		where = append(where, fmt.Sprintf("e.user_id = $%d", len(args)))
 	}
 	if status := strings.TrimSpace(query.Status); status != "" {
-		args = append(args, status)
-		where = append(where, fmt.Sprintf("e.status = $%d", len(args)))
+		args = append(args, splashStatusOutcomes(status))
+		where = append(where, fmt.Sprintf("e.outcome = ANY($%d)", len(args)))
 	}
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
 		args = append(args, "%"+keyword+"%")
@@ -373,7 +363,7 @@ func (r *Repository) ListSplashEvents(ctx context.Context, query adpolicy.Splash
 		where = append(where, fmt.Sprintf("e.occurred_at < $%d", len(args)))
 	}
 	clause := "WHERE " + strings.Join(where, " AND ")
-	from := ` FROM app_splash_ad_events e LEFT JOIN users u ON u.id = e.user_id `
+	from := ` FROM app_ad_events e LEFT JOIN users u ON u.id = e.user_id `
 
 	var total int64
 	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*)`+from+clause, args...).Scan(&total); err != nil {
@@ -405,13 +395,16 @@ func (r *Repository) ListSplashEvents(ctx context.Context, query adpolicy.Splash
 func (r *Repository) UserSplashSummary(ctx context.Context, appID, userID int64, dayStart time.Time) (*adpolicy.SplashSummary, error) {
 	var summary adpolicy.SplashSummary
 	err := r.pool.QueryRow(ctx, `SELECT
-  COUNT(*) FILTER (WHERE status IN ('shown', 'clicked')),
-  COUNT(*) FILTER (WHERE status = 'clicked'),
-  COUNT(*) FILTER (WHERE status IN ('failed', 'timeout')),
-  COUNT(*) FILTER (WHERE status IN ('shown', 'clicked') AND occurred_at >= $3),
-  MAX(occurred_at) FILTER (WHERE status IN ('shown', 'clicked'))
-FROM app_splash_ad_events WHERE appid = $1 AND user_id = $2`, appID, userID, dayStart).Scan(
-		&summary.Shown, &summary.Clicked, &summary.Failed, &summary.TodayShown, &summary.LastShownAt)
+  COUNT(*) FILTER (WHERE shown),
+  COUNT(*) FILTER (WHERE clicked),
+  COUNT(*) FILTER (WHERE outcome IN ('load_failed', 'timeout', 'show_failed')),
+  COUNT(*) FILTER (WHERE shown AND occurred_at >= $3),
+  MAX(occurred_at) FILTER (WHERE shown),
+  COUNT(*) FILTER (WHERE completed),
+  COUNT(*) FILTER (WHERE skipped)
+FROM app_ad_events WHERE appid = $1 AND user_id = $2 AND format = 'splash'`, appID, userID, dayStart).Scan(
+		&summary.Shown, &summary.Clicked, &summary.Failed, &summary.TodayShown, &summary.LastShownAt,
+		&summary.Completed, &summary.Skipped)
 	if err != nil {
 		return nil, err
 	}
@@ -443,25 +436,28 @@ FROM user_ad_consents WHERE appid = $1`, appID, currentVersion).Scan(
 	}
 
 	rows, err := r.pool.Query(ctx, `SELECT to_char(occurred_at AT TIME ZONE $3, 'YYYY-MM-DD') AS day,
-       COUNT(*) FILTER (WHERE status IN ('shown', 'clicked')),
-       COUNT(*) FILTER (WHERE status = 'clicked'),
-       COUNT(*) FILTER (WHERE status IN ('failed', 'timeout')),
-       COUNT(DISTINCT COALESCE(user_id::text, 'd:' || device_id)) FILTER (WHERE status IN ('shown', 'clicked'))
-FROM app_splash_ad_events
-WHERE appid = $1 AND occurred_at >= $2
+       COUNT(*) FILTER (WHERE shown),
+       COUNT(*) FILTER (WHERE clicked),
+       COUNT(*) FILTER (WHERE outcome IN ('load_failed', 'timeout', 'show_failed')),
+       COUNT(DISTINCT COALESCE(user_id::text, 'd:' || device_id)) FILTER (WHERE shown),
+       COUNT(*) FILTER (WHERE completed),
+       COUNT(*) FILTER (WHERE skipped)
+FROM app_ad_events
+WHERE appid = $1 AND format = 'splash' AND occurred_at >= $2
 GROUP BY day`, appID, since, timezone)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var date string
-		var shown, clicked, failed, users int64
-		if err := rows.Scan(&date, &shown, &clicked, &failed, &users); err != nil {
+		var shown, clicked, failed, users, completed, skipped int64
+		if err := rows.Scan(&date, &shown, &clicked, &failed, &users, &completed, &skipped); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		item := day(date)
 		item.Shown, item.Clicked, item.Failed, item.SplashUsers = shown, clicked, failed, users
+		item.Completed, item.Skipped = completed, skipped
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

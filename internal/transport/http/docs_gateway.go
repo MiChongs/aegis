@@ -150,6 +150,7 @@ func gatewayRequestModels() map[string]any {
 		// 广告服务策略
 		"adConsent":      AdConsentRequest{},
 		"splashAdEvents": AdSplashReportRequest{},
+		"adEvents":       AdEventReportRequest{},
 
 		// 崩溃报告
 		"crashReport": CrashReportRequest{},

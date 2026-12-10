@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"aegis/internal/domain/adevent"
 	"aegis/internal/domain/adpolicy"
 	vipdomain "aegis/internal/domain/vip"
 	pgrepo "aegis/internal/repository/postgres"
@@ -32,6 +33,8 @@ type AdPolicyService struct {
 	log      *zap.Logger
 	pg       *pgrepo.Repository
 	rewarded *RewardedAdService
+	// 广告事件：开屏记录与指标都在这里（docs/ad-metrics.md）。
+	events *AdEventService
 	// 选择变更后通知这个用户的其他在线设备、策略变更后通知应用下的全部在线客户端。为空时只是不推送。
 	userEvents UserEventPublisher
 	appEvents  AppEventPublisher
@@ -41,7 +44,7 @@ func NewAdPolicyService(log *zap.Logger, pg *pgrepo.Repository, rewarded *Reward
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &AdPolicyService{log: log, pg: pg, rewarded: rewarded}
+	return &AdPolicyService{log: log, pg: pg, rewarded: rewarded, events: NewAdEventService(log, pg, rewarded)}
 }
 
 // SetEventPublishers 接上实时推送。
@@ -206,42 +209,55 @@ func (s *AdPolicyService) ReportSplash(ctx context.Context, input adpolicy.Splas
 		return nil, apperrors.New(40000, http.StatusBadRequest,
 			"每次最多上报 "+strconv.Itoa(adpolicy.MaxSplashBatch)+" 条")
 	}
-	now := input.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	events := make([]adpolicy.SplashEvent, 0, len(input.Events))
-	seen := map[string]bool{}
+	// 老客户端的开屏记录换成广告事件的事实，与新接口走同一个判定与落库（app_ad_events）。
+	// 账号只能来自令牌，客户端只能声明「这条不属于当前账号」，不能把记录挂到别人头上。
+	events := make([]adevent.Input, 0, len(input.Events))
 	for _, item := range input.Events {
-		eventID := strings.TrimSpace(item.EventID)
-		status := strings.ToLower(strings.TrimSpace(item.Status))
-		if !adpolicy.ValidEventID(eventID) || !adpolicy.ValidSplashStatus(status) || seen[eventID] {
+		result, stage, loaded, shown, clicked, ok := adevent.FromSplashStatus(item.Status, item.ErrorCode)
+		if !ok {
 			continue
 		}
-		seen[eventID] = true
-		// 账号只能来自令牌，客户端只能声明「这条不属于当前账号」，不能把记录挂到别人头上。
-		userID := input.UserID
-		if item.Anonymous {
-			userID = 0
-		}
-		events = append(events, adpolicy.SplashEvent{
-			UserID:       userID,
-			EventID:      eventID,
-			PlacementID:  adpolicy.TruncateRunes(item.PlacementID, 64),
-			Status:       status,
-			ErrorCode:    adpolicy.TruncateRunes(item.ErrorCode, 64),
-			ErrorMessage: adpolicy.TruncateRunes(item.ErrorMessage, 256),
-			LoadMs:       clampAdMillis(item.LoadMs),
-			ShownMs:      clampAdMillis(item.ShownMs),
-			OccurredAt:   adpolicy.ClampOccurredAt(item.OccurredAt, now),
+		events = append(events, adevent.Input{
+			EventID:     item.EventID,
+			Format:      adevent.FormatSplash,
+			Scene:       adevent.SceneLaunch,
+			PlacementID: item.PlacementID,
+			Anonymous:   item.Anonymous,
+			Result:      result,
+			Stage:       stage,
+			Loaded:      loaded,
+			Shown:       shown,
+			Clicked:     clicked,
+			ErrorCode:   item.ErrorCode,
+			ErrorMsg:    item.ErrorMessage,
+			LoadMs:      item.LoadMs,
+			ShowMs:      item.ShownMs,
+			OccurredAt:  item.OccurredAt,
 		})
 	}
-	recorded, err := s.pg.RecordSplashEvents(ctx, input.AppID,
-		adpolicy.TruncateRunes(input.DeviceID, 128), adpolicy.TruncateRunes(input.ClientIP, 64), events)
+	result, err := s.events.Report(ctx, adevent.ReportInput{
+		AppID:       input.AppID,
+		TokenUserID: input.UserID,
+		Client: adevent.Client{
+			DeviceID:   input.DeviceID,
+			ClientIP:   input.ClientIP,
+			AppVersion: input.AppVersion,
+			Platform:   input.Platform,
+			OSVersion:  input.OSVersion,
+			Brand:      input.Brand,
+		},
+		Events:      events,
+		Now:         input.Now,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &adpolicy.SplashReportResult{Received: len(input.Events), Recorded: recorded}, nil
+	return &adpolicy.SplashReportResult{Received: len(input.Events), Recorded: result.Recorded}, nil
+}
+
+// Events 广告事件服务（与开屏上报共用一份）。
+func (s *AdPolicyService) Events() *AdEventService {
+	return s.events
 }
 
 // ── 管理端：记录与统计 ──
@@ -438,16 +454,4 @@ func fillAdPolicyTrend(trend []adpolicy.StatsDay, since time.Time, days int) []a
 		out = append(out, day)
 	}
 	return out
-}
-
-// clampAdMillis 客户端报来的耗时：负数归零，超过 10 分钟的按 10 分钟记（多半是时钟跳变）。
-func clampAdMillis(value int) int {
-	const limit = 10 * 60 * 1000
-	switch {
-	case value < 0:
-		return 0
-	case value > limit:
-		return limit
-	}
-	return value
 }

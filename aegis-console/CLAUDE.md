@@ -727,6 +727,8 @@ Shell 挂载 1.5s 后预热一次，面板打开时再兜底触发一次
 | `lib/api/rewarded-ad.ts` / `lib/rewarded-ad-hooks.ts` | 激励广告域 API 与 React Query hooks |
 | `components/apps/ad-policy/` | 广告服务区块：概览 / 用户 / 开屏 / 策略（见下节） |
 | `lib/api/ad-policy.ts` / `lib/ad-policy-hooks.ts` | 广告服务策略域 API 与 React Query hooks |
+| `components/apps/ad-metrics/` | 广告数据区块：概览 / 分组 / 明细（见下文「广告数据区块」） |
+| `lib/api/ad-metrics.ts` / `lib/ad-metrics-hooks.ts` | 广告数据域 API 与 React Query hooks |
 | `components/apps/crash-reports/` | 崩溃报告区块：单页列表 + 筛选 + 详情抽屉（见下节） |
 | `lib/api/crash-reports.ts` / `lib/crash-report-hooks.ts` | 崩溃报告域 API 与 React Query hooks |
 | `components/apps/points-store/` | 积分商城区块：概览 / 商品 / 兑换记录（见下节） |
@@ -1092,6 +1094,26 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 
 `configured: false` 表示应用没保存过策略，客户端此时按自己内置的默认策略处理，界面上如实显示「未配置」。
 判定与接口见 [docs/ad-policy.md](../docs/ad-policy.md)。
+
+## 广告数据区块（/apps/{appKey}?tab=ad-metrics）
+
+开屏与激励视频的每一次尝试一条广告事件，指标定义见 [docs/ad-metrics.md](../docs/ad-metrics.md)。
+
+| 文件 | 职责 |
+|---|---|
+| `components/apps/ad-metrics/app-ad-metrics-panel.tsx` | 骨架：概览 / 分组 / 明细三个视图共用的时间（今天、7/14/30/90 天或自选日期）、形式、是否登录与维度筛选标签 |
+| `components/apps/ad-metrics/ad-metrics-overview.tsx` | 核心指标与环比、漏斗、趋势（次数 / 比率 / 收益）、结局构成、展示时长与加载耗时分布、失败原因 |
+| `components/apps/ad-metrics/ad-metrics-breakdown.tsx` | 按九个维度分组，每组一整套指标；点一行把它加进筛选并回到概览 |
+| `components/apps/ad-metrics/ad-metrics-events.tsx` | 明细与可展开的事件表 `AdEventTable`（用户详情复用）：各步、错误、交易号与到账、账号来源 |
+| `components/apps/ad-metrics/ad-metrics-shared.tsx` | 结局与形式的标签配色、比率 / 金额 / 时长格式化、环比、筛选标签 |
+| `components/users/detail/user-ad-metrics-section.tsx` | 用户详情「广告」页签里的广告数据：三组指标、用过的设备、最近 20 次广告 |
+| `lib/api/ad-metrics.ts` / `lib/ad-metrics-hooks.ts` | 广告数据域 API 与 React Query hooks（只读） |
+
+三条约束：
+
+1. **比率只展示后端算好的**（`adevent.Compute`，0–1），前端不自己除：分母口径（请求不含无法发起、加载耗时不含预加载命中）只在后端写一次。
+2. **分日按浏览器时区**：请求带 `tz=browserTimeZone()`，趋势桶由后端按这个时区补齐。
+3. **空值不进筛选**：没报网络、没带版本的分组点了也筛不出来（空串会被 `buildQuery` 丢掉），这类行不可点。
 
 ## 崩溃报告区块（/apps/{appKey}?tab=crash-reports）
 

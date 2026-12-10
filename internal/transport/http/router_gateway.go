@@ -86,6 +86,7 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		// 带令牌时按账号回答，开屏记录也挂到账号上。
 		appGatewayOptional.GET("/ads/policy", h.AppAdPolicy)
 		appGatewayOptional.POST("/ads/splash/events", h.AppReportSplashAd)
+		appGatewayOptional.POST("/ads/events", h.AppReportAdEvents)
 		// 崩溃报告：用户在崩溃屏上逐份同意后上报，未登录也能发；带令牌时挂到账号上（docs/crash-reports.md）
 		appGatewayOptional.POST("/crash-reports", h.AppSubmitCrashReport)
 		// 远程控制：被控端可不登录登记本机；会话报告与举报「登录或仅设备」（docs/remote-control.md）

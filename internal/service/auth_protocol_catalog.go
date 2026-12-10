@@ -128,6 +128,9 @@ var gatewayOperations = []authprotocol.Operation{
 		Summary: "记录对广告服务的选择（同意 / 拒绝）；ifAbsent 时账号上已有选择则不覆盖"},
 	{Key: "splashAdEvents", Method: "POST", Path: "/ads/splash/events",
 		Summary: "上报开屏广告记录（shown / clicked / failed / timeout），带令牌时记到账号上"},
+	{Key: "adEvents", Method: "POST", Path: "/ads/events",
+		Summary: "上报广告事件（开屏与激励视频的每一次尝试：填充、展示、点击、播完、跳过、奖励、失败阶段与耗时），" +
+			"按记录自带的广告用户标识挂到发生时的账号上"},
 
 	// ── 崩溃报告 ──
 	//

@@ -924,6 +924,12 @@ func (s *RewardedAdService) AdUserToken(ctx context.Context, appID, userID int64
 	return s.userToken(ctx, appID, userID)
 }
 
+// ResolveAdUserToken 认出广告用户标识属于哪个用户（主键）；验不过签或认不出返回 0。
+// 广告事件靠它把记录挂到广告发生时的账号上（docs/ad-metrics.md「账号绑定」）。
+func (s *RewardedAdService) ResolveAdUserToken(ctx context.Context, appID int64, token string) int64 {
+	return s.parseUserToken(ctx, appID, strings.TrimSpace(token))
+}
+
 // SetPublicIDs 接上全进程共用的对外 ID 换算。
 func (s *RewardedAdService) SetPublicIDs(publicIDs *UserPublicIDs) {
 	s.publicIDs = publicIDs

@@ -62,6 +62,7 @@ import {
   type TimeRange,
   type Tone
 } from "./kit";
+import { UserAdMetricsSection } from "./user-ad-metrics-section";
 
 const SPLASH_LABEL: Record<string, string> = Object.fromEntries(SPLASH_STATUS_OPTIONS.map((item) => [item.value, item.label]));
 
@@ -70,6 +71,7 @@ const SPLASH_LABEL: Record<string, string> = Object.fromEntries(SPLASH_STATUS_OP
  *
  *   当前判定   选择、条款版本、会员免除与最终的服务模式（出自后端同一处判定，前端只展示结论）
  *   开屏统计   累计与今日
+ *   广告数据   开屏与激励视频的展示、正常播放、跳过、点击、到账、收益与最近的广告明细
  *   同意记录   每一次同意与撤回：在哪里、哪台设备、哪个 IP（分页、按设备搜索、导出）
  *   开屏记录   每一次开屏的结局（按结果、时间筛选，按设备 / 错误码搜索，导出）
  */
@@ -93,6 +95,7 @@ export function UserAdPolicyTab({ appKey, userId }: { appKey: string; userId: nu
         <ProfileOverview profile={profile} />
       )}
 
+      <UserAdMetricsSection appKey={appKey} userId={userId} />
       <ConsentLogSection appKey={appKey} userId={userId} />
       <SplashSection appKey={appKey} userId={userId} />
     </div>

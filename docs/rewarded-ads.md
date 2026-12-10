@@ -33,6 +33,12 @@
 日限额与冷却在**锁住用户行之后**判定，同一用户的两次结算因此串行，不会被并发穿透。
 `UNIQUE (appid, trans_id)` 是「一次观看只发一次」的最后一道保证。
 
+## 播放指标
+
+观看记录只回答「这次观看发没发奖」。每一次播放尝试（没填充、超时、跳过、播完、点击、拿到奖励）另由客户端上报一条广告事件，
+填充率、正常播放率、跳过率、奖励达成率、到账率（事件的 `transId` 对上这里的 `status = 'granted'`）在「广告数据」里看，
+见 [ad-metrics.md](ad-metrics.md)。
+
 ## 用户标识
 
 `/ads/rewarded` 下发的 `userId` 形如 `4829173056482917.1a2b3c4d5e6f7a8b`：对外用户 ID（与 `/me` 的 `id` 相同，见 [user-public-id.md](user-public-id.md)）+ HMAC 签名（密钥派生自 `SECURITY_MASTER_KEY`）。

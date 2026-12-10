@@ -522,6 +522,10 @@ func permissionTree() []PermissionNode {
 			menu("app.ad_policy", "广告服务", "shield-half", ScopeAppOnly,
 				appStd("app:ad_policy", "/ad-policy", false)...,
 			),
+			// 广告数据只读：指标看板、分组与明细都由客户端上报的广告事件算出，没有写操作。
+			menu("app.ad_metrics", "广告数据", "bar-chart", ScopeAppOnly,
+				act("app:ad_metrics:read", "查看", LegacyAppRead, routes(under(mRead, pApp+"/ad-metrics"))),
+			),
 			menu("app.account_deletion", "账号注销", "user-x", ScopeAppOnly,
 				act("app:user:deletion:execute", "立即执行", LegacyAppUserWrite,
 					routes(rt(mPost, pApp+"/account-deletion/requests/:requestId/execute")), danger()),
