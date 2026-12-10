@@ -306,6 +306,54 @@ func (s *ScriptSDK) recordEffect(effectType string, arguments any) {
 }
 
 // budget 在每次 SDK 调用前记账；超限直接终止脚本。
+// bindFiles aegis.files：函数自己的文件（app_function_files，docs/app-functions.md「函数文件」）。
+// get(name) 返回 { name, url, sha256, size, contentType, updatedAt }，没有这个文件时返回 null；list() 返回全部。
+// 只交地址不交内容：文件可以有十几 MB，脚本把地址交给客户端，客户端自己下载并按 sha256 校验。
+func (s *ScriptSDK) bindFiles(vm *goja.Runtime) *goja.Object {
+	object := vm.NewObject()
+	view := func(file functiondomain.File) map[string]any {
+		return map[string]any{
+			"name":        file.Name,
+			"url":         file.URL,
+			"sha256":      file.SHA256,
+			"size":        file.Size,
+			"contentType": file.ContentType,
+			"updatedAt":   file.UpdatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	_ = object.Set("get", func(call goja.FunctionCall) goja.Value {
+		s.budget(vm, false)
+		name := strings.TrimSpace(call.Argument(0).String())
+		if s.functionID <= 0 || name == "" || s.deps.PG == nil {
+			return goja.Null()
+		}
+		file, err := s.deps.PG.GetAppFunctionFile(s.ctx, s.appID, s.functionID, name)
+		if err != nil {
+			panic(vm.ToValue("读取函数文件失败"))
+		}
+		if file == nil {
+			return goja.Null()
+		}
+		return vm.ToValue(view(*file))
+	})
+	_ = object.Set("list", func(goja.FunctionCall) goja.Value {
+		s.budget(vm, false)
+		items := make([]any, 0)
+		if s.functionID <= 0 || s.deps.PG == nil {
+			return vm.ToValue(items)
+		}
+		files, err := s.deps.PG.ListAppFunctionFiles(s.ctx, s.appID, s.functionID)
+		if err != nil {
+			panic(vm.ToValue("读取函数文件失败"))
+		}
+		for _, file := range files {
+			items = append(items, view(file))
+		}
+		return vm.ToValue(items)
+	})
+	return object
+}
+
 func (s *ScriptSDK) budget(vm *goja.Runtime, mutation bool) {
 	s.calls++
 	if s.calls > maxSDKCalls {
@@ -406,6 +454,10 @@ func (s *ScriptSDK) bind(vm *goja.Runtime) error {
 		return err
 	}
 	if err := root.Set("config", vm.ToValue(s.config)); err != nil {
+		return err
+	}
+	// 函数自己的文件与 config 一样属于函数本身，只读，不需要能力声明。
+	if err := root.Set("files", s.bindFiles(vm)); err != nil {
 		return err
 	}
 

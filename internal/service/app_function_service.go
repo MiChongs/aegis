@@ -49,6 +49,7 @@ type AppFunctionService struct {
 	script     *AppFunctionScriptExecutor
 	http       *AppFunctionHTTPExecutor
 	sdk        ScriptSDKDeps
+	storage    *StorageService // 函数文件的对象存储（app_function_files.go）
 	concurrent sync.Map
 
 	// 触发器（app_function_triggers.go）

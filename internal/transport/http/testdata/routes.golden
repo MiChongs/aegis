@@ -27,6 +27,7 @@ DELETE	/api/admin/apps/:appkey/device-limit/users/:userId/ledger	AdminResetDevic
 DELETE	/api/admin/apps/:appkey/function-keys/:keyId	AdminRevokeAppFunctionKey
 DELETE	/api/admin/apps/:appkey/function-kv	AdminDeleteAppFunctionKV
 DELETE	/api/admin/apps/:appkey/functions/:functionName	AdminDeleteAppFunction
+DELETE	/api/admin/apps/:appkey/functions/:functionName/files/:fileName	AdminDeleteAppFunctionFile
 DELETE	/api/admin/apps/:appkey/functions/:functionName/triggers/:triggerId	AdminDeleteAppFunctionTrigger
 DELETE	/api/admin/apps/:appkey/functions/:functionName/versions/:version	AdminDeleteAppFunctionVersion
 DELETE	/api/admin/apps/:appkey/growth/rules/:ruleId	AdminDeleteGrowthRule
@@ -268,6 +269,7 @@ GET	/api/admin/apps/:appkey/function-overview	AdminAppFunctionOverview
 GET	/api/admin/apps/:appkey/function-triggers	AdminListAppTriggers
 GET	/api/admin/apps/:appkey/functions	AdminListAppFunctions
 GET	/api/admin/apps/:appkey/functions/:functionName	AdminGetAppFunction
+GET	/api/admin/apps/:appkey/functions/:functionName/files	AdminListAppFunctionFiles
 GET	/api/admin/apps/:appkey/functions/:functionName/invocations	AdminListAppFunctionInvocations
 GET	/api/admin/apps/:appkey/functions/:functionName/invocations/:invocationId	AdminGetAppFunctionInvocation
 GET	/api/admin/apps/:appkey/functions/:functionName/stats	AdminAppFunctionStats
@@ -1140,6 +1142,7 @@ POST	/api/admin/apps/:appkey/device-limit/users/:userId/remove	AdminRemoveDevice
 POST	/api/admin/apps/:appkey/function-keys	AdminCreateAppFunctionKey
 POST	/api/admin/apps/:appkey/functions	AdminCreateAppFunction
 POST	/api/admin/apps/:appkey/functions/:functionName/analyze	AdminAnalyzeAppFunction
+POST	/api/admin/apps/:appkey/functions/:functionName/files	AdminUploadAppFunctionFile
 POST	/api/admin/apps/:appkey/functions/:functionName/invocations/:invocationId/replay	AdminReplayAppFunctionInvocation
 POST	/api/admin/apps/:appkey/functions/:functionName/invoke	AdminInvokeAppFunction
 POST	/api/admin/apps/:appkey/functions/:functionName/test	AdminTestAppFunction

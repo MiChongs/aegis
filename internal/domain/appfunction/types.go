@@ -207,6 +207,25 @@ type KVEntry struct {
 	ExpiresAt *time.Time
 }
 
+// File 挂在函数下的一个只读文件（app_function_files）。脚本经 aegis.files 读到它的下载地址与摘要，
+// 文件内容由调用方自己下载；StorageRef 只在服务端用（替换、删除时清理对象），不交给脚本与控制台。
+type File struct {
+	Name        string    `json:"name"`
+	URL         string    `json:"url"`
+	SHA256      string    `json:"sha256"`
+	Size        int64     `json:"size"`
+	ContentType string    `json:"contentType"`
+	StorageRef  string    `json:"-"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// 函数文件的上限：单个文件、每个函数的文件数。
+const (
+	MaxFileBytes        = 16 << 20
+	MaxFilesPerFunction = 64
+)
+
 type Caller struct {
 	Type    string `json:"type"`
 	UserID  *int64 `json:"userId,omitempty"`

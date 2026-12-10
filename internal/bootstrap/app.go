@@ -594,6 +594,8 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	accountDeletionService.SetEventPublisher(realtimeService)
 	authService.SetAccountDeletion(accountDeletionService)
 	appFunctionService := service.NewAppFunctionService(log, pg, cfg.JWT.Secret)
+	// 函数文件（目录包、词表这类大于函数配置的数据）放对象存储
+	appFunctionService.SetStorage(storageService)
 	// AI 供应商通道（系统级 + 应用级，密钥加密落库）与 Agent 编排。
 	aiProviderService := service.NewAIProviderService(log, pg, cfg.Security.MasterKey)
 	aiAgentService := service.NewAIAgentService(log, pg, aiProviderService, appFunctionService)

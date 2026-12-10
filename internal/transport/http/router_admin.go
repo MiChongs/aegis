@@ -249,6 +249,10 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.DELETE("/apps/:appkey/functions/:functionName/triggers/:triggerId", h.AdminDeleteAppFunctionTrigger)
 		admin.POST("/apps/:appkey/functions/:functionName/triggers/:triggerId/fire", h.AdminFireAppFunctionTrigger)
 		admin.GET("/apps/:appkey/functions/:functionName/trigger-jobs", h.AdminListAppFunctionTriggerJobs)
+		// 函数文件：放对象存储的只读文件，脚本经 aegis.files 读到地址
+		admin.GET("/apps/:appkey/functions/:functionName/files", h.AdminListAppFunctionFiles)
+		admin.POST("/apps/:appkey/functions/:functionName/files", h.AdminUploadAppFunctionFile)
+		admin.DELETE("/apps/:appkey/functions/:functionName/files/:fileName", h.AdminDeleteAppFunctionFile)
 		admin.POST("/apps/:appkey/functions/:functionName/trigger-jobs/:jobId/retry", h.AdminRetryAppFunctionTriggerJob)
 		admin.GET("/apps/:appkey/functions/:functionName/invocations/:invocationId", h.AdminGetAppFunctionInvocation)
 		admin.POST("/apps/:appkey/functions/:functionName/invocations/:invocationId/replay", h.AdminReplayAppFunctionInvocation)

@@ -745,6 +745,27 @@ declare interface AegisConfig {
   [key: string]: any;
 }
 
+/** 挂在函数下的一个文件（控制台或管理端接口上传，放对象存储） */
+declare interface AegisFunctionFile {
+  name: string;
+  /** 永久下载地址，交给客户端自己下载 */
+  url: string;
+  /** 内容的 SHA-256（十六进制），客户端下载后据此校验 */
+  sha256: string;
+  size: number;
+  contentType: string;
+  /** ISO 8601 */
+  updatedAt: string;
+}
+
+/** 函数自己的文件，只读。比函数配置 32 KB 大的数据（目录包、词表）放这里，脚本只交地址不交内容 */
+declare interface AegisFiles {
+  /** 没有这个文件时返回 null */
+  get(name: string): AegisFunctionFile | null;
+  /** 全部文件，按名称排序 */
+  list(): AegisFunctionFile[];
+}
+
 // ── 沙箱里真实存在的标准全局 ────────────────────────────────────────
 // 这里没有的东西运行时就没有。document / window / setTimeout / require
 // 一个都不存在，编辑器会如实标红。
@@ -909,7 +930,9 @@ func SDKDeclarationWithInput(capabilityKeys []string, inputSchema json.RawMessag
   /** 解析 User-Agent 字符串 */
   ua: { parse(userAgent: string): AegisUserAgentInfo };
   /** 函数级配置，控制台上可改，改完立即生效、不需要发新版本 */
-  config: AegisConfig;`)
+  config: AegisConfig;
+  /** 函数自己的文件（只读）：大于函数配置的数据放这里，交出下载地址 */
+  files: AegisFiles;`)
 	for _, member := range members {
 		builder.WriteString("\n")
 		builder.WriteString(member)
