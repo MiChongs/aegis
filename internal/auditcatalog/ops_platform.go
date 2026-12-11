@@ -4,6 +4,7 @@ package auditcatalog
 func init() {
 	Register("platform",
 		View("GET /api/admin/dashboard", "查看控制台总览", ""),
+		View("GET /api/admin/dashboard/attention", "查看待处理", ""),
 		View("GET /api/admin/system/runtime", "查看运行状态", ""),
 
 		// 平台治理

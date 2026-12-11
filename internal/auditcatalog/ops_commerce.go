@@ -125,6 +125,12 @@ func init() {
 		View("GET /api/admin/apps/:appkey/ad-policy/splash-events", "查看开屏广告记录", ""),
 		View("GET /api/admin/apps/:appkey/ad-policy/stats", "查看广告服务统计", ""),
 
+		// 广告数据
+		View("GET /api/admin/apps/:appkey/ad-metrics/overview", "查看广告数据总览", ""),
+		View("GET /api/admin/apps/:appkey/ad-metrics/breakdown", "查看广告数据分组", ""),
+		View("GET /api/admin/apps/:appkey/ad-metrics/events", "查看广告事件", ""),
+		View("GET /api/admin/apps/:appkey/users/:userId/ad-metrics", "查看用户广告数据", "用户"),
+
 		// 积分商城
 		View("GET /api/admin/apps/:appkey/points-store/catalog", "查看积分商城目录", ""),
 		View("GET /api/admin/apps/:appkey/points-store/settings", "查看积分商城开关", ""),
