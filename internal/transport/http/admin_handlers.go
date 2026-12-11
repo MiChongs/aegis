@@ -41,6 +41,30 @@ func (h *Handler) AdminDashboard(c *gin.Context) {
 	response.Success(c, 200, "ok", data)
 }
 
+// AdminDashboardAttention 工作台「待处理」：各业务里等着当前管理员处理的队列。
+// app 只看一个应用（appKey），owned=true 只看自己创建的应用；每类队列按各自的处理权限裁剪。
+func (h *Handler) AdminDashboardAttention(c *gin.Context) {
+	session, ok := adminAccessSession(c)
+	if !ok || session == nil {
+		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
+		return
+	}
+	if h.dashboard == nil {
+		response.Error(c, http.StatusServiceUnavailable, 50001, "工作台服务未初始化")
+		return
+	}
+	filter := service.AttentionFilter{
+		AppKey: strings.TrimSpace(c.Query("app")),
+		Owned:  c.Query("owned") == "true",
+	}
+	data, err := h.dashboard.Attention(c.Request.Context(), session, filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "ok", data)
+}
+
 // AdminLDAPPublicConfig 返回 LDAP 是否启用（公开端点，登录页用）
 func (h *Handler) AdminLDAPPublicConfig(c *gin.Context) {
 	enabled := h.ldapSvc != nil && h.ldapSvc.IsEnabled()

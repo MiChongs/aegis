@@ -821,6 +821,8 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	}
 	// 工单系统：权限判定依赖 AdminService（Casbin），通知统一走 NotifyHub
 	ticketService := service.NewTicketService(log, pg, adminService, notifyHub, storageService)
+	// 工作台「待处理」：按生效权限算可见应用，工单与反馈沿用工单的可见范围，风控复核单问风控服务
+	dashboardService.SetAttentionDeps(adminService, ticketService, riskService)
 	if remoteService != nil {
 		remoteService.SetTickets(ticketService)
 	}

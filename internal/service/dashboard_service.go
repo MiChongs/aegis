@@ -7,6 +7,7 @@ import (
 	pgrepo "aegis/internal/repository/postgres"
 
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 )
 
 // AdminDashboard 管理员工作台数据
@@ -72,6 +73,11 @@ type DashboardStats struct {
 type DashboardService struct {
 	log *zap.Logger
 	pg  *pgrepo.Repository
+	// 待处理汇总（dashboard_attention.go）用到的服务，由 SetAttentionDeps 注入
+	admin           *AdminService
+	tickets         *TicketService
+	risk            *RiskService
+	attentionFlight singleflight.Group
 }
 
 // NewDashboardService 创建工作台服务

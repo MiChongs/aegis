@@ -91,6 +91,7 @@ graph TD
 | `internal/repository/` | Postgres / Redis / LegacyMySQL 数据访问 | [CLAUDE.md](internal/repository/CLAUDE.md) |
 | `internal/service/` | 所有业务逻辑服务 | [CLAUDE.md](internal/service/CLAUDE.md) |
 | `internal/transport/http/` | Gin 路由、Handler、DTO、OpenAPI | [CLAUDE.md](internal/transport/http/CLAUDE.md) |
+| **工作台待处理** | 概览页把各业务里等着管理员动手的 23 类队列（工单、反馈、短号、待履约订单、退款异常、商城发放与赠送审核、抽奖发奖、物品发放、推广审核、等级奖励、封禁申诉、注销审核、风控复核、崩溃问题、治理申诉与整改、角色申请、站点审核、部门邀请、组织审批）汇到一处：每类按「处理」权限点经生效权限集算可见应用，计数与目标页筛选同一口径，带按应用分布与最久的 5 条；一类取数失败只标记这一类 | [docs](docs/dashboard-attention.md) |
 | **平台治理** | 全站应用的冻结 / 封禁 / 限制（超管与平台管理员）；一次违规按案件办理：立案取证、整改通知（逾期自动升级）、处置（可预约）、申诉（多轮对话、部分通过、二级复审、处理时限）、结案记分与信用分、关注标签、异常信号、治理策略 | [docs](docs/platform-governance.md) |
 | `pkg/clientip/` | **真实客户端 IP**：受信代理网段 + 平台探测 + 转发链判定 | [docs](docs/client-ip.md) |
 | `pkg/egress/` | **出海代理网关**：域名后缀路由 + 多协议端点 + 健康检查 | [docs](docs/egress-gateway.md) |

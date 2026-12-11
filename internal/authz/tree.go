@@ -956,6 +956,7 @@ func permissionTree() []PermissionNode {
 var openRoutes = []RouteRule{
 	{Methods: readMethods, Pattern: pAdmin + "/mcp/*", Note: "自述接口，内容按调用者的权限与密钥范围裁剪"},
 	{Pattern: pAdmin + "/dashboard", Note: "任意已登录管理员可见，内容按身份裁剪"},
+	{Methods: readMethods, Pattern: pAdmin + "/dashboard/attention", Note: "待处理汇总，每类队列按各自的处理权限点裁剪（service/dashboard_attention.go）"},
 	{Pattern: pPlatform + "/catalog", Note: "状态/能力目录是编译进二进制的静态表"},
 	{Methods: readMethods, Pattern: pAdmin + "/tickets/categories/*"},
 	{Methods: readMethods, Pattern: pAdmin + "/tickets/groups/*"},

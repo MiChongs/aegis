@@ -125,6 +125,7 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 	admin.Use(middleware.AdminAccess(adminService, appService, governanceService))
 	admin.Use(middleware.AuditMiddleware(auditService))
 	admin.GET("/dashboard", h.AdminDashboard)
+	admin.GET("/dashboard/attention", h.AdminDashboardAttention)
 	{
 		admin.POST("/apps", h.CreateAdminApp)
 		admin.GET("/apps/:appkey", h.AdminApp)
