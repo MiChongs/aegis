@@ -1022,11 +1022,11 @@ func (s *PaymentService) applyVerifiedResult(ctx context.Context, order *payment
 	}
 	paidAmount := order.Amount
 	if result.Paid && result.Amount.IsPositive() && !result.Amount.Equal(order.Amount) {
-		// 付款页上付款人能改金额的渠道（爱发电自选金额）：多付照常结单，记下实付与差额。
+		// 付款页上付款人能改金额的渠道（爱发电自选金额）：多付照常结单，记下实付与差额，差额在履约后转入余额。
 		// 少付、或别的渠道金额对不上：不结单，标成待人工处理（不再自动查单），通知管理员一次。
 		if result.Amount.GreaterThan(order.Amount) && s.payerAdjustsAmount(method) {
 			_ = s.pg.CreatePaymentCallbackLog(ctx, order.AppID, &order.ID, method, callbackMethod, clientIP, result.RawData, "overpaid",
-				fmt.Sprintf("实付 %s 多于订单金额 %s（多付 %s），按已支付处理", result.Amount.StringFixed(2),
+				fmt.Sprintf("实付 %s 多于订单金额 %s（多付 %s），按已支付处理，多付部分转入余额", result.Amount.StringFixed(2),
 					order.Amount.StringFixed(2), result.Amount.Sub(order.Amount).StringFixed(2)))
 			paidAmount = result.Amount
 		} else {
@@ -1054,6 +1054,10 @@ func (s *PaymentService) applyVerifiedResult(ctx context.Context, order *payment
 				zap.String("orderNo", order.OrderNo), zap.Int64("orderId", order.ID), zap.Error(err))
 			// 返回错误让支付平台按其重试策略再次通知，直至履约成功
 			return nil, apperrors.New(50080, http.StatusInternalServerError, "订单履约处理失败，请稍后重试")
+		}
+		// 多付部分（爱发电自选金额最低 5 元）转入余额；失败由后台补转
+		if paidAmount.GreaterThan(order.Amount) {
+			s.creditOrderExcess(ctx, order.ID, order.OrderNo)
 		}
 		if firstTime {
 			// 凭证寄送与插件钩子都挂在「首次确认」上：回调会重复到达，
@@ -1438,6 +1442,8 @@ func (s *PaymentService) startReceiptCleaner() {
 					s.syncUnsettledOrders()
 					// 写清了用途却没履约的已付款订单（回调那次履约失败、用户再没查单）
 					s.retryPendingFulfillments()
+					// 多付了还没转入余额的已付款订单
+					s.creditPendingExcess()
 				}
 			}
 		}

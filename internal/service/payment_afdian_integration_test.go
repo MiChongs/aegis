@@ -3,14 +3,18 @@ package service
 import (
 	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	authdomain "aegis/internal/domain/auth"
 	paymentdomain "aegis/internal/domain/payment"
+	walletdomain "aegis/internal/domain/wallet"
 	pgrepo "aegis/internal/repository/postgres"
 
 	"github.com/go-resty/resty/v2"
+	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 )
 
@@ -191,6 +195,92 @@ VALUES ('afdian-super', 'x', '超级管理员', TRUE) RETURNING id`).Scan(&super
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM payment_callback_logs WHERE order_id = $1 AND verification_status = 'overpaid'`,
 		generous.ID).Scan(&overpaid); err != nil || overpaid != 1 {
 		t.Fatalf("多付应记一条 overpaid 回调日志，得到 %d %v", overpaid, err)
+	}
+	walletBalance := func() string {
+		t.Helper()
+		var balance string
+		if err := pool.QueryRow(ctx, `SELECT COALESCE((SELECT balance::text FROM user_wallets WHERE user_id = $1 AND appid = $2), '0')`,
+			userID, appID).Scan(&balance); err != nil {
+			t.Fatal(err)
+		}
+		return balance
+	}
+	excessTxns := func(orderNo string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM wallet_transactions WHERE idempotency_key = $1 AND type = 'recharge'`,
+			paymentdomain.ExcessIdempotencyPrefix+orderNo).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// 多付的 0.10 转入余额；重推不重复转入
+	if excessTxns(generous.OrderNo) != 1 || walletBalance() != "0.10" {
+		t.Fatalf("多付 0.10 应转入余额，流水 %d 条、余额 %s", excessTxns(generous.OrderNo), walletBalance())
+	}
+	if _, err := pay.HandleCallback(ctx, paymentdomain.MethodAfdian, afdianWebhook(more), "POST", "1.2.3.4"); err != nil {
+		t.Fatal(err)
+	}
+	pay.creditPendingExcess()
+	if excessTxns(generous.OrderNo) != 1 || walletBalance() != "0.10" {
+		t.Fatalf("重推与后台补转不应重复转入，流水 %d 条、余额 %s", excessTxns(generous.OrderNo), walletBalance())
+	}
+	if o := statusOf(first.OrderNo); excessTxns(o.OrderNo) != 0 {
+		t.Fatal("金额对得上的订单不应有多付转入")
+	}
+
+	// 1 元余额充值，爱发电最低付 5 元：本金 1 元按订单入账，多付 4 元转入余额，合计到账 5 元
+	_, recharge, err := pay.CreateOrder(ctx, session, "余额充值", "", "1.00", "", paymentdomain.MethodAfdian, "", "", "",
+		map[string]any{paymentdomain.MetaKeyPurpose: paymentdomain.PurposeWalletRecharge}, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	minimum := upstreamPaid("AF006", recharge.OrderNo, "5.00")
+	if _, err := pay.HandleCallback(ctx, paymentdomain.MethodAfdian, afdianWebhook(minimum), "POST", "1.2.3.4"); err != nil {
+		t.Fatalf("1 元充值付 5 元应照常结单，得到 %v", err)
+	}
+	if o := statusOf(recharge.OrderNo); o.Status != "paid" || o.FulfillmentStatus != paymentdomain.FulfillmentDone {
+		t.Fatalf("充值单应已支付并履约，得到 %+v", o)
+	}
+	if excessTxns(recharge.OrderNo) != 1 || walletBalance() != "5.10" {
+		t.Fatalf("充值 1 元付 5 元应到账 5 元（余额 0.10 + 5），得到余额 %s", walletBalance())
+	}
+
+	// 本功能上线前结单的多付订单：后台补转；客服已按多付金额补过余额的，迁移标成 manual 不再转入
+	legacyOrder := func(amount, paid string) *paymentdomain.Order {
+		t.Helper()
+		o := createOrder(amount)
+		if _, err := pool.Exec(ctx, `UPDATE payment_orders SET status = 'paid', paid_at = NOW() - INTERVAL '1 day',
+  paid_amount = $2::numeric WHERE id = $1`, o.ID, paid); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	owed := legacyOrder("1.00", "5.00")
+	compensated := legacyOrder("2.10", "5.00")
+	if _, err := pg.ApplyWalletChange(ctx, walletdomain.Change{UserID: userID, AppID: appID, Type: walletdomain.TxnTypeAdminAdjust,
+		Amount: decimal.RequireFromString("2.90"), Title: "管理员余额调整", Remark: "客诉补偿", Operator: "tester"}); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := os.ReadFile(filepath.Join("..", "..", "migrations", "postgres", "000199_payment_excess_to_wallet.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(migration)); err != nil {
+		t.Fatalf("迁移应可重复执行：%v", err)
+	}
+	pay.creditPendingExcess()
+	if excessTxns(owed.OrderNo) != 1 || excessTxns(compensated.OrderNo) != 0 {
+		t.Fatalf("历史多付应补转、已人工补偿的不转：%d %d", excessTxns(owed.OrderNo), excessTxns(compensated.OrderNo))
+	}
+	var compensatedStatus string
+	if err := pool.QueryRow(ctx, `SELECT excess_status FROM payment_orders WHERE id = $1`, compensated.ID).Scan(&compensatedStatus); err != nil ||
+		compensatedStatus != paymentdomain.ExcessManual {
+		t.Fatalf("已人工补偿的订单应标成 manual，得到 %q %v", compensatedStatus, err)
+	}
+	// 0.10 + 5 + 2.90（人工补偿）+ 4（补转）
+	if walletBalance() != "12.00" {
+		t.Fatalf("余额应为 12.00，得到 %s", walletBalance())
 	}
 	// 金额对得上的订单，实付记成订单金额
 	if o := statusOf(first.OrderNo); o.PaidAmount == nil || o.PaidAmount.StringFixed(2) != "29.90" {
