@@ -23,6 +23,13 @@ type payerAdjustableAmount interface {
 	PayerAdjustsAmount() bool
 }
 
+// payerMinimumAmount 可选能力：付款页有平台最低支付金额的渠道（爱发电自选金额最低 5 元）。
+// 订单金额低于它时付款人至少要付这么多，多付部分在结单后转入余额（payment_excess.go）；
+// 付款方式列表带上它，客户端据此提前告诉用户。返回 false 表示这份配置下没有这条限制。
+type payerMinimumAmount interface {
+	PayerMinimumAmount(configData map[string]any) (decimal.Decimal, bool)
+}
+
 // payerAdjustsAmount 这个渠道的付款人能不能改金额（能改时多付按已支付处理）。
 func (s *PaymentService) payerAdjustsAmount(method string) bool {
 	provider, ok := s.providers[method]

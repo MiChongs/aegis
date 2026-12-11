@@ -224,6 +224,11 @@ func buildUserPayMethods(
 			MinAmount:  configAmountString(config.ConfigData, "minAmount"),
 			MaxAmount:  configAmountString(config.ConfigData, "maxAmount"),
 		}
+		if floor, ok := provider.(payerMinimumAmount); ok {
+			if minimum, has := floor.PayerMinimumAmount(config.ConfigData); has {
+				base.PayerMinAmount = minimum.StringFixed(2)
+			}
+		}
 		isDefaultConfig := index == 0
 
 		router, routed := provider.(payTypeRouter)

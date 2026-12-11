@@ -65,6 +65,18 @@ func (p *afdianProvider) Name() string { return paymentdomain.MethodAfdian }
 // 多付按已支付处理，少付标成待人工处理（payment_review.go）。方案模式下能不能改月数未实测，多付同样按已支付处理。
 func (p *afdianProvider) PayerAdjustsAmount() bool { return true }
 
+// afdianCustomMinimum 爱发电自选金额的最低支付金额：1 元订单的付款人在爱发电实付都是 5.00（线上 2026-11-30 起二十余笔）。
+var afdianCustomMinimum = decimal.NewFromInt(5)
+
+// PayerMinimumAmount 自选金额模式下爱发电最低付 5 元；赞助方案模式按方案价格付款，没有这条限制。
+func (p *afdianProvider) PayerMinimumAmount(data map[string]any) (decimal.Decimal, bool) {
+	cfg, err := decodeAfdianConfig(data)
+	if err != nil || cfg.OrderMode != afdianModeCustom {
+		return decimal.Zero, false
+	}
+	return afdianCustomMinimum, true
+}
+
 func (p *afdianProvider) Describe() paymentdomain.ProviderMeta {
 	return finalizeMeta(paymentdomain.ProviderMeta{
 		Method:       paymentdomain.MethodAfdian,

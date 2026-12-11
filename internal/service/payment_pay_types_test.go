@@ -194,6 +194,45 @@ func TestBuildUserPayMethodsExpandsRoutedChannels(t *testing.T) {
 	}
 }
 
+// 爱发电自选金额最低付 5 元：付款方式带上 payerMinAmount，客户端据此提示多付部分转入余额；
+// 赞助方案按方案价格付款，没有这条限制；别的渠道也没有。
+func TestBuildUserPayMethodsCarriesPayerMinimum(t *testing.T) {
+	providers := testPayProviders()
+	afdian := newAfdianProvider(nil)
+	providers[afdian.Name()] = afdian
+	afdianData := func(mode string) map[string]any {
+		data := map[string]any{"userId": "u1", "token": "t1", "orderMode": mode}
+		if mode == afdianModePlan {
+			data["planMap"] = "29.90=plan-a"
+		}
+		return data
+	}
+	configs := []paymentdomain.Config{
+		{ID: 1, PaymentMethod: paymentdomain.MethodAfdian, ConfigName: "custom", Enabled: true, IsDefault: true,
+			ConfigData: afdianData(afdianModeCustom)},
+		{ID: 2, PaymentMethod: paymentdomain.MethodAfdian, ConfigName: "plan", Enabled: true,
+			ConfigData: afdianData(afdianModePlan)},
+		{ID: 3, PaymentMethod: paymentdomain.MethodEpay, ConfigName: "default", Enabled: true,
+			ConfigData: epayConfigData("alipay")},
+	}
+
+	result := buildUserPayMethods(providers, configs, paymentdomain.PurposeWalletRecharge, fixedCurrency)
+
+	got := map[string]string{}
+	for _, item := range result.Items {
+		got[item.Key] = item.PayerMinAmount
+	}
+	want := map[string]string{"afdian:custom:": "5.00", "afdian:plan:": "", "epay:default:alipay": ""}
+	if len(got) != len(want) {
+		t.Fatalf("付款方式 = %v，期望 %v", got, want)
+	}
+	for key, minimum := range want {
+		if value, ok := got[key]; !ok || value != minimum {
+			t.Fatalf("%s 的最低支付金额 = %q（存在 %v），期望 %q", key, value, ok, minimum)
+		}
+	}
+}
+
 func TestBuildUserPayMethodsSkipsUnusableConfigs(t *testing.T) {
 	configs := []paymentdomain.Config{
 		// 凭据不完整：下单必然失败，不列；它是默认配置，所以整张表没有默认项。

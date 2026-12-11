@@ -798,6 +798,9 @@ type UserPayMethod struct {
 	// MinAmount / MaxAmount 单笔限额（十进制字符串），空表示不限。
 	MinAmount string `json:"minAmount,omitempty"`
 	MaxAmount string `json:"maxAmount,omitempty"`
+	// PayerMinAmount 付款页上平台的最低支付金额（爱发电自选金额 5.00），空表示没有。
+	// 订单金额低于它时付款人至少付这么多，多付部分结单后转入余额。
+	PayerMinAmount string `json:"payerMinAmount,omitempty"`
 }
 
 // UserPayMethods GET /pay/methods 的响应。

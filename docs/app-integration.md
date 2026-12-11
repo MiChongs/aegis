@@ -226,6 +226,7 @@ val profile = client.me.profile()
       "currency": "CNY",
       "minAmount": "0.01",            // 单笔限额，缺省表示不限
       "maxAmount": "50000.00"
+      // "payerMinAmount": "5.00"     // 付款页最低支付金额（爱发电自选金额），见下文
     },
     { "key": "epay:default:wxpay", "type": "wxpay", "label": "微信支付", "isDefault": true, ... }
   ],
@@ -251,6 +252,9 @@ val profile = client.me.profile()
   否则取第一项）。订单的 `provider_type` 记的是**实际使用**的类型。
 - `minAmount` / `maxAmount` 是该渠道的单笔限额，超出时下单返回限额错误；客户端可以据此
   提前把不满足金额的项置灰。
+- `payerMinAmount` 是付款页上平台的最低支付金额（目前只有爱发电自选金额，`"5.00"`；缺省表示没有）。
+  订单金额低于它时照常下单，付款人在爱发电至少付这么多，订单按订单金额发货，多付部分结单后转入余额
+  （`docs/payment-review.md`）。客户端可以在这一项下面提示「最低支付 ¥5.00，多付 ¥4.00 转入余额」。
 
 官方 Kotlin SDK：`commerce.paymentMethods(purpose)`，下单 `commerce.createOrder(..., type, configName, paymentMethod = ...)`。
 

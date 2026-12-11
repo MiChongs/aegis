@@ -40,7 +40,9 @@
 - 仓储层 `CreditPaymentOrderExcess` 一个事务完成：锁订单行 → 判定状态 → 锁用户行 → 钱包入账 → 置 `credited`，
   锁序 orders → users → wallets 与履约、余额付款一致。
 - 迁移 000199 把「付款之后管理员给这个用户加过余额、金额正好等于多付部分」的已付款订单标成 `manual`，
-  客服上线前按单补过的 4 元（`admin_adjust`）不会再转一次。
+  客服上线前按单补过的 4 元（`admin_adjust`）不会再转一次。2026-12-11 上线时标了 4 笔 `manual`，补转 29 笔共 82.22 元。
+- 付款前提示：渠道实现可选能力 `payerMinimumAmount`（爱发电自选金额模式返回 5.00，赞助方案模式没有），
+  `GET /pay/methods` 的这一项带 `payerMinAmount`，App 在付款方式行下面写明「最低支付 ¥5.00，多付 ¥4.00 转入余额」。
 
 ## 字段
 
