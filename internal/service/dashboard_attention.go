@@ -504,6 +504,9 @@ func (s *DashboardService) collectSource(ctx context.Context, src pgrepo.Attenti
 }
 
 // collectTickets 工单 / 反馈的待受理：计数取服务台应用栏的同一份汇总，预览取收件箱「待受理」视图最早的几条。
+//
+// 紧急数只数待受理里已超时的：应用汇总的 overdue 含处理中与等待中的单，拿它配待受理的条数会出现「17 项、超时 30」。
+// 条件与收件箱「已超时」视图相同（OverdueOnly），只是状态限定为待受理。
 func (s *DashboardService) collectTickets(ctx context.Context, access *admindomain.AccessContext, kind string, narrow []int64, filter AttentionFilter, q *AttentionQueue) error {
 	excludeProposals := kind == ticketdomain.KindFeedback
 	summaries, err := s.tickets.AppSummaries(ctx, access, kind, excludeProposals)
@@ -517,17 +520,29 @@ func (s *DashboardService) collectTickets(ctx context.Context, access *admindoma
 		}
 		unassigned += item.Unassigned
 		mine += item.Mine
-		q.Urgent += item.Overdue
 		if item.Unaccepted == 0 {
 			continue
 		}
 		q.Count += item.Unaccepted
-		q.Apps = append(q.Apps, AttentionApp{AppID: item.AppID, AppKey: item.AppKey, Name: item.AppName, Count: item.Unaccepted, Urgent: item.Overdue})
+		q.Apps = append(q.Apps, AttentionApp{AppID: item.AppID, AppKey: item.AppKey, Name: item.AppName, Count: item.Unaccepted})
 	}
 	q.Facets = map[string]int64{"unassigned": unassigned, "mine": mine}
 	if q.Count == 0 {
 		return nil
 	}
+	for i := range q.Apps {
+		appID := q.Apps[i].AppID
+		overdue, err := s.tickets.List(ctx, access, ticketdomain.ListQuery{
+			AppID: &appID, Kind: kind, Statuses: []string{ticketdomain.StatusOpen}, OverdueOnly: true,
+			Page: 1, Limit: 1, ExcludeProposals: excludeProposals,
+		})
+		if err != nil {
+			return err
+		}
+		q.Apps[i].Urgent = overdue.Total
+		q.Urgent += overdue.Total
+	}
+	now := time.Now()
 	query := ticketdomain.ListQuery{
 		Kind: kind, Statuses: []string{ticketdomain.StatusOpen}, SortBy: "created", SortDir: "asc",
 		Page: 1, Limit: attentionItemLimit, ExcludeProposals: excludeProposals,
@@ -549,10 +564,18 @@ func (s *DashboardService) collectTickets(ctx context.Context, access *admindoma
 		q.Items = append(q.Items, AttentionItem{
 			ID: strconv.FormatInt(item.ID, 10), AppID: item.AppID, Title: item.Title,
 			Subtitle: strings.TrimSpace(item.TicketNo + " · " + item.RequesterName), At: item.CreatedAt,
-			DueAt: item.FirstResponseDueAt, Urgent: item.SLAState == ticketdomain.SLABreached,
+			DueAt: item.FirstResponseDueAt, Urgent: ticketOverdue(item, now),
 		})
 	}
 	return nil
+}
+
+// ticketOverdue 与仓储层 ticketOverdueCondition 同一判据：首次响应或解决的时限已过且还没做到。
+func ticketOverdue(item ticketdomain.Ticket, now time.Time) bool {
+	if item.FirstRespondedAt == nil && item.FirstResponseDueAt != nil && item.FirstResponseDueAt.Before(now) {
+		return true
+	}
+	return item.ResolvedAt == nil && item.ResolveDueAt != nil && item.ResolveDueAt.Before(now)
 }
 
 // collectApprovals 待我审批的组织审批实例。

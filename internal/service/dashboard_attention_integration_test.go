@@ -124,6 +124,8 @@ VALUES ($1, $2, $3, 'admin', $4, 'x', $1, $5) RETURNING id`, no, kind, appA, adm
 	ticket("ZZATT-T3", "feedback", "processing", false)
 	ticket("ZZATT-T4", "feedback", "open", true)
 	ticket("ZZATT-T5", "ticket", "open", false)
+	// 首次响应已超时：一张待受理、一张处理中；紧急数只算待受理的那张
+	exec(`UPDATE tickets SET first_response_due_at = NOW() - INTERVAL '1 hour' WHERE ticket_no IN ('ZZATT-T1', 'ZZATT-T3')`)
 
 	svc := NewDashboardService(zap.NewNop(), repo)
 	svc.SetAttentionDeps(nil, NewTicketService(zap.NewNop(), repo, nil, nil, nil), nil)
@@ -142,6 +144,9 @@ VALUES ($1, $2, $3, 'admin', $4, 'x', $1, $5) RETURNING id`, no, kind, appA, adm
 
 	if q := queues["feedback_open"]; q.Count != 2 || len(q.Items) != 2 || q.Items[0].Title != "ZZATT-T1" || q.Facets["unassigned"] != 3 {
 		t.Fatalf("反馈待受理应为 2 条（不含处理中与提议），未指派 3 条：%+v", q)
+	}
+	if q := queues["feedback_open"]; q.Urgent != 1 || q.Apps[0].Urgent != 1 || !q.Items[0].Urgent || q.Items[1].Urgent {
+		t.Fatalf("反馈紧急数只算待受理里超时的 1 条（处理中的超时单不算）：%+v", q)
 	}
 	if q := queues["ticket_open"]; q.Count != 1 || len(q.Apps) != 1 || q.Apps[0].AppKey != "zzatta" {
 		t.Fatalf("工单待受理：%+v", q)

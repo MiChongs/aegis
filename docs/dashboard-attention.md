@@ -35,7 +35,7 @@ flowchart LR
 
 | 分组 | key | 队列 | 计数口径 | 紧急 | 处理权限 |
 |---|---|---|---|---|---|
-| 服务台 | `ticket_open` | 工单待受理 | `kind=ticket` 且 `status=open`，工单可见范围 | 时效已超时（未结单中） | 工单可见范围 |
+| 服务台 | `ticket_open` | 工单待受理 | `kind=ticket` 且 `status=open`，工单可见范围 | 待受理里时效已超时的（与收件箱「已超时」同一条件；应用汇总的 overdue 含处理中的单，不能拿来配待受理的条数） | 工单可见范围 |
 | | `feedback_open` | 意见反馈待受理 | `kind=feedback` 且 `status=open`，不含新功能提议 | 同上 | 同上 |
 | | `number_application` | 短号申请 | `pending` 且未过期 | — | `app:number:grant` |
 | 交易 | `order_unfulfilled` | 已付款待履约 | 订单台「待履约」同一条件 | 付款超过 30 分钟（后台每 2 分钟自动补发，超过说明没补上） | `payment:write` |
