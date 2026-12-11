@@ -799,14 +799,15 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 
 后端 `GET /api/admin/dashboard/attention`（队列目录、计数口径与权限见 [docs/dashboard-attention.md](../docs/dashboard-attention.md)）。
 卡片在概览右列第一格，与左边的趋势同高；完整内容在右侧面板「全部待处理」。
+界面以设计样稿为准（claude.ai artifact `KEfnznXSyi45NUt7V2EFRS`，三块画板：桌面卡片、全部待处理面板、手机宽度），改样式前先对照样稿。
 
 | 文件 | 职责 |
 |---|---|
-| `attention-card.tsx` | 卡片：标题行（总数与紧急数、应用范围、刷新、全部）→ 最先处理 → 分组胶囊 → 队列行（展开看最久的 3 条与按应用分布）→ 安全提醒 |
-| `attention-sheet.tsx` | 全部待处理：左边分组导航（窄屏变一行胶囊），右边每类一张卡（按应用分布表 + 最久的 5 条） |
-| `attention-catalog.ts` | 队列目录：名称、图标、紧急标签、补充说明、队列与单条的跳转地址 |
-| `attention-kit.tsx` | 等待时长、排序、挑「最先处理」、应用首字色块叠放、安全提醒条 |
-| `attention-filter.tsx` | 应用范围菜单（全部应用 / 我创建的应用 / 单个应用），卡片与面板共用 |
+| `attention-card.tsx` | 卡片：标题行（总数与超时数、应用范围、刷新、全部；手机只留「全部」）→ 最先处理 → 分组胶囊（手机横向滚动）→ 队列行 → 安全提醒。桌面点整行展开最久的 3 条与按应用分布，默认展开第一行；手机点行直接去处理页 |
+| `attention-sheet.tsx` | 全部待处理：左边分组导航（跟随滚动高亮，窄屏变一行胶囊），右边每类一张卡（按应用分布表 + 等得最久的几条）；顶栏「我创建的应用」开关与应用菜单 |
+| `attention-catalog.ts` | 队列目录：名称、紧急标签、补充说明、队列与单条的跳转地址；分组的名称、色调与图标首字（服、交、发、安、平） |
+| `attention-kit.tsx` | 等待时长、「最先处理」的超时说明、排序、挑「最先处理」、分组首字图标、应用首字色块叠放、安全提醒条 |
+| `attention-filter.tsx` | 应用范围菜单（全部应用 / 我创建的应用 / 单个应用）与「我创建的应用」开关按钮，卡片与面板共用 |
 | `lib/api/attention.ts` / `lib/attention-hooks.ts` | 接口、查询钩子、深链参数钩子 `useDeepLinkParam` / `useDeepLinkText` |
 
 五条约束：
@@ -816,7 +817,7 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
    取值不在白名单里的参数直接忽略。
 2. **列表不撑高卡片。** 桌面上队列列表带 `contain: size` 并 `flex-1` 填满卡片剩余高度，卡片高度由同一行的趋势决定；
    手机上列表限高 28rem 自己滚动。骨架只在首次加载时出现（`AutoSkeleton` 会多包几层，包住真实内容会断开高度链）。
-3. **渲染里不读时钟。** 等待时长按查询的 `dataUpdatedAt` 算，`formatWaited` / `formatDue` 的 `now` 必传。
+3. **渲染里不读时钟。** 等待时长按查询的 `dataUpdatedAt` 算，`formatWaited` / `urgencyText` 的 `now` 必传。
 4. **刷新靠实时事件。** `ticket.*`、`admin.notification.created`、部门邀请事件到达时 `realtime-provider.tsx` 失效 `admin-attention`；
    查询 `staleTime: 0`，从目标页处理完回到概览立刻重新取数；60 秒轮询只是断线兜底。
 5. **安全提醒不计入总数**，只在超管且不限应用时出现。

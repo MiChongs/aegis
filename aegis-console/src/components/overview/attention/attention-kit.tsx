@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AppMark } from "@/components/service-desk/desk-app-rail";
-import { TonalIcon } from "@/components/apps/detail/app-detail-kit";
+import { TONE_PLATE } from "@/components/apps/detail/app-detail-kit";
 import type { AttentionAlert, AttentionApp, AttentionItem, AttentionQueue } from "@/lib/api/attention";
 import { parseInstant } from "@/lib/datetime";
 import { cn } from "@/lib/utils";
@@ -19,15 +19,17 @@ export function formatWaited(at: string | null | undefined, now: number) {
   return `${Math.floor(minutes / 1440)} 天`;
 }
 
-/** 截止还剩多久；已过期返回「已逾期」 */
-export function formatDue(due: string | null | undefined, now: number) {
-  const date = parseInstant(due);
-  if (!date) return "";
-  const minutes = Math.floor((date.getTime() - now) / 60000);
-  if (minutes < 0) return "已逾期";
-  if (minutes < 60) return `${Math.max(1, minutes)} 分钟后截止`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时后截止`;
-  return `${Math.floor(minutes / 1440)} 天后截止`;
+/**
+ * 「最先处理」第二行的时长：截止时间已过的写超时多久（工单与反馈的截止是首次响应时限），
+ * 其余写等了多久。
+ */
+export function urgencyText(queue: AttentionQueue, item: AttentionItem, now: number) {
+  const due = parseInstant(item.dueAt);
+  if (due && due.getTime() < now) {
+    const prefix = queue.key === "ticket_open" || queue.key === "feedback_open" ? "首次响应已超时" : "已超时";
+    return `${prefix} ${formatWaited(item.dueAt, now)}`;
+  }
+  return `已等 ${formatWaited(item.at, now)}`;
 }
 
 /**
@@ -58,11 +60,14 @@ export function pickFirst(queues: AttentionQueue[]): { queue: AttentionQueue; it
   return best ? { queue: best.queue, item: best.item } : null;
 }
 
-/** 队列图标：分组色调 + 队列图标 */
-export function QueueIcon({ queue, size = "sm" }: { queue: AttentionQueue; size?: "sm" | "default" }) {
-  const meta = queueMeta(queue.key);
-  if (!meta) return null;
-  return <TonalIcon icon={meta.icon} tone={groupMeta(queue.group).tone} size={size} />;
+/** 队列图标：分组色调底 + 分组首字（服、交、发、安、平） */
+export function QueueIcon({ queue }: { queue: AttentionQueue }) {
+  const group = groupMeta(queue.group);
+  return (
+    <span aria-hidden className={cn("grid size-7 shrink-0 place-items-center rounded-[7px] text-xs font-semibold", TONE_PLATE[group.tone])}>
+      {group.glyph}
+    </span>
+  );
 }
 
 /** 涉及的应用：最多叠三个首字色块，多出来的写「+N」 */

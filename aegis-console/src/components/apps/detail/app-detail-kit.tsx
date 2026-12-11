@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 export type KitTone = "primary" | "emerald" | "amber" | "sky" | "violet" | "rose" | "muted";
 
-const TONE_PLATE: Record<KitTone, string> = {
+export const TONE_PLATE: Record<KitTone, string> = {
   primary: "bg-primary/10 text-primary",
   emerald: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
   amber: "bg-amber-500/12 text-amber-600 dark:text-amber-400",

@@ -76,4 +76,4 @@ flowchart LR
 2. 计数条件与目标页的筛选写成同一口径；目标页的筛选是仓储层常量时导出来共用。
 3. 看执行计划：大表上的待处理条件要有部分索引（`000197` 崩溃、`000198` 待履约订单）。部分索引用 `CONCURRENTLY` 建，一个迁移文件只放一句。
 4. `dashboard_attention_integration_test.go` 会对每一项在「全部应用」与「指定应用」两种范围下各跑一遍计数与预览。
-5. 控制台在 `components/overview/attention/attention-catalog.ts` 补名称、图标、紧急标签与跳转。
+5. 控制台在 `components/overview/attention/attention-catalog.ts` 补名称、紧急标签与跳转（图标按分组取，不用单独配）。
