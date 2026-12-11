@@ -166,9 +166,11 @@ export const CLOUD_SYNC_DOMAINS: Array<{ key: string; name: string }> = [
   { key: "video", name: "影视" },
   { key: "anime", name: "番剧" },
   { key: "drama", name: "短剧" },
+  { key: "live", name: "聚合直播" },
   { key: "novel", name: "小说" },
   { key: "audiobook", name: "听书" },
   { key: "comic", name: "漫画" },
+  { key: "notes", name: "便签" },
   { key: "app", name: "应用" }
 ];
 
@@ -183,12 +185,17 @@ export const CLOUD_SYNC_COLLECTIONS: Array<{ key: string; name: string; domain: 
   { key: "anime.follows", name: "追番", domain: "anime", kind: "library" },
   { key: "drama.history", name: "短剧观看记录", domain: "drama", kind: "history" },
   { key: "drama.follows", name: "追剧", domain: "drama", kind: "library" },
+  { key: "live.history", name: "直播观看记录", domain: "live", kind: "history" },
+  { key: "live.follows", name: "关注的直播间", domain: "live", kind: "library" },
   { key: "novel.history", name: "阅读记录", domain: "novel", kind: "history" },
   { key: "novel.bookshelf", name: "书架", domain: "novel", kind: "library" },
   { key: "audiobook.history", name: "收听记录", domain: "audiobook", kind: "history" },
   { key: "audiobook.shelf", name: "听书书架", domain: "audiobook", kind: "library" },
   { key: "comic.history", name: "漫画阅读记录", domain: "comic", kind: "history" },
   { key: "comic.shelf", name: "漫画书架", domain: "comic", kind: "library" },
+  { key: "notes.items", name: "便签", domain: "notes", kind: "library" },
+  { key: "notes.folders", name: "便签文件夹", domain: "notes", kind: "library" },
+  { key: "notes.chunks", name: "便签长文分段", domain: "notes", kind: "library" },
   { key: "app.favorites", name: "收藏的工具", domain: "app", kind: "library" },
   { key: "app.settings", name: "偏好设置", domain: "app", kind: "state" }
 ];

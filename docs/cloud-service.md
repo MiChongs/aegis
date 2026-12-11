@@ -161,6 +161,8 @@ syncId(key) = key                       当 key 匹配 ^[\x21-\x7e]{1,120}$
 | `video.favorites` / `anime.follows` | `workKey` | 同上 `record` |
 | `drama.history` | `Drama.workKey`（规范化剧名） | `drama{source,id,title,cover,…}`、`episodeIndex`、`episodeCount`、`positionMs`、`durationMs` |
 | `drama.follows` | `Drama.workKey` | `drama{…}`、`seenEpisodes`、`latestEpisodes`、`followedAt` |
+| `live.follows` | `平台:房间号`（`huya:660000`） | `platform`（`bilibili` `huya` `douyu` `douyin` `kuaishou` `yy`）、`roomId`、`anchor`、`avatar`、`area`、`addedAt`；展示字段 `title` 是主播名，`cover` 是头像。不记直播标题、封面、在线人数与开播状态（每次刷新都变） |
+| `live.history` | 同上 | 同上，另有 `liveTitle`（看的时候的直播标题）、`watchedAt` |
 | `novel.bookshelf` | `书名 + "\n" + 作者` | `name`、`author`、`bookUrl`、`origin`（书源地址）、`originName`、`cover`、`kind`、`durChapterIndex`、`durChapterTitle`、`durChapterPos`、`durChapterTime`、`totalChapterNum`、`latestChapterTitle`、`group` |
 | `novel.history` | 同上 | 同上（不在书架上的阅读记录） |
 | `audiobook.shelf` / `audiobook.history` | `AudioBook.key`（`source:id`） | `book{…}`（原样的书 JSON）、`lastChapterId`、`lastChapterTitle`、`lastChapterIndex`、`lastPositionMs`、`lastDurationMs`、`chapterCount`、`speed`、`favoritedAt`、`lastPlayedAt` |
