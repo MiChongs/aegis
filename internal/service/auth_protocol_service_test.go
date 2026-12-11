@@ -244,6 +244,36 @@ func TestOpenTransportRequestPayloadRoundTripAndAADBinding(t *testing.T) {
 	if _, _, _, err := openTransportRequestPayload(serverShared, meta.AppKey, tampered, nonce, encoded); err == nil {
 		t.Fatal("ciphertext must not authenticate for a different route")
 	}
+
+	// 旧版 Kotlin SDK：AAD 里的时间比头里早一两秒（加密与签名各取一次时间、中间跨了整秒）。
+	lagged := meta
+	lagged.Timestamp = "1716175202"
+	plaintext, laggedKey, laggedAAD, err := openTransportRequestPayload(serverShared, meta.AppKey, lagged, nonce, encoded)
+	if err != nil {
+		t.Fatalf("payload sealed two seconds before the header timestamp must open: %v", err)
+	}
+	if string(plaintext) != string(expected) || string(laggedKey) != string(clientKey) || string(laggedAAD) != string(aad) {
+		t.Fatal("lagged timestamp must recover the client's own key and AAD, so the response opens on the client")
+	}
+	// 只放宽「AAD 比头里早」，而且至多 sealedTimestampLagSeconds 秒。
+	for _, header := range []string{"1716175199", "1716175206"} {
+		shifted := meta
+		shifted.Timestamp = header
+		if _, _, _, err := openTransportRequestPayload(serverShared, meta.AppKey, shifted, nonce, encoded); err == nil {
+			t.Fatalf("header timestamp %s must not open a payload sealed at 1716175200", header)
+		}
+	}
+}
+
+func TestSealedTimestampCandidates(t *testing.T) {
+	got := sealedTimestampCandidates("1716175200")
+	want := []string{"1716175200", "1716175199", "1716175198", "1716175197", "1716175196", "1716175195"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("candidates = %v, want %v", got, want)
+	}
+	if got := sealedTimestampCandidates("not-a-number"); len(got) != 1 || got[0] != "not-a-number" {
+		t.Fatalf("non-numeric timestamp must only try itself, got %v", got)
+	}
 }
 
 func TestSealResponseCanOnlyOpenWithBoundAAD(t *testing.T) {

@@ -18,17 +18,17 @@ import java.util.concurrent.atomic.AtomicLong
  * 「还没签成功」时拿到服务端时间的地方 —— 拉一次就把偏移量记下来，
  * 之后所有请求都用校准后的时间戳，设备时钟错得再离谱也不影响。
  */
-class AegisClock {
+class AegisClock(private val nowMillis: () -> Long = System::currentTimeMillis) {
     private val offsetSeconds = AtomicLong(0)
 
     /** 用一次 /config 的 serverTime 校准。 */
     fun calibrate(serverUnixSeconds: Long) {
         if (serverUnixSeconds > 0) {
-            offsetSeconds.set(serverUnixSeconds - System.currentTimeMillis() / 1000)
+            offsetSeconds.set(serverUnixSeconds - nowMillis() / 1000)
         }
     }
 
-    fun nowSeconds(): Long = System.currentTimeMillis() / 1000 + offsetSeconds.get()
+    fun nowSeconds(): Long = nowMillis() / 1000 + offsetSeconds.get()
 
     /** 当前记录的偏移量（秒），排查用。 */
     fun skewSeconds(): Long = offsetSeconds.get()
@@ -85,16 +85,18 @@ internal class AegisTransportInterceptor(
     // ── signed ────────────────────────────────────────────────────────
 
     /**
-     * 追加签名三件套。[presetNonce] 由 sealed 档传入 —— 那一档的 nonce
-     * 同时充当 XChaCha20 的 24 字节 nonce，两处必须是同一个值。
+     * 追加签名三件套。[presetNonce] 与 [presetTimestamp] 由 sealed 档传入 —— 那一档的 nonce
+     * 同时充当 XChaCha20 的 24 字节 nonce，时间戳拼在载荷的 AAD 里；服务端按请求头里的这两个值
+     * 重拼 AAD，所以必须与加密时用的是同一个值。签名时重新取时间，加密到签名之间一跨整秒
+     * （大请求体加密慢，跨秒更常见），头里的时间戳就和 AAD 差一秒，签名照样通过、解密却一律 40077。
      */
-    private fun sign(request: Request, config: AegisConfig, presetNonce: String?): Request {
+    private fun sign(request: Request, config: AegisConfig, presetNonce: String?, presetTimestamp: String? = null): Request {
         val secret = appSecret
             ?: throw AegisException.transport(
                 "当前应用处于 ${config.security.level} 档，必须提供 appSecret。" +
                     "appSecret 是真正的密钥，只能放在自己的服务端；移动端 / 前端请留在 standard 档。"
             )
-        val timestamp = clock.nowSeconds().toString()
+        val timestamp = presetTimestamp ?: clock.nowSeconds().toString()
         val nonce = presetNonce ?: AegisCrypto.randomNonce()
         val body = request.bodyBytes()
         val canonical = AegisCanonical.signatureCanonical(
@@ -176,8 +178,8 @@ internal class AegisTransportInterceptor(
         }
 
         // 签的是最终发出去的字节：sealed 档签的就是那串密文，
-        // 以及包含密文的那个 query。
-        val response = chain.proceed(sign(builder.build(), config, nonceB64))
+        // 以及包含密文的那个 query。时间戳沿用拼进 AAD 的那一个。
+        val response = chain.proceed(sign(builder.build(), config, nonceB64, timestamp))
         return openResponse(response, requestKey, serverKey.keyId, nonceB64, spec)
     }
 

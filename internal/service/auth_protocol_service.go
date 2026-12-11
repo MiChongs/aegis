@@ -535,28 +535,52 @@ func (s *AuthProtocolService) OpenRequest(ctx context.Context, meta authprotocol
 	}, nil
 }
 
+// sealedTimestampLagSeconds 兼容旧版 Kotlin SDK：它加密时取一次时间拼进 AAD，签名时又取一次写进
+// X-Aegis-Timestamp，两次之间跨过整秒（请求体越大、加密越慢越常见）头里的时间就比 AAD 晚一两秒，
+// 按头里的时间重拼 AAD 解不开。按头里的时间解不开时，再依次试早 1 到这么多秒的时间。
+// 只放宽「AAD 里的时间比头里早几秒」：密钥、nonce 与其余 AAD 字段照样要对上，防重放仍按头里的时间与 nonce。
+const sealedTimestampLagSeconds = 5
+
 func openTransportRequestPayload(shared []byte, appKey string, meta authprotocol.RequestMetadata, nonce, encodedCiphertext []byte) ([]byte, []byte, []byte, error) {
-	aad := transportRequestAAD(meta)
-	key, err := deriveTransportKey(shared, appKey, meta.KeyID, aad)
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	ciphertext, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(encodedCiphertext)))
 	if err != nil {
 		return nil, nil, nil, apperrors.New(40076, http.StatusBadRequest, "加密载荷格式无效")
 	}
-	aead, err := chacha20poly1305.NewX(key)
+	for _, candidate := range sealedTimestampCandidates(meta.Timestamp) {
+		attempt := meta
+		attempt.Timestamp = candidate
+		aad := transportRequestAAD(attempt)
+		key, err := deriveTransportKey(shared, appKey, meta.KeyID, aad)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		aead, err := chacha20poly1305.NewX(key)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		plaintext, err := aead.Open(nil, nonce, ciphertext, aad)
+		if err != nil {
+			continue
+		}
+		if err := validateSealedPlaintext(meta, plaintext); err != nil {
+			return nil, nil, nil, err
+		}
+		return plaintext, key, aad, nil
+	}
+	return nil, nil, nil, apperrors.New(40077, http.StatusBadRequest, "加密载荷认证失败")
+}
+
+// sealedTimestampCandidates 头里的时间排第一，其后是早 1 到 sealedTimestampLagSeconds 秒；不是整数时只有它自己。
+func sealedTimestampCandidates(header string) []string {
+	candidates := []string{header}
+	seconds, err := strconv.ParseInt(strings.TrimSpace(header), 10, 64)
 	if err != nil {
-		return nil, nil, nil, err
+		return candidates
 	}
-	plaintext, err := aead.Open(nil, nonce, ciphertext, aad)
-	if err != nil {
-		return nil, nil, nil, apperrors.New(40077, http.StatusBadRequest, "加密载荷认证失败")
+	for lag := int64(1); lag <= sealedTimestampLagSeconds; lag++ {
+		candidates = append(candidates, strconv.FormatInt(seconds-lag, 10))
 	}
-	if err := validateSealedPlaintext(meta, plaintext); err != nil {
-		return nil, nil, nil, err
-	}
-	return plaintext, key, aad, nil
+	return candidates
 }
 
 // validateSealedPlaintext 按载荷形态做最小必要校验。

@@ -871,6 +871,11 @@ Content-Type: application/octet-stream
 ```
 
 `X-Aegis-Nonce` 同时充当签名 nonce 与 XChaCha20 的 nonce，两处必须是同一个值。
+`X-Aegis-Timestamp` 也一样：服务端用请求头里的时间戳重拼请求 AAD，所以它必须就是加密时拼进 AAD 的那个值，
+整个请求只取一次时间。加密与签名各取一次时，两次之间跨过整秒，头里的时间就比 AAD 晚一秒，签名照样通过、
+解密却返回 `40077`；请求体越大、加密越慢越容易碰上（Kotlin SDK 2026-12-11 之前就是这样，大图上传明显更常失败）。
+为兼容已发出的这类客户端，按头里的时间解不开时，服务端再依次试早 1–5 秒的时间（`sealedTimestampLagSeconds`）；
+密钥、nonce 与其余 AAD 字段照样要对上，防重放仍按头里的时间与 nonce。新写的客户端不要依赖这个窗口。
 
 请求 AAD **不含 query**：无请求体的方法把密文放在 query 里（见下），
 把 query 算进 AAD 会变成「要加密得先知道密文」的死循环。query 的完整性
