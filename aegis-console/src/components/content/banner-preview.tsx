@@ -10,7 +10,10 @@ import type { BannerItem } from "@/lib/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { BannerThumbFallback, bannerPreviewSrc, bannerSlot, resolveSchedule } from "./content-shared";
+import { BannerThumbFallback, aspectValue, bannerPreviewSrc, bannerSlot, resolveSchedule } from "./content-shared";
+
+/** 预览画布的最大高度。宽度按比例同时封顶，画布始终是该位的真实比例。 */
+const PREVIEW_MAX_HEIGHT = 260;
 
 /**
  * 投放预览。
@@ -44,6 +47,8 @@ function useSelectedSnap(embla?: EmblaCarouselType) {
 
 export function BannerPreview({ items, slot }: { items: BannerItem[]; slot: string }) {
   const meta = useMemo(() => bannerSlot(slot), [slot]);
+  // 只限高度时，宽容器里的画布会被压扁成别的比例；宽度一起封顶才保得住 aspect-ratio。
+  const maxWidth = PREVIEW_MAX_HEIGHT * aspectValue(meta.aspect);
   const live = useMemo(
     () => items.filter((item) => resolveSchedule(item.status, item.startTime, item.endTime).state === "live"),
     [items]
@@ -59,8 +64,8 @@ export function BannerPreview({ items, slot }: { items: BannerItem[]; slot: stri
   if (!live.length) {
     return (
       <div
-        className="flex items-center justify-center rounded-xl border border-dashed bg-muted/30 text-sm text-muted-foreground"
-        style={{ aspectRatio: meta.aspect, maxHeight: 260 }}
+        className="mx-auto flex w-full items-center justify-center rounded-xl border border-dashed bg-muted/30 text-sm text-muted-foreground"
+        style={{ aspectRatio: meta.aspect, maxWidth }}
       >
         暂无投放中素材
       </div>
@@ -68,14 +73,14 @@ export function BannerPreview({ items, slot }: { items: BannerItem[]; slot: stri
   }
 
   return (
-    <div className="group relative overflow-hidden rounded-xl border bg-card">
+    <div className="group relative mx-auto w-full overflow-hidden rounded-xl border bg-card" style={{ maxWidth }}>
       <div ref={emblaRef} className="overflow-hidden">
         <div className="flex touch-pan-y">
           {live.map((item) => {
             const src = bannerPreviewSrc(item);
             return (
               <div key={item.id} className="relative min-w-0 shrink-0 grow-0 basis-full">
-                <div className="relative w-full overflow-hidden" style={{ aspectRatio: meta.aspect, maxHeight: 260 }}>
+                <div className="relative w-full overflow-hidden" style={{ aspectRatio: meta.aspect }}>
                   {src ? (
                     <Image src={src} alt={item.title || ""} fill unoptimized sizes="100vw" className="object-cover" />
                   ) : (

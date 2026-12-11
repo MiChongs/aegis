@@ -41,7 +41,8 @@ export type BannerSlotMeta = {
 };
 
 export const BANNER_SLOTS: BannerSlotMeta[] = [
-  { value: "hero", label: "首页轮播", icon: LayoutPanelTop, aspect: "16 / 6" },
+  // Voyage 首页轮播的卡片固定 4:3，按裁满显示
+  { value: "hero", label: "首页轮播", icon: LayoutPanelTop, aspect: "4 / 3" },
   { value: "popup", label: "启动弹窗", icon: MonitorPlay, aspect: "3 / 4" },
   { value: "splash", label: "开屏", icon: PanelTop, aspect: "9 / 16" },
   { value: "notice", label: "通知条", icon: Radio, aspect: "16 / 3" },
@@ -50,6 +51,12 @@ export const BANNER_SLOTS: BannerSlotMeta[] = [
 
 export function bannerSlot(value?: string | null): BannerSlotMeta {
   return BANNER_SLOTS.find((item) => item.value === value) ?? BANNER_SLOTS[0];
+}
+
+/** 「宽 / 高」形式的比例换成数值（宽 ÷ 高），写错时按 1 处理。 */
+export function aspectValue(aspect: string): number {
+  const [width, height] = aspect.split("/").map((part) => Number.parseFloat(part));
+  return width > 0 && height > 0 ? width / height : 1;
 }
 
 /* ───────────────────────── 公告枚举 ───────────────────────── */
