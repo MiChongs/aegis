@@ -56,7 +56,8 @@ function CommercePageInner() {
   const appsQuery = useAdminAppsQuery();
   const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
   const { lastAppKey, setLastAppKey } = useAppScopeStore();
-  const [picked, setPicked] = useState<string | null>(lastAppKey);
+  // 工作台「待处理」带 ?app=appKey 跳过来时先落在那个应用；之后的切换走 state 与上次选择
+  const [picked, setPicked] = useState<string | null>(() => searchParams.get("app") || lastAppKey);
 
   // 当前应用是**派生**的，不用 effect 去回填：选中的应用还在列表里就用它，
   // 否则落到第一个。用 effect 同步会在应用列表到位的那一帧多渲染一次，

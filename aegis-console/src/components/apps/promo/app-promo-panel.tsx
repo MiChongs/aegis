@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { PromoSubmissionStatus } from "@/lib/api/promo";
 import { usePromoSubmissionsQuery } from "@/lib/promo-hooks";
+import { useDeepLinkParam } from "@/lib/attention-hooks";
 
 /**
  * 推广活动区块。
@@ -32,11 +33,19 @@ const VIEWS = [
 
 type ViewKey = (typeof VIEWS)[number]["key"];
 
+const VIEW_KEYS = VIEWS.map((item) => item.key);
+const SUBMISSION_STATUSES = ["pending", "approved", "rejected"] as const satisfies readonly PromoSubmissionStatus[];
+
 export function AppPromoPanel({ appKey }: { appKey?: string | null }) {
-  const [view, setView] = useState<ViewKey>("campaigns");
+  // 工作台「待处理」跳过来时带 &view=submissions&status=pending，只决定第一次打开的位置
+  const linkedView = useDeepLinkParam("view", VIEW_KEYS);
+  const linkedStatus = useDeepLinkParam("status", SUBMISSION_STATUSES);
+  const [view, setView] = useState<ViewKey>(linkedView ?? "campaigns");
   // 跨视图带过去的筛选条件
   const [submissionCampaign, setSubmissionCampaign] = useState<number | undefined>(undefined);
-  const [submissionStatus, setSubmissionStatus] = useState<PromoSubmissionStatus | undefined>("pending");
+  const [submissionStatus, setSubmissionStatus] = useState<PromoSubmissionStatus | undefined>(
+    linkedView === "submissions" && linkedStatus ? linkedStatus : "pending"
+  );
   const [statsCampaign, setStatsCampaign] = useState<number | undefined>(undefined);
 
   // 全部活动的待审核数，挂在页签上

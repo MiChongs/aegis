@@ -8,6 +8,7 @@ import { DeletionOverviewPanel } from "@/components/apps/account-deletion/accoun
 import { DeletionRequestsPanel } from "@/components/apps/account-deletion/account-deletion-requests-panel";
 import { DeletionTombstonesPanel } from "@/components/apps/account-deletion/account-deletion-tombstones-panel";
 import type { DeletionStatus } from "@/lib/api/account-deletion";
+import { useDeepLinkParam } from "@/lib/attention-hooks";
 import { cn } from "@/lib/utils";
 
 /**
@@ -31,10 +32,24 @@ const VIEWS = [
 
 type ViewKey = (typeof VIEWS)[number]["key"];
 
+const VIEW_KEYS = VIEWS.map((item) => item.key);
+const DELETION_STATUSES = [
+  "reviewing",
+  "scheduled",
+  "processing",
+  "completed",
+  "cancelled",
+  "rejected",
+  "failed"
+] as const satisfies readonly DeletionStatus[];
+
 export function AppAccountDeletionPanel({ appKey }: { appKey?: string | null }) {
-  const [view, setView] = useState<ViewKey>("overview");
+  // 工作台「待处理」跳过来时带 &view=requests&status=reviewing，只决定第一次打开的位置
+  const linkedView = useDeepLinkParam("view", VIEW_KEYS);
+  const linkedStatus = useDeepLinkParam("status", DELETION_STATUSES);
+  const [view, setView] = useState<ViewKey>(linkedView ?? "overview");
   // 从概览跳到申请列表时带过去的状态筛选
-  const [statusFilter, setStatusFilter] = useState<DeletionStatus | undefined>(undefined);
+  const [statusFilter, setStatusFilter] = useState<DeletionStatus | undefined>(linkedView === "requests" ? linkedStatus : undefined);
 
   if (!appKey) {
     return <NoAppSelected icon={<UserX className="size-5" />} />;

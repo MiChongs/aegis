@@ -7,6 +7,7 @@ import { useAuthStore } from "@/lib/auth-store";
 import { useNotificationStore } from "@/lib/notification-store";
 import { toast } from "sonner";
 import { getActiveAnnouncements } from "@/lib/api/system";
+import { ATTENTION_QUERY_KEY } from "@/lib/api/attention";
 
 /* ------------------------------------------------------------------ */
 /*  浏览器通知                                                          */
@@ -97,6 +98,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       toast.info(`${inviterName} 邀请您加入「${deptName}」`, { duration: 8000 });
       void queryClient.invalidateQueries({ queryKey: ["my-invitations"] });
       void queryClient.invalidateQueries({ queryKey: ["invitation-count"] });
+      void queryClient.invalidateQueries({ queryKey: [ATTENTION_QUERY_KEY] });
       if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden) {
         new Notification("部门邀请", { body: `${inviterName} 邀请您加入「${deptName}」` });
       }
@@ -126,6 +128,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         void queryClient.invalidateQueries({ queryKey: ["admin-inbox-unread"] });
       }
       void queryClient.invalidateQueries({ queryKey: ["admin-inbox"] });
+      // 新的申诉、整改、待发放这类业务都会给管理员发通知，工作台「待处理」跟着重新取数
+      void queryClient.invalidateQueries({ queryKey: [ATTENTION_QUERY_KEY] });
     });
   }, [queryClient]);
 
@@ -141,6 +145,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       void queryClient.invalidateQueries({ queryKey: ["tickets"] });
       void queryClient.invalidateQueries({ queryKey: ["ticket-stats"] });
       void queryClient.invalidateQueries({ queryKey: ["ticket-workbench"] });
+      void queryClient.invalidateQueries({ queryKey: [ATTENTION_QUERY_KEY] });
       const resourceId = evt.data?.resourceId;
       if (resourceId) {
         void queryClient.invalidateQueries({ queryKey: ["ticket-detail"] });

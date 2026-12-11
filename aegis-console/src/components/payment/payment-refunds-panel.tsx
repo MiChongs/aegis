@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/lib/api-client";
 import type { PaymentRefund } from "@/lib/api/types";
 import { useAdminPaymentRefundsQuery, useSyncAdminPaymentRefundMutation } from "@/lib/admin-hooks";
+import { useDeepLinkParam, useDeepLinkText } from "@/lib/attention-hooks";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { formatMoney } from "@/components/commerce/commerce-format";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import {
 } from "./payment-order-meta";
 
 const ALL = "__all__";
+const REFUND_STATUS_VALUES = REFUND_STATUS_FILTERS.map((option) => option.value).filter(Boolean);
 const PAGE_SIZE = 20;
 const GRID = "md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_5.5rem]";
 
@@ -43,9 +45,12 @@ export function PaymentRefundsPanel({
   receiptLocale?: string;
   receiptLocaleLabel?: string;
 }) {
-  const [status, setStatus] = useState("");
+  // 工作台「待处理」跳过来时带 ?status=failed|processing 与 ?q=退款单号，只决定第一次打开的筛选
+  const linkedStatus = useDeepLinkParam("status", REFUND_STATUS_VALUES);
+  const linkedKeyword = useDeepLinkText("q");
+  const [status, setStatus] = useState<string>(linkedStatus ?? "");
   const [method, setMethod] = useState(ALL);
-  const [keywordInput, setKeywordInput] = useState("");
+  const [keywordInput, setKeywordInput] = useState(linkedKeyword ?? "");
   const keyword = useDebouncedValue(keywordInput.trim(), 300);
   const [page, setPage] = useState(1);
 

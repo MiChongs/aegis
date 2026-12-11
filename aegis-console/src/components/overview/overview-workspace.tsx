@@ -1,9 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { AlertTriangle, ChevronRight, CircleCheck, ClipboardList, ListChecks, Mail, Shield, ShieldAlert } from "lucide-react";
+import { ClipboardList } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAdminDashboardQuery } from "@/lib/admin-hooks";
@@ -43,87 +41,6 @@ function elidePath(path: string, max = 52) {
   if (path.length <= max) return path;
   const tail = Math.floor((max - 1) * 0.62);
   return `${path.slice(0, max - 1 - tail)}…${path.slice(-tail)}`;
-}
-
-const ALERT_TONE: Record<string, string> = {
-  firewall_block: "bg-rose-500/12 text-rose-600 dark:text-rose-400",
-  login_failed: "bg-amber-500/12 text-amber-600 dark:text-amber-400"
-};
-
-/**
- * 待处理：审批类待办与安全提醒合在一处。两者都是「需要有人去看一眼」，
- * 分成两块时没有提醒的那块常年空着。
- */
-export function AttentionPanel({ className }: { className?: string }) {
-  const { data, isLoading } = useAdminDashboardQuery();
-
-  const todos = [
-    // 组织页的 Tab 只存在于组件 state，带 ?tab= 不会切面板，这里只能落到页面本身
-    { icon: Mail, label: "部门邀请待处理", count: data?.pendingInvitations ?? 0, href: "/organization" },
-    { icon: Shield, label: "角色申请待审核", count: data?.pendingRoleApps ?? 0, href: "/reviews" }
-  ].filter((todo) => todo.count > 0);
-  const alerts = data?.alerts ?? [];
-  const total = todos.reduce((sum, todo) => sum + todo.count, 0) + alerts.length;
-
-  return (
-    <OverviewCard
-      icon={ListChecks}
-      tone={total > 0 ? "rose" : "muted"}
-      title="待处理"
-      className={className}
-      action={
-        total > 0 ? (
-          <Badge variant="danger" size="sm" className="font-data tabular-nums">
-            {total}
-          </Badge>
-        ) : null
-      }
-    >
-      {isLoading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-14 rounded-lg" />
-          <Skeleton className="h-14 rounded-lg" />
-        </div>
-      ) : total === 0 ? (
-        <CardEmpty icon={CircleCheck} title="暂无待处理事项" />
-      ) : (
-        <ItemGroup className="gap-2">
-          {todos.map((todo) => (
-            <Item key={todo.href} variant="outline" size="sm" asChild>
-              <Link href={todo.href}>
-                <ItemMedia variant="icon" className="rounded-md border-transparent bg-primary/10 text-primary">
-                  <todo.icon />
-                </ItemMedia>
-                <ItemContent className="min-w-0">
-                  <ItemTitle className="text-xs">{todo.label}</ItemTitle>
-                </ItemContent>
-                <ItemActions>
-                  <span className="font-data text-sm font-semibold tabular-nums">{todo.count}</span>
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                </ItemActions>
-              </Link>
-            </Item>
-          ))}
-          {alerts.map((alert, index) => (
-            <Item key={`${alert.type}-${index}`} variant="outline" size="sm" asChild>
-              <Link href={alert.type === "firewall_block" ? "/firewall?tab=events" : "/security"}>
-                <ItemMedia variant="icon" className={cn("rounded-md border-transparent", ALERT_TONE[alert.type] ?? "bg-muted text-muted-foreground")}>
-                  {alert.type === "firewall_block" ? <ShieldAlert /> : <AlertTriangle />}
-                </ItemMedia>
-                <ItemContent className="min-w-0">
-                  <ItemTitle className="text-xs">{alert.title}</ItemTitle>
-                  <ItemDescription className="truncate text-xs">{alert.detail}</ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                </ItemActions>
-              </Link>
-            </Item>
-          ))}
-        </ItemGroup>
-      )}
-    </OverviewCard>
-  );
 }
 
 export function RecentActivity({ className }: { className?: string }) {

@@ -40,11 +40,13 @@ import {
   useDeleteCrashReportsMutation,
   useResolveCrashReportsMutation
 } from "@/lib/crash-report-hooks";
+import { useDeepLinkParam, useDeepLinkText } from "@/lib/attention-hooks";
 import { formatDateTimeMinute } from "@/lib/datetime";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 const PAGE_SIZE = 20;
-type StatusFilter = "all" | "open" | "resolved";
+const STATUS_FILTERS = ["all", "open", "resolved"] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 /**
  * 崩溃报告（/apps/{appKey}?tab=crash-reports）：一页完成，不分标签。
@@ -53,14 +55,17 @@ type StatusFilter = "all" | "open" | "resolved";
  * 列表不带正文，点行打开详情抽屉再取。选择只作用于当前页，翻页或改筛选时清空。
  */
 export function AppCrashReportsPanel({ appKey }: { appKey: string }) {
+  // 工作台「待处理」跳过来时带 &status=open，点某个问题时再带 &report=报告 ID 直接打开详情；只决定第一次打开的位置
+  const linkedStatus = useDeepLinkParam("status", STATUS_FILTERS);
+  const linkedReport = Number(useDeepLinkText("report"));
   const [keyword, setKeyword] = useState("");
   const [kind, setKind] = useState<CrashReportKind | undefined>(undefined);
   const [appVersion, setAppVersion] = useState<string | undefined>(undefined);
-  const [status, setStatus] = useState<StatusFilter>("all");
+  const [status, setStatus] = useState<StatusFilter>(linkedStatus ?? "all");
   const [range, setRange] = useState<CommerceRange>({});
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<number[]>([]);
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(() => (Number.isInteger(linkedReport) && linkedReport > 0 ? linkedReport : null));
   const debouncedKeyword = useDebouncedValue(keyword, 300);
 
   const facetsQuery = useCrashReportFacetsQuery(appKey);

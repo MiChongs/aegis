@@ -795,6 +795,43 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 只有 `hasXxx` 布尔位表示已配置。因此保存时必须判空后再放进 payload ——
 无条件下发空串会让「改个显示名」把已配好的凭据清空。
 
+## 概览页「待处理」（components/overview/attention/）
+
+后端 `GET /api/admin/dashboard/attention`（队列目录、计数口径与权限见 [docs/dashboard-attention.md](../docs/dashboard-attention.md)）。
+卡片在概览右列第一格，与左边的趋势同高；完整内容在右侧面板「全部待处理」。
+
+| 文件 | 职责 |
+|---|---|
+| `attention-card.tsx` | 卡片：标题行（总数与紧急数、应用范围、刷新、全部）→ 最先处理 → 分组胶囊 → 队列行（展开看最久的 3 条与按应用分布）→ 安全提醒 |
+| `attention-sheet.tsx` | 全部待处理：左边分组导航（窄屏变一行胶囊），右边每类一张卡（按应用分布表 + 最久的 5 条） |
+| `attention-catalog.ts` | 队列目录：名称、图标、紧急标签、补充说明、队列与单条的跳转地址 |
+| `attention-kit.tsx` | 等待时长、排序、挑「最先处理」、应用首字色块叠放、安全提醒条 |
+| `attention-filter.tsx` | 应用范围菜单（全部应用 / 我创建的应用 / 单个应用），卡片与面板共用 |
+| `lib/api/attention.ts` / `lib/attention-hooks.ts` | 接口、查询钩子、深链参数钩子 `useDeepLinkParam` / `useDeepLinkText` |
+
+五条约束：
+
+1. **跳转落到筛好的列表。** 新增一类队列时目标页要能读地址栏参数，下表是现有的约定。
+   应用详情各区块的 `?tab=` 已被区块占用，子视图与筛选用 `&view=&status=`，经 `useDeepLinkParam` 只决定**第一次打开**的位置，之后的切换仍走 state、不回写地址栏；
+   取值不在白名单里的参数直接忽略。
+2. **列表不撑高卡片。** 桌面上队列列表带 `contain: size` 并 `flex-1` 填满卡片剩余高度，卡片高度由同一行的趋势决定；
+   手机上列表限高 28rem 自己滚动。骨架只在首次加载时出现（`AutoSkeleton` 会多包几层，包住真实内容会断开高度链）。
+3. **渲染里不读时钟。** 等待时长按查询的 `dataUpdatedAt` 算，`formatWaited` / `formatDue` 的 `now` 必传。
+4. **刷新靠实时事件。** `ticket.*`、`admin.notification.created`、部门邀请事件到达时 `realtime-provider.tsx` 失效 `admin-attention`；
+   查询 `staleTime: 0`，从目标页处理完回到概览立刻重新取数；60 秒轮询只是断线兜底。
+5. **安全提醒不计入总数**，只在超管且不限应用时出现。
+
+| 目标 | 地址栏参数 |
+|---|---|
+| `/tickets`、`/feedback` | `view=open|overdue`、`app=应用 ID`、`id=工单 ID`（服务台原有） |
+| `/feedback?tab=numbers` | `nstatus=pending`、`app=应用 ID`（原有） |
+| `/commerce` | `app=appKey`；订单台 `status=unfulfilled|review`、`q=订单号`；退款台 `status=failed|processing`、`q=退款单号` |
+| `/risk-control` | `tab=cases|appeals`、`app=应用 ID`（原有）；封禁申诉 `queue=open|suggested` |
+| `/platform` | `tab=appeals|notices`、`appeal=申诉 ID`（原有） |
+| `/reviews` | `tab=sites|roles`、`app=应用 ID` |
+| `/organization` | `tab=invitations|approvals`（原有） |
+| `/apps/{appKey}` | 积分商城 `view=redemptions|gifts&status=`、抽奖 `view=draws&status=`、物品发放 `view=records&status=`、推广 `view=submissions&status=`、等级 `view=rewards&status=`、账号注销 `view=requests&status=`、崩溃报告 `status=open&report=报告 ID` |
+
 ## 组织中心（/organization）
 
 租户边界的管理界面，Tab 同步到 URL（`?org=<uuid>&tab=...`）：

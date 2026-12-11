@@ -10,6 +10,8 @@ import { LevelSchemePanel } from "@/components/apps/levels/level-scheme-panel";
 import { LevelUsersPanel } from "@/components/apps/levels/level-users-panel";
 import { LevelVersionsPanel } from "@/components/apps/levels/level-versions-panel";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type { LevelRewardStatus } from "@/lib/api/levels";
+import { useDeepLinkParam } from "@/lib/attention-hooks";
 import { cn } from "@/lib/utils";
 
 /**
@@ -24,7 +26,7 @@ import { cn } from "@/lib/utils";
  * | 奖励记录 | 达成奖励的发放状态；重试失败、标记人工物品 |
  * | 版本与重算 | 发布历史（查看、取回草稿），全体重算任务 |
  *
- * 视图状态不进 URL：`?tab=` 已经被应用区块占用。
+ * 视图状态不进 URL：`?tab=` 已经被应用区块占用。工作台「待处理」带 `&view=&status=` 指定第一次打开的位置。
  */
 const VIEWS = [
   { key: "scheme", label: "体系", icon: Waypoints },
@@ -37,11 +39,17 @@ const VIEWS = [
 
 type ViewKey = (typeof VIEWS)[number]["key"];
 
+const VIEW_KEYS = VIEWS.map((item) => item.key);
+const REWARD_STATUSES = ["queued", "claimable", "granted", "pending", "failed"] as const satisfies readonly LevelRewardStatus[];
+
 export function AppLevelsPanel({ appKey }: { appKey?: string | null }) {
-  const [view, setView] = useState<ViewKey>("scheme");
+  // 工作台「待处理」跳过来时带 &view=rewards&status=failed，只决定第一次打开的位置
+  const linkedView = useDeepLinkParam("view", VIEW_KEYS);
+  const linkedStatus = useDeepLinkParam("status", REWARD_STATUSES);
+  const [view, setView] = useState<ViewKey>(linkedView ?? "scheme");
   const [editorOpen, setEditorOpen] = useState(false);
   const [seed, setSeed] = useState<LevelEditorSeed | null>(null);
-  const [rewardStatus, setRewardStatus] = useState("");
+  const [rewardStatus, setRewardStatus] = useState<string>(linkedView === "rewards" ? (linkedStatus ?? "") : "");
   const [userLevel, setUserLevel] = useState<number | undefined>(undefined);
   const [viewKey, setViewKey] = useState(0);
 

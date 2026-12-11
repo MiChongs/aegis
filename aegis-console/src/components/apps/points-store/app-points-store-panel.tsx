@@ -16,7 +16,8 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { PointsStoreRedemptionStatus } from "@/lib/api/points-store";
+import type { PointsStoreGiftStatus, PointsStoreRedemptionStatus } from "@/lib/api/points-store";
+import { useDeepLinkParam } from "@/lib/attention-hooks";
 import { formatDateTime } from "@/lib/datetime";
 import {
   usePointsStoreGiftsQuery,
@@ -38,7 +39,8 @@ import {
  * | 赠送风控 | 新号、同设备、同网络、频次与额度等判据的开关、阈值与处置 |
  *
  * 顶部状态条常驻：商城开关与两项最要紧的数（在售、待发放），换页签时不消失。
- * 视图状态不进 URL，理由同卡密区块：`?tab=` 已经被应用区块占用。
+ * 视图状态不进 URL，理由同卡密区块：`?tab=` 已经被应用区块占用。工作台「待处理」跳过来时带
+ * `&view=redemptions&status=pending` 或 `&view=gifts&status=reviewing`，只决定第一次打开的位置。
  * 用户的功能解锁在用户详情的「资产」页签里看与改，不在这里另开入口。
  */
 const VIEWS = [
@@ -51,11 +53,20 @@ const VIEWS = [
 
 type ViewKey = (typeof VIEWS)[number]["key"];
 
+const VIEW_KEYS = VIEWS.map((item) => item.key);
+const REDEMPTION_STATUSES = ["pending", "completed", "cancelled", "revoked"] as const satisfies readonly PointsStoreRedemptionStatus[];
+const GIFT_STATUSES = ["delivered", "reviewing", "rejected", "revoked", "blocked"] as const satisfies readonly PointsStoreGiftStatus[];
+
 export function AppPointsStorePanel({ appKey }: { appKey?: string | null }) {
-  const [view, setView] = useState<ViewKey>("overview");
+  const linkedView = useDeepLinkParam("view", VIEW_KEYS);
+  const linkedRedemptionStatus = useDeepLinkParam("status", REDEMPTION_STATUSES);
+  const linkedGiftStatus = useDeepLinkParam("status", GIFT_STATUSES);
+  const [view, setView] = useState<ViewKey>(linkedView ?? "overview");
   // 从商品或概览跳到兑换记录时带过去的筛选条件
   const [itemFilter, setItemFilter] = useState<number | undefined>(undefined);
-  const [statusFilter, setStatusFilter] = useState<PointsStoreRedemptionStatus | undefined>(undefined);
+  const [statusFilter, setStatusFilter] = useState<PointsStoreRedemptionStatus | undefined>(
+    linkedView === "redemptions" ? linkedRedemptionStatus : undefined
+  );
 
   const itemsQuery = usePointsStoreItemsQuery(appKey);
   const statsQuery = usePointsStoreStatsQuery(appKey, 14);
@@ -135,7 +146,9 @@ export function AppPointsStorePanel({ appKey }: { appKey?: string | null }) {
           onOpenGifts={() => setView("gifts")}
         />
       ) : null}
-      {view === "gifts" ? <PointsStoreGiftsPanel appKey={appKey} /> : null}
+      {view === "gifts" ? (
+        <PointsStoreGiftsPanel appKey={appKey} initialStatus={linkedView === "gifts" ? linkedGiftStatus : undefined} />
+      ) : null}
       {view === "giftPolicy" ? <PointsStoreGiftPolicyPanel appKey={appKey} /> : null}
     </div>
   );

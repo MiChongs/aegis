@@ -5,6 +5,7 @@ import { Copy, Download, Mail, MoreHorizontal, ReceiptText, Undo2 } from "lucide
 import { toast } from "sonner";
 import type { AdminPaymentOrder } from "@/lib/api-client";
 import { useAdminPaymentOrdersQuery } from "@/lib/admin-hooks";
+import { useDeepLinkParam, useDeepLinkText } from "@/lib/attention-hooks";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { formatMoney } from "@/components/commerce/commerce-format";
 import { UserPicker, type PickedUser } from "@/components/commerce/user-picker";
@@ -37,6 +38,7 @@ import {
 } from "./payment-order-meta";
 
 const ALL = "__all__";
+const ORDER_STATUS_VALUES = ORDER_STATUS_FILTERS.map((option) => option.value).filter(Boolean);
 const PAGE_SIZE = 20;
 const GRID = "md:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_2.5rem]";
 
@@ -51,10 +53,13 @@ export function PaymentOrdersPanel({
   receiptLocale?: string;
   receiptLocaleLabel?: string;
 }) {
-  const [status, setStatus] = useState("");
+  // 工作台「待处理」跳过来时带 ?status=unfulfilled|review 与 ?q=订单号，只决定第一次打开的筛选
+  const linkedStatus = useDeepLinkParam("status", ORDER_STATUS_VALUES);
+  const linkedKeyword = useDeepLinkText("q");
+  const [status, setStatus] = useState<string>(linkedStatus ?? "");
   const [method, setMethod] = useState(ALL);
   const [user, setUser] = useState<PickedUser | null>(null);
-  const [keywordInput, setKeywordInput] = useState("");
+  const [keywordInput, setKeywordInput] = useState(linkedKeyword ?? "");
   const keyword = useDebouncedValue(keywordInput.trim(), 300);
   const [page, setPage] = useState(1);
 

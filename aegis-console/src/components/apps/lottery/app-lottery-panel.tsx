@@ -11,6 +11,7 @@ import { LotteryRiskPanel, type RiskDrawJump } from "@/components/apps/lottery/l
 import { LotteryStatsPanel } from "@/components/apps/lottery/lottery-stats-panel";
 import { LotteryTicketsPanel } from "@/components/apps/lottery/lottery-tickets-panel";
 import type { LotteryDrawStatus } from "@/lib/api/lottery";
+import { useDeepLinkParam } from "@/lib/attention-hooks";
 import { cn } from "@/lib/utils";
 
 /**
@@ -41,11 +42,17 @@ const VIEWS = [
 
 type ViewKey = (typeof VIEWS)[number]["key"];
 
+const VIEW_KEYS = VIEWS.map((item) => item.key);
+const DRAW_STATUSES = ["granted", "pending", "fulfilled"] as const satisfies readonly LotteryDrawStatus[];
+
 export function AppLotteryPanel({ appKey }: { appKey?: string | null }) {
-  const [view, setView] = useState<ViewKey>("activities");
+  // 工作台「待处理」跳过来时带 &view=draws&status=pending，只决定第一次打开的位置
+  const linkedView = useDeepLinkParam("view", VIEW_KEYS);
+  const linkedStatus = useDeepLinkParam("status", DRAW_STATUSES);
+  const [view, setView] = useState<ViewKey>(linkedView ?? "activities");
   // 从活动卡片或统计跳过去时带上的活动与筛选条件
   const [activityId, setActivityId] = useState<number | undefined>(undefined);
-  const [statusFilter, setStatusFilter] = useState<LotteryDrawStatus | undefined>(undefined);
+  const [statusFilter, setStatusFilter] = useState<LotteryDrawStatus | undefined>(linkedView === "draws" ? linkedStatus : undefined);
   const [riskFilter, setRiskFilter] = useState<string | undefined>(undefined);
   const [keyword, setKeyword] = useState("");
 

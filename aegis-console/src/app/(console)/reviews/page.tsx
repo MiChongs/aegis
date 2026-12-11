@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api-client";
+import { useDeepLinkParam, useDeepLinkText } from "@/lib/attention-hooks";
 import {
   useAdminAppsQuery,
   useAdminRoleApplicationStatisticsQuery,
@@ -40,8 +41,21 @@ function formatDateTime(value?: string | null) {
 }
 
 export default function ReviewsPage() {
+  return (
+    <Suspense fallback={<LoadingState title="加载中" />}>
+      <ReviewsPageInner />
+    </Suspense>
+  );
+}
+
+const REVIEW_TABS = ["sites", "roles"] as const;
+
+function ReviewsPageInner() {
   const appsQuery = useAdminAppsQuery();
-  const [selectedAppId, setSelectedAppId] = useState<number | null>(null);
+  // 工作台「待处理」跳过来时带 ?tab=sites|roles&app=应用 ID，只决定第一次打开的位置
+  const linkedTab = useDeepLinkParam("tab", REVIEW_TABS);
+  const linkedApp = Number(useDeepLinkText("app"));
+  const [selectedAppId, setSelectedAppId] = useState<number | null>(() => (Number.isFinite(linkedApp) && linkedApp > 0 ? linkedApp : null));
   const [siteStatus, setSiteStatus] = useState("pending");
   const [roleStatus, setRoleStatus] = useState("pending");
 
@@ -92,7 +106,7 @@ export default function ReviewsPage() {
         <SurfaceCard><div className="space-y-1"><div className="text-sm text-muted-foreground">角色已通过</div><div className="text-2xl font-semibold text-foreground">{roleStatsQuery.data?.approved || 0}</div></div></SurfaceCard>
       </section>
 
-      <Tabs defaultValue="sites" className="space-y-5">
+      <Tabs defaultValue={linkedTab ?? "sites"} className="space-y-5">
         <TabsList>
           <TabsTrigger value="sites">站点审核</TabsTrigger>
           <TabsTrigger value="roles">角色申请</TabsTrigger>

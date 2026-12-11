@@ -1,8 +1,9 @@
 "use client";
 
 import { ActivityTrend } from "@/components/overview/activity-trend";
+import { AttentionCard } from "@/components/overview/attention/attention-card";
 import { OverviewHero } from "@/components/overview/overview-hero";
-import { AttentionPanel, RecentActivity } from "@/components/overview/overview-workspace";
+import { RecentActivity } from "@/components/overview/overview-workspace";
 import { PlatformBannerCarousel } from "@/components/overview/platform-banner-carousel";
 import { PlatformPulse } from "@/components/overview/platform-pulse";
 import { QuickActions } from "@/components/overview/quick-actions";
@@ -50,7 +51,7 @@ export default function OverviewPage() {
         <div className="grid min-w-0 gap-4 lg:grid-cols-3 lg:gap-5">
           {/* 出错时的占位也要占住同一格，否则后面几块会挤进空位 */}
           <WidgetBoundary title="待处理加载失败" className={SLOT.attention}>
-            <AttentionPanel className={SLOT.attention} />
+            <AttentionCard className={SLOT.attention} />
           </WidgetBoundary>
           <WidgetBoundary title="趋势加载失败" className={SLOT.trend}>
             <ActivityTrend className={SLOT.trend} />
@@ -67,7 +68,9 @@ export default function OverviewPage() {
         </div>
       ) : (
         <div className="grid min-w-0 gap-4 lg:grid-cols-3 lg:gap-5">
-          <AttentionPanel />
+          <WidgetBoundary title="待处理加载失败">
+            <AttentionCard />
+          </WidgetBoundary>
           <RecentActivity className="lg:col-span-2" />
         </div>
       )}

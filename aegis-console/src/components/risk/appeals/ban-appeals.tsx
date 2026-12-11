@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AppealQueue, BanAppeal } from "@/lib/api/ban-appeals";
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
+import { useDeepLinkParam } from "@/lib/attention-hooks";
 import { useBanAppeals, useBanAppealStats } from "@/lib/ban-appeal-hooks";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
 import { usePermissionChecker } from "@/lib/permissions";
@@ -24,6 +25,7 @@ import { AppealReview } from "./appeal-review";
 import { AppealSettingsDialog } from "./appeal-settings";
 
 const PAGE_SIZE = 20;
+const APPEAL_QUEUES = QUEUES.map((item) => item.value);
 
 /**
  * 风控平台 → 封禁申诉。
@@ -40,7 +42,9 @@ export function BanAppeals({ app }: { app?: number }) {
   const canCrossApp = usePermissionChecker()("system:platform_ban:read");
   const wide = useWideScreen();
 
-  const [queue, setQueue] = useState<AppealQueue>("open");
+  // 工作台「待处理」跳过来时带 &queue=open|suggested，只决定第一次打开的队列
+  const linkedQueue = useDeepLinkParam("queue", APPEAL_QUEUES);
+  const [queue, setQueue] = useState<AppealQueue>(linkedQueue ?? "open");
   const [keyword, setKeyword] = useState("");
   const q = useDebouncedValue(keyword.trim(), 300);
   const [page, setPage] = useState(1);

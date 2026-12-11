@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { Gauge, History, PackagePlus, ReceiptText, Workflow } from "lucide-react";
+import type { ItemGrantRecordStatus } from "@/lib/api/item-grant";
+import { useDeepLinkParam } from "@/lib/attention-hooks";
 import { NoAppSelected } from "@/components/apps/app-config-primitives";
 import { ItemGrantOverview } from "@/components/apps/item-grant/item-grant-overview";
 import { ItemGrantRecordsPanel } from "@/components/apps/item-grant/item-grant-records-panel";
@@ -31,12 +33,18 @@ const VIEWS = [
 
 type ViewKey = (typeof VIEWS)[number]["key"];
 
+const VIEW_KEYS = VIEWS.map((item) => item.key);
+const RECORD_STATUSES = ["granted", "pending", "fulfilled", "failed"] as const satisfies readonly ItemGrantRecordStatus[];
+
 export function AppItemGrantPanel({ appKey }: { appKey?: string | null }) {
-  const [view, setView] = useState<ViewKey>("rules");
+  // 工作台「待处理」跳过来时带 &view=records&status=failed|pending，只决定第一次打开的位置
+  const linkedView = useDeepLinkParam("view", VIEW_KEYS);
+  const linkedStatus = useDeepLinkParam("status", RECORD_STATUSES);
+  const [view, setView] = useState<ViewKey>(linkedView ?? "rules");
   const [ruleId, setRuleId] = useState<number | undefined>(undefined);
   const [runId, setRunId] = useState<number | undefined>(undefined);
   const [recordsKey, setRecordsKey] = useState(0);
-  const [initialStatus, setInitialStatus] = useState<string>("");
+  const [initialStatus, setInitialStatus] = useState<string>(linkedView === "records" ? (linkedStatus ?? "") : "");
 
   if (!appKey) {
     return <NoAppSelected icon={<PackagePlus className="size-5" />} />;
