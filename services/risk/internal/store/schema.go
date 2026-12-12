@@ -198,6 +198,13 @@ CREATE TABLE IF NOT EXISTS graph_backfills (
 	finished_at timestamptz
 );
 `,
+	// 3：远程控制功能已移除，删掉它的内置场景 remote_connect 与该场景的规则、发布
+	`
+DELETE FROM release_state WHERE scene = 'remote_connect';
+DELETE FROM releases WHERE scene = 'remote_connect';
+DELETE FROM rules WHERE scene = 'remote_connect';
+DELETE FROM scenes WHERE key = 'remote_connect';
+`,
 }
 
 // EnsureDatabase 连主库建 aegis_risk 库（已存在则跳过）
