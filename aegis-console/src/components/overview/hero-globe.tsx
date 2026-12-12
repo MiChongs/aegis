@@ -124,17 +124,20 @@ void main() {
   surface = mix(surface, cloudLit, cloud * 0.92);
 
   // 夜半球的城市灯光，云层会挡掉一部分
-  // 夜景图的陆地底色是灰蓝，只取明显亮于底色的城市像素，否则整个夜半球会发浑
+  // 夜景图的陆地底色是灰蓝，只取明显亮于底色的城市像素，否则整个夜半球会发浑。
+  // 阈值放低到 0.12、亮度 2.1：夜里正对镜头的是夜半球，灯光要撑得起整面，读起来是一张亮着的城市网
   vec3 nightTex = texture2D(uNight, vUv).rgb;
-  float glow = smoothstep(0.16, 0.6, dot(nightTex, vec3(0.299, 0.587, 0.114)));
-  vec3 lights = vec3(1.0, 0.78, 0.48) * glow * 1.4;
+  float glow = smoothstep(0.12, 0.55, dot(nightTex, vec3(0.299, 0.587, 0.114)));
+  vec3 lights = vec3(1.0, 0.78, 0.48) * glow * 2.1;
   float night = 1.0 - smoothstep(-0.22, 0.04, sunGeo);
   surface += lights * night * (1.0 - cloud * 0.8);
+  // 夜侧的微弱地照：陆地轮廓与云层隐约可见，夜半球不是一整块纯黑
+  surface += (day * 0.05 + vec3(0.02, 0.03, 0.05) * cloud) * night;
 
-  // 晨昏线散射与边缘大气
+  // 晨昏线散射与边缘大气：受光侧满强度，夜侧保留约三成，夜里也有一圈淡蓝的大气边
   surface += vec3(1.0, 0.5, 0.25) * twilight * daylight * 0.035;
   float rim = pow(1.0 - max(dot(n, view), 0.0), 4.0);
-  surface += uAtmosphere * rim * smoothstep(-0.25, 0.5, sunGeo) * 0.35;
+  surface += uAtmosphere * rim * (0.12 + 0.88 * smoothstep(-0.25, 0.5, sunGeo)) * 0.35;
 
   gl_FragColor = vec4(surface, uReveal);
   #include <tonemapping_fragment>
@@ -161,7 +164,8 @@ varying vec3 vNormal;
 varying vec3 vWorldNormal;
 void main() {
   float rim = pow(clamp(0.62 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 4.5);
-  float lit = 0.1 + 0.9 * smoothstep(-0.3, 0.6, dot(vWorldNormal, uSun));
+  // 夜侧的辉光保留约四分之一（原为一成），夜里地球外缘仍有一圈大气光晕，不会和黑色背景糊成一片
+  float lit = 0.25 + 0.75 * smoothstep(-0.3, 0.6, dot(vWorldNormal, uSun));
   gl_FragColor = vec4(uColor, clamp(rim * lit * uIntensity * uReveal, 0.0, 1.0));
 }
 `;
@@ -203,9 +207,6 @@ export type GlobeFraming = { centerX: number; centerY: number; distance: number 
 /** 概览首屏的默认取景：居中，镜头距离 4.15 */
 const DEFAULT_FRAMING: GlobeFraming = { centerX: 0.5, centerY: 0.5, distance: 4.15 };
 
-/** 棚拍光的光源方向（世界坐标，镜头在 +z）：左上前方，正面受光，晨昏线落在右侧边缘 */
-const STUDIO_SUN = new THREE.Vector3(-0.42, 0.38, 0.82).normalize();
-
 /** 俯冲终点的镜头距离：离地面约 0.5 个地球半径。再低 4K 贴图就开始发糊，后半段交给页面过渡里的放大 */
 const FLIGHT_END_DISTANCE = 1.5;
 
@@ -219,8 +220,8 @@ export type GlobeController = {
    */
   flyTo: (target: { lat: number; lng: number }, durationMs: number) => Promise<void>;
   /**
-   * 从当前姿态缩小并移到视口里的指定圆心与半径，姿态回到默认（本地时区经线朝前、北半球前倾），
-   * 光照从棚拍光渐变为真实太阳位置。用于进站：俯冲后的地球归位到概览地球所在处，两者叠合后再交接。
+   * 从当前姿态缩小并移到视口里的指定圆心与半径，姿态回到默认（本地时区经线朝前、北半球前倾）。
+   * 用于进站：俯冲后的地球归位到概览地球所在处，两者光照相同（都按真实太阳位置），叠合后再交接。
    * 投影半径按对数插值，缩小的速度看起来是匀的；结束后停在终点。
    */
   settleTo: (target: GlobeGeometry, durationMs: number) => Promise<void>;
@@ -239,7 +240,6 @@ export const HeroGlobe = memo(function HeroGlobe({
   onCosmos,
   framing = DEFAULT_FRAMING,
   skipIntro = false,
-  lighting = "real",
   orbit: showOrbit = true,
   onGeometry,
   controllerRef,
@@ -254,11 +254,6 @@ export const HeroGlobe = memo(function HeroGlobe({
   framing?: GlobeFraming;
   /** 贴图到位即完整显示，不播淡入与拉近（登录进站时概览地球用） */
   skipIntro?: boolean;
-  /**
-   * 光照：`real` 按当前 UTC 时刻的太阳直射点照明（概览首屏，晨昏线随真实时间推进）；
-   * `studio` 光源固定在镜头左上前方，任何时刻正面都是白天（登录页，夜里打开也不是一颗黑球）
-   */
-  lighting?: "real" | "studio";
   /**
    * 是否画轨道环与卫星（默认画，概览首屏居中的小地球上它是一圈完整的斜椭圆）。
    * 地球放大并偏到画面一角时，固定倾角的轨道几乎侧对镜头，只剩一条横在旁边的扁线，登录页关掉
@@ -278,7 +273,6 @@ export const HeroGlobe = memo(function HeroGlobe({
   const framingRef = useRef(framing);
   const applyFramingRef = useRef<((framing: GlobeFraming) => void) | null>(null);
   const skipIntroRef = useRef(skipIntro);
-  const lightingRef = useRef(lighting);
   const orbitRef = useRef(showOrbit);
   const onGeometryRef = useRef(onGeometry);
   const controllerRefRef = useRef(controllerRef);
@@ -570,7 +564,6 @@ export const HeroGlobe = memo(function HeroGlobe({
     const startedAt = performance.now();
     const baseYaw = -zoneLng;
     const skipIntroAtMount = skipIntroRef.current;
-    const studioLight = lightingRef.current === "studio";
 
     // ── 俯冲降落 ──
     type Flight = {
@@ -594,9 +587,6 @@ export const HeroGlobe = memo(function HeroGlobe({
       resolve: () => void;
     };
     let settle: Settle | null = null;
-    /** 0 = 棚拍光，1 = 真实太阳位置；归位过程中逐帧推进 */
-    let sunBlend = 0;
-    const realSun = new THREE.Vector3();
     const tanHalfFov = () => Math.tan((camera.fov / 2) * DEG);
     /** 镜头距离 ↔ 投影半径（以半个画布高为 1），见 GlobeFraming 的说明 */
     const radiusAt = (distance: number) => camera.zoom / (Math.sqrt(Math.max(distance * distance - 1, 1e-6)) * tanHalfFov());
@@ -719,7 +709,7 @@ export const HeroGlobe = memo(function HeroGlobe({
 
     /**
      * 归位的一帧：姿态回到默认（球心不再下移，直接对准目标圆心）、球心移到目标、投影半径按对数插值缩到目标，
-     * 落点标记淡出，光照向真实太阳过渡。
+     * 落点标记淡出。
      */
     const renderSettle = (time: number, current: Settle) => {
       const p = Math.min(1, (time - current.start) / current.duration);
@@ -735,7 +725,6 @@ export const HeroGlobe = memo(function HeroGlobe({
       camera.lookAt(0, 0, 0);
       markerDotMaterial.opacity = 1 - k;
       markerRingMaterial.opacity = 0;
-      sunBlend = k;
       if (p >= 1 && !current.done) {
         current.done = true;
         current.resolve();
@@ -790,21 +779,12 @@ export const HeroGlobe = memo(function HeroGlobe({
       const angle = t * 0.3;
       satellite.position.set(Math.cos(angle) * 1.34, Math.sin(angle) * 1.34, 0);
 
-      // 真实太阳方向（世界坐标）：概览首屏直接用；棚拍光在归位时向它过渡
-      if (!studioLight || sunBlend > 0) {
-        const sun = subsolarPoint(new Date());
-        toVector(sun.lat, sun.lng, 1, realSun);
-        globe.updateWorldMatrix(true, false);
-        globe.getWorldQuaternion(globeQuaternion);
-        realSun.applyQuaternion(globeQuaternion);
-      }
-      if (studioLight) {
-        // 棚拍光：光源固定在镜头左上前方，受光面始终朝向观众，右侧边缘留一道晨昏线与城市灯光
-        sunLocal.copy(STUDIO_SUN);
-        if (sunBlend > 0) sunLocal.lerp(realSun, sunBlend).normalize();
-      } else {
-        sunLocal.copy(realSun);
-      }
+      // 真实太阳方向：直射点换到地球当前姿态下的世界坐标（登录页与概览首屏同一套光照）
+      const sun = subsolarPoint(new Date());
+      toVector(sun.lat, sun.lng, 1, sunLocal);
+      globe.updateWorldMatrix(true, false);
+      globe.getWorldQuaternion(globeQuaternion);
+      sunLocal.applyQuaternion(globeQuaternion);
       earthUniforms.uSun.value.copy(sunLocal);
       haloUniforms.uSun.value.copy(sunLocal);
 
