@@ -39,7 +39,8 @@ func aiMemberPerks(settings aigateway.Settings, tierID int64, tierName string) [
 		add("ai.daily", "每天 "+formatPerkPoints(member.Daily)+" AI 额度", "每天零点重置，当天用不完不累积")
 	}
 	if member.Monthly.Sign() > 0 {
-		add("ai.monthly", "每月 "+formatPerkPoints(member.Monthly)+" AI 额度", "每个自然月发放，当月有效")
+		// 每月额度按自然月共用一份：看广告得到的会员期间用掉的也算在当月，开通或续费不补发（反馈 #1002）。
+		add("ai.monthly", "每月 "+formatPerkPoints(member.Monthly)+" AI 额度", "按自然月计算，每月 1 日重置；本月已用的部分（含看广告得到的会员期间），开通或续费不会补发")
 	}
 	pack := []string{}
 	if zhe := aigateway.ZheLabel(member.PackDiscount); zhe != "" && member.PackDiscount.LessThan(one) {
