@@ -10,6 +10,7 @@ import { GlobalEnhancers } from "@/components/global";
 import { SystemThemeWatcher } from "@/lib/theme-transition";
 import { PageBoundary } from "@/components/ui/error-boundary";
 import { ServiceWorkerRegistrar } from "@/lib/service-worker-registrar";
+import { SignInBackdrop } from "@/components/auth/sign-in-backdrop";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(createQueryClient);
@@ -33,6 +34,10 @@ export function Providers({ children }: { children: ReactNode }) {
         <BrandingProvider>
           <RealtimeProvider>
             <GlobalEnhancers />
+            {/* 登录 / 注册页的星空与地球：挂在这里而不在页面里，跳转进控制台时不卸载，
+                进站镜头（俯冲 → 归位到概览地球 → 从地球展开）才能用同一颗地球连续播完。
+                其余页面渲染 null，three.js 也不加载 */}
+            <SignInBackdrop />
             {/* 跟随系统时给操作系统发起的那次切换放慢过渡（渲染 null） */}
             <SystemThemeWatcher />
             {/* Service Worker（public/sw.js，零依赖）：开发与生产都注册，让所有 <img> +

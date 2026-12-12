@@ -209,12 +209,21 @@ const STUDIO_SUN = new THREE.Vector3(-0.42, 0.38, 0.82).normalize();
 /** 俯冲终点的镜头距离：离地面约 0.5 个地球半径。再低 4K 贴图就开始发糊，后半段交给页面过渡里的放大 */
 const FLIGHT_END_DISTANCE = 1.5;
 
+/** 地球在视口里的位置：球心（client 坐标，像素）与投影半径（像素） */
+export type GlobeGeometry = { x: number; y: number; radius: number };
+
 export type GlobeController = {
   /**
    * 转向目标经纬度并俯冲降落。前段把目标转到正面、球心移回画面中央、镜头拉近；后段加速下降。
    * 期间指针偏转与自转摆动暂停，落地后停在终点姿态。
    */
   flyTo: (target: { lat: number; lng: number }, durationMs: number) => Promise<void>;
+  /**
+   * 从当前姿态缩小并移到视口里的指定圆心与半径，姿态回到默认（本地时区经线朝前、北半球前倾），
+   * 光照从棚拍光渐变为真实太阳位置。用于进站：俯冲后的地球归位到概览地球所在处，两者叠合后再交接。
+   * 投影半径按对数插值，缩小的速度看起来是匀的；结束后停在终点。
+   */
+  settleTo: (target: GlobeGeometry, durationMs: number) => Promise<void>;
 };
 
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
@@ -232,6 +241,7 @@ export const HeroGlobe = memo(function HeroGlobe({
   skipIntro = false,
   lighting = "real",
   orbit: showOrbit = true,
+  onGeometry,
   controllerRef,
   className
 }: {
@@ -254,6 +264,8 @@ export const HeroGlobe = memo(function HeroGlobe({
    * 地球放大并偏到画面一角时，固定倾角的轨道几乎侧对镜头，只剩一条横在旁边的扁线，登录页关掉
    */
   orbit?: boolean;
+  /** 入场完成后的第一帧报告地球在视口里的球心与投影半径（进站时概览地球用，过渡地球据此归位） */
+  onGeometry?: (geometry: GlobeGeometry) => void;
   /** 命令式控制：俯冲降落（登录页用） */
   controllerRef?: RefObject<GlobeController | null>;
   className?: string;
@@ -268,12 +280,14 @@ export const HeroGlobe = memo(function HeroGlobe({
   const skipIntroRef = useRef(skipIntro);
   const lightingRef = useRef(lighting);
   const orbitRef = useRef(showOrbit);
+  const onGeometryRef = useRef(onGeometry);
   const controllerRefRef = useRef(controllerRef);
 
   useEffect(() => {
     onReadyRef.current = onReady;
     onCosmosRef.current = onCosmos;
-  }, [onReady, onCosmos]);
+    onGeometryRef.current = onGeometry;
+  }, [onReady, onCosmos, onGeometry]);
 
   useEffect(() => {
     themeRef.current = theme;
@@ -570,6 +584,24 @@ export const HeroGlobe = memo(function HeroGlobe({
     };
     let flight: Flight | null = null;
 
+    // ── 归位（进站时俯冲之后）──
+    type Settle = {
+      start: number;
+      duration: number;
+      from: { yaw: number; tilt: number; lift: number; centerX: number; centerY: number; radius: number };
+      to: { yaw: number; centerX: number; centerY: number; radius: number };
+      done: boolean;
+      resolve: () => void;
+    };
+    let settle: Settle | null = null;
+    /** 0 = 棚拍光，1 = 真实太阳位置；归位过程中逐帧推进 */
+    let sunBlend = 0;
+    const realSun = new THREE.Vector3();
+    const tanHalfFov = () => Math.tan((camera.fov / 2) * DEG);
+    /** 镜头距离 ↔ 投影半径（以半个画布高为 1），见 GlobeFraming 的说明 */
+    const radiusAt = (distance: number) => camera.zoom / (Math.sqrt(Math.max(distance * distance - 1, 1e-6)) * tanHalfFov());
+    const distanceFor = (radius: number) => Math.sqrt(1 + Math.pow(camera.zoom / (radius * tanHalfFov()), 2));
+
     // 落点标记：贴在球面上的一个点与一圈脉冲环，随地球一起转
     const marker = new THREE.Group();
     const markerDotMaterial = new THREE.MeshBasicMaterial({ color: "#dbe7ff", transparent: true, opacity: 0, depthWrite: false });
@@ -587,7 +619,7 @@ export const HeroGlobe = memo(function HeroGlobe({
     globe.add(marker);
 
     const applyFraming = (next: GlobeFraming) => {
-      if (flight) return; // 俯冲期间取景由动画接管
+      if (flight || settle) return; // 俯冲与归位期间取景由动画接管
       view.centerX = next.centerX;
       view.centerY = next.centerY;
       view.distance = next.distance;
@@ -624,6 +656,35 @@ export const HeroGlobe = memo(function HeroGlobe({
             resolve
           };
           requestRender();
+        }),
+      settleTo: (target, durationMs) =>
+        new Promise<void>((resolve) => {
+          if (disposed) {
+            resolve();
+            return;
+          }
+          const rect = container.getBoundingClientRect();
+          settle = {
+            start: performance.now(),
+            duration: Math.max(1, durationMs),
+            from: {
+              yaw: globe.rotation.y,
+              tilt: tilt.rotation.x,
+              lift: tilt.position.y,
+              centerX: view.centerX,
+              centerY: view.centerY,
+              radius: radiusAt(camera.position.z || view.distance)
+            },
+            to: {
+              yaw: globe.rotation.y + shortestAngle(baseYaw - globe.rotation.y),
+              centerX: (target.x - rect.left) / Math.max(rect.width, 1),
+              centerY: (target.y - rect.top) / Math.max(rect.height, 1),
+              radius: (2 * target.radius) / Math.max(rect.height, 1)
+            },
+            done: false,
+            resolve
+          };
+          requestRender();
         })
     };
     const exposedController = controllerRefRef.current;
@@ -656,6 +717,48 @@ export const HeroGlobe = memo(function HeroGlobe({
       }
     };
 
+    /**
+     * 归位的一帧：姿态回到默认（球心不再下移，直接对准目标圆心）、球心移到目标、投影半径按对数插值缩到目标，
+     * 落点标记淡出，光照向真实太阳过渡。
+     */
+    const renderSettle = (time: number, current: Settle) => {
+      const p = Math.min(1, (time - current.start) / current.duration);
+      const k = easeInOutCubic(p);
+      globe.rotation.y = lerp(current.from.yaw, current.to.yaw, k);
+      tilt.rotation.x = lerp(current.from.tilt, 0.3, k);
+      tilt.position.y = lerp(current.from.lift, 0, k);
+      view.centerX = lerp(current.from.centerX, current.to.centerX, k);
+      view.centerY = lerp(current.from.centerY, current.to.centerY, k);
+      applyView();
+      const radius = Math.exp(lerp(Math.log(current.from.radius), Math.log(current.to.radius), k));
+      camera.position.set(0, 0, distanceFor(radius));
+      camera.lookAt(0, 0, 0);
+      markerDotMaterial.opacity = 1 - k;
+      markerRingMaterial.opacity = 0;
+      sunBlend = k;
+      if (p >= 1 && !current.done) {
+        current.done = true;
+        current.resolve();
+      }
+    };
+
+    // 概览地球报告自己在视口里的位置：入场完成后的第一帧算一次（球心按相机投影，半径按视角）
+    let geometryAnnounced = false;
+    const worldCenter = new THREE.Vector3();
+    const announceGeometry = () => {
+      const report = onGeometryRef.current;
+      if (!report) return;
+      const rect = container.getBoundingClientRect();
+      tilt.getWorldPosition(worldCenter);
+      const distance = camera.position.distanceTo(worldCenter);
+      const ndc = worldCenter.clone().project(camera);
+      report({
+        x: rect.left + ((ndc.x + 1) / 2) * rect.width,
+        y: rect.top + ((1 - ndc.y) / 2) * rect.height,
+        radius: (radiusAt(distance) * rect.height) / 2
+      });
+    };
+
     const renderOnce = (time: number) => {
       const t = (time - startedAt) / 1000;
       const progress = !ready ? 0 : reducedMotion || skipIntroAtMount ? 1 : Math.min(1, (time - revealStart) / 2200);
@@ -681,25 +784,41 @@ export const HeroGlobe = memo(function HeroGlobe({
 
       // 俯冲覆盖上面算出的姿态与镜头；必须在下面换算太阳方向之前，晨昏线才跟着新姿态走
       if (flight) renderFlight(time, flight);
+      // 归位接在俯冲之后，覆盖俯冲的终点姿态
+      if (settle) renderSettle(time, settle);
 
       const angle = t * 0.3;
       satellite.position.set(Math.cos(angle) * 1.34, Math.sin(angle) * 1.34, 0);
 
+      // 真实太阳方向（世界坐标）：概览首屏直接用；棚拍光在归位时向它过渡
+      if (!studioLight || sunBlend > 0) {
+        const sun = subsolarPoint(new Date());
+        toVector(sun.lat, sun.lng, 1, realSun);
+        globe.updateWorldMatrix(true, false);
+        globe.getWorldQuaternion(globeQuaternion);
+        realSun.applyQuaternion(globeQuaternion);
+      }
       if (studioLight) {
         // 棚拍光：光源固定在镜头左上前方，受光面始终朝向观众，右侧边缘留一道晨昏线与城市灯光
         sunLocal.copy(STUDIO_SUN);
+        if (sunBlend > 0) sunLocal.lerp(realSun, sunBlend).normalize();
       } else {
-        const sun = subsolarPoint(new Date());
-        toVector(sun.lat, sun.lng, 1, sunLocal);
-        globe.updateWorldMatrix(true, false);
-        globe.getWorldQuaternion(globeQuaternion);
-        sunLocal.applyQuaternion(globeQuaternion);
+        sunLocal.copy(realSun);
       }
       earthUniforms.uSun.value.copy(sunLocal);
       haloUniforms.uSun.value.copy(sunLocal);
 
       renderer.render(scene, camera);
-      return (ready && progress < 1) || zoomOut > 0 || (flight !== null && !flight.done);
+      if (!geometryAnnounced && ready && progress >= 1) {
+        geometryAnnounced = true;
+        announceGeometry();
+      }
+      return (
+        (ready && progress < 1) ||
+        zoomOut > 0 ||
+        (flight !== null && !flight.done) ||
+        (settle !== null && !settle.done)
+      );
     };
 
     // ── 帧循环：离开视野或标签页隐藏时暂停 ──
@@ -715,7 +834,7 @@ export const HeroGlobe = memo(function HeroGlobe({
         introRunning = renderOnce(time);
       }
       // 贴图到位前不空转；俯冲例外，贴图没到也要把时间走完，调用方在等它结束
-      if (active() && (ready || flight) && (motion || introRunning)) frame = requestAnimationFrame(loop);
+      if (active() && (ready || flight || settle) && (motion || introRunning)) frame = requestAnimationFrame(loop);
     };
     function requestRender() {
       if (frame || queued || disposed) return;
@@ -756,6 +875,7 @@ export const HeroGlobe = memo(function HeroGlobe({
       if (exposedController?.current === controller) exposedController.current = null;
       // 卸载时还在俯冲：放行等待者，不让调用方卡住
       if (flight && !flight.done) flight.resolve();
+      if (settle && !settle.done) settle.resolve();
       stopLoop();
       window.clearInterval(staticTimer);
       intersection.disconnect();

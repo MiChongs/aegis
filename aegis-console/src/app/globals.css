@@ -2095,6 +2095,44 @@
   }
 }
 
+/* 进站展开（components/auth/sign-in-backdrop.tsx）：星空层以地球为圆心开一个洞，洞的半径由 JS 用 WAAPI
+   从地球半径推到盖满全屏，露出下面的控制台。注册成 <length> 才能被连续插值，否则只会在终点跳变。
+   初始值取负数：平时洞不存在，整张星空完全不透明（取 0 的话 48px 的羽化边会在中心漏出一个小洞）。 */
+@property --entry-hole {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: -100px;
+}
+
+/* 进站期间（<html data-console-entry>）：
+   - 滚动条位置预留成墨蓝空槽：固定定位的星空盖不住根滚动条，跳到控制台后右侧会露出一道亮边；
+     结束后滚动条正好出现在同一个槽里，页面不左右移位；
+   - 顶部加载进度条隐藏：它层级最高，会从星空上面划过去。 */
+html[data-console-entry] {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  background: var(--auth-ink);
+}
+
+html[data-console-entry] #nprogress {
+  display: none;
+}
+
+.auth-entry-sky {
+  --entry-x: 50%;
+  --entry-y: 50%;
+  -webkit-mask-image: radial-gradient(
+    circle at var(--entry-x) var(--entry-y),
+    transparent var(--entry-hole),
+    #000 calc(var(--entry-hole) + 48px)
+  );
+  mask-image: radial-gradient(
+    circle at var(--entry-x) var(--entry-y),
+    transparent var(--entry-hole),
+    #000 calc(var(--entry-hole) + 48px)
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .auth-card-beam > span {
     animation: none;

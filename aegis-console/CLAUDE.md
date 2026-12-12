@@ -330,7 +330,9 @@ src/
 ## 登录与注册页（/login 与 /register）
 
 两页共用 `components/auth/auth-shell.tsx`（服务端，按请求渲染以取当年版权年份）与
-`auth-stage.tsx`（客户端舞台），互相跳转时外壳不动，只有卡片里的表单在变。
+`auth-stage.tsx`（客户端舞台：宣传文案与卡片），互相跳转时外壳不动，只有卡片里的表单在变。
+星空与地球在 `components/auth/sign-in-backdrop.tsx`，挂在根布局的 `lib/providers.tsx` 里（登录、注册页与进站期间渲染，
+其余页面渲染 null、不加载 three.js）：跳转进控制台时它不卸载，进站镜头才能用同一颗地球连续播完。
 
 登录页**固定深色、没有主题切换**：舞台根节点挂 `.dark`，卡片里的 shadcn 控件一律取深色令牌。
 
@@ -345,19 +347,27 @@ src/
 
 **进站动画**（`useConsoleEntry().enter`，登录、两步验证、通行密钥、注册成功都走它）：
 
+整段是同一颗实时渲染的地球，一镜到底，没有截图拼接（编排在 `SignInBackdrop` 注册的 runner 里）：
+
 1. 成功勾号停留 450ms，卡片、文案、顶部的首页入口与版权退场；同时预取 `["admin-session", token]`，控制台的会话校验屏不会闪出来；
-2. 地球转到浏览器时区的代表城市（`lib/geo/browser-zone-location.ts`：IANA 时区 → moment-timezone 的
-   `data/meta/latest.json` 坐标，别名先经 countries-and-timezones 解析；查不到时按 UTC 偏移推经度），
-   球心移回画面中央，镜头从太空俯冲到城市上空（`HeroGlobe` 的 `controllerRef.flyTo`，2.6 秒）；
-3. `document.startViewTransition` 里跳转：旧快照（降落后的地表）继续放大淡出，新页面以概览地球为圆心、
-   从地球半径开始以圆形展开（`lib/console-entry.ts` 传递地球位置，概览地球以 `skipIntro` 一出现就完整）。
+2. **俯冲**（2.4 秒）：星空与地球提到最上层（`z-[200]`），地球转到浏览器时区的代表城市
+   （`lib/geo/browser-zone-location.ts`：IANA 时区 → moment-timezone 的 `data/meta/latest.json` 坐标，
+   别名先经 countries-and-timezones 解析；查不到时按 UTC 偏移推经度），球心移到画面中央，镜头下降（`HeroGlobe.flyTo`）。
+   俯冲开始 300ms 后就在下面跳到控制台，概览页在星空后面加载；
+3. **归位**（1.5 秒）：概览地球以 `skipIntro` 一出现就完整，入场后第一帧用相机投影算出球心与投影半径，经
+   `onGeometry` → `announceEntryGlobe` 报告；过渡地球从地表缩小并移到那里（`HeroGlobe.settleTo`：投影半径按对数插值，
+   姿态回到本地时区经线朝前，光照从棚拍光渐变成真实太阳位置），两颗地球在同一位置叠合；
+4. **展开**（1.2 秒）：星空层的遮罩以地球为圆心开洞（`--entry-hole` 用 @property 注册成 `<length>`，WAAPI 从地球半径推到盖满全屏），
+   露出下面的控制台；过渡地球在前 45% 时间里淡出，交接给下面真正的概览地球，随后 SignInBackdrop 卸载。
+
+跳转目标不是概览页（带 `next` 参数）时没有可叠合的地球：在画面中央归位成小地球，再从那里展开。
 
 六条约束：
 
 1. **登录页的跳转守卫要让路。** `LoginRedirectGuard` 看到 `isConsoleEntryActive()` 就不跳，
    否则写入会话的瞬间它就把人送走，俯冲根本不会开始。会话必须在 `beginConsoleEntry()` 之后写入（`enter` 的 `commit`）。
-2. **DOM 更新回调不超过 4 秒。** Chrome 对 View Transition 的更新回调约 4 秒超时，超时整个过渡被中止；
-   现在等路径 1.5 秒 + 等地球 1.8 秒。回调里不要用 `requestAnimationFrame` 轮询，这期间浏览器会暂停出帧。
+2. **进站期间根节点打 `data-console-entry`。** 滚动条位置预留成墨蓝空槽（固定定位的星空盖不住根滚动条，
+   跳到控制台后右侧会露出亮边；结束后滚动条正好出现在同一个槽里，页面不左右移位），顶部加载进度条隐藏。
 3. **玻璃不跟随 `prefers-reduced-transparency`。** Chrome 在 Windows 上直接映射系统「透明效果」开关，
    跟随它等于多数桌面用户看不到玻璃；只在浏览器不支持 `backdrop-filter` 时退回实色。
 4. **验证码图片垫白底。** 图片是透明底深色字，放在深色或玻璃卡片上会隐没（`captcha-field.tsx`）；
