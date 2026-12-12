@@ -192,6 +192,7 @@ export function AuthStage({
             reducedMotion={Boolean(reduced)}
             framing={wide ? WIDE_FRAMING : PORTRAIT_FRAMING}
             lighting="studio"
+            orbit={false}
             controllerRef={globeRef}
             className="absolute inset-0"
           />

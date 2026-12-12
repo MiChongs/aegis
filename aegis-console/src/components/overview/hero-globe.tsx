@@ -231,6 +231,7 @@ export const HeroGlobe = memo(function HeroGlobe({
   framing = DEFAULT_FRAMING,
   skipIntro = false,
   lighting = "real",
+  orbit: showOrbit = true,
   controllerRef,
   className
 }: {
@@ -248,6 +249,11 @@ export const HeroGlobe = memo(function HeroGlobe({
    * `studio` 光源固定在镜头左上前方，任何时刻正面都是白天（登录页，夜里打开也不是一颗黑球）
    */
   lighting?: "real" | "studio";
+  /**
+   * 是否画轨道环与卫星（默认画，概览首屏居中的小地球上它是一圈完整的斜椭圆）。
+   * 地球放大并偏到画面一角时，固定倾角的轨道几乎侧对镜头，只剩一条横在旁边的扁线，登录页关掉
+   */
+  orbit?: boolean;
   /** 命令式控制：俯冲降落（登录页用） */
   controllerRef?: RefObject<GlobeController | null>;
   className?: string;
@@ -261,6 +267,7 @@ export const HeroGlobe = memo(function HeroGlobe({
   const applyFramingRef = useRef<((framing: GlobeFraming) => void) | null>(null);
   const skipIntroRef = useRef(skipIntro);
   const lightingRef = useRef(lighting);
+  const orbitRef = useRef(showOrbit);
   const controllerRefRef = useRef(controllerRef);
 
   useEffect(() => {
@@ -385,6 +392,7 @@ export const HeroGlobe = memo(function HeroGlobe({
     const satelliteMaterial = new THREE.MeshBasicMaterial({ color: "#e0f2fe", transparent: true, opacity: 0 });
     const satellite = new THREE.Mesh(new THREE.SphereGeometry(0.016, 16, 16), satelliteMaterial);
     orbit.add(satellite);
+    orbit.visible = orbitRef.current;
     tilt.add(orbit);
 
     const applyTheme = (name: "dark" | "light") => {
