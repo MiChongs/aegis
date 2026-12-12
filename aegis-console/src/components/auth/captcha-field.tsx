@@ -136,7 +136,7 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
 
       <div className="flex items-center gap-2">
         {loading ? (
-          <Skeleton className="h-11 w-28 shrink-0 rounded" />
+          <Skeleton className="h-11 w-28 shrink-0 rounded-md" />
         ) : isAudio && audioData ? (
           <AudioPlayer key={audioData} src={audioData} />
         ) : imageData ? (
@@ -149,22 +149,23 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
             onClick={() => void refresh()}
           />
         ) : (
-          <div className="flex h-11 w-28 shrink-0 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
+          <div className="flex h-11 w-28 shrink-0 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
             加载失败
           </div>
         )}
+        {/* 与账号、密码框同高（h-11），整行的图片、输入框、刷新按钮上下对齐 */}
         <Input
           id="captchaAnswer"
           name="captchaAnswer"
           autoComplete="off"
           placeholder={isAudio ? "输入听到的数字" : "请输入验证码"}
-          className="flex-1"
+          className="h-11 flex-1"
         />
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="size-10 shrink-0"
+          className="size-11 shrink-0"
           onClick={() => void refresh()}
           disabled={loading}
         >

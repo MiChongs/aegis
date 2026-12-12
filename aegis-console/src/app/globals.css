@@ -2009,6 +2009,15 @@
   --primary: var(--auth-accent-strong);
   --primary-foreground: #ffffff;
   --ring: var(--auth-accent);
+  /* 深色令牌是给实色深底设计的（#27272a 一类的灰），压在玻璃上几乎看不见：分隔线（bg-border）、
+     outline 按钮与输入框的描边（border-input）、页签与骨架（bg-muted / bg-accent）都会消失。
+     在卡片作用域里统一换成白色的不同透明度，所有 shadcn 控件随之显形，不必逐个改 className。 */
+  --border: rgb(255 255 255 / 0.14);
+  --input: rgb(255 255 255 / 0.2);
+  --muted: rgb(255 255 255 / 0.08);
+  --muted-foreground: rgb(255 255 255 / 0.68);
+  --accent: rgb(255 255 255 / 0.1);
+  --accent-foreground: #ffffff;
   background: linear-gradient(135deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.06) 55%, rgb(255 255 255 / 0.1));
   border: 1px solid rgb(255 255 255 / 0.2);
   box-shadow:
@@ -2019,10 +2028,9 @@
   backdrop-filter: blur(32px) saturate(180%);
 }
 
-/* 玻璃上的输入框：再叠一层更淡的白，边框提亮，焦点时边框换成冰川蓝 */
+/* 玻璃上的输入框：再叠一层更淡的白（描边已由上面的 --input 提亮），焦点时边框换成冰川蓝 */
 .auth-card [data-slot="input"],
 .auth-card [data-slot="input-otp-slot"] {
-  border-color: rgb(255 255 255 / 0.16);
   background-color: rgb(255 255 255 / 0.07);
 }
 
@@ -2071,10 +2079,10 @@
   background: conic-gradient(
     from 0deg,
     transparent 0deg,
-    var(--auth-accent) 34deg,
+    color-mix(in srgb, var(--auth-accent) 75%, transparent) 34deg,
     transparent 92deg,
     transparent 180deg,
-    rgb(255 255 255 / 0.55) 212deg,
+    color-mix(in srgb, var(--auth-accent) 35%, transparent) 212deg,
     transparent 268deg,
     transparent 360deg
   );
