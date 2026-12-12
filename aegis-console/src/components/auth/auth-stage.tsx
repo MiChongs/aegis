@@ -1,313 +1,189 @@
 "use client";
 
+import Image, { type StaticImageData } from "next/image";
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
+import { useCallback, useEffect, useState, type PointerEvent, type ReactNode } from "react";
+import { m, useMotionValue, useReducedMotion, useSpring } from "motion/react";
+import darkLandscape from "@/assets/auth/aegis-sign-in-dark-landscape.jpg";
+import darkPortrait from "@/assets/auth/aegis-sign-in-dark-portrait.jpg";
+import lightLandscape from "@/assets/auth/aegis-sign-in-light-landscape.jpg";
+import lightPortrait from "@/assets/auth/aegis-sign-in-light-portrait.jpg";
 import { AegisMark } from "@/components/brand/aegis-mark";
 import { AUTH_EASE } from "@/components/auth/auth-motion";
-import { loadPreview, loadWallpaper, wallpaperCache, wallpaperSources } from "@/components/auth/auth-wallpaper";
 import { LoginThemeToggle } from "@/components/auth/login-theme-toggle";
-import type { BingWallpaper } from "@/lib/bing-wallpaper";
 import { cn } from "@/lib/utils";
 
-/** 加载层至少停留多久：太快一闪而过像是出了错，进度环也来不及走完 */
-const MIN_INTRO_MS = 900;
-/** 最多等高清图多久：超时先进入页面，高清图在后台下完再盖上来，登录不为背景等待 */
-const MAX_INTRO_MS = 4000;
-/** 进度走到 100% 后留一拍再退场，让环合拢被看见 */
-const SETTLE_MS = 260;
+/** 指针视差的最大位移（像素）。背景层四周各多铺出这么多（`auth-wide:-inset-[18px]`，改这里要同步改那里），平移时不会露边 */
+const PARALLAX = 18;
 
-type Phase = "loading" | "ready";
+/** 本次会话是否已播过入场。登录 ↔ 注册来回切时直接就位，不重播 */
+let entered = false;
 
 /**
- * 登录 / 注册页的舞台：必应每日一图铺满全屏，玻璃卡片承载表单。
+ * 登录 / 注册页的舞台：Aegis 产品宣传图铺满全屏，实色卡片承载表单。
  *
- * 加载顺序（首次进入）：
- *   1. 深色加载层：会扫光的盾徽 + 真实下载进度环；同时先拉 22KB 的小图垫底；
- *   2. 高清图下完并解码（或等满 4 秒）后加载层退场：盾徽放大淡出，背景从放大状态收拢，
- *      模糊小图被清晰大图盖住，看起来像「对上了焦」；
- *   3. 页眉、卡片、页脚依次浮入。
- * 同一会话内再进来（登录 ↔ 注册）直接就位，不重播。
+ * 宣传图由 Codex 生成，四张：深浅两色 × 横竖两版。画面是等距视角的微缩城市：每栋玻璃楼代表一个
+ * 应用租户，盾形琥珀玻璃穹顶罩住全城，用户光轨经发光大门进城，边上是雷达塔与金库（风控与资产）。
+ * 文案取自首页 `home-content.ts`（定位、标题、副标题、四项可核对的数字）。
+ * 横版文案与城市在左、右侧留白给卡片；竖版文案与城市在上、下半部留白给卡片。
  *
- * 表单从一开始就挂载（验证码配置等请求提前发出），加载期间 `inert` 挡住焦点与点击。
+ * 选图与版式按同一个断点 `auth-wide`（≥1024px 且宽高比 ≥5:4，定义在 globals.css）：
+ * 宽屏用横版、卡片靠右；手机与竖放的平板用竖版、卡片排在文案下方，背景固定不随页面滚动。
+ * 四张同时挂载、全部 `loading="lazy"`，`display: none` 的那三张不会下载
+ * （Next 文档 Image「Theme detection」一节的写法，多加了一维横竖）。
+ *
+ * 动效分三层，全部只动 transform：
+ *   - 对焦：图片到位前显示 next/image 的模糊占位，到位后从 1.06 倍收拢到原尺寸；
+ *   - 呼吸：CSS keyframes 让画面极慢地放大平移（`.auth-art-drift`）；
+ *   - 视差：鼠标指针移动时整层轻微反向平移，弹簧插值，零 re-render。
+ * 卡片边框上有两段暖铜流光（`.auth-card-frame`）。表单不等图片：首屏即入场。
+ * `prefers-reduced-motion` 下只保留淡入。
  */
 export function AuthStage({
-  wallpaper,
   footnote,
   children
 }: {
-  wallpaper: BingWallpaper | null;
-  /** 右下角的版权声明 */
+  /** 左下角的版权声明 */
   footnote: string;
   children: ReactNode;
 }) {
   const reduced = useReducedMotion();
-  const [phase, setPhase] = useState<Phase>(() => (wallpaperCache.introPlayed ? "ready" : "loading"));
-  // 没有壁纸时没有可报的进度，环一开始就是旋转弧
-  const [progress, setProgress] = useState<number | null>(wallpaper ? 0 : null);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [full, setFull] = useState<string | null>(null);
-
+  const [replay] = useState(() => !entered);
   useEffect(() => {
-    const controller = new AbortController();
-    const started = performance.now();
-    let finished = false;
-    const timers: number[] = [];
+    entered = true;
+  }, []);
+  const pointerX = useMotionValue(0);
+  const pointerY = useMotionValue(0);
+  const x = useSpring(pointerX, { stiffness: 60, damping: 20, mass: 0.6 });
+  const y = useSpring(pointerY, { stiffness: 60, damping: 20, mass: 0.6 });
 
-    const finish = (extra = 0) => {
-      if (finished) return;
-      finished = true;
-      const wait = Math.max(MIN_INTRO_MS - (performance.now() - started), 0) + extra;
-      timers.push(
-        window.setTimeout(() => {
-          wallpaperCache.markIntroPlayed();
-          setPhase("ready");
-        }, wait)
-      );
-    };
+  const handlePointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (reduced || event.pointerType !== "mouse") return;
+      const { innerWidth, innerHeight } = window;
+      pointerX.set(((event.clientX / innerWidth) * 2 - 1) * -PARALLAX);
+      pointerY.set(((event.clientY / innerHeight) * 2 - 1) * -PARALLAX);
+    },
+    [pointerX, pointerY, reduced]
+  );
 
-    if (!wallpaper) {
-      finish();
-      return () => timers.forEach((timer) => window.clearTimeout(timer));
-    }
-
-    // 本次会话已下过的图（登录 ↔ 注册来回切）直接从缓存取，不再垫小图
-    const sources = wallpaperSources(wallpaper.base);
-    if (!wallpaperCache.get(sources.full)) {
-      void loadPreview(sources.preview).then((src) => {
-        if (!controller.signal.aborted && src) setPreview(src);
-      });
-    }
-    timers.push(window.setTimeout(() => finish(), MAX_INTRO_MS));
-    loadWallpaper(sources.full, setProgress, controller.signal)
-      .then((src) => {
-        setFull(src);
-        finish(SETTLE_MS);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) finish();
-      });
-
-    return () => {
-      controller.abort();
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
-  }, [wallpaper]);
-
-  const ready = phase === "ready";
-  const enter = (delay: number, y = 16) =>
-    reduced
-      ? { initial: { opacity: 0 }, animate: ready ? { opacity: 1 } : undefined, transition: { duration: 0.3, delay } }
+  const enter = (delay: number, offset = 16) => {
+    if (!replay) return { initial: false as const };
+    return reduced
+      ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.3, delay } }
       : {
-          initial: { opacity: 0, y },
-          animate: ready ? { opacity: 1, y: 0 } : undefined,
+          initial: { opacity: 0, y: offset },
+          animate: { opacity: 1, y: 0 },
           transition: { duration: 0.8, delay, ease: AUTH_EASE }
         };
+  };
 
   return (
-    <div className="relative isolate min-h-svh overflow-hidden bg-zinc-950">
-      <Backdrop wallpaper={wallpaper} preview={preview} full={full} ready={ready} reduced={reduced} />
+    <div onPointerMove={handlePointerMove} className="relative isolate min-h-svh bg-background">
+      {/* 固定在视口：竖版下卡片可能超出一屏，滚动时宣传图不跟着走 */}
+      <div aria-hidden className="fixed inset-0 -z-10 overflow-hidden select-none">
+        {/* 宽屏四周外扩 PARALLAX，视差平移时不露边；竖版没有指针视差，不外扩，左侧文案的边距不被吃掉 */}
+        <m.div style={reduced ? undefined : { x, y }} className="absolute inset-0 auth-wide:-inset-[18px]">
+          <div className="absolute inset-0 dark:hidden">
+            <Art src={lightLandscape} orientation="landscape" reduced={reduced} />
+            <Art src={lightPortrait} orientation="portrait" reduced={reduced} />
+          </div>
+          <div className="absolute inset-0 hidden dark:block">
+            <Art src={darkLandscape} orientation="landscape" reduced={reduced} />
+            <Art src={darkPortrait} orientation="portrait" reduced={reduced} />
+          </div>
+        </m.div>
+      </div>
 
-      <div
-        inert={!ready}
-        className="relative z-10 flex min-h-svh flex-col px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-8 lg:px-12"
-      >
-        <m.header {...enter(0.15, -10)} className="flex h-12 items-center justify-between">
-          <Link href="/" aria-label="Aegis 首页" className="flex items-center gap-2.5 text-white">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/25 backdrop-blur-md">
-              <AegisMark static className="size-5" />
-            </span>
-            <span className="text-[15px] font-semibold tracking-tight [text-shadow:0_1px_3px_rgba(0,0,0,0.45)]">
-              Aegis 控制台
-            </span>
-          </Link>
-          <LoginThemeToggle className="text-white/80 hover:bg-white/15 hover:text-white" />
+      <div className="relative z-10 flex min-h-svh flex-col px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-8 auth-wide:px-12">
+        {/* 品牌标识由宣传图左上角承担，页眉只放主题切换；回首页的入口在页脚 */}
+        <m.header {...enter(0.1, -10)} className="flex h-12 items-center justify-end">
+          <LoginThemeToggle className="bg-card text-foreground/80 shadow-sm ring-1 ring-border hover:bg-card hover:text-foreground" />
         </m.header>
 
-        <main className="flex flex-1 items-center justify-center py-10 lg:justify-end lg:pr-[4vw] xl:pr-[8vw]">
+        {/*
+          竖版：卡片排在宣传图文案下方。竖版图 941×1672，数字栏底边在图高 43% 处、城市底座在 53% 处，
+          卡片从两者之间开始（压住底座下沿）；object-cover 的缩放取宽高两者的大值，
+          图高 50% 的位置离视口顶 max(50svh, 88.8vw)，再减去页眉占的 5.5rem。
+          手机上卡片会超出一屏，背景固定，滚动时只有卡片在动。
+          宽屏：卡片垂直居中靠右，落在横版右侧留白里（横版文案只占左侧 35%，城市模型到 62%）。
+        */}
+        <main className="flex flex-1 items-start justify-center pt-[calc(max(50svh,88.8vw)-5.5rem)] pb-8 auth-wide:items-center auth-wide:justify-end auth-wide:py-10 auth-wide:pr-[4vw] auth-wide:xl:pr-[7vw]">
           <m.section
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 32, scale: 0.97 }}
-            animate={ready ? { opacity: 1, y: 0, scale: 1 } : undefined}
-            transition={reduced ? { duration: 0.3 } : { duration: 0.9, delay: 0.3, ease: AUTH_EASE }}
-            className={cn(
-              "w-full max-w-[420px] rounded-[28px] p-7 sm:p-10",
-              "bg-background/80 ring-1 ring-black/5 backdrop-blur-2xl backdrop-saturate-150",
-              "shadow-[0_32px_90px_-24px_rgba(0,0,0,0.65)] dark:bg-zinc-950/70 dark:ring-white/10"
-            )}
+            {...(replay
+              ? {
+                  initial: reduced ? { opacity: 0 } : { opacity: 0, y: 28, scale: 0.97 },
+                  animate: reduced ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 },
+                  transition: reduced ? { duration: 0.3 } : { duration: 0.9, delay: 0.2, ease: AUTH_EASE }
+                }
+              : { initial: false as const })}
+            className="auth-card-frame w-full max-w-[420px] rounded-[28px] p-px shadow-[0_40px_120px_-30px_rgba(0,0,0,0.55)] dark:shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)]"
           >
-            {children}
+            <div className="auth-card relative rounded-[27px] bg-card p-7 sm:p-10">{children}</div>
           </m.section>
         </main>
 
         <m.footer
-          {...enter(0.55, 10)}
-          className="flex flex-col gap-3 text-white sm:flex-row sm:items-end sm:justify-between [text-shadow:0_1px_3px_rgba(0,0,0,0.5)]"
+          {...enter(0.45, 10)}
+          className="flex items-center justify-center gap-3 text-[11px] text-foreground/60 auth-wide:justify-start"
         >
-          {wallpaper ? <WallpaperCaption wallpaper={wallpaper} /> : <span />}
-          <p className="text-[11px] text-white/60">{footnote}</p>
+          <Link href="/" className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
+            <AegisMark static className="size-3.5 text-[var(--home-accent)]" />
+            Aegis 首页
+          </Link>
+          <span aria-hidden className="h-3 w-px bg-foreground/20" />
+          <p>{footnote}</p>
         </m.footer>
       </div>
-
-      <AnimatePresence>
-        {ready ? null : <IntroOverlay key="intro" progress={progress} reduced={reduced} />}
-      </AnimatePresence>
     </div>
   );
 }
 
 /**
- * 背景三层：没有壁纸时的点阵底 → 模糊小图 → 清晰大图，最上面压一层平涂暗幕保证白字可读（不用渐变）。
- * 大图在舞台就位时从 1.08 倍收拢到原尺寸；就位之后才到的大图只做淡入。
+ * 一张宣传图。外层决定横竖哪一版显示，`display: none` 的懒加载图片不发请求。
+ * 对焦：next/image 的模糊占位先垫着，`onLoad` 之后从 1.06 倍收拢到原尺寸；
+ * 收拢与呼吸分在两层，各自的 transform 互不覆盖。
+ * 横版靠左裁切（文案在左，裁掉的是右侧留白）；竖版靠左上裁切（文案在左上）。
+ * 缩放原点放在文案那一侧，放大时文案不会被推出视口。
  */
-function Backdrop({
-  wallpaper,
-  preview,
-  full,
-  ready,
+function Art({
+  src,
+  orientation,
   reduced
 }: {
-  wallpaper: BingWallpaper | null;
-  preview: string | null;
-  full: string | null;
-  ready: boolean;
+  src: StaticImageData;
+  orientation: "landscape" | "portrait";
   reduced: boolean | null;
 }) {
-  return (
-    <div aria-hidden className="absolute inset-0 -z-10 select-none">
-      {wallpaper ? null : (
-        <svg className="absolute inset-0 size-full text-white/[0.07]">
-          <defs>
-            <pattern id="auth-stage-dots" width="22" height="22" patternUnits="userSpaceOnUse">
-              <circle cx="1.5" cy="1.5" r="1.1" fill="currentColor" />
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill="url(#auth-stage-dots)" />
-        </svg>
-      )}
-
-      {preview ? (
-        <m.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.6 }}
-          className="absolute inset-0 scale-110 bg-cover bg-center blur-2xl"
-          style={{ backgroundImage: `url("${preview}")` }}
-        />
-      ) : null}
-
-      {full ? (
-        <m.div
-          initial={reduced ? { opacity: 0 } : { opacity: 0, scale: ready ? 1 : 1.08 }}
-          animate={ready ? { opacity: 1, scale: 1 } : undefined}
-          transition={
-            reduced
-              ? { duration: 0.5 }
-              : { opacity: { duration: 1.2, ease: AUTH_EASE }, scale: { duration: 2.4, ease: AUTH_EASE } }
-          }
-          className="absolute inset-0 bg-cover bg-center will-change-transform"
-          style={{ backgroundImage: `url("${full}")` }}
-        />
-      ) : null}
-
-      <div className="absolute inset-0 bg-black/25 dark:bg-black/45" />
-    </div>
-  );
-}
-
-/** 左下角：当日标题与图片说明、版权归属，点开是必应上的介绍 */
-function WallpaperCaption({ wallpaper }: { wallpaper: BingWallpaper }) {
-  const detail = [wallpaper.caption, wallpaper.credit ? `© ${wallpaper.credit}` : ""].filter(Boolean).join("  ");
-  const content = (
-    <>
-      {wallpaper.title ? <span className="block text-[13px] font-medium text-white/95">{wallpaper.title}</span> : null}
-      {detail ? <span className="mt-0.5 block text-[11px] text-white/65">{detail}</span> : null}
-    </>
-  );
-  return wallpaper.link ? (
-    <a
-      href={wallpaper.link}
-      target="_blank"
-      rel="noreferrer"
-      className="max-w-md min-w-0 transition-opacity hover:opacity-80"
-    >
-      {content}
-    </a>
-  ) : (
-    <div className="max-w-md min-w-0">{content}</div>
-  );
-}
-
-const RING_RADIUS = 46;
-
-/**
- * 首次进入的加载层：扫光盾徽 + 进度环 + 百分比。
- * 知道总长时环按真实字节走；不知道时（拿不到 Content-Length、或退回 <img>）转为一段旋转弧。
- * 退场：盾徽放大淡出，底色同时褪去，露出正在收拢的背景。
- */
-function IntroOverlay({ progress, reduced }: { progress: number | null; reduced: boolean | null }) {
-  const percent = progress === null ? null : Math.round(progress * 100);
+  const [loaded, setLoaded] = useState(false);
+  const landscape = orientation === "landscape";
   return (
     <m.div
-      role="progressbar"
-      aria-label="正在加载"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent ?? undefined}
       initial={false}
-      exit={{ opacity: 0 }}
-      transition={{ duration: reduced ? 0.3 : 0.8, ease: AUTH_EASE }}
-      className="fixed inset-0 z-50 grid place-items-center bg-zinc-950"
+      animate={reduced ? undefined : { scale: loaded ? 1 : 1.06 }}
+      transition={{ duration: 2.4, ease: AUTH_EASE }}
+      style={{ transformOrigin: landscape ? "0% 50%" : "0% 0%" }}
+      className={cn("absolute inset-0", landscape ? "hidden auth-wide:block" : "auth-wide:hidden")}
     >
-      <m.div
-        exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 1.25 }}
-        transition={{ duration: 0.6, ease: AUTH_EASE }}
-        className="flex flex-col items-center gap-6"
+      <div
+        className={cn(
+          "absolute inset-0",
+          landscape ? "origin-left" : "origin-top-left",
+          reduced ? undefined : "auth-art-drift"
+        )}
       >
-        <div className="relative size-28">
-          <svg viewBox="0 0 100 100" className="absolute inset-0 size-full -rotate-90">
-            <circle cx="50" cy="50" r={RING_RADIUS} fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="1.5" />
-            {progress === null ? null : (
-              <m.circle
-                cx="50"
-                cy="50"
-                r={RING_RADIUS}
-                fill="none"
-                stroke="white"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                initial={{ pathLength: 0 }}
-                animate={{ pathLength: Math.max(progress, 0.02) }}
-                transition={{ duration: reduced ? 0 : 0.35, ease: "easeOut" }}
-              />
-            )}
-          </svg>
-          {progress === null ? (
-            <m.svg
-              viewBox="0 0 100 100"
-              className="absolute inset-0 size-full"
-              animate={reduced ? undefined : { rotate: 360 }}
-              transition={{ duration: 1.1, ease: "linear", repeat: Infinity }}
-            >
-              <circle
-                cx="50"
-                cy="50"
-                r={RING_RADIUS}
-                fill="none"
-                stroke="white"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeDasharray={`${2 * Math.PI * RING_RADIUS * 0.22} ${2 * Math.PI * RING_RADIUS}`}
-              />
-            </m.svg>
-          ) : null}
-          <div className="absolute inset-0 grid place-items-center">
-            <AegisMark className="size-11 text-white" />
-          </div>
-        </div>
-        <div className="h-4 font-mono text-[11px] tracking-[0.2em] text-white/55 tabular-nums">
-          {percent === null ? "" : `${percent}%`}
-        </div>
-      </m.div>
+        <Image
+          src={src}
+          alt=""
+          fill
+          sizes="100vw"
+          quality={85}
+          placeholder="blur"
+          fetchPriority="high"
+          onLoad={() => setLoaded(true)}
+          className={cn("object-cover", landscape ? "object-left" : "object-[0%_0%]")}
+        />
+      </div>
     </m.div>
   );
 }

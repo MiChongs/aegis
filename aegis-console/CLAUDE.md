@@ -154,10 +154,10 @@ src/
 │   │   ├── layout.tsx          # PortalShell（独立外壳，无侧边栏）
 │   │   ├── page.tsx            # 快速接入（三档安全等级 + 多语言示例）
 │   │   └── api/                # 接口文档（消费 /openapi.json）
-│   ├── api/bing-wallpaper/     # Next.js API Route（必应壁纸代理）
 │   └── status/                 # 状态页
+├── assets/auth/                # 登录 / 注册页宣传图（深浅 × 横竖四张，见「登录与注册页」）
 ├── components/
-│   ├── auth/                   # AuthGate、LoginForm、LoginBackground
+│   ├── auth/                   # AuthGate、AuthShell / AuthStage（登录注册外壳）、LoginForm、RegisterForm
 │   ├── brand/                  # 公开站点：AegisMark、PublicHeader、SiteFooter
 │   │   └── home/               # 首页各分区 + home-content.ts（文案单一事实源）
 │   ├── dashboard/              # MetricCard、ActivityFeed
@@ -325,6 +325,30 @@ src/
 `HomeSponsor.slug` 的取值由生成产物约束，拼错过不了类型检查。
 不要把 `@lobehub/icons`（React 版）装进来：它 peer 依赖 `antd` 与 `@lobehub/ui`，
 为了几个 logo 会把 antd 全家桶拖进这个项目。静态 SVG 包是零依赖的。
+
+## 登录与注册页（/login 与 /register）
+
+两页共用 `components/auth/auth-shell.tsx`（服务端，按请求渲染以取当年版权年份）与
+`auth-stage.tsx`（客户端舞台），互相跳转时外壳不动，只有卡片里的表单在变。
+
+| 部件 | 说明 |
+|---|---|
+| 宣传图 | `src/assets/auth/aegis-sign-in-{dark,light}-{landscape,portrait}.jpg`，Codex 生成的等距 3D 微缩城市：每栋玻璃楼代表一个应用租户，盾形琥珀玻璃穹顶罩住全城，用户光轨经发光大门进城，边上是雷达塔与金库。图上文案取自 `home-content.ts`（定位、标题、副标题、四项数字），改首页这几处文案时宣传图要一起重新生成 |
+| 选图 | 自定义变体 `auth-wide`（≥1024px 且宽高比 ≥5:4，定义在 globals.css 开头）：宽屏用横版、卡片靠右；手机与竖放平板用竖版、卡片排在图上文案下方。四张都是 next/image `loading="lazy"`，`display: none` 的三张不下载 |
+| 卡片 | 实色 `bg-card`，`.auth-card` 在作用域内把 `--primary` / `--ring` 换成 `--home-accent`（按钮、复选框、强度条、焦点环随之变成暖铜）；外框 `.auth-card-frame` 有两段暖铜流光沿 1px 边框绕行 |
+| 页眉页脚 | 页眉只有主题切换；品牌标识在宣传图里，回首页的链接在页脚版权声明旁 |
+
+动效全部只动 transform，`prefers-reduced-motion` 下只剩淡入：对焦（模糊占位 → 1.06 倍收拢）、
+呼吸（`.auth-art-drift`，缩放原点在文案一侧、平移方向背离文案）、宽屏鼠标视差（弹簧插值，零 re-render）。
+同一会话内登录 ↔ 注册来回切不重播入场。
+
+三条约束：
+
+1. **宣传图要给卡片留位置。** 横版文案与主体在左侧，右侧约 38% 留空；竖版文案在上，下方约 42% 留空。
+   重新生成时提示词里写明这两条，并要求背景整幅连贯（Codex 曾在右侧三分之一处生成一条竖直色块分界）。
+2. **竖版卡片的起点按图算。** `main` 的上边距 `max(50svh, 88.8vw) - 5.5rem` 对应竖版图高 50% 的位置
+   （数字栏底边 43%、城市底座 53%）。换图后按新图的文案底边重新算，否则卡片会压住文案。
+3. **深浅两版构图一致。** 浅色版以深色版为参考图生成，只换光照与配色，主题切换时文案位置不跳。
 
 ## 开发者门户（/developers）
 

@@ -23,6 +23,11 @@
    dark 变体替换为 class 匹配，让所有 `dark:xxx` 跟随 next-themes 切换。 */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* 登录 / 注册页：宽屏（≥1024px 且宽高比 ≥5:4）用横版主视觉、卡片靠右；
+   其余（手机、竖放的平板）用竖版主视觉、卡片靠下。只按宽度判定的话，
+   竖放的 1024×1366 平板会拿到横版图，左侧文案被裁掉一半。见 components/auth/auth-stage.tsx */
+@custom-variant auth-wide (@media (min-width: 64rem) and (min-aspect-ratio: 5/4));
+
 /* ── 全局滚动条 ── */
 * {
   scrollbar-width: thin;
@@ -101,94 +106,6 @@
   }
   100% {
     transform: translateX(140%);
-  }
-}
-
-/* 登录页流动渐变背景 —— 三团极大模糊色块各自循环位移 / 缩放，
-   肉眼看到的是一片柔和的液态流动。transform 全 GPU，零重排。 */
-@keyframes login-blob-a {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  33% {
-    transform: translate3d(12%, -8%, 0) scale(1.12);
-  }
-  66% {
-    transform: translate3d(-8%, 10%, 0) scale(0.94);
-  }
-}
-@keyframes login-blob-b {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  33% {
-    transform: translate3d(-14%, 10%, 0) scale(1.08);
-  }
-  66% {
-    transform: translate3d(8%, -10%, 0) scale(0.9);
-  }
-}
-@keyframes login-blob-c {
-  0%,
-  100% {
-    transform: translate3d(-50%, -50%, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(-42%, -55%, 0) scale(1.2);
-  }
-}
-
-/* 登录页磨砂颗粒漂移（film grain drift）——
-   用 steps() 分段而不是连续，贴近胶片真实的"每帧颗粒重抽样"质感 */
-@keyframes login-grain-drift {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  10% {
-    transform: translate3d(-5%, -3%, 0);
-  }
-  20% {
-    transform: translate3d(-8%, 4%, 0);
-  }
-  30% {
-    transform: translate3d(4%, -6%, 0);
-  }
-  40% {
-    transform: translate3d(-4%, 9%, 0);
-  }
-  50% {
-    transform: translate3d(-8%, 3%, 0);
-  }
-  60% {
-    transform: translate3d(9%, 0, 0);
-  }
-  70% {
-    transform: translate3d(0, 6%, 0);
-  }
-  80% {
-    transform: translate3d(-9%, 0, 0);
-  }
-  90% {
-    transform: translate3d(6%, 3%, 0);
-  }
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-/* 登录页 · 无限斜线滚动
-   ------------------------------------------------------------------
-   条纹本体是「竖向」的 repeating-linear-gradient，倾斜交给外层容器 rotate，
-   于是滚动就退化成沿 X 轴平移一个完整周期 —— 位移量正好等于 pattern 周期时
-   首尾像素完全重合，循环无缝。全程只动 transform，走合成层，零重排零重绘。 */
-@keyframes login-stripe-scroll {
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(var(--stripe-period), 0, 0);
   }
 }
 
@@ -344,38 +261,6 @@
   --risk-graph-danger: #dc2626;
   --risk-graph-dim: #e4e4e7;
   --risk-graph-icon: #ffffff;
-
-  /* 登录页右侧品牌文案 —— 给文字一层微halo，抗磨砂颗粒的视觉噪声干扰
-     浅色模式：白底 grain 柔和，加极轻白 halo + 暗色描边感即可 */
-  --login-brand-shadow: 0 0 8px rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.08);
-  --login-brand-mark-shadow: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.18));
-  --login-brand-divider: rgba(24, 24, 27, 0.35);
-
-  /* 登录页 · 极光绸面 + 磨砂多彩颗粒（浅色模式）
-     浅色背景下颗粒太强会脏，需要收敛强度但保留"杂色"多层结构 */
-  --login-bg-base: #eef2f7;
-  --aurora-base-a: #e0eaf6;
-  --aurora-base-b: #cfdcec;
-  --aurora-base-c: #b9d1e6;
-  --aurora-bright: #38bdf8;
-  --aurora-mid:    #22d3ee;
-  --aurora-grain-opacity:        0.55;   /* 主彩色颗粒 overlay */
-  --aurora-grain-opacity-cyan:   0.45;   /* 青蓝偏色颗粒 soft-light */
-  --aurora-grain-opacity-bright: 0.22;   /* 亮白高光点 screen */
-  --login-blob-a: #7dd3fc;
-  --login-blob-b: #67e8f9;
-  --login-blob-c: #c7d2fe;
-  --login-grain-opacity: 0.14;
-
-  /* 登录页 · 斜线背景（浅色：冷灰底 + 淡深色线；
-     注意光带不能用白色 —— 白底上等于没画，改用淡青才看得见层次） */
-  --login-stripe-wash-a: #f1f5f9;
-  --login-stripe-wash-b: #d4e1ef;
-  --login-stripe-fine: rgba(24, 24, 27, 0.06);
-  --login-stripe-mid: rgba(24, 24, 27, 0.1);
-  --login-stripe-bold: rgba(2, 132, 199, 0.2);
-  --login-stripe-sheen: rgba(56, 189, 248, 0.26);
-  --login-stripe-vignette: rgba(24, 24, 27, 0.16);
 }
 
 /* ------------------------------------------------------------------ */
@@ -452,40 +337,6 @@
   --risk-graph-danger: #f87171;
   --risk-graph-dim: #27272a;
   --risk-graph-icon: #ffffff;
-
-  /* 登录页右侧品牌文案 · 深色模式
-     颗粒 + 高饱和蓝底下，单靠 muted-foreground 会被磨砂吞掉；
-     给所有文字叠一层深色 halo（先 0 0 14px rgba(0,0,0,0.65) 压背景，再 0 1px 2px rgba(0,0,0,0.9) 立锐边），
-     相当于在文字周围做 2px 防噪声光晕，绸面 / 颗粒再密都不会糊字。 */
-  --login-brand-shadow: 0 0 14px rgba(0, 0, 0, 0.65), 0 1px 2px rgba(0, 0, 0, 0.9);
-  --login-brand-mark-shadow: drop-shadow(0 0 10px rgba(0, 0, 0, 0.6)) drop-shadow(0 1px 0 rgba(0, 0, 0, 0.9));
-  --login-brand-divider: rgba(244, 244, 245, 0.45);
-
-  /* 登录页 · 极光绸面 + 磨砂多彩颗粒（深色模式）—— 复刻参考图
-     关键调整：基底色整体压暗到接近纯黑，亮光只在右上/左下两个小点集中涌出，
-     配合中央压暗层，整体画面 70% 深色、30% 光带，对比度贴近参考图 */
-  --login-bg-base: #020510;
-  --aurora-base-a: #010308;    /* 左上极深近黑 */
-  --aurora-base-b: #051222;    /* 中段海军蓝（仍偏暗） */
-  --aurora-base-c: #010308;    /* 右下极深 */
-  --aurora-bright: #22d3ee;    /* cyan-400，亮光带色 */
-  --aurora-mid:    #06b6d4;    /* cyan-500，副光源 */
-  --aurora-grain-opacity:        1;     /* 彩色 RGB 主颗粒 overlay —— 深色下必须满强度 */
-  --aurora-grain-opacity-cyan:   0.9;   /* 青蓝偏色 soft-light */
-  --aurora-grain-opacity-bright: 0.55;  /* 亮白星点 screen */
-  --login-blob-a: #0c4a6e;
-  --login-blob-b: #155e75;
-  --login-blob-c: #1e3a8a;
-  --login-grain-opacity: 0.22;
-
-  /* 登录页 · 斜线背景（深色：近黑底 + 亮线，重线带一点青作为品牌色锚点） */
-  --login-stripe-wash-a: #05080f;
-  --login-stripe-wash-b: #0a1626;
-  --login-stripe-fine: rgba(244, 244, 245, 0.045);
-  --login-stripe-mid: rgba(244, 244, 245, 0.075);
-  --login-stripe-bold: rgba(34, 211, 238, 0.16);
-  --login-stripe-sheen: rgba(56, 189, 248, 0.1);
-  --login-stripe-vignette: rgba(0, 0, 0, 0.55);
 }
 
 @layer base {
@@ -760,94 +611,6 @@
     fill: var(--edge-text-color);
     font-size: 12px;
     font-weight: 600;
-  }
-
-  /* ── 登录页 · 无限斜线滚动背景 ─────────────────────────────────
-     结构：底色 wash → 3 条不同周期/速度的斜线带（视差）→ 光带扫过 → 暗角
-     只用 CSS，无 canvas / WebGL，登录页因此不再加载 three.js。 */
-  .login-stripes {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    background:
-      radial-gradient(120% 90% at 78% 8%, var(--login-stripe-wash-b) 0%, transparent 62%),
-      var(--login-stripe-wash-a);
-  }
-
-  /* 倾斜容器：超出视口一圈，rotate 后四角仍被填满 */
-  .login-stripes__tilt {
-    position: absolute;
-    inset: -60%;
-    transform: rotate(var(--login-stripe-angle, -45deg));
-    transform-origin: center;
-  }
-
-  /* 单条斜线带：竖向重复渐变 + 沿 X 平移一个周期 */
-  .login-stripes__band {
-    position: absolute;
-    inset: 0;
-    will-change: transform;
-    animation: login-stripe-scroll var(--stripe-duration) linear infinite;
-    background-image: repeating-linear-gradient(
-      90deg,
-      var(--stripe-color) 0,
-      var(--stripe-color) var(--stripe-width),
-      transparent var(--stripe-width),
-      transparent var(--stripe-period)
-    );
-  }
-
-  .login-stripes__band--fine {
-    --stripe-period: 26px;
-    --stripe-width: 1px;
-    --stripe-duration: 34s;
-    --stripe-color: var(--login-stripe-fine);
-  }
-
-  .login-stripes__band--mid {
-    --stripe-period: 92px;
-    --stripe-width: 1px;
-    --stripe-duration: 19s;
-    --stripe-color: var(--login-stripe-mid);
-  }
-
-  .login-stripes__band--bold {
-    --stripe-period: 228px;
-    --stripe-width: 2px;
-    --stripe-duration: 11s;
-    --stripe-color: var(--login-stripe-bold);
-  }
-
-  /* 光带：同角度、超长周期的柔和渐变，缓慢扫过制造呼吸感 */
-  .login-stripes__sheen {
-    position: absolute;
-    inset: 0;
-    --stripe-period: 900px;
-    --stripe-duration: 26s;
-    will-change: transform;
-    animation: login-stripe-scroll var(--stripe-duration) linear infinite;
-    background-image: repeating-linear-gradient(
-      90deg,
-      transparent 0,
-      var(--login-stripe-sheen) 180px,
-      transparent 420px,
-      transparent var(--stripe-period)
-    );
-    opacity: 0.55;
-  }
-
-  /* 暗角：把视线压回中间的表单与品牌文案 */
-  .login-stripes__vignette {
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(105% 80% at 50% 50%, transparent 38%, var(--login-stripe-vignette) 100%);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .login-stripes__band,
-    .login-stripes__sheen {
-      animation: none;
-    }
   }
 }
 
@@ -2221,4 +1984,81 @@
 ::highlight(desk-search-current) {
   background-color: var(--color-amber-400);
   color: var(--color-neutral-950);
+}
+
+/* ==================================================================== */
+/*  登录 / 注册页（components/auth/auth-stage.tsx）                       */
+/* ==================================================================== */
+
+/* 卡片作用域内把主色与焦点环换成品牌暖铜：按钮、复选框、强度条、OTP 焦点
+   都跟主视觉同一个颜色，不必逐个组件改 className。 */
+.auth-card {
+  --primary: var(--home-accent);
+  --primary-foreground: #ffffff;
+  --ring: var(--home-accent);
+}
+
+.dark .auth-card {
+  --primary-foreground: #1c1206;
+}
+
+/* 描边流光：两段暖铜沿卡片 1px 边框绕行。做法与首页 .home-beam-frame 相同
+   （conic 渐变整块旋转，内层实色卡片盖住中心），只是旋转体改成一个足够大的正方形：
+   注册卡片高约 1000px，旋转体边长不小于卡片对角线，转到任何角度四边都有覆盖。 */
+.auth-card-frame {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.auth-card-frame::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: -1;
+  width: max(260%, 80rem);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    var(--home-beam) 36deg,
+    transparent 96deg,
+    transparent 180deg,
+    color-mix(in srgb, var(--home-accent) 30%, transparent) 216deg,
+    transparent 276deg,
+    transparent 360deg
+  );
+  animation: auth-beam-spin 9s linear infinite;
+}
+
+@keyframes auth-beam-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* 宣传图的呼吸：极慢地放大并略向右下平移，30 秒一个来回。
+   缩放原点在文案一侧（组件里给 origin-left / origin-top-left），平移方向背离文案，
+   文案离视口边缘的距离只增不减。 */
+.auth-art-drift {
+  animation: auth-art-drift 30s ease-in-out infinite alternate;
+}
+
+@keyframes auth-art-drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(0.4%, 0.3%, 0) scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card-frame::before,
+  .auth-art-drift {
+    animation: none;
+  }
 }
