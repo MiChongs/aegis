@@ -74,10 +74,12 @@ func (req RewardedAdLifetimeRequest) toDomain() rewardedad.SceneLifetime {
 }
 
 // RewardedAdMembershipRequest 看广告赠送的会员的权益。
-// features 只对「会员天数」生效；adFree 不填按免广告（免除广告服务的同意要求、不展示开屏广告）。
+// features 与 maxHours 只对「会员天数」「会员时长」生效；adFree 不填按免广告（免除广告服务的同意要求、不展示开屏广告）；
+// maxHours 是看广告得来的会员剩余时长上限（小时，所有场景合计），0 为不限。
 type RewardedAdMembershipRequest struct {
 	Features []string `json:"features"`
 	AdFree   *bool    `json:"adFree"`
+	MaxHours int      `json:"maxHours"`
 }
 
 // SaveRewardedAdConfigRequest 保存激励广告配置。securityKey（默认 Key）留空表示不修改。
@@ -142,6 +144,7 @@ func (req SaveRewardedAdConfigRequest) toInput(appID int64, operator string) rew
 			Membership: rewardedad.SceneMembership{
 				Features: item.Membership.Features,
 				AdFree:   item.Membership.AdFree,
+				MaxHours: item.Membership.MaxHours,
 			},
 			Lifetime: item.Lifetime.toDomain(),
 		})
