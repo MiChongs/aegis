@@ -38,7 +38,7 @@ const WIDE_QUERY = "(min-width: 64rem) and (min-aspect-ratio: 5/4)";
 /**
  * 地球取景。宽屏：球心在左侧 30%、略低于画面底边，半径约为视口高度的一半，
  * 露出的上半球像从左下升起的地平线，上方留给宣传文案。镜头距离由「投影半径 ≈ 0.52 倍视口高」反推（视场角 26°）。
- * 竖屏：球心在底边中央，卡片压在地球上方，毛玻璃后面有画面可透。
+ * 竖屏：球心在底边中央，卡片压在地球上方。
  */
 const WIDE_FRAMING: GlobeFraming = { centerX: 0.3, centerY: 1.02, distance: 4.28 };
 const PORTRAIT_FRAMING: GlobeFraming = { centerX: 0.5, centerY: 0.98, distance: 3.9 };
@@ -87,7 +87,7 @@ function subscribeWide(onChange: () => void) {
  * 地球用棚拍光（光源在镜头左上前方），任何时刻打开都是受光的正面，不随真实昼夜变成一颗黑球。
  *
  * 进站（`useConsoleEntry().enter`）：
- *   1. 成功勾号停留片刻，卡片、文案、页眉页脚退场；同时预取会话，控制台的会话校验屏不会闪出来；
+ *   1. 成功勾号停留片刻，卡片、文案、顶部的首页入口与版权退场；同时预取会话，控制台的会话校验屏不会闪出来；
  *   2. 地球转到浏览器时区的代表城市（`lib/geo`），球心移回画面中央，镜头从太空俯冲到城市上空；
  *   3. `document.startViewTransition` 里跳转：旧画面（降落后的地表）继续放大，
  *      新页面以概览页地球为圆心、从地球半径开始以圆形展开到铺满全屏（`lib/console-entry` 传递地球位置）。
@@ -97,7 +97,7 @@ export function AuthStage({
   footnote,
   children
 }: {
-  /** 页脚的版权声明 */
+  /** 顶部右侧的版权声明 */
   footnote: string;
   children: ReactNode;
 }) {
@@ -202,8 +202,22 @@ export function AuthStage({
           inert={leaving}
           className="relative z-10 flex min-h-svh flex-col px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-8 auth-wide:px-[6vw]"
         >
-          <main className="flex flex-1 flex-col items-center gap-10 py-10 auth-wide:grid auth-wide:grid-cols-[minmax(0,1fr)_auto] auth-wide:items-start auth-wide:gap-16 auth-wide:py-0">
-            <Leave leaving={leaving} className="w-full auth-wide:pt-[11vh]">
+          {/* 首页入口与版权放在顶部右侧的深空里：左下是地球，压在地球上的小字读不清 */}
+          <Leave leaving={leaving}>
+            <m.header
+              {...enterMotion(0.6, -8)}
+              className="flex h-8 items-center justify-center gap-3 text-[11px] text-white/60 auth-wide:justify-end"
+            >
+              <Link href="/" className="transition-colors hover:text-white">
+                Aegis 首页
+              </Link>
+              <span aria-hidden className="h-3 w-px bg-white/20" />
+              <p>{footnote}</p>
+            </m.header>
+          </Leave>
+
+          <main className="flex flex-1 flex-col items-center gap-10 py-8 auth-wide:grid auth-wide:grid-cols-[minmax(0,1fr)_auto] auth-wide:items-start auth-wide:gap-16 auth-wide:py-0">
+            <Leave leaving={leaving} className="w-full auth-wide:pt-[6vh]">
               <Poster replay={replay} reduced={reduced} />
             </Leave>
 
@@ -228,19 +242,6 @@ export function AuthStage({
               <div className="auth-card relative rounded-[28px] p-7 sm:p-10">{children}</div>
             </m.section>
           </main>
-
-          <Leave leaving={leaving}>
-            <m.footer
-              {...enterMotion(0.6, 10)}
-              className="flex items-center justify-center gap-3 text-[11px] text-white/55 auth-wide:justify-start"
-            >
-              <Link href="/" className="transition-colors hover:text-white">
-                Aegis 首页
-              </Link>
-              <span aria-hidden className="h-3 w-px bg-white/20" />
-              <p>{footnote}</p>
-            </m.footer>
-          </Leave>
         </div>
       </div>
     </ConsoleEntryContext.Provider>

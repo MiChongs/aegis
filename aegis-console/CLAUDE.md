@@ -339,20 +339,20 @@ src/
 | 深空底 | `public/cosmos/sky-4k.webp`（NASA SVS Deep Star Maps 2020 全天星图，公有领域），上面压一层墨蓝渐变 |
 | 地球 | 复用概览首屏的 `HeroGlobe`（NASA 公有领域贴图）。`framing` 取景：宽屏球心在左 30%、略低于底边，露出的上半球像从左下升起的地平线；竖屏球心在底边中央。`lighting="studio"`：光源固定在镜头左上前方，任何时刻打开都是受光的正面（概览首屏仍按真实太阳位置照明）；`orbit={false}`：不画轨道环与卫星，放大偏到一角的地球上固定倾角的轨道会侧对镜头成一条扁线 |
 | 宣传文案 | 网页字体排版，文案在 `home-content.ts` 的 `signInPoster`（标点只用逗号、顿号、句号，不用间隔号「·」）与 `metrics`；品牌标识与首页顶栏相同（带扫描动画的 `AegisMark` + 数据字体字标） |
-| 卡片 | 白色磨砂玻璃 `.auth-card`（白色淡渐层 + `blur(32px) saturate(180%)` + 顶边内高光 + 1px 白边），宽屏固定 420px；作用域内 `--primary` / `--ring` 换成冰川蓝；`.auth-card-beam` 用遮罩只露出 1px 边框环，两段冰川蓝 / 白色流光绕行 |
+| 卡片 | 白色磨砂玻璃 `.auth-card`（白色 18%→8% 渐层 + `blur(24px) saturate(170%)` + 顶边内高光 + 25% 白边 + `0 8px 32px` 投影），宽屏固定 420px；作用域内 `--primary` / `--ring` 换成冰川蓝；`.auth-card-beam` 用遮罩只露出 1px 边框环，两段冰川蓝 / 白色流光绕行 |
 | 配色 | 60/30/10：午夜墨蓝 `--auth-ink` 做底，冷银灰 `--auth-silver` 做文字与面板，冰川蓝 `--auth-accent` 是唯一强调色 |
 | 版式 | 自定义变体 `auth-wide`（≥1024px 且宽高比 ≥5:4，globals.css 开头）：宽屏左右分栏；其余上下排列，背景固定、卡片可滚动。JS 侧 `WIDE_QUERY` 是同一条查询，给地球选取景 |
 
 **进站动画**（`useConsoleEntry().enter`，登录、两步验证、通行密钥、注册成功都走它）：
 
-1. 成功勾号停留 450ms，卡片、文案、页脚退场；同时预取 `["admin-session", token]`，控制台的会话校验屏不会闪出来；
+1. 成功勾号停留 450ms，卡片、文案、顶部的首页入口与版权退场；同时预取 `["admin-session", token]`，控制台的会话校验屏不会闪出来；
 2. 地球转到浏览器时区的代表城市（`lib/geo/browser-zone-location.ts`：IANA 时区 → moment-timezone 的
    `data/meta/latest.json` 坐标，别名先经 countries-and-timezones 解析；查不到时按 UTC 偏移推经度），
    球心移回画面中央，镜头从太空俯冲到城市上空（`HeroGlobe` 的 `controllerRef.flyTo`，2.6 秒）；
 3. `document.startViewTransition` 里跳转：旧快照（降落后的地表）继续放大淡出，新页面以概览地球为圆心、
    从地球半径开始以圆形展开（`lib/console-entry.ts` 传递地球位置，概览地球以 `skipIntro` 一出现就完整）。
 
-五条约束：
+六条约束：
 
 1. **登录页的跳转守卫要让路。** `LoginRedirectGuard` 看到 `isConsoleEntryActive()` 就不跳，
    否则写入会话的瞬间它就把人送走，俯冲根本不会开始。会话必须在 `beginConsoleEntry()` 之后写入（`enter` 的 `commit`）。
@@ -360,8 +360,12 @@ src/
    现在等路径 1.5 秒 + 等地球 1.8 秒。回调里不要用 `requestAnimationFrame` 轮询，这期间浏览器会暂停出帧。
 3. **玻璃不跟随 `prefers-reduced-transparency`。** Chrome 在 Windows 上直接映射系统「透明效果」开关，
    跟随它等于多数桌面用户看不到玻璃；只在浏览器不支持 `backdrop-filter` 时退回实色。
-4. **验证码图片垫白底。** 图片是透明底深色字，放在深色或玻璃卡片上会隐没（`captcha-field.tsx`）。
-5. **时区坐标的判定由测试盯着**：`scripts/zone-location.test.mjs`（规范名、废弃别名、无城市时区、经度边界）。
+4. **验证码图片垫白底。** 图片是透明底深色字，放在深色或玻璃卡片上会隐没（`captcha-field.tsx`）；
+   验证码一行的图片、输入框、刷新按钮与账号框同为 `h-11`。
+5. **玻璃上的控件靠令牌显形。** 深色令牌（`--border`、`--input`、`--muted`、`--accent`）是给实色深底设计的灰，
+   压在玻璃上会消失（分隔线、outline 按钮描边、输入框描边、页签）。`.auth-card` 里已统一换成白色的不同透明度；
+   卡片里新增控件时不要再写死 `border-zinc-*` 一类颜色，走令牌即可。
+6. **时区坐标的判定由测试盯着**：`scripts/zone-location.test.mjs`（规范名、废弃别名、无城市时区、经度边界）。
 
 同一会话内登录 ↔ 注册来回切不重播入场；「减少动态效果」下只淡入，进站直接跳转。
 
