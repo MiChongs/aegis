@@ -90,8 +90,6 @@ type APIApp struct {
 	Leaderboard *service.LeaderboardService
 	// Coupons 优惠系统的后台循环：过期订单释放券与名额、已付款补结算、过期券标记（docs/coupons.md）
 	Coupons *service.CouponService
-	// Remote 远程控制：后台维护（节点离线、会话收尾、过期清理），退出时 Close
-	Remote *service.RemoteService
 	// Lottery 抽奖：启动时补齐计数（只做一次），后台定时清理过期的风控聚集键
 	Lottery *service.LotteryService
 	// ItemGrant 物品发放：后台循环执行到点的定时规则、接管中断的执行，退出时必须 Stop
@@ -723,20 +721,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	}
 	accountBanService.SetListenTogether(listenTogetherService)
 
-	// 远程控制（电脑版）：票据、节点、会话与风控都在这里，会合服务与中继是独立部署的节点（docs/remote-control.md）。
-	// 签名钥匙配置错误只让远控不可用，不拖垮主服务启动。
-	remoteService, err := service.NewRemoteService(log, pg, redisrepo.NewRemoteRepository(redisClient, cfg.Redis.KeyPrefix),
-		cfg.RemoteControl, cfg.Security.MasterKey)
-	if err != nil {
-		log.Error("远程控制配置无效，远控不可用", zap.Error(err))
-		remoteService = nil
-	} else {
-		remoteService.SetRisk(riskService)
-		remoteService.SetLocations(locationService)
-		remoteService.SetEventPublisher(realtimeService)
-		accountBanService.SetRemoteControl(remoteService)
-	}
-
 	// 音乐个性化（独立微服务 services/music）：主服务校验并发布行为事件、转发推荐与画像、反代管理端。
 	// 配置错误只让音乐个性化不可用（docs/music-personalization.md）。
 	musicService, err := service.NewMusicService(log, cfg.Music, natsConn, redisClient, cfg.Redis.KeyPrefix)
@@ -823,9 +807,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	ticketService := service.NewTicketService(log, pg, adminService, notifyHub, storageService)
 	// 工作台「待处理」：按生效权限算可见应用，工单与反馈沿用工单的可见范围，风控复核单问风控服务
 	dashboardService.SetAttentionDeps(adminService, ticketService, riskService)
-	if remoteService != nil {
-		remoteService.SetTickets(ticketService)
-	}
 	// 撤回回复时一并删掉它生成的站内信与管理员收件箱条目
 	ticketService.SetInboxes(notificationService, adminInboxService)
 	// 反馈奖励到账 / 撤回时给用户发站内信
@@ -923,7 +904,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Release:          releaseService,
 		ClientControl:    clientControlService,
 		ListenTogether:   listenTogetherService,
-		Remote:           remoteService,
 		Music:            musicService,
 		DeviceLimit:      deviceLimitService,
 		RegisterIP:       registerIPService,
@@ -1027,9 +1007,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	lotteryService.SetCluster(clusterHandle)
 	notificationService.SetCluster(clusterHandle)
 	couponService.SetCluster(clusterHandle)
-	if remoteService != nil {
-		remoteService.SetCluster(clusterHandle)
-	}
 
 	drain := &drainState{}
 	server := &http.Server{
@@ -1078,7 +1055,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		RegisterIP:         registerIPService,
 		Leaderboard:        leaderboardService,
 		Coupons:            couponService,
-		Remote:             remoteService,
 		Lottery:            lotteryService,
 		ItemGrant:          itemGrantService,
 		AppFunction:        appFunctionService,
@@ -1156,9 +1132,6 @@ func (a *APIApp) Start(ctx context.Context) error {
 	}
 	if a.Coupons != nil {
 		a.Coupons.Start(ctx)
-	}
-	if a.Remote != nil {
-		a.Remote.Start(ctx)
 	}
 	if a.Lottery != nil {
 		a.Lottery.Start(ctx)
@@ -1270,9 +1243,6 @@ func (a *APIApp) close(ctx context.Context) {
 	}
 	if a.Lottery != nil {
 		a.Lottery.Close(ctx)
-	}
-	if a.Remote != nil {
-		a.Remote.Close(ctx)
 	}
 	if a.Leaderboard != nil {
 		a.Leaderboard.Stop()

@@ -176,11 +176,6 @@ var routeGroups = []routeGroup{
 	// 一起听票据公钥：一起听微服务（与 JWKS 验签库）免登录拉取，见 docs/listen-together.md
 	{Realm: realmSystem, Title: "一起听-票据公钥", Tag: tagAPI, Auth: authPublic,
 		Exact: []string{"/api/listen-together/jwks.json"}},
-	// 远程控制：票据公钥（会合服务、中继、被控端引擎免登录拉取）与节点接口（节点密钥签名），见 docs/remote-control.md
-	{Realm: realmSystem, Title: "远控-票据公钥", Tag: tagAPI, Auth: authPublic,
-		Exact: []string{"/api/remote/jwks.json"}},
-	{Realm: realmSystem, Title: "远控-节点接口", Tag: tagAPI, Auth: authRemoteNode,
-		Prefix: "/api/remote/node/"},
 	// 只给 Hydra 调：签发与刷新令牌前问一次账号与应用状态
 	{Realm: realmSystem, Title: "OAuth2 令牌钩子", Tag: tagAPI, Auth: authHydraHook,
 		Prefix: "/api/oauth2/hooks/"},
@@ -234,7 +229,6 @@ const (
 	authPayCallback    = "渠道回调签名"
 	authWebSocket      = "Bearer 或 query token"
 	authHydraHook      = "Hydra 共享密钥"
-	authRemoteNode     = "远控节点密钥签名"
 )
 
 // routeGroup 是一条命名空间规则。

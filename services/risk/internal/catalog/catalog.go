@@ -151,7 +151,6 @@ func Scenes() []store.Scene {
 		scene("contact_change", "换绑手机号或邮箱", "修改绑定的手机号、邮箱（发送验证码前评估）", false, acct, false),
 		scene("account_delete", "注销账号", "提交注销申请", false, acct, false),
 		scene("vip_trial", "领取会员试用", "领取免费会员试用", false, []string{"device"}, true),
-		scene("remote_connect", "远程控制", "电脑版发起远程控制：签连接票据之前评估（extra 带目标与路线）", false, acct, false),
 	}
 	for i := range out {
 		switch out[i].Key {

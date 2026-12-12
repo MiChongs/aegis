@@ -89,10 +89,6 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayOptional.POST("/ads/events", h.AppReportAdEvents)
 		// 崩溃报告：用户在崩溃屏上逐份同意后上报，未登录也能发；带令牌时挂到账号上（docs/crash-reports.md）
 		appGatewayOptional.POST("/crash-reports", h.AppSubmitCrashReport)
-		// 远程控制：被控端可不登录登记本机；会话报告与举报「登录或仅设备」（docs/remote-control.md）
-		appGatewayOptional.PUT("/remote/device", h.AppRemoteRegisterDevice)
-		appGatewayOptional.POST("/remote/sessions/:sid/report", h.AppRemoteReportSession)
-		appGatewayOptional.POST("/remote/sessions/:sid/abuse", h.AppRemoteReportAbuse)
 	}
 
 	// 网关内需要 Bearer 令牌的部分。
@@ -388,13 +384,6 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayAuthed.GET("/cloud/plans", h.AppCloudPlans)
 		appGatewayAuthed.GET("/cloud/sync", h.AppCloudSync)
 		appGatewayAuthed.PUT("/cloud/sync/device", h.AppCloudSyncRegisterDevice)
-		// 远程控制：我的设备、号码目标、发起连接、会话记录（docs/remote-control.md）
-		appGatewayAuthed.GET("/remote/devices", h.AppRemoteDevices)
-		appGatewayAuthed.PUT("/remote/devices/:deviceId", h.AppRemoteRenameDevice)
-		appGatewayAuthed.DELETE("/remote/devices/:deviceId", h.AppRemoteUnbindDevice)
-		appGatewayAuthed.PUT("/remote/devices/:deviceId/number-target", h.AppRemoteSetNumberTarget)
-		appGatewayAuthed.POST("/remote/connect", h.AppRemoteConnect)
-		appGatewayAuthed.GET("/remote/sessions", h.AppRemoteSessions)
 		appGatewayAuthed.POST("/cloud/sync/device/heartbeat", h.AppCloudSyncHeartbeat)
 		appGatewayAuthed.PUT("/cloud/sync/device/activity", h.AppCloudSyncActivity)
 		appGatewayAuthed.GET("/cloud/sync/devices", h.AppCloudSyncDevices)

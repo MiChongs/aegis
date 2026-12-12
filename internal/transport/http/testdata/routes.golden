@@ -48,8 +48,6 @@ DELETE	/api/admin/apps/:appkey/oauth2/clients/:clientId	AdminDeleteOAuth2Client
 DELETE	/api/admin/apps/:appkey/points-store/items/:itemId	AdminDeletePointsStoreItem
 DELETE	/api/admin/apps/:appkey/promo/campaigns/:campaignId	AdminDeletePromoCampaign
 DELETE	/api/admin/apps/:appkey/releases/:rid	AdminDeleteRelease
-DELETE	/api/admin/apps/:appkey/remote/blocks/:blockId	AdminRemoteDeleteBlock
-DELETE	/api/admin/apps/:appkey/remote/nodes/:nodeId	AdminRemoteDeleteNode
 DELETE	/api/admin/apps/:appkey/users/:userId	AdminDeleteUser
 DELETE	/api/admin/apps/:appkey/users/:userId/avatar	AdminRemoveAppUserAvatar
 DELETE	/api/admin/apps/:appkey/users/:userId/cloud-storage	AdminPurgeCloudStorageUser
@@ -149,7 +147,6 @@ DELETE	/api/v1/apps/:appkey/music/feedback	AppMusicUndoFeedback
 DELETE	/api/v1/apps/:appkey/music/profile	AppMusicClearProfile
 DELETE	/api/v1/apps/:appkey/notifications/:notificationId	DeleteNotification
 DELETE	/api/v1/apps/:appkey/pay/orders/:orderNo	DeletePaymentOrder
-DELETE	/api/v1/apps/:appkey/remote/devices/:deviceId	AppRemoteUnbindDevice
 GET	/	Homepage
 GET	/announcements	AnnouncementsPage
 GET	/api/admin/app/storage-config/providers	AdminStorageProviders
@@ -393,15 +390,6 @@ GET	/api/admin/apps/:appkey/releases	AdminListReleases
 GET	/api/admin/apps/:appkey/releases/:rid	AdminGetRelease
 GET	/api/admin/apps/:appkey/releases/:rid/stats	AdminReleaseStats
 GET	/api/admin/apps/:appkey/releases/overview	AdminReleaseOverview
-GET	/api/admin/apps/:appkey/remote/blocks	AdminRemoteBlocks
-GET	/api/admin/apps/:appkey/remote/config	AdminRemoteConfig
-GET	/api/admin/apps/:appkey/remote/devices	AdminRemoteDevices
-GET	/api/admin/apps/:appkey/remote/devices/:remoteId	AdminRemoteDevice
-GET	/api/admin/apps/:appkey/remote/nodes	AdminRemoteNodes
-GET	/api/admin/apps/:appkey/remote/nodes/:nodeId	AdminRemoteNode
-GET	/api/admin/apps/:appkey/remote/overview	AdminRemoteOverview
-GET	/api/admin/apps/:appkey/remote/sessions	AdminRemoteSessions
-GET	/api/admin/apps/:appkey/remote/sessions/:sid	AdminRemoteSession
 GET	/api/admin/apps/:appkey/reports/active	ReportActive
 GET	/api/admin/apps/:appkey/reports/activity	ReportActivity
 GET	/api/admin/apps/:appkey/reports/channel	ReportChannel
@@ -777,7 +765,6 @@ GET	/api/public/pay/callback/:method	PaymentCallback
 GET	/api/public/pay/callback/:method/:appid	PaymentCallback
 GET	/api/public/pay/epay	EpayCallback
 GET	/api/public/pay/return	PaymentReturn
-GET	/api/remote/jwks.json	RemoteJWKS
 GET	/api/storage/proxy/:ticket	StorageProxyDownload
 GET	/api/system/announcements/active	ActiveAnnouncements
 GET	/api/system/monitor	SystemMonitor
@@ -940,8 +927,6 @@ GET	/api/v1/apps/:appkey/releases	AppReleaseHistory
 GET	/api/v1/apps/:appkey/releases/channels	AppReleaseChannels
 GET	/api/v1/apps/:appkey/releases/check	AppReleaseCheck
 GET	/api/v1/apps/:appkey/releases/latest	AppReleaseLatest
-GET	/api/v1/apps/:appkey/remote/devices	AppRemoteDevices
-GET	/api/v1/apps/:appkey/remote/sessions	AppRemoteSessions
 GET	/api/v1/apps/:appkey/signin/history	SignInHistory
 GET	/api/v1/apps/:appkey/signin/status	SignInStatus
 GET	/api/v1/apps/:appkey/version/check	AppVersionCheck
@@ -1252,12 +1237,6 @@ POST	/api/admin/apps/:appkey/releases/assets/presign	AdminPresignReleaseAsset
 POST	/api/admin/apps/:appkey/releases/import	AdminImportReleases
 POST	/api/admin/apps/:appkey/releases/notes/preview	AdminPreviewReleaseNotes
 POST	/api/admin/apps/:appkey/releases/simulate	AdminSimulateRelease
-POST	/api/admin/apps/:appkey/remote/devices/:remoteId/ban	AdminRemoteBanDevice
-POST	/api/admin/apps/:appkey/remote/devices/:remoteId/unban	AdminRemoteUnbanDevice
-POST	/api/admin/apps/:appkey/remote/devices/:remoteId/unbind	AdminRemoteUnbindDevice
-POST	/api/admin/apps/:appkey/remote/nodes	AdminRemoteCreateNode
-POST	/api/admin/apps/:appkey/remote/nodes/:nodeId/reset-key	AdminRemoteResetNodeKey
-POST	/api/admin/apps/:appkey/remote/sessions/:sid/terminate	AdminRemoteTerminateSession
 POST	/api/admin/apps/:appkey/rewarded-ads/views/:viewId/grant	AdminGrantRewardedAdView
 POST	/api/admin/apps/:appkey/signin-reward/reset	ResetAdminAppSignInReward
 POST	/api/admin/apps/:appkey/signin-reward/test	TestAdminAppSignInReward
@@ -1631,8 +1610,6 @@ POST	/api/points/level/rewards/:rewardId/claim	ClaimLevelReward
 POST	/api/public/pay/callback/:method	PaymentCallback
 POST	/api/public/pay/callback/:method/:appid	PaymentCallback
 POST	/api/public/pay/epay	EpayCallback
-POST	/api/remote/node/events	RemoteNodeEvents
-POST	/api/remote/node/heartbeat	RemoteNodeHeartbeat
 POST	/api/storage/object-link	StorageObjectLink
 POST	/api/storage/upload	StorageUpload
 POST	/api/user-settings/auto-sign/test-notification	LegacyAutoSignTestNotification
@@ -1777,9 +1754,6 @@ POST	/api/v1/apps/:appkey/promo/:campaignId/tiers/claim	AppClaimPromoTier
 POST	/api/v1/apps/:appkey/releases/channels/:code/join	AppReleaseChannelJoin
 POST	/api/v1/apps/:appkey/releases/channels/:code/leave	AppReleaseChannelLeave
 POST	/api/v1/apps/:appkey/releases/events	AppReleaseEvent
-POST	/api/v1/apps/:appkey/remote/connect	AppRemoteConnect
-POST	/api/v1/apps/:appkey/remote/sessions/:sid/abuse	AppRemoteReportAbuse
-POST	/api/v1/apps/:appkey/remote/sessions/:sid/report	AppRemoteReportSession
 POST	/api/v1/apps/:appkey/signin	SignIn
 POST	/api/v1/apps/:appkey/storage/object-link	StorageObjectLink
 POST	/api/v1/apps/:appkey/storage/upload	StorageUpload
@@ -1876,8 +1850,6 @@ PUT	/api/admin/apps/:appkey/register-ip/lists/:id	AdminUpdateRegisterIPList
 PUT	/api/admin/apps/:appkey/register-ip/policy	AdminUpdateRegisterIPPolicy
 PUT	/api/admin/apps/:appkey/releases/:rid	AdminUpdateRelease
 PUT	/api/admin/apps/:appkey/releases/:rid/rollout	AdminSetReleaseRollout
-PUT	/api/admin/apps/:appkey/remote/config	AdminRemoteSaveConfig
-PUT	/api/admin/apps/:appkey/remote/nodes/:nodeId	AdminRemoteUpdateNode
 PUT	/api/admin/apps/:appkey/rewarded-ads/config	AdminSaveRewardedAdConfig
 PUT	/api/admin/apps/:appkey/signin-reward	UpdateAdminAppSignInReward
 PUT	/api/admin/apps/:appkey/users/:userId/account	AdminRenameAppUser
@@ -1975,6 +1947,3 @@ PUT	/api/v1/apps/:appkey/me/profile	UpdateProfile
 PUT	/api/v1/apps/:appkey/me/settings	UpdateSettings
 PUT	/api/v1/apps/:appkey/music/preferences	AppMusicSavePreferences
 PUT	/api/v1/apps/:appkey/notifications/preferences	UpdateNotificationPreferences
-PUT	/api/v1/apps/:appkey/remote/device	AppRemoteRegisterDevice
-PUT	/api/v1/apps/:appkey/remote/devices/:deviceId	AppRemoteRenameDevice
-PUT	/api/v1/apps/:appkey/remote/devices/:deviceId/number-target	AppRemoteSetNumberTarget

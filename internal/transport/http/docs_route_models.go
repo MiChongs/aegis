@@ -29,7 +29,6 @@ import (
 	"aegis/internal/domain/egressgraph"
 	"aegis/internal/domain/platform"
 	"aegis/internal/domain/regip"
-	"aegis/internal/domain/remote"
 	"aegis/internal/domain/storage"
 	"aegis/internal/domain/suspension"
 	"aegis/internal/domain/system"
@@ -351,10 +350,6 @@ func generatedRouteModels() map[string]any {
 		routeKey("PUT", "/api/admin/apps/{appkey}/releases/{rid}"):                                                         AdminReleaseSaveRequest{},                // AdminUpdateRelease
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/{rid}/publish"):                                                AdminReleasePublishRequest{},             // AdminPublishRelease
 		routeKey("PUT", "/api/admin/apps/{appkey}/releases/{rid}/rollout"):                                                 AdminReleaseRolloutRequest{},             // AdminSetReleaseRollout
-		routeKey("PUT", "/api/admin/apps/{appkey}/remote/config"):                                                          remote.ConfigPatch{},                     // AdminRemoteSaveConfig
-		routeKey("POST", "/api/admin/apps/{appkey}/remote/devices/{remoteId}/ban"):                                         AdminRemoteBanRequest{},                  // AdminRemoteBanDevice
-		routeKey("POST", "/api/admin/apps/{appkey}/remote/nodes"):                                                          AdminRemoteNodeCreateRequest{},           // AdminRemoteCreateNode
-		routeKey("PUT", "/api/admin/apps/{appkey}/remote/nodes/{nodeId}"):                                                  AdminRemoteNodeUpdateRequest{},           // AdminRemoteUpdateNode
 		routeKey("GET", "/api/admin/apps/{appkey}/reports/active"):                                                         ReportQueryParams{},                      // ReportActive
 		routeKey("GET", "/api/admin/apps/{appkey}/reports/activity"):                                                       ReportQueryParams{},                      // ReportActivity
 		routeKey("GET", "/api/admin/apps/{appkey}/reports/channel"):                                                        ReportQueryParams{},                      // ReportChannel
@@ -955,12 +950,6 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/v1/apps/{appkey}/promo/{campaignId}/submissions"):                                           PromoSubmitRequest{},                     // AppSubmitPromo
 		routeKey("POST", "/api/v1/apps/{appkey}/promo/{campaignId}/tiers/claim"):                                           PromoClaimRequest{},                      // AppClaimPromoTier
 		routeKey("POST", "/api/v1/apps/{appkey}/releases/events"):                                                          AppReleaseEventRequest{},                 // AppReleaseEvent
-		routeKey("POST", "/api/v1/apps/{appkey}/remote/connect"):                                                           RemoteConnectRequest{},                   // AppRemoteConnect
-		routeKey("PUT", "/api/v1/apps/{appkey}/remote/device"):                                                             RemoteDeviceRequest{},                    // AppRemoteRegisterDevice
-		routeKey("PUT", "/api/v1/apps/{appkey}/remote/devices/{deviceId}"):                                                 RemoteRenameRequest{},                    // AppRemoteRenameDevice
-		routeKey("GET", "/api/v1/apps/{appkey}/remote/sessions"):                                                           RemoteSessionsQuery{},                    // AppRemoteSessions
-		routeKey("POST", "/api/v1/apps/{appkey}/remote/sessions/{sid}/abuse"):                                              RemoteAbuseRequest{},                     // AppRemoteReportAbuse
-		routeKey("POST", "/api/v1/apps/{appkey}/remote/sessions/{sid}/report"):                                             RemoteSessionReportRequest{},             // AppRemoteReportSession
 		routeKey("POST", "/api/v1/apps/{appkey}/signin"):                                                                   SignInRequest{},                          // SignIn
 		routeKey("GET", "/api/v1/apps/{appkey}/signin/history"):                                                            PaginationQuery{},                        // SignInHistory
 		routeKey("POST", "/api/v1/apps/{appkey}/storage/object-link"):                                                      StorageObjectLinkRequest{},               // StorageObjectLink

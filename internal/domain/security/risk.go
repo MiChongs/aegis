@@ -32,7 +32,6 @@ const (
 	SceneContactChange   = "contact_change"   // 换绑手机号 / 邮箱
 	SceneAccountDelete   = "account_delete"   // 申请注销账号
 	SceneVipTrial        = "vip_trial"        // 领取会员试用
-	SceneRemoteConnect   = "remote_connect"   // 电脑版发起远程控制（签连接票据前，docs/remote-control.md）
 )
 
 // 处置，从轻到重

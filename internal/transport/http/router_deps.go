@@ -68,7 +68,6 @@ type RouterDeps struct {
 	Release          *service.ReleaseService
 	ClientControl    ClientControlAPI
 	ListenTogether   *service.ListenTogetherService
-	Remote           *service.RemoteService
 	Music            *service.MusicService
 	DeviceLimit      *service.DeviceLimitService
 	RegisterIP       *service.RegisterIPService
@@ -181,7 +180,6 @@ func (d RouterDeps) newHandler() *Handler {
 		release:            d.Release,
 		clientControl:      d.ClientControl,
 		listenTogether:     d.ListenTogether,
-		remote:             d.Remote,
 		music:              d.Music,
 		deviceLimit:        d.DeviceLimit,
 		registerIP:         d.RegisterIP,
