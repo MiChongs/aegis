@@ -91,6 +91,20 @@ async def test_policy_save_merges(backend, call, call_error):
     assert "只能调高" in await call_error("ads_save_policy", {"app": "demo", "consent_version": 1})
 
 
+async def test_policy_save_exempt_feature(backend, call):
+    current = {"enabled": True, "consentVersion": 1, "policyUrl": "", "vipExempt": True, "exemptFeature": "",
+               "basicTools": [], "splash": {"enabled": True, "placementId": "", "minIntervalSeconds": 0, "dailyLimit": 0}}
+    backend.reply("GET", f"{AP}/config", current)
+    await call("ads_save_policy", {"app": "demo", "exempt_feature": " NO_AD "})
+    assert backend.find("PUT", f"{AP}/config").json["exemptFeature"] == "no_ad"
+
+    # 不传时原样带上已保存的值，后端不会把它清掉
+    current["exemptFeature"] = "no_ad"
+    backend.reply("GET", f"{AP}/config", current)
+    await call("ads_save_policy", {"app": "demo", "splash_daily_limit": 2})
+    assert backend.last().json["exemptFeature"] == "no_ad"
+
+
 async def test_consents_logs_splash_stats_user(backend, call):
     await call("ads_consents", {"app": "demo", "accepted": False, "outdated": True, "source": "web"})
     assert (backend.last().path, backend.last().query) == (f"{AP}/consents", {"accepted": "false", "outdated": "true", "source": "web", "page": "1", "limit": "20"})

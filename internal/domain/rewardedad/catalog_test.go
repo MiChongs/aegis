@@ -42,9 +42,9 @@ func TestRewardCatalogOnlyOffersAllowedTypes(t *testing.T) {
 			t.Fatalf("%s 不应开放给激励广告", spec.Type)
 		}
 	}
-	// 除了广告独有的「功能时长」，每一档都必须是卡密目录里真实存在的，否则控制台配得出、发放处认不得。
+	// 除了广告独有的「功能时长」「AI 额度」「会员时长」，每一档都必须是卡密目录里真实存在的，否则控制台配得出、发放处认不得。
 	for _, kind := range allowedRewardTypes {
-		if kind == RewardFeatureMinutes || kind == RewardAICredit {
+		if kind == RewardFeatureMinutes || kind == RewardAICredit || kind == RewardVipHours {
 			continue
 		}
 		if _, ok := cardkeydomain.FindRewardSpec(kind); !ok {

@@ -83,6 +83,10 @@ func (s *AdPolicyService) SavePolicy(ctx context.Context, input adpolicy.SavePol
 		return nil, apperrors.New(40000, http.StatusBadRequest,
 			"条款版本不能调低（当前为 "+strconv.Itoa(current.ConsentVersion)+"）")
 	}
+	// 没带免广告权益标识（老版本控制台与 MCP）时沿用已保存的值
+	if input.ExemptFeature == nil && current != nil {
+		next.ExemptFeature = current.ExemptFeature
+	}
 	saved, err := s.pg.SaveAdPolicy(ctx, next)
 	if err != nil {
 		return nil, err
@@ -110,6 +114,7 @@ func (s *AdPolicyService) ClientPolicy(ctx context.Context, appID, userID int64,
 		ConsentVersion: policy.ConsentVersion,
 		PolicyURL:      policy.PolicyURL,
 		VipExempt:      policy.VipExempt,
+		ExemptFeature:  policy.ExemptFeature,
 		BasicTools:     policy.BasicTools,
 		SignedIn:       userID > 0,
 		ServerTime:     now.UTC(),
@@ -125,7 +130,7 @@ func (s *AdPolicyService) ClientPolicy(ctx context.Context, appID, userID int64,
 			return nil, err
 		}
 		result.Consent = consent
-		result.Vip, result.AdFree = s.membership(ctx, appID, userID)
+		result.Vip, result.AdFree = s.membership(ctx, appID, userID, policy.ExemptFeature)
 		if s.rewarded != nil {
 			result.AdUserID = s.rewarded.AdUserToken(ctx, appID, userID)
 		}
@@ -329,7 +334,7 @@ func (s *AdPolicyService) UserProfile(ctx context.Context, appID, userID int64) 
 	if err != nil {
 		return nil, err
 	}
-	vip, adFree := s.membership(ctx, appID, userID)
+	vip, adFree := s.membership(ctx, appID, userID, policy.ExemptFeature)
 	verdict := adpolicy.Evaluate(policy, consent, adFree)
 	adFreeUntil := s.adFreePass(ctx, appID, userID)
 	if adFreeUntil != nil {
@@ -381,10 +386,11 @@ func (s *AdPolicyService) policyOrDefault(ctx context.Context, appID int64) (adp
 
 // membership 当前是否为有效会员（含试用与永久），以及会员身份是否免广告。
 //
-// 免除看的是 adFree 而不是是否会员：看广告赠送的会员按场景设置可以不免广告，
-// 否则「看一次广告换一天不看广告」会让广告服务的同意要求形同虚设（见 vip.Segment.GrantsAdFree）。
+// 免除看的是 adFree 而不是是否会员：看广告赠送的会员可以不免广告，否则「看一次广告换一天不看广告」
+// 会让广告服务的同意要求形同虚设。策略设了免广告权益标识时只看生效功能里有没有它（adpolicy.MemberAdFree），
+// 没设时按会员段的来源与场景设置（vip.Segment.GrantsAdFree）。
 // 判定失败按非会员处理：这里的结论只决定「免不免除」。
-func (s *AdPolicyService) membership(ctx context.Context, appID, userID int64) (bool, bool) {
+func (s *AdPolicyService) membership(ctx context.Context, appID, userID int64, exemptFeature string) (bool, bool) {
 	facts, err := s.pg.GetVipEntitlementFacts(ctx, appID, userID)
 	if err != nil {
 		if !errors.Is(err, pgrepo.ErrUserNotFound) {
@@ -394,7 +400,7 @@ func (s *AdPolicyService) membership(ctx context.Context, appID, userID int64) (
 		return false, false
 	}
 	entitlement := vipdomain.Evaluate(*facts, time.Now())
-	return entitlement.IsVIP, entitlement.AdFree
+	return entitlement.IsVIP, adpolicy.MemberAdFree(exemptFeature, entitlement.Features, entitlement.AdFree)
 }
 
 // adFreePass 免广告时长（抽奖奖品）的到期时间；没有或查询失败时为 nil（只决定免不免除，失败按不免）。

@@ -98,7 +98,7 @@ type Coverage struct {
 
 // Owned 这项权益对这个人是不是空的；是的话返回原因。
 //
-//   - 会员天数：带场景会员权益里的功能与免广告设置，问 vip.Holdings.Covers（多出来的功能或免广告是实打实的升级）
+//   - 会员天数、会员时长：带场景会员权益里的功能与免广告设置，问 vip.Holdings.Covers（多出来的功能或免广告是实打实的升级）
 //   - 会员套餐：与购买入口同一个判据（vip.Holdings.Covers），免广告按场景设置
 //   - 功能时长：会员使用时免扣，永久会员的余额永远用不上；已永久解锁该功能的人同理
 func (c Coverage) Owned(scene Scene, reward Reward, plans map[int64]vipdomain.Plan) (string, bool) {
@@ -106,7 +106,7 @@ func (c Coverage) Owned(scene Scene, reward Reward, plans map[int64]vipdomain.Pl
 	// 看广告领到的会员（天数与套餐两档）是否免广告按场景设置
 	adFree := scene.Membership.AdFreeOrDefault()
 	switch reward.Type {
-	case cardkeydomain.RewardVipDays:
+	case cardkeydomain.RewardVipDays, RewardVipHours:
 		if holdings.Covers(vipdomain.MembershipBenefit(scene.Membership.Features, false, adFree)) {
 			return OwnedLifetime, true
 		}
@@ -235,6 +235,9 @@ func convertOwned(owned []Reward, rule SceneLifetime, plans map[int64]vipdomain.
 		switch reward.Type {
 		case cardkeydomain.RewardVipDays:
 			value += reward.Amount * rule.PerVipDay
+		case RewardVipHours:
+			// 按小时比例向上取整：看一次 12 小时、每天 10 → 5
+			value += (reward.Amount*rule.PerVipDay + 23) / 24
 		case cardkeydomain.RewardVipPlan:
 			plan := plans[reward.RefID]
 			value += int64(plan.DurationDays) * rule.PerVipDay
@@ -395,7 +398,7 @@ func validateLifetime(rule SceneLifetime) error {
 func (s Scene) Ownable() bool {
 	for _, reward := range s.Rewards {
 		switch reward.Type {
-		case cardkeydomain.RewardVipDays, cardkeydomain.RewardVipPlan, RewardFeatureMinutes:
+		case cardkeydomain.RewardVipDays, RewardVipHours, cardkeydomain.RewardVipPlan, RewardFeatureMinutes:
 			return true
 		}
 	}

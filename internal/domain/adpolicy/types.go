@@ -40,7 +40,7 @@ const (
 	// 开屏播完时长的取值范围，与 adevent.MinSplashCompleteMs / MaxSplashCompleteMs 一致。
 	MinSplashCompleteMs = 1000
 	MaxSplashCompleteMs = 30000
-	MaxConsentVersion        = 1_000_000
+	MaxConsentVersion   = 1_000_000
 	// SplashEventMaxAge 离线攒下的开屏记录最多补报多久以前的。
 	SplashEventMaxAge = 7 * 24 * time.Hour
 )
@@ -65,13 +65,16 @@ type Policy struct {
 	// Enabled 要求同意广告服务：开启后，拒绝或尚未选择的用户只能使用基础服务。
 	Enabled bool `json:"enabled"`
 	// ConsentVersion 条款版本。调高后所有人都要按新版本重新选择一次。
-	ConsentVersion int          `json:"consentVersion"`
-	PolicyURL      string       `json:"policyUrl"`
-	VipExempt      bool         `json:"vipExempt"`
-	BasicTools     []string     `json:"basicTools"`
-	Splash         SplashConfig `json:"splash"`
-	UpdatedBy      string       `json:"updatedBy,omitempty"`
-	UpdatedAt      time.Time    `json:"updatedAt"`
+	ConsentVersion int    `json:"consentVersion"`
+	PolicyURL      string `json:"policyUrl"`
+	VipExempt      bool   `json:"vipExempt"`
+	// ExemptFeature 免广告权益标识（如 no_ad）。设了以后，「会员身份是否免广告」只看用户当前生效的功能里
+	// 有没有这个标识（套餐档位带的、单独解锁的都算），不再按会员来源判断；为空时沿用旧口径（见 MemberAdFree）。
+	ExemptFeature string       `json:"exemptFeature"`
+	BasicTools    []string     `json:"basicTools"`
+	Splash        SplashConfig `json:"splash"`
+	UpdatedBy     string       `json:"updatedBy,omitempty"`
+	UpdatedAt     time.Time    `json:"updatedAt"`
 }
 
 // DefaultPolicy 应用没配过时管理端看到的初始值。
@@ -99,9 +102,11 @@ type SavePolicyInput struct {
 	ConsentVersion int
 	PolicyURL      string
 	VipExempt      bool
-	BasicTools     []string
-	Splash         SplashConfig
-	Operator       string
+	// ExemptFeature 为 nil 表示不改（沿用已保存的值），空串表示清空
+	ExemptFeature *string
+	BasicTools    []string
+	Splash        SplashConfig
+	Operator      string
 }
 
 // Consent 一个用户当前的选择。
@@ -220,7 +225,7 @@ type SplashReportInput struct {
 	OSVersion  string
 	Brand      string
 	Events     []SplashEventInput
-	Now      time.Time
+	Now        time.Time
 }
 
 // SplashReportResult 上报结果。重复的 eventId 不算新增。
@@ -281,13 +286,15 @@ type ClientSplash struct {
 // ClientPolicy 客户端拉取的广告服务策略，以及当前用户的选择与服务模式。
 type ClientPolicy struct {
 	// Configured 应用是否配过策略。为 false 时其余策略字段是默认值，客户端应按内置的默认策略处理。
-	Configured     bool         `json:"configured"`
-	Enabled        bool         `json:"enabled"`
-	ConsentVersion int          `json:"consentVersion"`
-	PolicyURL      string       `json:"policyUrl"`
-	VipExempt      bool         `json:"vipExempt"`
-	BasicTools     []string     `json:"basicTools"`
-	Splash         ClientSplash `json:"splash"`
+	Configured     bool   `json:"configured"`
+	Enabled        bool   `json:"enabled"`
+	ConsentVersion int    `json:"consentVersion"`
+	PolicyURL      string `json:"policyUrl"`
+	VipExempt      bool   `json:"vipExempt"`
+	// ExemptFeature 免广告权益标识，见 Policy.ExemptFeature。客户端离线时按本机记下的功能判断免不免广告。
+	ExemptFeature string       `json:"exemptFeature"`
+	BasicTools    []string     `json:"basicTools"`
+	Splash        ClientSplash `json:"splash"`
 
 	SignedIn bool `json:"signedIn"`
 	// Consent 账号上的选择；未登录或还没选过时为空。

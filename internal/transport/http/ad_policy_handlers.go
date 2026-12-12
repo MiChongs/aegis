@@ -29,12 +29,14 @@ type AdSplashConfigRequest struct {
 
 // SaveAdPolicyRequest 保存广告服务策略。
 type SaveAdPolicyRequest struct {
-	Enabled        bool                  `json:"enabled"`
-	ConsentVersion int                   `json:"consentVersion"`
-	PolicyURL      string                `json:"policyUrl"`
-	VipExempt      bool                  `json:"vipExempt"`
-	BasicTools     []string              `json:"basicTools"`
-	Splash         AdSplashConfigRequest `json:"splash"`
+	Enabled        bool   `json:"enabled"`
+	ConsentVersion int    `json:"consentVersion"`
+	PolicyURL      string `json:"policyUrl"`
+	VipExempt      bool   `json:"vipExempt"`
+	// ExemptFeature 免广告权益标识；不传表示不改（老版本控制台与 MCP 不带这一项），传空串即清空。
+	ExemptFeature *string               `json:"exemptFeature"`
+	BasicTools    []string              `json:"basicTools"`
+	Splash        AdSplashConfigRequest `json:"splash"`
 }
 
 // AdConsentRequest 记录用户对广告服务的选择。
@@ -106,6 +108,7 @@ func (h *Handler) AdminSaveAdPolicy(c *gin.Context) {
 		ConsentVersion: req.ConsentVersion,
 		PolicyURL:      req.PolicyURL,
 		VipExempt:      req.VipExempt,
+		ExemptFeature:  req.ExemptFeature,
 		BasicTools:     req.BasicTools,
 		Splash: adpolicy.SplashConfig{
 			Enabled:            req.Splash.Enabled,

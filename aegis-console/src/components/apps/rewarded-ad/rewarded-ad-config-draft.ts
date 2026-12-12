@@ -17,12 +17,21 @@ import type {
  * 密钥明文只在草稿里，保存成功即丢弃；服务端只回「配没配」与末 4 位提示。
  */
 
-/** 送会员的两档：会员权益只在场景勾了其中一档时才有意义。 */
+/** 送会员的三档：会员权益只在场景勾了其中一档时才有意义。 */
 export const VIP_DAYS = "vip_days";
+/** 「会员时长」：按小时送会员，与会员天数一样带场景的功能与累计上限 */
+export const VIP_HOURS = "vip_hours";
 export const VIP_PLAN = "vip_plan";
 /** 「功能时长」：永久会员使用时免扣，也算可能已拥有的一档 */
 export const FEATURE_MINUTES = "feature_minutes";
-export const OWNABLE = [VIP_DAYS, VIP_PLAN, FEATURE_MINUTES];
+export const OWNABLE = [VIP_DAYS, VIP_HOURS, VIP_PLAN, FEATURE_MINUTES];
+/** 看广告会员累计上限（小时）的上界，与后端 rewardedad.MaxMembershipHours 一致 */
+export const MAX_MEMBERSHIP_HOURS = 8760;
+
+/** 场景是否送不挂套餐的会员（会员天数或会员时长）：功能标识与累计上限只对这两档生效 */
+export function grantsTimedMembership(rewards: Record<string, unknown>) {
+  return Boolean(rewards[VIP_DAYS] || rewards[VIP_HOURS]);
+}
 
 /** 功能时长新勾选时的默认分钟数，再夹到目录给的上下界内 */
 export const DEFAULT_FEATURE_MINUTES = 60;
@@ -60,9 +69,11 @@ export type SceneDraft = {
   cooldownSeconds: string;
   /** feature 只对取值形态为 feature 的档位（功能时长）有意义 */
   rewards: Record<string, { amount: string; refId: number; feature: string }>;
-  /** 会员权益：「会员天数」带的功能标识，以及送出的会员是否免广告 */
+  /** 会员权益：「会员天数」「会员时长」带的功能标识，以及送出的会员是否免广告 */
   features: string[];
   adFree: boolean;
+  /** 看广告得来的会员剩余时长上限（小时，所有场景合计），0 不限 */
+  maxHours: string;
   lifetime: LifetimeDraft;
 };
 
@@ -151,6 +162,7 @@ function sceneToDraft(scene: RewardedAdScene, index: number): SceneDraft {
     features: scene.membership?.features ?? [],
     // 没设置过的场景按免广告（与服务端默认一致）
     adFree: scene.membership?.adFree ?? true,
+    maxHours: String(scene.membership?.maxHours ?? 0),
     lifetime: lifetimeToDraft(scene.lifetime)
   };
 }
@@ -216,6 +228,7 @@ export function blankScene(existing: SceneDraft[], placementId: string): SceneDr
     rewards: { vip_days: { amount: "1", refId: 0, feature: "" } },
     features: [],
     adFree: true,
+    maxHours: "0",
     lifetime: lifetimeToDraft()
   };
 }
@@ -273,10 +286,11 @@ export function buildPayload(draft: Draft, catalog: CardKeyRewardSpec[]): SaveRe
       rewards: buildRewards(scene, catalog),
       dailyLimit: Number(scene.dailyLimit) || 0,
       cooldownSeconds: Number(scene.cooldownSeconds) || 0,
-      // 功能只对会员天数生效：没勾会员天数时一并清掉，否则服务端会拒收
+      // 功能与累计上限只对会员天数、会员时长生效：两档都没勾时一并清掉，否则服务端会拒收
       membership: {
-        features: scene.rewards[VIP_DAYS] ? scene.features : [],
-        adFree: scene.adFree
+        features: grantsTimedMembership(scene.rewards) ? scene.features : [],
+        adFree: scene.adFree,
+        maxHours: grantsTimedMembership(scene.rewards) ? Number(scene.maxHours) || 0 : 0
       },
       lifetime: lifetimeToPayload(scene.lifetime)
     }))
@@ -372,6 +386,14 @@ export function collectIssues(
     );
     if (featureless) {
       issues.push({ level: "error", text: `场景「${label}」的${featureless.label}未选择功能`, uid: scene.uid });
+    }
+    const maxHours = Number(scene.maxHours) || 0;
+    if (grantsTimedMembership(scene.rewards) && (maxHours < 0 || maxHours > MAX_MEMBERSHIP_HOURS)) {
+      issues.push({
+        level: "error",
+        text: `场景「${label}」的看广告会员累计上限需在 0–${MAX_MEMBERSHIP_HOURS} 小时之间`,
+        uid: scene.uid
+      });
     }
     if (
       OWNABLE.some((type) => scene.rewards[type]) &&

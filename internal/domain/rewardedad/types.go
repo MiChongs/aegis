@@ -74,12 +74,25 @@ const RewardAICredit = "ai_credit"
 // MaxAICreditPoints 一次观看最多给多少点。
 const MaxAICreditPoints = 100_000
 
+// RewardVipHours 会员时长：激励广告独有，按小时顺延会员到期时间（「会员天数」只能整天给）。
+//
+// 与「会员天数」一样不挂套餐，功能标识与免广告按场景的会员权益配置；看广告送的会员常常不到一天，
+// 例如每次 12 小时，所以单独一档按小时发。
+const RewardVipHours = "vip_hours"
+
+// MaxVipHours 一次观看最多给多少小时（30 天）。
+const MaxVipHours = 720
+
+// MaxMembershipHours 场景「看广告会员累计上限」的上界（一年）。
+const MaxMembershipHours = 8760
+
 // 激励广告可发的权益。复用卡密的权益目录与数据形态（同一套账本、同一套控制台表单），
 // 但只开放适合「看一次广告」的几档：余额是真钱、设备位挂在授权卡上，都不该由广告发。
 // 末尾的「功能时长」是广告独有的，自述见 featureMinutesSpec。
 var allowedRewardTypes = []string{
 	cardkeydomain.RewardVipPlan,
 	cardkeydomain.RewardVipDays,
+	RewardVipHours,
 	cardkeydomain.RewardIntegral,
 	cardkeydomain.RewardExperience,
 	cardkeydomain.RewardLotteryDraws,
@@ -121,12 +134,35 @@ type Scene struct {
 // SceneMembership 看广告赠送的会员的权益，与套餐一样**跟随当前配置**：
 // 改了这里，已经领到、仍在期内的会员随即按新的权益算（见 vip.Segment.AdTerms）。
 //
-//   - Features 「会员天数」这一档带哪些功能标识。「会员套餐」那一档的功能跟随所选套餐，不看这里。
-//   - AdFree   这个场景送出的会员（两档都算）是否免广告：免除广告服务的同意要求、不展示开屏广告。
-//     为空表示未设置，按免广告处理 —— 与这项配置出现之前的行为一致。
+//   - Features 「会员天数」「会员时长」这两档带哪些功能标识。「会员套餐」那一档的功能跟随所选套餐，不看这里。
+//   - AdFree   这个场景送出的会员（三档都算）是否免广告：免除广告服务的同意要求、不展示开屏广告。
+//     为空表示未设置，按免广告处理 —— 与这项配置出现之前的行为一致。广告策略设了免广告权益标识
+//     （adpolicy.Policy.ExemptFeature）时，免不免广告只看那个功能标识，这一项不再起作用。
+//   - MaxHours 看广告得来的会员**剩余时长**上限（小时，所有场景合计）：发「会员天数」「会员时长」时，
+//     已有的看广告会员还没用完的部分加上这一次不超过它，超出部分不发（见 CapMembershipSeconds）。0 表示不限。
 type SceneMembership struct {
 	Features []string `json:"features"`
 	AdFree   *bool    `json:"adFree,omitempty"`
+	MaxHours int      `json:"maxHours,omitempty"`
+}
+
+// CapMembershipSeconds 这一次看广告实际顺延多少秒会员：[requested] 是场景配的时长，[remaining] 是
+// 看广告得来、仍未用完的会员还剩多少秒，[maxHours] 是场景的累计上限（0 不限）。返回 0 表示这次不发会员。
+func CapMembershipSeconds(requested, remaining int64, maxHours int) int64 {
+	if requested <= 0 {
+		return 0
+	}
+	if maxHours <= 0 {
+		return requested
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	room := int64(maxHours)*3600 - remaining
+	if room <= 0 {
+		return 0
+	}
+	return min(requested, room)
 }
 
 // AdFreeOrDefault 未设置时按免广告处理。

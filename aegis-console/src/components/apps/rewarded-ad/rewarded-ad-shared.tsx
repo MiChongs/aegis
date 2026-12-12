@@ -83,7 +83,7 @@ export function describeRewards(
  */
 export function describeMembership(scene: RewardedAdScene, featureNames: Record<string, string>) {
   const types = scene.rewards.map((reward) => reward.type);
-  const days = types.includes("vip_days");
+  const days = types.includes("vip_days") || types.includes("vip_hours");
   if (!days && !types.includes("vip_plan")) return "";
   const parts: string[] = [];
   const features = scene.membership?.features ?? [];
@@ -91,6 +91,8 @@ export function describeMembership(scene: RewardedAdScene, featureNames: Record<
     parts.push(`功能 ${features.map((tag) => featureNames[tag] ?? tag).join("、")}`);
   }
   parts.push(scene.membership?.adFree === false ? "不免广告" : "免广告");
+  const maxHours = scene.membership?.maxHours ?? 0;
+  if (days && maxHours > 0) parts.push(`累计最多 ${maxHours} 小时`);
   return parts.join(" · ");
 }
 

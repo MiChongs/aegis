@@ -117,7 +117,8 @@ Apex 的 Security Key **按广告位签发**：同一个平台应用下，「激
 
 权益复用卡密的权益目录与数据形态，但只开放 `vip_plan` / `vip_days` / `integral` / `experience` / `lottery_draws`
 （余额是真钱、设备位挂在授权卡上，都不该由广告发），另加广告独有的 `feature_minutes`（功能时长，带 `feature`，
-按实际使用扣，见 [功能时长](feature-time.md)）。目录与发放分支由 `TestRewardedAdCatalogHasGrantBranch` 双向钉死。
+按实际使用扣，见 [功能时长](feature-time.md)）、`ai_credit`（AI 额度）与 `vip_hours`（会员时长，1–720 小时，
+按秒顺延会员到期时间；账本的 `duration_days` 记向上取整的天数只作展示，会员段范围也按它认）。目录与发放分支由 `TestRewardedAdCatalogHasGrantBranch` 双向钉死。
 会员发放走同一套账本，渠道为 `ad_reward`。永久会员看到的已拥有权益按场景配置折算，见下文「永久会员与已拥有的权益」。`vip_plan` 不能选永久套餐：广告可以每天反复看，
 永久会员看一次就到头了，之后每次观看只是白发套餐附赠的积分。
 
@@ -127,8 +128,15 @@ Apex 的 Security Key **按广告位签发**：同一个平台应用下，「激
 
 | 字段 | 作用 |
 |---|---|
-| `features` | 「会员天数」这一档带哪些功能标识（必须是本应用功能目录里的）。「会员套餐」那一档的功能跟随所选套餐，不看这里；不送会员天数却配了功能的场景保存时报错 |
-| `adFree` | 这个场景送出的会员（两档都算）是否免广告：免除广告服务的同意要求、不展示开屏广告。不填按免广告，与这项配置出现之前一致 |
+| `features` | 「会员天数」「会员时长」两档带哪些功能标识（必须是本应用功能目录里的）。「会员套餐」那一档的功能跟随所选套餐，不看这里；两档都不送却配了功能的场景保存时报错 |
+| `adFree` | 这个场景送出的会员（三档都算）是否免广告：免除广告服务的同意要求、不展示开屏广告。不填按免广告，与这项配置出现之前一致。广告策略设了免广告权益标识（`exemptFeature`）时不再起作用，免不免只看 `features` 里有没有那个标识（见 [ad-policy.md](ad-policy.md#判定)） |
+| `maxHours` | 看广告得来的会员**剩余时长**上限（小时，0–8760，所有场景合计，0 不限），只对「会员天数」「会员时长」生效。发放前先算出看广告会员段在会员链上还没走完的部分（`adRewardMembershipRemainingTx`），这次只发到上限为止（`rewardedad.CapMembershipSeconds`）；一点余量都没有时这一项不发、结果里写明「已达上限，本次未赠送会员」，同场景的积分等照发 |
+
+远航（10000）的「看广告领会员」（场景 `vip`）是每次 `vip_hours` 12 小时、`maxHours` 12、不带 `no_ad`（不免广告）；
+「支持开发」（场景 `support`）只发少量积分，供 App 不定时弹出的支持广告使用。
+
+测法：`TestAdVipHoursIntegration`（12 小时到账、第二次撞上限只发积分、免广告只认 `no_ad`、场景加上 `no_ad` 随即免除、
+老版本控制台保存不清掉 `exemptFeature`、付费档位带 `no_ad` 即免除）。
 
 判定时，看广告领的会员段（渠道 `ad_reward`）按开通记录 metadata 里的 `scene` 找到场景、取它现在的会员权益
 （`vip.Segment.AdTerms`）；场景被删除后回落到开通那一刻的快照（`vip_transactions.features` 与 `metadata.adFree`）。

@@ -30,6 +30,8 @@ import { useAdPolicyQuery, useSaveAdPolicyMutation } from "@/lib/ad-policy-hooks
 
 /** 与后端 adpolicy 的 toolIDPattern 一致：小写字母、数字与 _ . : -，最长 64 位。 */
 const TOOL_ID_PATTERN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/;
+/** 与服务端 vip.FeatureTagPattern 一致 */
+const EXEMPT_FEATURE_PATTERN = /^[a-z][a-z0-9._-]{1,63}$/;
 const MAX_BASIC_TOOLS = 200;
 
 /** 数字项按字符串存，理由同激励广告配置：存 number 的话输入框清不空。 */
@@ -39,6 +41,7 @@ type Draft = {
   consentVersion: string;
   policyUrl: string;
   vipExempt: boolean;
+  exemptFeature: string;
   basicTools: string[];
   splashEnabled: boolean;
   splashPlacementId: string;
@@ -54,6 +57,7 @@ function seedDraft(scope: string, policy?: AdPolicy): Draft {
     consentVersion: String(policy?.consentVersion ?? 1),
     policyUrl: policy?.policyUrl ?? "",
     vipExempt: policy?.vipExempt ?? true,
+    exemptFeature: policy?.exemptFeature ?? "",
     basicTools: policy?.basicTools ?? [],
     splashEnabled: policy?.splash.enabled ?? true,
     splashPlacementId: policy?.splash.placementId ?? "",
@@ -104,12 +108,18 @@ export function AdPolicyConfigPanel({ appKey }: { appKey: string }) {
   };
 
   const save = async () => {
+    const exemptFeature = current.exemptFeature.trim().toLowerCase();
+    if (exemptFeature && !EXEMPT_FEATURE_PATTERN.test(exemptFeature)) {
+      toast.error("免广告权益标识需为小写字母开头的 2–64 位字母、数字、点、下划线或短横线");
+      return;
+    }
     try {
       await saveMutation.mutateAsync({
         enabled: current.enabled,
         consentVersion: Number(current.consentVersion) || 1,
         policyUrl: current.policyUrl.trim(),
         vipExempt: current.vipExempt,
+        exemptFeature,
         basicTools: current.basicTools,
         splash: {
           enabled: current.splashEnabled,
@@ -181,6 +191,17 @@ export function AdPolicyConfigPanel({ appKey }: { appKey: string }) {
               value={current.consentVersion}
               onChange={(value) => patch({ consentVersion: value })}
             />
+            <FieldGroup
+              label="免广告权益标识"
+              hint="填会员功能标识（如 no_ad）：拥有它的用户免广告，看广告赠送的会员不带它就不免；留空按会员来源判断"
+            >
+              <Input
+                className="h-8 font-mono text-xs"
+                value={current.exemptFeature}
+                placeholder="no_ad"
+                onChange={(event) => patch({ exemptFeature: event.target.value })}
+              />
+            </FieldGroup>
             <FieldGroup label="条款链接">
               <Input
                 className="h-8 text-xs"

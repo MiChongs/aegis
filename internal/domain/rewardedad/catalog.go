@@ -45,6 +45,17 @@ var aiCreditSpec = cardkeydomain.RewardSpec{
 	Max:   MaxAICreditPoints,
 }
 
+// vipHoursSpec 「会员时长」的自述。取值形态是小时数（Reward.Amount）。
+var vipHoursSpec = cardkeydomain.RewardSpec{
+	Type:  RewardVipHours,
+	Label: "会员时长",
+	Hint:  "按小时顺延会员到期时间，不挂套餐；功能标识与免广告按场景的会员权益配置，可设看广告会员的累计上限",
+	Value: cardkeydomain.ValueAmount,
+	Unit:  "小时",
+	Min:   1,
+	Max:   MaxVipHours,
+}
+
 // RewardCatalog 激励广告可配的权益档位：卡密目录的子集（顺序沿用卡密目录），末尾加上广告独有的「功能时长」。
 //
 // 「会员天数」的说明与卡密不同：卡密赠送的天数不带功能，激励广告的按场景的会员权益带。
@@ -65,6 +76,9 @@ func FindRewardSpec(rewardType string) (cardkeydomain.RewardSpec, bool) {
 	}
 	if rewardType == RewardAICredit {
 		return aiCreditSpec, true
+	}
+	if rewardType == RewardVipHours {
+		return vipHoursSpec, true
 	}
 	if !slices.Contains(allowedRewardTypes, rewardType) {
 		return cardkeydomain.RewardSpec{}, false
@@ -112,6 +126,7 @@ func ValidateRewards(rewards []Reward) error {
 	shared := make([]Reward, 0, len(rewards))
 	featureMinutes := 0
 	aiCredits := 0
+	vipHours := 0
 	for _, reward := range rewards {
 		if !slices.Contains(allowedRewardTypes, reward.Type) {
 			if spec, ok := cardkeydomain.FindRewardSpec(reward.Type); ok {
@@ -126,6 +141,16 @@ func ValidateRewards(rewards []Reward) error {
 			}
 			if reward.Amount < aiCreditSpec.Min || reward.Amount > aiCreditSpec.Max {
 				return fmt.Errorf("「%s」需要在 %d–%d %s之间", aiCreditSpec.Label, aiCreditSpec.Min, aiCreditSpec.Max, aiCreditSpec.Unit)
+			}
+			continue
+		}
+		if reward.Type == RewardVipHours {
+			vipHours++
+			if vipHours > 1 {
+				return fmt.Errorf("「%s」重复配置了两次", vipHoursSpec.Label)
+			}
+			if reward.Amount < vipHoursSpec.Min || reward.Amount > vipHoursSpec.Max {
+				return fmt.Errorf("「%s」需要在 %d–%d %s之间", vipHoursSpec.Label, vipHoursSpec.Min, vipHoursSpec.Max, vipHoursSpec.Unit)
 			}
 			continue
 		}
@@ -163,6 +188,19 @@ func NormalizeRewards(rewards []Reward) []Reward {
 	out := cardkeydomain.NormalizeRewards(rewards)
 	if out == nil {
 		out = []Reward{}
+	}
+	// 「会员时长」紧跟在「会员天数」之后（目录顺序）：会员类的权益排在一起
+	for _, reward := range rewards {
+		if reward.Type != RewardVipHours {
+			continue
+		}
+		hours := Reward{Type: RewardVipHours, Amount: reward.Amount}
+		at := 0
+		for at < len(out) && (out[at].Type == cardkeydomain.RewardVipPlan || out[at].Type == cardkeydomain.RewardVipDays) {
+			at++
+		}
+		out = slices.Insert(out, at, hours)
+		break
 	}
 	for _, reward := range rewards {
 		if reward.Type != RewardFeatureMinutes {
@@ -206,20 +244,22 @@ func NormalizeScene(scene Scene) Scene {
 	return scene
 }
 
-// GrantsMembership 这个场景是否送会员（会员套餐或会员天数）。
+// GrantsMembership 这个场景是否送会员（会员套餐、会员天数或会员时长）。
 func (s Scene) GrantsMembership() bool {
 	for _, reward := range s.Rewards {
-		if reward.Type == cardkeydomain.RewardVipPlan || reward.Type == cardkeydomain.RewardVipDays {
+		switch reward.Type {
+		case cardkeydomain.RewardVipPlan, cardkeydomain.RewardVipDays, RewardVipHours:
 			return true
 		}
 	}
 	return false
 }
 
-// GrantsVipDays 这个场景是否送「会员天数」（会员权益里的功能标识只对这一档生效）。
+// GrantsVipDays 这个场景是否送不挂套餐的会员（「会员天数」或「会员时长」）：会员权益里的功能标识与
+// 累计上限只对这两档生效。
 func (s Scene) GrantsVipDays() bool {
 	for _, reward := range s.Rewards {
-		if reward.Type == cardkeydomain.RewardVipDays {
+		if reward.Type == cardkeydomain.RewardVipDays || reward.Type == RewardVipHours {
 			return true
 		}
 	}
@@ -282,7 +322,13 @@ func validateMembership(scene Scene) error {
 		}
 	}
 	if len(features) > 0 && !scene.GrantsVipDays() {
-		return fmt.Errorf("会员权益里的功能只对「会员天数」生效，请先添加会员天数或清空功能")
+		return fmt.Errorf("会员权益里的功能只对「会员天数」「会员时长」生效，请先添加其中一项或清空功能")
+	}
+	if scene.Membership.MaxHours < 0 || scene.Membership.MaxHours > MaxMembershipHours {
+		return fmt.Errorf("看广告会员的累计上限需在 0–%d 小时之间", MaxMembershipHours)
+	}
+	if scene.Membership.MaxHours > 0 && !scene.GrantsVipDays() {
+		return fmt.Errorf("看广告会员的累计上限只对「会员天数」「会员时长」生效，请先添加其中一项或清零上限")
 	}
 	return nil
 }
@@ -321,6 +367,9 @@ func DescribeScene(scene Scene, planNames map[int64]string, featureNames map[str
 	if scene.Membership.AdFreeOrDefault() {
 		extras = append(extras, "会员期间免广告")
 	}
+	if scene.GrantsVipDays() && scene.Membership.MaxHours > 0 {
+		extras = append(extras, fmt.Sprintf("看广告得到的会员最多累计 %d 小时", scene.Membership.MaxHours))
+	}
 	if len(extras) == 0 {
 		return summary
 	}
@@ -345,6 +394,9 @@ func DescribeRewards(rewards []Reward, planNames map[int64]string, featureNames 
 		case RewardAICredit:
 			parts = append(parts, DescribeAICredit(reward))
 			continue
+		case RewardVipHours:
+			parts = append(parts, DescribeVipHours(reward))
+			continue
 		}
 		parts = append(parts, cardkeydomain.DescribeReward(reward))
 	}
@@ -362,6 +414,19 @@ func DescribeFeatureMinutes(reward Reward, name string) string {
 // DescribeAICredit 「AI 额度」一项的说法：「AI 额度 50 点」。
 func DescribeAICredit(reward Reward) string {
 	return fmt.Sprintf("%s %d %s", aiCreditSpec.Label, reward.Amount, aiCreditSpec.Unit)
+}
+
+// DescribeVipHours 「会员时长」一项的说法：「会员 12 小时」。
+func DescribeVipHours(reward Reward) string {
+	return fmt.Sprintf("会员 %d %s", reward.Amount, vipHoursSpec.Unit)
+}
+
+// DescribeMembershipSeconds 实际顺延的会员时长：整天说「N 天」，否则说「N 小时」（不足一小时按一小时）。
+func DescribeMembershipSeconds(seconds int64) string {
+	if seconds > 0 && seconds%86400 == 0 {
+		return fmt.Sprintf("会员 %d 天", seconds/86400)
+	}
+	return fmt.Sprintf("会员 %d 小时", (seconds+3599)/3600)
 }
 
 // ReasonMessage 拒发原因的用户可读文案。

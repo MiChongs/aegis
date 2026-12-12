@@ -169,7 +169,10 @@ async def rewarded_save_scene(
     rewards: Annotated[list[dict[str, Any]] | None, Field(description=REWARD_HELP)] = None,
     daily_limit: Annotated[int | None, Field(ge=0, description="这个场景每人每天最多领取次数，0 为不限")] = None,
     cooldown_seconds: Annotated[int | None, Field(ge=0, description="两次领取之间的冷却秒数")] = None,
-    membership: Annotated[dict[str, Any] | None, Field(description="送出的会员带什么权益：{features: [功能标识], adFree: bool}；features 只对 vip_days 生效，adFree 不填按免广告")] = None,
+    membership: Annotated[dict[str, Any] | None, Field(description=(
+        "送出的会员带什么权益：{features: [功能标识], adFree: bool, maxHours: int}；features 与 maxHours 只对 vip_days / vip_hours 生效，"
+        "adFree 不填按免广告（广告策略设了 exemptFeature 时只看 features 里有没有那个标识），"
+        "maxHours 是看广告得来的会员剩余时长上限（小时，所有场景合计，超出部分不发），0 或不填为不限"))] = None,
     lifetime: Annotated[dict[str, Any] | None, Field(description="已拥有权益时怎么办：{policy: convert|replace|hide|grant, target: integral|ai_credit|experience|lottery_draws, perVipDay, perFeatureHour, rewards: [...]}；不传沿用原值（新增默认按价值折算）")] = None,
 ) -> Any:
     """新增或修改一个激励广告场景（按 key 定位），其余场景与全局配置原样保留。修改只传要改的字段。
@@ -244,7 +247,7 @@ async def rewarded_stats(app: AppRef, days: Days = 14) -> Any:
 
 # ── 广告服务策略 ──
 
-POLICY_KEYS = ("enabled", "consentVersion", "policyUrl", "vipExempt", "basicTools", "splash")
+POLICY_KEYS = ("enabled", "consentVersion", "policyUrl", "vipExempt", "exemptFeature", "basicTools", "splash")
 
 
 @server.tool(**READ("ads"))
@@ -260,6 +263,9 @@ async def save_policy(
     consent_version: Annotated[int | None, Field(ge=1, description="条款版本，只能调高；调高后所有用户都要按新版本重新选择")] = None,
     policy_url: Annotated[str | None, Field(description="条款页面地址")] = None,
     vip_exempt: Annotated[bool | None, Field(description="会员免除同意要求、不展示广告")] = None,
+    exempt_feature: Annotated[str | None, Field(description=(
+        "免广告权益标识（会员功能标识，如 no_ad）：设了以后会员身份免不免广告只看用户生效的功能里有没有它，"
+        "看广告赠送的会员不带它就不免；传空串清空，恢复按会员来源判断"))] = None,
     basic_tools: Annotated[list[str] | None, Field(description="基础服务下仍可用的工具标识（整体替换）")] = None,
     splash_enabled: Annotated[bool | None, Field(description="是否展示开屏广告")] = None,
     splash_placement_id: Annotated[str | None, Field(description="开屏广告位 ID")] = None,
@@ -277,7 +283,10 @@ async def save_policy(
     if consent_version is not None and consent_version < int(current.get("consentVersion") or 0):
         raise ToolError(f"条款版本只能调高（当前为 {current.get('consentVersion')}）")
     merged = {key: current[key] for key in POLICY_KEYS if key in current}
-    merged.update(body(enabled=enabled, consentVersion=consent_version, policyUrl=policy_url, vipExempt=vip_exempt, basicTools=basic_tools))
+    merged.update(body(enabled=enabled, consentVersion=consent_version, policyUrl=policy_url, vipExempt=vip_exempt,
+                       basicTools=basic_tools))
+    if exempt_feature is not None:
+        merged["exemptFeature"] = exempt_feature.strip().lower()
     splash = dict(merged.get("splash") or {})
     splash.update(body(
         enabled=splash_enabled, placementId=splash_placement_id,

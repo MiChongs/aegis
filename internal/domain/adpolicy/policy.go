@@ -11,9 +11,11 @@ import (
 )
 
 var (
-	toolIDPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9_.:-]{0,63}$`)
-	placementIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{0,64}$`)
-	eventIDPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	// exemptFeaturePattern 与会员功能标识同一套规则（vip.FeatureTagPattern），允许留空
+	exemptFeaturePattern = regexp.MustCompile(`^([a-z][a-z0-9._-]{1,63})?$`)
+	toolIDPattern        = regexp.MustCompile(`^[a-z0-9][a-z0-9_.:-]{0,63}$`)
+	placementIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{0,64}$`)
+	eventIDPattern       = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
 // Verdict 一个用户在当前策略下的处境。
@@ -40,6 +42,18 @@ func Evaluate(policy Policy, consent *Consent, adFree bool) Verdict {
 		verdict.Mode = ModeBasic
 	}
 	return verdict
+}
+
+// MemberAdFree 会员身份是否免广告。[exemptFeature] 是策略的免广告权益标识：
+//
+//   - 设了：只看用户当前生效的功能 [features] 里有没有它（套餐档位带的、单独解锁的都算）。
+//     看广告赠送的会员只要场景的会员权益里没有这个标识就不免，与是不是会员无关。
+//   - 没设：沿用旧口径 [legacy]（vip.Entitlement.AdFree：非看广告的会员段免广告，看广告领的按场景设置）。
+func MemberAdFree(exemptFeature string, features []string, legacy bool) bool {
+	if exemptFeature == "" {
+		return legacy
+	}
+	return slices.Contains(features, exemptFeature)
 }
 
 // WithAdFreePass 免广告时长（抽奖奖品）有效期内：与会员免除一样不受同意要求约束、不展示开屏广告。
@@ -103,6 +117,7 @@ func NormalizePolicy(input SavePolicyInput) Policy {
 		ConsentVersion: input.ConsentVersion,
 		PolicyURL:      strings.TrimSpace(input.PolicyURL),
 		VipExempt:      input.VipExempt,
+		ExemptFeature:  normalizeExemptFeature(input.ExemptFeature),
 		BasicTools:     NormalizeBasicTools(input.BasicTools),
 		Splash:         input.Splash,
 		UpdatedBy:      input.Operator,
@@ -112,6 +127,14 @@ func NormalizePolicy(input SavePolicyInput) Policy {
 		policy.ConsentVersion = 1
 	}
 	return policy
+}
+
+// normalizeExemptFeature 去空白、转小写；nil（不改）也先当空串，由服务层换回已保存的值。
+func normalizeExemptFeature(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(*value))
 }
 
 // ValidatePolicy 保存前的合法性检查。
@@ -127,6 +150,9 @@ func ValidatePolicy(policy Policy) error {
 		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 			return fmt.Errorf("广告服务条款链接需为 http(s) 地址")
 		}
+	}
+	if !exemptFeaturePattern.MatchString(policy.ExemptFeature) {
+		return fmt.Errorf("免广告权益标识需为小写字母开头的 2–64 位字母、数字、点、下划线或短横线")
 	}
 	if len(policy.BasicTools) > MaxBasicTools {
 		return fmt.Errorf("基础服务最多 %d 项", MaxBasicTools)

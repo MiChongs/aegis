@@ -24,7 +24,7 @@ export type RewardedAdScene = {
   cooldownSeconds: number;
   /**
    * 送出的会员带什么权益，跟随当前配置（改了对已领到的会员同样生效）。
-   * features 只对「会员天数」生效（「会员套餐」跟随套餐）；adFree 不填按免广告。
+   * features 与 maxHours 只对「会员天数」「会员时长」生效（「会员套餐」跟随套餐）；adFree 不填按免广告。
    */
   membership?: RewardedAdMembership;
   /**
@@ -68,6 +68,8 @@ export type RewardedAdConversion = {
 export type RewardedAdMembership = {
   features: string[];
   adFree?: boolean;
+  /** 看广告得来的会员剩余时长上限（小时，所有场景合计），只对会员天数、会员时长生效；0 或不填为不限 */
+  maxHours?: number;
 };
 
 /** 广告位的回调验签实际用哪一把 Key：自己的 / 应用默认的 / 都没有（回调会验签失败） */

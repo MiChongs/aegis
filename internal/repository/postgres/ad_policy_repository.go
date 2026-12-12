@@ -23,11 +23,11 @@ func (r *Repository) GetAdPolicy(ctx context.Context, appID int64) (*adpolicy.Po
 	var policy adpolicy.Policy
 	var tools []byte
 	var updatedBy *string
-	err := r.pool.QueryRow(ctx, `SELECT appid, enabled, consent_version, policy_url, vip_exempt, basic_tools,
+	err := r.pool.QueryRow(ctx, `SELECT appid, enabled, consent_version, policy_url, vip_exempt, exempt_feature, basic_tools,
 splash_enabled, splash_placement_id, splash_min_interval_seconds, splash_daily_limit, splash_complete_ms,
 updated_by, updated_at
 FROM app_ad_policies WHERE appid = $1`, appID).Scan(
-		&policy.AppID, &policy.Enabled, &policy.ConsentVersion, &policy.PolicyURL, &policy.VipExempt, &tools,
+		&policy.AppID, &policy.Enabled, &policy.ConsentVersion, &policy.PolicyURL, &policy.VipExempt, &policy.ExemptFeature, &tools,
 		&policy.Splash.Enabled, &policy.Splash.PlacementID, &policy.Splash.MinIntervalSeconds,
 		&policy.Splash.DailyLimit, &policy.Splash.CompleteMs, &updatedBy, &policy.UpdatedAt)
 	if err != nil {
@@ -58,13 +58,14 @@ func (r *Repository) SaveAdPolicy(ctx context.Context, policy adpolicy.Policy) (
 	}
 	_, err = r.pool.Exec(ctx, `INSERT INTO app_ad_policies
 (appid, enabled, consent_version, policy_url, vip_exempt, basic_tools, splash_enabled, splash_placement_id,
- splash_min_interval_seconds, splash_daily_limit, splash_complete_ms, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
+ splash_min_interval_seconds, splash_daily_limit, splash_complete_ms, updated_by, exempt_feature, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW())
 ON CONFLICT (appid) DO UPDATE SET
   enabled = EXCLUDED.enabled,
   consent_version = EXCLUDED.consent_version,
   policy_url = EXCLUDED.policy_url,
   vip_exempt = EXCLUDED.vip_exempt,
+  exempt_feature = EXCLUDED.exempt_feature,
   basic_tools = EXCLUDED.basic_tools,
   splash_enabled = EXCLUDED.splash_enabled,
   splash_placement_id = EXCLUDED.splash_placement_id,
@@ -75,7 +76,7 @@ ON CONFLICT (appid) DO UPDATE SET
   updated_at = NOW()`,
 		policy.AppID, policy.Enabled, policy.ConsentVersion, policy.PolicyURL, policy.VipExempt, payload,
 		policy.Splash.Enabled, policy.Splash.PlacementID, policy.Splash.MinIntervalSeconds,
-		policy.Splash.DailyLimit, policy.Splash.CompleteMs, nullableString(policy.UpdatedBy))
+		policy.Splash.DailyLimit, policy.Splash.CompleteMs, nullableString(policy.UpdatedBy), policy.ExemptFeature)
 	if err != nil {
 		return nil, err
 	}

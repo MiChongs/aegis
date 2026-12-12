@@ -31,6 +31,8 @@ export type AdPolicy = {
   consentVersion: number;
   policyUrl: string;
   vipExempt: boolean;
+  /** 免广告权益标识（如 no_ad）：设了以后会员身份免不免广告只看生效功能里有没有它，空为按会员来源判断 */
+  exemptFeature: string;
   basicTools: string[];
   splash: AdSplashConfig;
   /** 没保存过时为 false，客户端按自己内置的默认策略处理 */
@@ -44,6 +46,7 @@ export type SaveAdPolicyPayload = {
   consentVersion: number;
   policyUrl: string;
   vipExempt: boolean;
+  exemptFeature: string;
   basicTools: string[];
   splash: AdSplashConfig;
 };

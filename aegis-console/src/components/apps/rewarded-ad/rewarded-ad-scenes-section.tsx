@@ -4,11 +4,12 @@ import { useState } from "react";
 import { ChevronDown, Gift, Plus, Trash2 } from "lucide-react";
 import { FieldGroup, NumberField, SectionCard, SwitchRow } from "@/components/apps/app-config-primitives";
 import {
+  MAX_MEMBERSHIP_HOURS,
   MAX_SCENES,
   OWNABLE,
-  VIP_DAYS,
   VIP_PLAN,
   blankScene,
+  grantsTimedMembership,
   buildRewards,
   FALLBACK_CONVERT_TARGETS,
   FALLBACK_LIFETIME_POLICIES,
@@ -282,10 +283,14 @@ export function ScenesSection({
                       />
                     </FieldGroup>
 
-                    {scene.rewards[VIP_DAYS] || scene.rewards[VIP_PLAN] ? (
+                    {grantsTimedMembership(scene.rewards) || scene.rewards[VIP_PLAN] ? (
                       <FieldGroup
                         label="会员权益"
-                        hint={scene.rewards[VIP_DAYS] ? `已选 ${scene.features.length} / ${features.length}` : undefined}
+                        hint={
+                          grantsTimedMembership(scene.rewards)
+                            ? `已选 ${scene.features.length} / ${features.length}`
+                            : undefined
+                        }
                       >
                         <div className="space-y-2">
                           <SwitchRow
@@ -293,12 +298,23 @@ export function ScenesSection({
                             checked={scene.adFree}
                             onChange={(value) => patch(scene.uid, { adFree: value })}
                           />
-                          {scene.rewards[VIP_DAYS] ? (
-                            <MembershipFeaturePicker
-                              selected={scene.features}
-                              features={features}
-                              onChange={(next) => patch(scene.uid, { features: next })}
-                            />
+                          {grantsTimedMembership(scene.rewards) ? (
+                            <>
+                              <NumberField
+                                label="看广告会员累计上限"
+                                min={0}
+                                max={MAX_MEMBERSHIP_HOURS}
+                                unit="小时"
+                                hint="看广告得来的会员剩余时长最多这么久，超出部分不发；0 为不限"
+                                value={scene.maxHours}
+                                onChange={(value) => patch(scene.uid, { maxHours: value })}
+                              />
+                              <MembershipFeaturePicker
+                                selected={scene.features}
+                                features={features}
+                                onChange={(next) => patch(scene.uid, { features: next })}
+                              />
+                            </>
                           ) : (
                             <p className="text-[11px] text-muted-foreground">会员套餐的功能随所选套餐</p>
                           )}

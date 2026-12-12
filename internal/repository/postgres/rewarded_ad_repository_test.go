@@ -29,6 +29,7 @@ func TestRewardedAdCatalogHasGrantBranch(t *testing.T) {
 		cardkeydomain.RewardDeviceSlots:  "cardkeydomain.RewardDeviceSlots",
 		rewardedad.RewardFeatureMinutes:  "rewardedad.RewardFeatureMinutes",
 		rewardedad.RewardAICredit:        "rewardedad.RewardAICredit",
+		rewardedad.RewardVipHours:        "rewardedad.RewardVipHours",
 		cardkeydomain.RewardNumberChange: "cardkeydomain.RewardNumberChange",
 		cardkeydomain.RewardNumberTicket: "cardkeydomain.RewardNumberTicket",
 		cardkeydomain.RewardNumberDraw:   "cardkeydomain.RewardNumberDraw",

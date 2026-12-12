@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 	"time"
@@ -332,6 +333,63 @@ func (r *Repository) RewardedAdScenePlans(ctx context.Context, appID int64,
 	return rewardedAdScenePlans(ctx, r.pool, appID, scenes)
 }
 
+// adRewardMembershipRemainingTx 看广告得来、还没用完的会员还剩多少秒：所有场景的看广告会员段，
+// 各自在会员链上尚未走完的部分之和（排在付费会员之后、还没开始的段整段都算）。
+// 结算前用户行已锁住，同一个人的两次结算不会同时读到同一个余量。
+func adRewardMembershipRemainingTx(ctx context.Context, tx pgx.Tx, appID, userID int64) (int64, error) {
+	var seconds int64
+	err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(EXTRACT(EPOCH FROM
+  (COALESCE(vt.active_until, vt.expire_after) - GREATEST(vt.active_from, NOW())))), 0)::bigint
+FROM vip_transactions vt
+WHERE vt.appid = $1 AND vt.user_id = $2 AND vt.pay_channel = $3 AND NOT vt.lifetime
+  AND vt.duration_days > 0 AND vt.revoked_at IS NULL
+  AND COALESCE(vt.active_until, vt.expire_after) > NOW()`,
+		appID, userID, vipdomain.ChannelAdReward).Scan(&seconds)
+	return seconds, err
+}
+
+// grantAdMembershipTx 发一项不挂套餐的看广告会员（「会员天数」或「会员时长」，[requested] 是配的秒数）。
+//
+// 折算成的东西不会是会员，走到这里的都是照常发放。场景设了累计上限时先扣掉还没用完的看广告会员，
+// 一点余量都没有时这一项不发、在结果里说明原因（同场景的积分等照发）。
+func grantAdMembershipTx(ctx context.Context, tx pgx.Tx, view *rewardedad.View, scene rewardedad.Scene,
+	requested int64, meta map[string]any, result *rewardedad.RewardResult) error {
+	seconds := requested
+	if scene.Membership.MaxHours > 0 {
+		remaining, err := adRewardMembershipRemainingTx(ctx, tx, view.AppID, view.UserID)
+		if err != nil {
+			return err
+		}
+		seconds = rewardedad.CapMembershipSeconds(requested, remaining, scene.Membership.MaxHours)
+	}
+	if seconds <= 0 {
+		result.Detail = fmt.Sprintf("看广告得到的会员最多累计 %d 小时，已达上限，本次未赠送会员", scene.Membership.MaxHours)
+		return nil
+	}
+	txn, err := extendUserVipTx(ctx, tx, vipdomain.Grant{
+		UserID:   view.UserID,
+		AppID:    view.AppID,
+		PlanName: "看广告赠送",
+		Features: scene.Membership.Features,
+		// 按秒顺延；天数只作账本展示（不足一天记一天），会员段的范围也按它认（duration_days > 0）
+		DurationDays: int((seconds + 86399) / 86400),
+		Seconds:      seconds,
+		PayChannel:   vipdomain.ChannelAdReward,
+		PayAmount:    decimal.Zero,
+		Operator:     view.Operator,
+		Metadata:     meta,
+	})
+	if err != nil {
+		return err
+	}
+	result.Detail = rewardedad.DescribeMembershipSeconds(seconds)
+	if seconds < requested {
+		result.Detail += fmt.Sprintf("（看广告得到的会员最多累计 %d 小时）", scene.Membership.MaxHours)
+	}
+	result.TransactionNo = txn.TransactionNo
+	return nil
+}
+
 // grantAdRewardsTx 在同一事务里发放一个场景对这个人的全部权益（已拥有的部分已由 outcome 折算好）。
 //
 // 这里的 switch 与 rewardedad 的权益目录**双向钉死**（TestRewardedAdCatalogHasGrantBranch）：
@@ -400,22 +458,14 @@ func (r *Repository) grantAdRewardsTx(ctx context.Context, tx pgx.Tx, view *rewa
 			result.TransactionNo = txn.TransactionNo
 
 		case cardkeydomain.RewardVipDays:
-			txn, err := extendUserVipTx(ctx, tx, vipdomain.Grant{
-				UserID:       view.UserID,
-				AppID:        view.AppID,
-				PlanName:     "看广告赠送",
-				Features:     scene.Membership.Features,
-				DurationDays: int(reward.Amount),
-				PayChannel:   vipdomain.ChannelAdReward,
-				PayAmount:    decimal.Zero,
-				Operator:     view.Operator,
-				Metadata:     meta,
-			})
-			if err != nil {
+			if err := grantAdMembershipTx(ctx, tx, view, scene, reward.Amount*86400, meta, &result); err != nil {
 				return nil, err
 			}
-			result.Detail = cardkeydomain.DescribeReward(reward)
-			result.TransactionNo = txn.TransactionNo
+
+		case rewardedad.RewardVipHours:
+			if err := grantAdMembershipTx(ctx, tx, view, scene, reward.Amount*3600, meta, &result); err != nil {
+				return nil, err
+			}
 
 		case cardkeydomain.RewardIntegral:
 			_, after, txnNo, err := applyIntegralChangeTx(ctx, tx, view.UserID, view.AppID, reward.Amount,

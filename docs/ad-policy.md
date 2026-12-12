@@ -18,6 +18,11 @@
 「会员身份免广告」不等于「是会员」：看广告赠送的会员按场景设置可以不免广告（见 [rewarded-ads.md](rewarded-ads.md#看广告赠送的会员权益)），
 此时与非会员一样要同意广告服务、照常展示开屏。`/ads/policy` 同时给出 `vip` 与 `adFree`。
 
+**免广告权益标识**（`exemptFeature`，迁移 `000201`）：填一个会员功能标识（远航填的是 `no_ad`，全部付费与永久档位都带）后，
+`adFree` 只看用户当前生效的功能（`Entitlement.features`，档位带的与单独解锁的都算）里有没有它（`adpolicy.MemberAdFree`），
+不再按会员段的来源与场景的 `adFree` 判断；看广告赠送的会员只要场景会员权益里没有这个标识就不免。留空沿用旧口径。
+保存时不带这个字段（老版本控制台与 MCP）表示不改，传空串才清空。`/ads/policy` 把它原样给客户端，客户端离线时按本机记下的功能判断。
+
 `decisionRequired` 单独回答「要不要请用户（重新）选择」：没选过，或选择所依据的条款版本低于当前版本。
 会员免除时 `mode` 是 `full`，但 `decisionRequired` 照实回答 —— 会员看激励视频同样要先同意，只是不必在启动时追着问。
 
@@ -72,6 +77,7 @@ App 不登录也能用，所以未登录时的选择由客户端记在本机，�
   "consentVersion": 2,
   "policyUrl": "https://…",
   "vipExempt": true,
+  "exemptFeature": "no_ad",
   "basicTools": ["todo", "stopwatch"],
   "splash": {
     "enabled": true, "placementId": "…", "minIntervalSeconds": 600, "dailyLimit": 3, "completeMs": 0,
@@ -122,4 +128,4 @@ App 不登录也能用，所以未登录时的选择由客户端记在本机，�
 | `app_ad_events` | 广告事件（开屏为 `format = 'splash'`），`UNIQUE (appid, event_id)`；频控走 `format = 'splash' AND shown` 的部分索引 |
 | `app_splash_ad_events` | 开屏旧表，迁移 `000194` 起不再写入，已有的行搬进了 `app_ad_events` |
 
-迁移 `000093_ad_policy`、`000194_ad_events`（广告事件与 `splash_complete_ms`）。
+迁移 `000093_ad_policy`、`000194_ad_events`（广告事件与 `splash_complete_ms`）、`000201_ad_policy_exempt_feature`（免广告权益标识）。
