@@ -140,11 +140,12 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
         ) : isAudio && audioData ? (
           <AudioPlayer key={audioData} src={audioData} />
         ) : imageData ? (
+          // 验证码图片是透明底深色字：必须垫固定白底，否则在深色卡片或毛玻璃上字会隐没（手性碳题面同样垫白底）
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={imageData}
             alt="验证码"
-            className="h-11 shrink-0 cursor-pointer rounded border"
+            className="h-11 shrink-0 cursor-pointer rounded-md border border-black/10 bg-white"
             onClick={() => void refresh()}
           />
         ) : (

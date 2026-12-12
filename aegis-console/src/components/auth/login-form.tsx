@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useCallback, useId, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -21,6 +20,7 @@ import { useAdminCaptchaPublicConfigQuery, useOIDCPublicConfigQuery } from "@/li
 import { getOIDCAuthURL } from "@/lib/api/system";
 import { CaptchaField } from "./captcha-field";
 import { AUTH_EASE } from "./auth-motion";
+import { useConsoleEntry } from "./auth-stage";
 import { usePasskeyLogin } from "./use-passkey-login";
 import { LegalLinks } from "@/components/legal/legal-links";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -38,6 +38,11 @@ const loginSchema = z.object({
 });
 
 const TOTP_LENGTH = 6;
+
+/** 登录后的去处：`next` 只接受站内路径（以单个 / 开头），其余一律回概览 */
+function safeNextPath(next: string | null) {
+  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/overview";
+}
 
 type FormPhase = "login" | "mfa" | "success";
 
@@ -58,7 +63,7 @@ const PHASE_COPY: Record<FormPhase, { title: string; desc: string }> = {
  * 不再有手搓的错误横幅与分隔线 —— 那些东西不跟着主题变量走。
  */
 export function LoginForm() {
-  const router = useRouter();
+  const entry = useConsoleEntry();
   const reduced = useReducedMotion();
   const setSession = useAuthStore((state) => state.setSession);
 
@@ -76,18 +81,16 @@ export function LoginForm() {
 
   const handleCaptchaIdChange = useCallback((id: string) => setCaptchaId(id), []);
 
-  const doRedirect = useCallback(() => {
-    const next = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("next") : null;
-    router.replace(next || "/overview");
-  }, [router]);
-
+  // 成功后交给舞台的进站动画：勾号停留片刻 → 地球转向本地并俯冲 → 控制台从概览地球处展开
   const showSuccess = useCallback(
     (result: { accessToken?: string; refreshToken?: string | null; operator?: unknown }) => {
-      setSession(result as Parameters<typeof setSession>[0]);
       setPhase("success");
-      setTimeout(doRedirect, 650);
+      void entry.enter({
+        target: safeNextPath(new URLSearchParams(window.location.search).get("next")),
+        commit: () => setSession(result as Parameters<typeof setSession>[0])
+      });
     },
-    [setSession, doRedirect]
+    [entry, setSession]
   );
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -500,8 +503,8 @@ function RecoveryForm({
 /* ────────────────────────────── 成功态 ────────────────────────────── */
 
 /**
- * 成功态停留 650ms 再跳转 —— 立即跳会让人怀疑"我到底登进去没有"，
- * 而这一下确认的成本远低于回头再看一遍。
+ * 成功态：勾号先停留片刻（AuthStage 的 SUCCESS_HOLD_MS）再随卡片退场、开始进站动画 ——
+ * 立即退场会让人怀疑"我到底登进去没有"，而这一下确认的成本远低于回头再看一遍。
  */
 function SuccessPanel({ reduced }: { reduced: boolean | null }) {
   return (

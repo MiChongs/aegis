@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useReducedMotion } from "motion/react";
@@ -8,6 +8,7 @@ import { useTheme } from "next-themes";
 import { ArrowUpRight, CloudSun, LayoutGrid, LogIn, Moon, ShieldCheck, Sun, Sunrise, Sunset, Timer, UserPlus, Users } from "lucide-react";
 import { useAdminDashboardQuery } from "@/lib/admin-hooks";
 import { avatarUrl, useAuthStore } from "@/lib/auth-store";
+import { announceEntryGlobe, shouldSkipGlobeIntro } from "@/lib/console-entry";
 import { HeroClock } from "./hero-clock";
 import { formatWith } from "@/lib/datetime";
 import { useIsSuperAdmin } from "@/lib/permissions";
@@ -128,8 +129,16 @@ export function OverviewHero() {
   const reducedMotion = Boolean(useReducedMotion());
   const { resolvedTheme } = useTheme();
   const [globeReady, setGlobeReady] = useState(false);
+  // 从登录页进站而来：地球一出现就完整（新页面正以它为圆心展开），并报告它在视口里的位置
+  const [entering] = useState(shouldSkipGlobeIntro);
+  const globeSlotRef = useRef<HTMLDivElement>(null);
   // 时钟每秒重渲染首屏；回调保持稳定，地球组件（memo）才不会跟着重渲染
-  const handleGlobeReady = useCallback(() => setGlobeReady(true), []);
+  const handleGlobeReady = useCallback(() => {
+    setGlobeReady(true);
+    // 占位圆与地球同位置同大小，直接拿它的几何当地球的圆心与半径
+    const slot = globeSlotRef.current?.getBoundingClientRect();
+    if (slot) announceEntryGlobe({ x: slot.left + slot.width / 2, y: slot.top + slot.height / 2, radius: slot.width / 2 });
+  }, []);
   const [cosmosOpen, setCosmosOpen] = useState(false);
   const openCosmos = useCallback(() => setCosmosOpen(true), []);
   const closeCosmos = useCallback(() => setCosmosOpen(false), []);
@@ -220,16 +229,18 @@ export function OverviewHero() {
         <div className="relative h-[220px] touch-pan-x touch-pan-y border-t sm:h-[260px] md:h-auto md:border-t-0">
           {/* 贴图到位前的占位：与地球同位置同大小的圆 */}
           <div
+            ref={globeSlotRef}
             aria-hidden
             className={cn(
               "pointer-events-none absolute top-1/2 left-1/2 aspect-square h-[78%] max-w-[92%] -translate-x-1/2 -translate-y-[44%] rounded-full bg-muted transition-opacity duration-700",
-              globeReady ? "opacity-0" : "animate-pulse opacity-60"
+              globeReady || entering ? "opacity-0" : "animate-pulse opacity-60"
             )}
           />
           {isClient ? (
             <HeroGlobe
               theme={resolvedTheme === "light" ? "light" : "dark"}
               reducedMotion={reducedMotion}
+              skipIntro={entering}
               onReady={handleGlobeReady}
               onCosmos={openCosmos}
               className="absolute inset-0"

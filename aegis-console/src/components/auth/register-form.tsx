@@ -11,6 +11,7 @@ import { useAuthStore } from "@/lib/auth-store";
 import { useAdminCaptchaPublicConfigQuery } from "@/lib/admin-hooks";
 import { CaptchaField } from "./captcha-field";
 import { AUTH_EASE } from "./auth-motion";
+import { useConsoleEntry } from "./auth-stage";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -68,6 +69,7 @@ const EMPTY_FORM: Record<FieldName, string> = {
  */
 export function RegisterForm() {
   const router = useRouter();
+  const entry = useConsoleEntry();
   const reduced = useReducedMotion();
   const setSession = useAuthStore((state) => state.setSession);
 
@@ -133,13 +135,18 @@ export function RegisterForm() {
       });
 
       setDone(true);
-      if (result.accessToken) {
-        setSession({
-          accessToken: result.accessToken,
-          refreshToken: result.refreshToken,
-          operator: result.operator
+      const accessToken = result.accessToken;
+      if (accessToken) {
+        // 与登录同一个进站动画：地球转向本地并俯冲，控制台从概览地球处展开
+        void entry.enter({
+          target: "/overview",
+          commit: () =>
+            setSession({
+              accessToken,
+              refreshToken: result.refreshToken,
+              operator: result.operator
+            })
         });
-        setTimeout(() => router.replace("/overview"), 650);
       } else {
         // 没直接签发令牌时后端要求走一次登录，说清去向再跳
         setTimeout(() => router.replace("/login"), 900);

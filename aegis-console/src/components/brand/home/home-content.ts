@@ -85,6 +85,17 @@ export const hero = {
   secondary: { label: "查看接入文档", href: "/developers" },
 } as const;
 
+/**
+ * 登录 / 注册页左侧的宣传文案（`components/auth/auth-stage.tsx`），数字直接复用下方 `metrics`。
+ * 标点只用逗号、顿号与句号，不用间隔号「·」：并列项写成顿号，定位语写成完整短语。
+ */
+export const signInPoster = {
+  eyebrow: "自托管的多租户用户系统",
+  title: "统一用户系统平台",
+  accent: "守护每一次登录",
+  description: "认证、授权、组织、资产与风控，由平台统一承载",
+} as const;
+
 /* ─────────────────────────── 数字 ─────────────────────────── */
 
 export type HomeMetric = {

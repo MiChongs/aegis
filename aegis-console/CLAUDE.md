@@ -23,6 +23,8 @@
 | Recharts | ^3.11.3（图表） |
 | MapLibre GL | ^6.21.0（地图，无 default export） |
 | three | ^0.187.0 |
+| moment-timezone | ^0.6.6（**只引 `data/meta/latest.json`**：IANA 时区代表城市坐标，登录进站时地球降落的目标；不引 moment 本体） |
+| countries-and-timezones | ^3.11.0（时区别名 → 规范名，如 Asia/Calcutta → Asia/Kolkata） |
 | lucide-react | ^1.88.0（通用图标） |
 | @icons-pack/react-simple-icons | ^13.16.0（品牌图标，代码示例的语言 Tab 用） |
 | highlight.js | ^11.12.0（代码高亮，**只用 core + 按需注册**，见下方接入示例一节） |
@@ -155,7 +157,6 @@ src/
 │   │   ├── page.tsx            # 快速接入（三档安全等级 + 多语言示例）
 │   │   └── api/                # 接口文档（消费 /openapi.json）
 │   └── status/                 # 状态页
-├── assets/auth/                # 登录 / 注册页宣传图（深浅 × 横竖四张，见「登录与注册页」）
 ├── components/
 │   ├── auth/                   # AuthGate、AuthShell / AuthStage（登录注册外壳）、LoginForm、RegisterForm
 │   ├── brand/                  # 公开站点：AegisMark、PublicHeader、SiteFooter
@@ -331,24 +332,38 @@ src/
 两页共用 `components/auth/auth-shell.tsx`（服务端，按请求渲染以取当年版权年份）与
 `auth-stage.tsx`（客户端舞台），互相跳转时外壳不动，只有卡片里的表单在变。
 
+登录页**固定深色、没有主题切换**：舞台根节点挂 `.dark`，卡片里的 shadcn 控件一律取深色令牌。
+
 | 部件 | 说明 |
 |---|---|
-| 宣传图 | `src/assets/auth/aegis-sign-in-{dark,light}-{landscape,portrait}.jpg`，Codex 生成的等距 3D 微缩城市：每栋玻璃楼代表一个应用租户，盾形琥珀玻璃穹顶罩住全城，用户光轨经发光大门进城，边上是雷达塔与金库。图上文案取自 `home-content.ts`（定位、标题、副标题、四项数字），改首页这几处文案时宣传图要一起重新生成 |
-| 选图 | 自定义变体 `auth-wide`（≥1024px 且宽高比 ≥5:4，定义在 globals.css 开头）：宽屏用横版、卡片靠右；手机与竖放平板用竖版、卡片排在图上文案下方。四张都是 next/image `loading="lazy"`，`display: none` 的三张不下载 |
-| 卡片 | 实色 `bg-card`，`.auth-card` 在作用域内把 `--primary` / `--ring` 换成 `--home-accent`（按钮、复选框、强度条、焦点环随之变成暖铜）；外框 `.auth-card-frame` 有两段暖铜流光沿 1px 边框绕行 |
-| 页眉页脚 | 页眉只有主题切换；品牌标识在宣传图里，回首页的链接在页脚版权声明旁 |
+| 深空底 | `public/cosmos/sky-4k.webp`（NASA SVS Deep Star Maps 2020 全天星图，公有领域），上面压一层墨蓝渐变 |
+| 地球 | 复用概览首屏的 `HeroGlobe`（NASA 公有领域贴图）。`framing` 取景：宽屏球心在左 30%、略低于底边，露出的上半球像从左下升起的地平线；竖屏球心在底边中央。`lighting="studio"`：光源固定在镜头左上前方，任何时刻打开都是受光的正面（概览首屏仍按真实太阳位置照明） |
+| 宣传文案 | 网页字体排版，文案在 `home-content.ts` 的 `signInPoster`（标点只用逗号、顿号、句号，不用间隔号「·」）与 `metrics`；品牌标识与首页顶栏相同（带扫描动画的 `AegisMark` + 数据字体字标） |
+| 卡片 | 白色磨砂玻璃 `.auth-card`（白色淡渐层 + `blur(32px) saturate(180%)` + 顶边内高光 + 1px 白边），宽屏固定 420px；作用域内 `--primary` / `--ring` 换成冰川蓝；`.auth-card-beam` 用遮罩只露出 1px 边框环，两段冰川蓝 / 白色流光绕行 |
+| 配色 | 60/30/10：午夜墨蓝 `--auth-ink` 做底，冷银灰 `--auth-silver` 做文字与面板，冰川蓝 `--auth-accent` 是唯一强调色 |
+| 版式 | 自定义变体 `auth-wide`（≥1024px 且宽高比 ≥5:4，globals.css 开头）：宽屏左右分栏；其余上下排列，背景固定、卡片可滚动。JS 侧 `WIDE_QUERY` 是同一条查询，给地球选取景 |
 
-动效全部只动 transform，`prefers-reduced-motion` 下只剩淡入：对焦（模糊占位 → 1.06 倍收拢）、
-呼吸（`.auth-art-drift`，缩放原点在文案一侧、平移方向背离文案）、宽屏鼠标视差（弹簧插值，零 re-render）。
-同一会话内登录 ↔ 注册来回切不重播入场。
+**进站动画**（`useConsoleEntry().enter`，登录、两步验证、通行密钥、注册成功都走它）：
 
-三条约束：
+1. 成功勾号停留 450ms，卡片、文案、页脚退场；同时预取 `["admin-session", token]`，控制台的会话校验屏不会闪出来；
+2. 地球转到浏览器时区的代表城市（`lib/geo/browser-zone-location.ts`：IANA 时区 → moment-timezone 的
+   `data/meta/latest.json` 坐标，别名先经 countries-and-timezones 解析；查不到时按 UTC 偏移推经度），
+   球心移回画面中央，镜头从太空俯冲到城市上空（`HeroGlobe` 的 `controllerRef.flyTo`，2.6 秒）；
+3. `document.startViewTransition` 里跳转：旧快照（降落后的地表）继续放大淡出，新页面以概览地球为圆心、
+   从地球半径开始以圆形展开（`lib/console-entry.ts` 传递地球位置，概览地球以 `skipIntro` 一出现就完整）。
 
-1. **宣传图要给卡片留位置。** 横版文案与主体在左侧，右侧约 38% 留空；竖版文案在上，下方约 42% 留空。
-   重新生成时提示词里写明这两条，并要求背景整幅连贯（Codex 曾在右侧三分之一处生成一条竖直色块分界）。
-2. **竖版卡片的起点按图算。** `main` 的上边距 `max(50svh, 88.8vw) - 5.5rem` 对应竖版图高 50% 的位置
-   （数字栏底边 43%、城市底座 53%）。换图后按新图的文案底边重新算，否则卡片会压住文案。
-3. **深浅两版构图一致。** 浅色版以深色版为参考图生成，只换光照与配色，主题切换时文案位置不跳。
+五条约束：
+
+1. **登录页的跳转守卫要让路。** `LoginRedirectGuard` 看到 `isConsoleEntryActive()` 就不跳，
+   否则写入会话的瞬间它就把人送走，俯冲根本不会开始。会话必须在 `beginConsoleEntry()` 之后写入（`enter` 的 `commit`）。
+2. **DOM 更新回调不超过 4 秒。** Chrome 对 View Transition 的更新回调约 4 秒超时，超时整个过渡被中止；
+   现在等路径 1.5 秒 + 等地球 1.8 秒。回调里不要用 `requestAnimationFrame` 轮询，这期间浏览器会暂停出帧。
+3. **玻璃不跟随 `prefers-reduced-transparency`。** Chrome 在 Windows 上直接映射系统「透明效果」开关，
+   跟随它等于多数桌面用户看不到玻璃；只在浏览器不支持 `backdrop-filter` 时退回实色。
+4. **验证码图片垫白底。** 图片是透明底深色字，放在深色或玻璃卡片上会隐没（`captcha-field.tsx`）。
+5. **时区坐标的判定由测试盯着**：`scripts/zone-location.test.mjs`（规范名、废弃别名、无城市时区、经度边界）。
+
+同一会话内登录 ↔ 注册来回切不重播入场；「减少动态效果」下只淡入，进站直接跳转。
 
 ## 开发者门户（/developers）
 
@@ -543,7 +558,8 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:8088
 - **不用毛玻璃**：不写 `backdrop-filter`（`backdrop-blur-*`），大面积或带动画的元素上也不用
   `filter: blur()` 与 `mix-blend-mode`。三者都要在身后内容每次变化时重新采样合成，
   压在滚动内容、地图、跑马灯上就是持续掉帧。吸顶栏与浮层一律用实色底
-  （`bg-background` / `bg-card` / `bg-popover`）：半透明底色没了模糊，文字会压在内容上读不清
+  （`bg-background` / `bg-card` / `bg-popover`）：半透明底色没了模糊，文字会压在内容上读不清。
+  唯一例外是登录 / 注册页的磨砂玻璃卡片（`.auth-card`）：背景是固定不动的整屏画面，页面上只有这一块，见「登录与注册页」
 
 ## 骨架屏：`<AutoSkeleton>` 与手写 `<Skeleton>`
 
