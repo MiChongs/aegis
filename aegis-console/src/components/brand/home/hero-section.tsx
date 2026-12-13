@@ -177,6 +177,8 @@ export function HeroSection() {
   const copyOpacity = useTransform(scrollYProgress, [0, 0.3], [1, 0]);
   const copyY = useTransform(scrollYProgress, [0, 0.3], [0, -80]);
   const copyScale = useTransform(scrollYProgress, [0, 0.3], [1, 0.96]);
+  // 标题层叠在画面之上，按钮才点得到；淡出后不再接收点击，免得透明按钮挡住画面
+  const copyPointer = useTransform(copyOpacity, (value) => (value < 0.1 ? "none" : "auto"));
   const previewY = useTransform(scrollYProgress, [0, 0.65], ["46svh", "0svh"]);
   const previewRotate = useTransform(scrollYProgress, [0, 0.65], [24, 0]);
   const previewScale = useTransform(scrollYProgress, [0, 0.65], [0.84, 1]);
@@ -199,8 +201,8 @@ export function HeroSection() {
         <HeroBackdrop />
 
         <m.div
-          className="absolute inset-x-0 top-[15svh] md:top-[17svh]"
-          style={{ opacity: copyOpacity, y: copyY, scale: copyScale }}
+          className="absolute inset-x-0 top-[15svh] z-10 md:top-[17svh]"
+          style={{ opacity: copyOpacity, y: copyY, scale: copyScale, pointerEvents: copyPointer }}
         >
           <HeroCopy />
         </m.div>

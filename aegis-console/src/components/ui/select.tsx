@@ -50,10 +50,15 @@ function SelectTrigger({
   )
 }
 
+/**
+ * 默认 popper：列表锚定在触发器下方，全部选项从第一项开始显示。
+ * Radix 的 item-aligned 会把选中项盖在触发器上，触发器靠近视口顶端时
+ * 选中项上方的选项被滚出可视区；触发器里没有 SelectValue 时还会定位失败不显示。
+ */
 function SelectContent({
   className,
   children,
-  position = "item-aligned",
+  position = "popper",
   align = "center",
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {

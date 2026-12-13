@@ -52,6 +52,7 @@
 | `avatar.tsx` | 图片 Blob LRU 缓存（200 条）、`evictAvatarCache()`、`preview` 点击预览 | 属业务功能：`admin-hooks.ts` 导入 `evictAvatarCache`，`console-shell` 用 `preview` |
 | `input.tsx` | `suppressHydrationWarning` | 抑制浏览器扩展注入属性导致的 React 19 水合告警 |
 | `breadcrumb` / `dialog` / `sheet` | `sr-only` 文案中文化（"更多" / "关闭"） | 无障碍文案本地化 |
+| `select.tsx` | `SelectContent` 默认 `position="popper"`（官方默认 `item-aligned`） | `item-aligned` 把选中项盖在触发器上：触发器靠近视口顶端时选中项上方的选项被滚出可视区（隐私政策页切到 English 后只剩 English 一项）；触发器里没有 `SelectValue` 时列表定位失败不显示。以前逐处写 `position="popper"`，新写的下拉框照样出错，所以改在公共组件；业务代码不必再写这个属性 |
 | `resizable.tsx` | 按 **react-resizable-panels v4** 手写（`Group` / `Panel` / `Separator` / `orientation` / `defaultLayout`） | 官方注册表那份仍是 v2/v3 的 `PanelGroup` / `PanelResizeHandle` / `direction` / `autoSaveId`，装进来会直接报「导出不存在」 |
 
 `src/components/ui/` 下另有 13 个**项目自有组件**（非 shadcn，CLI 不会碰）：
@@ -63,7 +64,7 @@
 > 有 `cn` 就回退这两个文件、删 `node_modules/cn`，再把导入改回 `@/lib/utils`。
 
 补装组件用 `bunx shadcn@latest add <name>`，**永远不要带 `--overwrite`** ——
-上表四项扩展会被一次性抹掉，而覆盖是静默的。CLI 对已存在且内容一致的文件会自己跳过。
+上表各项扩展会被一次性抹掉，而覆盖是静默的。CLI 对已存在且内容一致的文件会自己跳过。
 
 > `ui/` 里不留没有任何页面用到的组件。官方注册表有 63 个 UI 项，装进来的判据是
 > "现在就有地方用"，而不是"以后可能用得上" —— 后者的结果是没人知道哪些还活着。
@@ -485,7 +486,7 @@ bun 只负责**装依赖和跑脚本**。`next`、`tsc`、`eslint` 的 bin 都�
 | `bunfig.toml` | 平铺式 `node_modules`（`linker = "hoisted"`）+ 新版本冷静期（`minimumReleaseAge`，一天） |
 | `package.json` 的 `trustedDependencies` | 允许跑 postinstall 的依赖。bun 默认只信任自带白名单，其余的安装脚本**静默跳过** |
 
-四条容易踩的：
+五条容易踩的：
 
 1. **`bun run test`，不是 `bun test`。** 后者是 bun 自带的测试运行器，会绕开 `test` 脚本、
    用 bun 的语义去跑 `*.test.mjs`；这里的测试写的是 `node:test`。
