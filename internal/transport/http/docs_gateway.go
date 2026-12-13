@@ -82,6 +82,7 @@ func gatewayRequestModels() map[string]any {
 		"autoSignUpdate":       AutoSignUpdateRequest{},
 		"accountSetupComplete": AccountSetupRequest{},
 		"accountSetupCheck":    AccountSetupCheckRequest{},
+		"accountRename":        AccountRenameRequest{},
 		"deletionCode":         AccountDeletionCodeRequest{},
 		"deletionSubmit":       AccountDeletionSubmitRequest{},
 		"avatarRestore":        AvatarRestoreRequest{},

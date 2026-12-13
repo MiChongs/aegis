@@ -25,6 +25,14 @@ type AccountSetupCheckRequest struct {
 	Account string `json:"account" binding:"required"`
 }
 
+// AccountRenameRequest 修改用户名。
+type AccountRenameRequest struct {
+	// Account 新用户名，须符合用户名规则
+	Account string `json:"account" binding:"required"`
+	// CurrentPassword 当前密码
+	CurrentPassword string `json:"currentPassword" binding:"required"`
+}
+
 // AdminAccountSetupPolicyRequest 管理端保存账号初始化策略。
 type AdminAccountSetupPolicyRequest struct {
 	Policy appdomain.AccountSetupPolicy `json:"policy" binding:"required"`
@@ -125,6 +133,41 @@ func (h *Handler) AppCompleteAccountSetup(c *gin.Context) {
 		return
 	}
 	response.Success(c, 200, "账号设置已保存", result)
+}
+
+// AppAccountRenameStatus GET /me/account/rename：能否修改用户名、下次可改的时刻。
+func (h *Handler) AppAccountRenameStatus(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		respondSignInRequired(c)
+		return
+	}
+	status, err := h.auth.AccountRenameStatusOf(c.Request.Context(), session)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "获取成功", status)
+}
+
+// AppAccountRename POST /me/account/rename：核对当前密码后修改用户名。
+func (h *Handler) AppAccountRename(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		respondSignInRequired(c)
+		return
+	}
+	var req AccountRenameRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	result, err := h.auth.RenameOwnAccount(c.Request.Context(), session, req.Account, req.CurrentPassword)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "用户名已修改", result)
 }
 
 // AdminAppAccountSetup GET /api/admin/apps/:appkey/account-setup：策略与统计。

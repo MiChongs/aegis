@@ -644,6 +644,31 @@ class AegisMeApi internal constructor(private val client: AegisClient) {
         AegisAccountSetupStatus.serializer(),
     )
 
+    // ── 修改用户名 ──
+    //
+    // 用户名已经设过的账号自助修改：核对当前密码，半年一次，改掉的旧用户名保留一个月（期间别人不能用，本人可以改回）。
+    // 可用性检查沿用 [checkAccountSetupUsername]。
+
+    /** 修改用户名的状态：能否修改、下次可改的时刻、是否已有密码、用户名规则。 */
+    @Throws(IOException::class)
+    fun accountRenameStatus(): AegisAccountRenameStatus = client.decodeAs(
+        client.call("GET", "/me/account/rename", requireAuth = true),
+        AegisAccountRenameStatus.serializer(),
+    )
+
+    /**
+     * 修改用户名。当前密码不对 40106，半年内改过 42925，没有密码 42249（先设置密码），被占用或保留中 40963，
+     * 不合规或与当前相同 40005。
+     */
+    @Throws(IOException::class)
+    fun renameAccount(account: String, currentPassword: String): AegisAccountRenameResult = client.decodeAs(
+        client.call(
+            "POST", "/me/account/rename",
+            mapOf("account" to account, "currentPassword" to currentPassword), requireAuth = true,
+        ),
+        AegisAccountRenameResult.serializer(),
+    )
+
     // ── 账号注销 ──
 
     /**

@@ -167,6 +167,11 @@ var gatewayOperations = []authprotocol.Operation{
 		Summary: "首次弹窗已展示：之后只出横幅"},
 	{Key: "accountSetupDismiss", Method: "POST", Path: "/me/account-setup/dismiss", Auth: true,
 		Summary: "关掉横幅：按应用策略隔一段时间再出现（策略不许关时状态不变）"},
+	// 修改用户名：已设过用户名的账号自助修改，核对当前密码，半年一次，旧用户名保留一个月（docs/account-setup.md）
+	{Key: "accountRenameStatus", Method: "GET", Path: "/me/account/rename", Auth: true,
+		Summary: "修改用户名的状态：能否修改、下次可改的时刻、是否已有密码、用户名规则"},
+	{Key: "accountRename", Method: "POST", Path: "/me/account/rename", Auth: true,
+		Summary: "修改用户名：核对当前密码，半年一次（42925），没有密码先设置（42249），旧用户名保留一个月"},
 	// 账号注销：enabled=false（且没有进行中的申请）时入口应当整个隐藏；verification 说明提交时要带哪些凭据
 	{Key: "deletion", Method: "GET", Path: "/me/deletion", Auth: true,
 		Summary: "注销页：可选方式、须知、原因、要过的验证、前置条件与进行中的申请"},

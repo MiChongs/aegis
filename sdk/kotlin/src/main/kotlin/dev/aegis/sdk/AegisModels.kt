@@ -557,3 +557,23 @@ data class AegisUsernameCheck(
     val available: Boolean = false,
     val message: String = "",
 )
+
+/** `GET /me/account/rename`：[nextAvailableAt] 只在半年冷却期内才有（RFC 3339）。 */
+@Serializable
+data class AegisAccountRenameStatus(
+    val account: String = "",
+    val canRename: Boolean = false,
+    val hasPassword: Boolean = false,
+    val lastRenamedAt: String? = null,
+    val nextAvailableAt: String? = null,
+    val cooldownDays: Int = 180,
+    val reserveDays: Int = 30,
+    val rules: AegisUsernameRules = AegisUsernameRules(),
+)
+
+/** `POST /me/account/rename` 的结果：新的账号名与状态。 */
+@Serializable
+data class AegisAccountRenameResult(
+    val account: String = "",
+    val status: AegisAccountRenameStatus = AegisAccountRenameStatus(),
+)

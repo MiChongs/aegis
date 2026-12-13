@@ -58,6 +58,22 @@
 
 错误码：40963 用户名已被使用，40964 用户名已设置，40967 已设置过密码，40005 用户名不合规。
 
+## 修改用户名
+
+用户名已经设过的账号（自己注册的、初始化过的）可以在账号安全里自助修改（`account_rename_service.go`）。
+
+- `GET /me/account/rename`：`account`、`canRename`、`hasPassword`、`lastRenamedAt`、`nextAvailableAt`
+  （冷却期内才有）、`cooldownDays`（180）、`reserveDays`（30）、`rules`。
+- `POST /me/account/rename` `{account, currentPassword}`：核对当前密码（不对时返回 40106，同修改密码），新名字按上面的
+  用户名规则校验，不能与当前相同。成功返回新的账号名与状态。
+- **半年一次**：距上次自助改名不满 180 天返回 42925（HTTP 429），提示里写下次可改的日期。初始化时第一次设用户名
+  不算次数；管理员改名不受限制，也不重置用户自己的冷却期。
+- **旧用户名保留一个月**：每次改名（自助或管理员）在 `user_account_renames`（迁移 000202）记一行，
+  `reserved_until` 为改名时刻加 30 天。保留期内，别人注册（密码、短信、第三方、卡密建号）、改名、可用性检查
+  都当作占用（40963「该用户名暂不可用」，注册返回 40901），本人可以改回。查询出错时放行，与注销保留期一致。
+- 没有密码的账号（快速登录建的、没设过密码）返回 42249，先设置密码再改名。
+- 改名后同样同步会话里的账号名、清资料缓存、更新搜索索引，并记一条登录审计 `account_rename`（`from`、`to`）。
+
 ## 多标识登录
 
 `POST /auth/login`（password）的 `account` 可以是以下任意一种，按顺序认：
@@ -80,8 +96,9 @@
 | 接口 | 权限 | 说明 |
 |---|---|---|
 | `GET / PUT /api/admin/apps/:appkey/account-setup` | app:read / app:write | 策略与统计 |
-| `PUT /api/admin/apps/:appkey/users/:userId/account` | app:user:write | 改用户名。沿用注册账号规则（3–64 字节、不含空白），不限次数，改完算用户名已设置 |
+| `PUT /api/admin/apps/:appkey/users/:userId/account` | app:user:write | 改用户名。沿用注册账号规则（3–64 字节、不含空白），不限次数，改完算用户名已设置；旧用户名保留一个月 |
 | `GET /api/admin/apps/:appkey/users/:userId/account-setup` | app:user:read | 某个用户的初始化情况 |
 | `POST /api/admin/apps/:appkey/users/:userId/account-setup/reset` | app:user:write | `{resetAccount}` 要求重新设置：提醒从首次弹窗重新开始，`resetAccount` 时用户名也重新算作待设置 |
 
-测试：`TestAccountSetupIntegration`（真实 Postgres + miniredis + 假 graph.qq.com）。
+测试：`TestAccountSetupIntegration`（真实 Postgres + miniredis + 假 graph.qq.com）；修改用户名
+`TestBuildAccountRenameStatus`、`TestAccountRenameIntegration`。

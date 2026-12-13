@@ -914,6 +914,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/v1/apps/{appkey}/me/2fa/totp/enable"):                                                       TOTPEnableRequest{},                      // EnableTOTP
 		routeKey("POST", "/api/v1/apps/{appkey}/me/account-setup"):                                                         AccountSetupRequest{},                    // AppCompleteAccountSetup
 		routeKey("POST", "/api/v1/apps/{appkey}/me/account-setup/check"):                                                   AccountSetupCheckRequest{},               // AppAccountSetupCheck
+		routeKey("POST", "/api/v1/apps/{appkey}/me/account/rename"):                                                        AccountRenameRequest{},                   // AppAccountRename
 		routeKey("GET", "/api/v1/apps/{appkey}/me/audits/login"):                                                           UserLoginAuditQuery{},                    // UserLoginAudits
 		routeKey("GET", "/api/v1/apps/{appkey}/me/audits/sessions"):                                                        UserSessionAuditQuery{},                  // UserSessionAudits
 		routeKey("PUT", "/api/v1/apps/{appkey}/me/auto-sign"):                                                              AutoSignUpdateRequest{},                  // AppUpdateAutoSign

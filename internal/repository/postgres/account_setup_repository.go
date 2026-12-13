@@ -89,6 +89,40 @@ func (r *Repository) UsernameTaken(ctx context.Context, appID int64, account str
 //
 // 撞名靠唯一约束兜底（并发改成同一个名字时只有一个成功），返回 ErrAccountAlreadyExists。
 func (r *Repository) RenameUserAccount(ctx context.Context, appID, userID int64, account string) error {
+	return r.renameUserAccount(ctx, appID, userID, account, nil)
+}
+
+// AccountRenameRecord 一次改名的记录（user_account_renames）。
+type AccountRenameRecord struct {
+	Source        string
+	OldAccount    string
+	ReservedUntil time.Time
+}
+
+// RenameUserAccountRecorded 改账号名并在同一个事务里记下这次改名（冷却期与旧名保留都靠这条记录）。
+func (r *Repository) RenameUserAccountRecorded(ctx context.Context, appID, userID int64, account string, record AccountRenameRecord) error {
+	return r.renameUserAccount(ctx, appID, userID, account, &record)
+}
+
+// LatestAccountRename 这个用户最近一次某种来源的改名时刻，没有改过返回 nil。
+func (r *Repository) LatestAccountRename(ctx context.Context, userID int64, source string) (*time.Time, error) {
+	var at *time.Time
+	err := r.pool.QueryRow(ctx, `SELECT MAX(created_at) FROM user_account_renames WHERE user_id = $1 AND source = $2`,
+		userID, source).Scan(&at)
+	return at, err
+}
+
+// AccountReservedBy 旧用户名还在保留期内时，返回保留它的用户；没有保留返回 0（忽略大小写）。
+func (r *Repository) AccountReservedBy(ctx context.Context, appID int64, account string, now time.Time) (int64, error) {
+	var userID int64
+	err := r.pool.QueryRow(ctx, `SELECT COALESCE((
+    SELECT user_id FROM user_account_renames
+    WHERE appid = $1 AND LOWER(old_account) = LOWER($2) AND reserved_until > $3
+    ORDER BY created_at DESC LIMIT 1), 0)`, appID, account, now).Scan(&userID)
+	return userID, err
+}
+
+func (r *Repository) renameUserAccount(ctx context.Context, appID, userID int64, account string, record *AccountRenameRecord) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -109,6 +143,13 @@ func (r *Repository) RenameUserAccount(ctx context.Context, appID, userID int64,
 SET account_pending = FALSE, account_set_at = COALESCE(account_set_at, NOW()), updated_at = NOW()
 WHERE user_id = $1`, userID); err != nil {
 		return err
+	}
+	if record != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO user_account_renames
+(appid, user_id, source, old_account, new_account, reserved_until) VALUES ($1, $2, $3, $4, $5, $6)`,
+			appID, userID, record.Source, record.OldAccount, account, record.ReservedUntil); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

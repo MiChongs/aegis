@@ -249,6 +249,9 @@ func (s *AuthService) CheckUsername(ctx context.Context, session *authdomain.Ses
 	if taken {
 		return &UsernameCheck{Message: "该用户名已被使用"}, nil
 	}
+	if s.accountReserved(ctx, user.AppID, username, user.ID) {
+		return &UsernameCheck{Message: "该用户名暂不可用"}, nil
+	}
 	if err := s.checkReregister(ctx, user.AppID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: username}); err != nil {
 		return &UsernameCheck{Message: "该用户名暂不可用"}, nil
@@ -356,6 +359,9 @@ func (s *AuthService) ensureUsernameAvailable(ctx context.Context, user *userdom
 	if taken {
 		return apperrors.New(errCodeUsernameTaken, http.StatusConflict, "该用户名已被使用")
 	}
+	if s.accountReserved(ctx, user.AppID, account, user.ID) {
+		return accountReservedError()
+	}
 	if err := s.checkReregister(ctx, user.AppID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: account}); err != nil {
 		return apperrors.New(errCodeUsernameTaken, http.StatusConflict, "该用户名暂不可用")
@@ -363,7 +369,7 @@ func (s *AuthService) ensureUsernameAvailable(ctx context.Context, user *userdom
 	return nil
 }
 
-// renameUserAccount 改名落库并刷新各处缓存：已签发会话里的账号名、资料缓存、管理端搜索索引。
+// renameUserAccount 账号初始化时第一次设用户名：改名落库并刷新缓存，不记改名次数。
 func (s *AuthService) renameUserAccount(ctx context.Context, user *userdomain.User, account string) error {
 	if err := s.pg.RenameUserAccount(ctx, user.AppID, user.ID, account); err != nil {
 		if err == pgrepo.ErrAccountAlreadyExists {
@@ -374,6 +380,12 @@ func (s *AuthService) renameUserAccount(ctx context.Context, user *userdomain.Us
 		}
 		return err
 	}
+	s.afterAccountRenamed(ctx, user, account)
+	return nil
+}
+
+// afterAccountRenamed 改名落库以后刷新各处缓存：已签发会话里的账号名、资料缓存、管理端搜索索引。
+func (s *AuthService) afterAccountRenamed(ctx context.Context, user *userdomain.User, account string) {
 	if s.sessions != nil {
 		if err := s.sessions.RenameSessionAccount(ctx, user.AppID, user.ID, account); err != nil {
 			s.log.Warn("同步会话账号名失败", zap.Int64("user_id", user.ID), zap.Error(err))
@@ -383,7 +395,6 @@ func (s *AuthService) renameUserAccount(ctx context.Context, user *userdomain.Us
 		_ = s.sessions.DeleteSecurityStatus(ctx, user.AppID, user.ID)
 	}
 	s.syncAdminUserSearch(user.AppID, user.ID)
-	return nil
 }
 
 // usernameSuggestions 由昵称派生几个可用的用户名。查不到就少给，不报错。
@@ -407,7 +418,7 @@ func (s *AuthService) usernameSuggestions(ctx context.Context, user *userdomain.
 			continue
 		}
 		taken, err := s.pg.UsernameTaken(ctx, user.AppID, candidate, user.ID)
-		if err != nil || taken {
+		if err != nil || taken || s.accountReserved(ctx, user.AppID, candidate, user.ID) {
 			continue
 		}
 		out = append(out, candidate)
@@ -511,7 +522,8 @@ func (s *AuthService) AdminRenameUser(ctx context.Context, appID, userID int64, 
 	if err := s.ensureUsernameAvailable(ctx, user, account); err != nil {
 		return nil, err
 	}
-	if err := s.renameUserAccount(ctx, user, account); err != nil {
+	// 管理员改名不受半年限制，旧用户名同样保留一个月
+	if err := s.recordedRename(ctx, user, account, accountRenameSourceAdmin, timeutil.NowUTC()); err != nil {
 		return nil, err
 	}
 	user.Account = account

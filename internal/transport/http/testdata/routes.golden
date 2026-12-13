@@ -868,6 +868,7 @@ GET	/api/v1/apps/:appkey/lottery/tickets	AppLotteryTickets
 GET	/api/v1/apps/:appkey/me	AppMe
 GET	/api/v1/apps/:appkey/me/2fa/recovery-codes	ListRecoveryCodes
 GET	/api/v1/apps/:appkey/me/account-setup	AppAccountSetupStatus
+GET	/api/v1/apps/:appkey/me/account/rename	AppAccountRenameStatus
 GET	/api/v1/apps/:appkey/me/audits/login	UserLoginAudits
 GET	/api/v1/apps/:appkey/me/audits/sessions	UserSessionAudits
 GET	/api/v1/apps/:appkey/me/auto-sign	AppAutoSignStatus
@@ -1717,6 +1718,7 @@ POST	/api/v1/apps/:appkey/me/account-setup	AppCompleteAccountSetup
 POST	/api/v1/apps/:appkey/me/account-setup/check	AppAccountSetupCheck
 POST	/api/v1/apps/:appkey/me/account-setup/dismiss	AppAccountSetupDismiss
 POST	/api/v1/apps/:appkey/me/account-setup/prompted	AppAccountSetupPrompted
+POST	/api/v1/apps/:appkey/me/account/rename	AppAccountRename
 POST	/api/v1/apps/:appkey/me/avatar	UploadUserAvatar
 POST	/api/v1/apps/:appkey/me/avatar/restore	RestoreUserAvatar
 POST	/api/v1/apps/:appkey/me/deletion	AppSubmitAccountDeletion

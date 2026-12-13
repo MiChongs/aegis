@@ -159,6 +159,9 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayAuthed.POST("/me/account-setup/check", h.AppAccountSetupCheck)
 		appGatewayAuthed.POST("/me/account-setup/prompted", h.AppAccountSetupPrompted)
 		appGatewayAuthed.POST("/me/account-setup/dismiss", h.AppAccountSetupDismiss)
+		// 修改用户名：半年一次，旧用户名保留一个月（docs/account-setup.md）
+		appGatewayAuthed.GET("/me/account/rename", h.AppAccountRenameStatus)
+		appGatewayAuthed.POST("/me/account/rename", h.AppAccountRename)
 		// 账号注销：注销页（enabled=false 时入口隐藏）/ 发验证码 / 提交 / 撤销
 		appGatewayAuthed.GET("/me/deletion", h.AppAccountDeletion)
 		appGatewayAuthed.POST("/me/deletion/code", h.AppAccountDeletionCode)

@@ -175,6 +175,9 @@ func (s *AuthService) resolveCardKeyUser(ctx context.Context, input CardKeyLogin
 // 没有密码：这类账号只能靠卡登录。想改用密码登录需要走「设置密码」流程，
 // 与短信建出来的账号同一条路径。
 func (s *AuthService) createCardKeyUser(ctx context.Context, input CardKeyLoginInput, account string) (*userdomain.User, error) {
+	if s.accountReserved(ctx, input.AppID, account, 0) {
+		return nil, accountReservedError()
+	}
 	profile := userdomain.Profile{
 		Nickname: cardKeyNickname(account),
 		Extra: map[string]any{

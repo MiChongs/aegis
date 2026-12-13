@@ -572,6 +572,10 @@ func (s *AuthService) registerWithPasswordOnce(ctx context.Context, app *appdoma
 	} else if existing != nil {
 		return nil, apperrors.New(40901, http.StatusConflict, "账号已存在")
 	}
+	// 别人刚改掉的旧用户名保留一个月（account_rename_service.go）
+	if s.accountReserved(ctx, input.AppID, input.Account, 0) {
+		return nil, apperrors.New(40901, http.StatusConflict, "账号已存在")
+	}
 	registerEmail, _ := input.Profile["email"].(string)
 	if err := s.checkReregister(ctx, input.AppID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: input.Account},

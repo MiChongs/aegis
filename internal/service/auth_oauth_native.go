@@ -292,6 +292,9 @@ func (s *AuthService) createOAuthUser(ctx context.Context, appID int64, profile 
 		},
 	}
 	base := pgrepo.LegacyOAuthAccount(profile.Provider, profile.ProviderUserID)
+	if s.accountReserved(ctx, appID, base, 0) {
+		return nil, accountReservedError()
+	}
 	if err := s.checkReregister(ctx, appID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: base},
 		RegisterIdentifier{Kind: accountdeletion.TombstoneEmail, Value: profile.Email},
