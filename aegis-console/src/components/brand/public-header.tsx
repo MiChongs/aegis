@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ExternalLink, Menu, Moon, Sun } from "lucide-react";
-import { useMotionValueEvent, useScroll } from "motion/react";
 import { AegisMark } from "@/components/brand/aegis-mark";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,26 +68,20 @@ export function PublicHeader({ current, navLabel = "公开导航" }: PublicHeade
   const authenticated = hydrated && Boolean(accessToken);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // 顶到最上面时栏是透明的，让首屏从整块画面开始；往下滚一点才落下底色
-  // 和分隔线。布尔值只在跨过阈值时翻转 —— 每一帧都 setState 会把整棵
-  // 导航树重渲一次，与控制台顶栏同一条约束。
-  const { scrollY } = useScroll();
-  const [scrolled, setScrolled] = useState(false);
-  useMotionValueEvent(scrollY, "change", (value) => {
-    setScrolled(value > 8);
-  });
-
+  // 毛玻璃参数取自 apple.com 的 globalnav：高 44px（窄屏 48px），
+  // 底色浅色 rgba(250,250,252,.8)、深色 rgba(22,22,23,.8)，
+  // backdrop-filter: saturate(180%) blur(20px)，无分隔线。
+  // 不支持 backdrop-filter 的浏览器用 .92 的底色保证文字可读。
   return (
     <header
-      data-scrolled={scrolled}
       className={cn(
-        "sticky top-0 z-50 w-full border-b transition-colors duration-200",
-        scrolled
-          ? "border-border bg-background"
-          : "border-transparent bg-transparent"
+        "sticky top-0 z-50 w-full",
+        "bg-[rgba(250,250,252,0.92)] dark:bg-[rgba(22,22,23,0.92)]",
+        "supports-[backdrop-filter]:bg-[rgba(250,250,252,0.8)] supports-[backdrop-filter]:dark:bg-[rgba(22,22,23,0.8)]",
+        "backdrop-blur-[20px] backdrop-saturate-[1.8]"
       )}
     >
-      <div className="mx-auto flex h-16 w-full max-w-7xl items-center gap-3 px-5 md:px-8">
+      <div className="mx-auto flex h-12 w-full max-w-7xl items-center gap-3 px-5 md:h-11 md:px-8">
         <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label={appConfig.platformName}>
           <AegisMark className="size-6" />
           <span
