@@ -20,7 +20,6 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { useAuthStore } from "@/lib/auth-store";
 import { appConfig } from "@/lib/env";
 import { useThemeTransition } from "@/lib/theme-transition";
 import { useIsClient } from "@/lib/use-client-value";
@@ -34,10 +33,8 @@ type PublicHeaderProps = {
 /**
  * 公开站点顶栏。
  *
- * 导航与操作分成两组，中间不再混为一排。旧版把「首页 / 状态 / 开发者 /
- * 登录 / 控制台」五个词并排摆着、字重字色完全一样，于是这个页面最想让人
- * 做的那件事（进控制台）和「状态页在哪」一样重 —— 结果就是没有主操作。
- * 左边一组回答**去哪看**，右边一组回答**要做什么**。
+ * 左边是产品与开发者两组导航，右边是主题切换与小屏抽屉。
+ * 进入控制台的入口由首屏主按钮承担，顶栏不重复放置。
  *
  * 分区锚点一律写成绝对路径（`/#domains`），因为这个顶栏也挂在其他公开页上，
  * 裸 `#domains` 在那里会指向一个不存在的锚点。
@@ -63,9 +60,6 @@ const MOBILE_LINKS = [
 ] as const;
 
 export function PublicHeader({ current, navLabel = "公开导航" }: PublicHeaderProps) {
-  const hydrated = useAuthStore((state) => state.hydrated);
-  const accessToken = useAuthStore((state) => state.accessToken);
-  const authenticated = hydrated && Boolean(accessToken);
   const [menuOpen, setMenuOpen] = useState(false);
 
   // 毛玻璃参数取自 apple.com 的 globalnav：高 44px（窄屏 48px），
@@ -156,15 +150,8 @@ export function PublicHeader({ current, navLabel = "公开导航" }: PublicHeade
 
         {/* ── 要做什么 ── */}
         <div className="ml-auto flex items-center gap-1.5">
+          {/* 进入控制台的入口只在首屏主按钮上，顶栏只放导航与主题切换 */}
           <ThemeToggle />
-          {/*已登录时只写「控制台」：首屏主按钮上已经有一个「进入控制台」，
-              两个一模一样的词并排出现，看起来像是渲染重复了。
-              栏上这个是导航，首屏那个才是这一页的主操作。 */}
-          <Button asChild size="sm">
-            <Link href={authenticated ? "/overview" : "/login"}>
-              {authenticated ? "控制台" : "登录控制台"}
-            </Link>
-          </Button>
 
           {/* 小屏把导航收进抽屉：并排摆在 375px 宽度里会换行，
               把 logo 顶掉一行，滚动时那一栏还会跟着变高。 */}
