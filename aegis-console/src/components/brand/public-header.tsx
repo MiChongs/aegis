@@ -14,7 +14,6 @@ import {
   NavigationMenuList,
   NavigationMenuTrigger,
 } from "@/components/ui/navigation-menu";
-import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
   SheetContent,
@@ -165,12 +164,7 @@ export function PublicHeader({ current, navLabel = "公开导航" }: PublicHeade
         {/* ── 要做什么 ── */}
         <div className="ml-auto flex items-center gap-1.5">
           <ThemeToggle />
-          {authenticated ? null : (
-            <Button asChild variant="ghost" size="sm" className="max-sm:hidden">
-              <Link href="/login">登录</Link>
-            </Button>
-          )}
-          {/* 已登录时只写「控制台」：首屏主按钮上已经有一个「进入控制台」，
+          {/*已登录时只写「控制台」：首屏主按钮上已经有一个「进入控制台」，
               两个一模一样的词并排出现，看起来像是渲染重复了。
               栏上这个是导航，首屏那个才是这一页的主操作。 */}
           <Button asChild size="sm">
@@ -208,18 +202,6 @@ export function PublicHeader({ current, navLabel = "公开导航" }: PublicHeade
                     {item.label}
                   </Link>
                 ))}
-                {authenticated ? null : (
-                  <>
-                    <Separator className="my-2" />
-                    <Link
-                      href="/login"
-                      onClick={() => setMenuOpen(false)}
-                      className="rounded-md px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-                    >
-                      登录
-                    </Link>
-                  </>
-                )}
               </nav>
             </SheetContent>
           </Sheet>
