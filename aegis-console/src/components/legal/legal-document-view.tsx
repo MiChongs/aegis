@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, m, LazyMotion, domAnimation, useReducedMotion } from "motion/react";
 import { ArrowLeft, FileText, Info, Languages, Printer, ShieldCheck } from "lucide-react";
 import { getLegalDocument, type LegalDocType } from "@/lib/api/legal";
-import { AegisMark } from "@/components/brand/aegis-mark";
+import { PublicHeader } from "@/components/brand/public-header";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,15 +67,14 @@ export function LegalDocumentView({
   return (
     <LazyMotion features={domAnimation}>
       <div className="min-h-svh bg-background">
-        {/* 顶栏：打印时隐藏 —— 打印出来的条款上不该有一排按钮 */}
-        <header className="sticky top-0 z-30 border-b bg-background print:hidden">
-          <div className="mx-auto flex h-14 w-full max-w-4xl items-center gap-3 px-5 sm:px-8">
-            <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="Aegis">
-              <AegisMark className="size-5 text-foreground" />
-              <span className="text-sm font-semibold tracking-tight">Aegis</span>
-            </Link>
-
-            <div className="ml-auto flex items-center gap-2">
+        {/* 公开顶栏（打印时自带隐藏），语言选择与打印作为本页操作放进去；
+            版心与正文同宽，标识与标题左沿对齐 */}
+        <PublicHeader
+          current="legal"
+          navLabel="法律文本导航"
+          containerClassName="max-w-4xl px-5 sm:px-8"
+          actions={
+            <>
               {doc && doc.locales.length > 1 ? (
                 <Select value={doc.locale} onValueChange={setLocale}>
                   <SelectTrigger size="sm" className="h-8 w-auto gap-1.5 text-xs" aria-label="选择语言">
@@ -103,9 +102,9 @@ export function LegalDocumentView({
               <Button variant="ghost" size="icon-sm" aria-label="打印" onClick={handlePrint}>
                 <Printer className="size-4" />
               </Button>
-            </div>
-          </div>
-        </header>
+            </>
+          }
+        />
 
         <main className="mx-auto w-full max-w-4xl px-5 pt-10 pb-24 sm:px-8">
           {query.isPending ? (

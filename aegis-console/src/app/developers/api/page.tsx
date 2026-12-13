@@ -225,7 +225,8 @@ function ApiReferenceInner() {
 
       <div className="gap-10 xl:grid xl:grid-cols-[264px_minmax(0,1fr)]">
         <nav aria-label="接口目录" className="max-xl:hidden">
-          <div className="sticky top-14 h-[calc(100vh-3.5rem)] py-6">{renderNav(true)}</div>
+          {/* 目录只在 xl 以上出现，此时公开顶栏高 44px（PublicHeader 的 md:h-11） */}
+          <div className="sticky top-11 h-[calc(100vh-2.75rem)] py-6">{renderNav(true)}</div>
         </nav>
 
         <div id="operation-top" className="min-w-0 scroll-mt-20 py-8">

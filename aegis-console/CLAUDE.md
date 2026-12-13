@@ -218,11 +218,11 @@ src/
 | `developers/platform-reference.tsx` | 开发者页的能力清单、架构分层、常见问题（数据与首页共用 `home-content.ts`） |
 | `brand/sponsors/brand-logo.tsx` | 品牌标识渲染：图形标 + 字标，尺寸由字号决定，颜色走 `currentColor` |
 | `brand/sponsors/brand-logos.generated.ts` | **生成产物**，由 `bun run logos:sync` 从 `@lobehub/icons-static-svg` 抽出 |
-| `brand/public-header.tsx` | 公开顶栏（首页与状态页共用），`NavigationMenu` + 主题开关 + 移动端抽屉；进入控制台的入口只在首屏主按钮上 |
+| `brand/public-header.tsx` | 公开顶栏，首页、开发者门户与法律页共用：`NavigationMenu` + 页面操作 `actions` + 主题开关 + 移动端抽屉；版心用 `containerClassName` 与正文对齐；进入控制台的入口只在首屏主按钮上 |
 | `brand/site-footer.tsx` | 公开页脚（三栏导航 + 版权），法律条款入口在这里 |
 | `brand/public-entry-actions.tsx` | 「进控制台 / 次操作」一对入口 |
 
-五条硬约束：
+六条硬约束：
 
 1. **一个颜色都不许写死。** 首页曾是 `bg-[#060a12] text-white` 加满屏 `white/6`，
    于是它成了全站唯一不认主题的页面 —— 浅色模式下从控制台点回首页，
@@ -239,6 +239,10 @@ src/
    首屏与能力域截图里的数是截图时灌入的示意数据，只出现在截图里。
 5. **顶栏里的分区锚点写绝对路径**（`/#domains`）。这个顶栏也挂在其他公开页上，
    裸 `#domains` 在那里指向一个不存在的锚点。
+6. **公开页面不自写顶栏。** 开发者门户与法律页曾各写一个 `<header>`（高 56px、实色底、导航各不相同），
+   从首页点进去顶栏就换了一套。现在一律用 `PublicHeader`：页面自有按钮传 `actions`，
+   版心传 `containerClassName`。顶栏高 48px（≥768px 时 44px），页面里吸顶元素的 `top`
+   按这个高度写（接口文档目录是 `top-11`）。支付结果页与登录注册页不挂站点导航，不在此列。
 
 ### 滚动叙事（六幕）
 
@@ -413,7 +417,7 @@ src/
 |---|---|---|
 | 路径 | `/developers`、`/developers/api` | `/apps`、`/functions` 等 |
 | 认证 | 免登录 | AuthGate |
-| 外壳 | `PortalShell` | `ConsoleShell` |
+| 外壳 | `PortalShell`（顶栏是首页的 `PublicHeader`） | `ConsoleShell` |
 | 内容 | 怎么接入（协议、示例代码、接口清单） | 怎么配置（策略、密钥、版本） |
 
 - 接口文档直接消费后端实时生成的 `/openapi.json`（`next.config.ts` 有同源 rewrite，
