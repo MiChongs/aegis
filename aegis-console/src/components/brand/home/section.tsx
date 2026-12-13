@@ -2,22 +2,18 @@
 
 import type { ReactNode } from "react";
 import { m, useReducedMotion } from "motion/react";
+import { APPLE_EASE } from "@/components/brand/home/scroll";
 import { cn } from "@/lib/utils";
 
 /**
- * 首页分区的公共排版原语。
+ * 首页分区的公共排版原语：容器宽度与横向内边距、
+ * 「eyebrow → 标题 → 描述」的标题组、以及触发式入场动效。
  *
- * 三件事收在这里，分区组件因此只剩内容：容器宽度与横向内边距、
- * 「eyebrow → 标题 → 描述」的标题组、以及入场动效。
- *
- * 动效刻意只有一种（淡入 + 上移 16px，进入视口触发一次）。旧版首页给
- * 每个分区各配了一套 sticky 视差，代价是 750vh 的滚动距离换四屏内容 ——
- * 访客以为自己在往下翻，实际什么都没翻到。
+ * `Reveal` 用于不钉住的内容（数字、收尾、窄屏下的能力域与接入）：
+ * 进入视口时淡入上移一次，时长 0.8 秒，曲线与滚动叙事的各幕相同。
  */
 
 export const SECTION_CONTAINER = "mx-auto w-full max-w-7xl px-5 md:px-8";
-
-const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export function Reveal({
   children,
@@ -34,10 +30,10 @@ export function Reveal({
 
   return (
     <m.div
-      initial={{ opacity: 0, y: 16 }}
+      initial={{ opacity: 0, y: 24 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-60px" }}
-      transition={{ duration: 0.55, ease: EASE, delay }}
+      transition={{ duration: 0.8, ease: APPLE_EASE, delay }}
       className={className}
     >
       {children}

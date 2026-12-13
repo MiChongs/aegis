@@ -63,27 +63,49 @@ import type { BrandLogoSlug } from "@/components/brand/sponsors/brand-logos.gene
 /* ─────────────────────────── 首屏 ─────────────────────────── */
 
 /**
- * 首屏只保留四样东西：一行定位、两行标题、一段说明、两个入口。
- * 元信息条、能力域三列、脚注与技术栈跑马灯全部移出首屏 ——
- * 它们承载的信息在下方分区（数字 / 核心能力 / 架构）都有正式位置。
- *
- * 标题第二行是一组轮播短语：全部保持「动词 + 每一 + 量词 + 名词」的
- * 八字结构，等长等宽，轮换时版面零位移。内容对应平台四个能力域。
+ * 首屏：两行标题、一句说明、两个入口。标题下方是控制台概览的示意画面，
+ * 随滚动从倾斜放平、放大铺满，画面本身就是这一屏的主角。
  */
 export const hero = {
-  eyebrow: "自托管 · 多租户用户系统",
-  title: "统一用户系统平台，",
-  titleAccents: [
-    "承载每一个应用。",
-    "服务每一位用户。",
-    "守护每一次登录。",
-    "记录每一笔资产。",
-  ],
-  description:
-    "以统一、标准的接口协议接入。每个应用拥有独立的用户库与配置空间，认证、授权、组织、资产与风控由平台统一承载。",
+  title: "统一用户系统平台",
+  titleAccent: "承载每一个应用。",
+  description: "认证、授权、组织、资产与风控，由平台统一承载。",
   primary: { authed: "进入控制台", guest: "登录控制台" },
   secondary: { label: "查看接入文档", href: "/developers" },
 } as const;
+
+/**
+ * 首屏示意画面里的控制台概览。数字是示意值，不代表任何真实部署，
+ * 因此只出现在示意画面里，不进数字带。
+ */
+export const consolePreview = {
+  windowTitle: "Aegis 控制台",
+  nav: ["概览", "应用", "用户", "交易", "风控", "工单"],
+  heading: "概览",
+  kpis: [
+    { label: "今日登录", value: "18,204" },
+    { label: "活跃会话", value: "6,931" },
+    { label: "接入应用", value: "24" },
+    { label: "风控拦截", value: "312" },
+  ],
+  chartTitle: "近 14 天登录",
+  chart: [62, 70, 66, 81, 77, 92, 88, 97, 94, 110, 104, 121, 117, 132],
+  eventsTitle: "最近事件",
+  events: [
+    { app: "app_web", text: "新用户注册", time: "刚刚" },
+    { app: "app_ios", text: "通行密钥登录", time: "1 分钟前" },
+    { app: "app_web", text: "订单支付成功", time: "3 分钟前" },
+    { app: "app_ops", text: "异地登录已拦截", time: "6 分钟前" },
+  ],
+} as const;
+
+/* ─────────────────────────── 宣言 ─────────────────────────── */
+
+/** 随滚动逐字点亮的一段话，每个元素占一行 */
+export const manifesto = [
+  "一套部署，承载任意数量的应用。",
+  "每个应用拥有独立的用户库与配置空间。",
+] as const;
 
 /**
  * 登录 / 注册页左侧的宣传文案（`components/auth/auth-stage.tsx`），数字直接复用下方 `metrics`。
@@ -127,82 +149,103 @@ export const metrics: HomeMetric[] = [
   },
 ];
 
-/* ─────────────────────────── 核心能力 ─────────────────────────── */
+/* ─────────────────────────── 能力域 ─────────────────────────── */
 
-/** 卡片配图的键，对应 `feature-visuals.tsx` 里的组件 */
-export type HomeFeatureVisual =
-  | "tenancy"
-  | "policy"
-  | "protocol"
-  | "risk"
-  | "ledger"
-  | "function";
+/** 能力域右栏示意面板的键，对应 `domain-panels.tsx` 里的组件 */
+export type HomeDomainPanel = "identity" | "organization" | "commerce" | "risk";
 
-export type HomeFeature = {
-  icon: LucideIcon;
-  eyebrow: string;
+export type HomeDomain = {
+  key: HomeDomainPanel;
+  label: string;
+  /** 一句结论 */
   title: string;
-  body: string;
-  points: string[];
-  visual: HomeFeatureVisual;
-  /** 在 bento 网格里占两列 */
-  wide?: boolean;
+  tags: string[];
 };
 
-export const features: HomeFeature[] = [
+export const domainsSection = {
+  eyebrow: "能力",
+  title: "四个能力域，一套后端",
+} as const;
+
+export const domains: HomeDomain[] = [
   {
-    icon: Boxes,
-    eyebrow: "多租户",
-    title: "应用之间的用户数据天然隔离",
-    body: "每个应用拥有独立的用户库、认证策略与配置空间。隔离边界由请求路径中的 appKey 确定，不依赖业务代码逐条附加过滤条件。",
-    points: ["应用级数据隔离", "认证与密码策略逐应用配置", "平台治理结论优先于应用自身开关"],
-    visual: "tenancy",
-    wide: true,
+    key: "identity",
+    label: "认证与账号",
+    title: "密码、短信、第三方与通行密钥，登录方式逐应用配置。",
+    tags: ["多因子认证", "通行密钥", "会话与设备", "动态验证码"],
   },
   {
-    icon: ShieldCheck,
-    eyebrow: "授权",
-    title: "细粒度授权，无需为单个权限新建角色",
-    body: "平台、应用、组织三种作用域共用同一个策略引擎与同一张策略表。显式拒绝优先于放行，策略变更经 NATS 广播至全部实例。",
-    points: ["一份策略表覆盖三种作用域", "临时权限到期自动失效", "内置接口可解释判定结果"],
-    visual: "policy",
+    key: "organization",
+    label: "组织与权限",
+    title: "平台、应用、组织三种作用域，共用一个策略引擎。",
+    tags: ["部门树", "组织角色", "审批链", "临时权限"],
   },
   {
-    icon: Lock,
-    eyebrow: "接入协议",
-    title: "提升安全等级仅需替换传输层适配器",
-    body: "standard、signed、sealed 三档共用同一批路径与同一份 JSON 结构。标准档基于 HTTPS，签名档增加 HMAC-SHA256 请求签名，密封档在此之上叠加端到端加密载荷。",
-    points: ["请求签名覆盖 query string", "控制台提供接入自检", "提供官方 Kotlin/JVM 客户端"],
-    visual: "protocol",
+    key: "commerce",
+    label: "资产与交易",
+    title: "积分、钱包、订单与会员，记录在同一套账本。",
+    tags: ["16 个支付渠道", "退款反向记账", "会员功能标识", "10 种语言凭证"],
   },
   {
-    icon: Radar,
-    eyebrow: "风控",
-    title: "风控规则可在控制台编辑并模拟验证",
-    body: "规则采用表达式语法，具备类型化环境与编译缓存，变量名错误在保存时即被拦截。模拟器支持以草稿规则回放真实流量，确认效果后再发布。",
-    points: ["设备指纹与 IP 风险库", "GCRA 限流与地理风控", "命中记录可回放、可人工复核"],
-    visual: "risk",
-  },
-  {
-    icon: Wallet,
-    eyebrow: "资产与交易",
-    title: "资金与权益记录在同一套账本",
-    body: "积分、钱包、订单、退款、会员与试用共用一套账本，金额全程以定点小数流转。支付凭证 PDF 支持 10 种语言排版。",
-    points: ["订单与钱包流水分别出具凭证", "试用资格一人一次，由唯一约束保证", "管理员调账全程留痕"],
-    visual: "ledger",
-  },
-  {
-    icon: Braces,
-    eyebrow: "远程函数",
-    title: "自定义业务逻辑运行于服务端沙箱",
-    body: "接入方可将业务分支编写为 JavaScript 并托管于服务端沙箱。试运行读取真实数据但不产生副作用，历史版本正文可随时取回，能力与运行闸门支持在控制台调整。",
-    points: ["按已声明能力生成编辑器类型", "调用记录逐条可查", "KV 存储为脚本独占状态"],
-    visual: "function",
-    wide: true,
+    key: "risk",
+    label: "风控与治理",
+    title: "规则在控制台编辑，先以草稿回放真实流量再发布。",
+    tags: ["WAF", "设备指纹", "地理风控", "封禁与申诉"],
   },
 ];
 
-/* ─────────────────────────── 能力全景 ─────────────────────────── */
+/** 四块示意面板的样例数据，只用于示意画面 */
+export const domainPanels = {
+  identity: {
+    title: "登录方式",
+    methods: [
+      { name: "密码", on: true },
+      { name: "短信验证码", on: true },
+      { name: "微信", on: true },
+      { name: "GitHub", on: false },
+      { name: "通行密钥", on: true },
+    ],
+    sessionsTitle: "在线设备",
+    sessions: [
+      { device: "iPhone 17 Pro", place: "武汉", current: true },
+      { device: "Windows · Chrome", place: "上海", current: false },
+    ],
+  },
+  organization: {
+    title: "部门",
+    tree: [
+      { name: "总部", depth: 0 },
+      { name: "研发中心", depth: 1 },
+      { name: "客户端组", depth: 2 },
+      { name: "平台组", depth: 2 },
+      { name: "运营中心", depth: 1 },
+    ],
+    policyTitle: "策略判定",
+    legend: { allow: "放行", deny: "显式拒绝", none: "未命中" },
+  },
+  commerce: {
+    title: "近 8 日资金流水",
+    ledger: [42, 58, -18, 74, 66, -26, 88, 71],
+    entriesTitle: "流水",
+    entries: [
+      { text: "订单支付", amount: "+¥128.00", out: false },
+      { text: "订单退款", amount: "-¥30.00", out: true },
+      { text: "签到积分", amount: "+200", out: false },
+    ],
+  },
+  risk: {
+    title: "规则命中",
+    hits: [12, 19, 14, 31, 26, 48, 39, 62, 51, 44, 57, 49],
+    rulesTitle: "规则",
+    rules: [
+      { name: "异地登录", hits: "1,204", action: "复核" },
+      { name: "注册频率", hits: "862", action: "拦截" },
+      { name: "高危 IP", hits: "417", action: "拦截" },
+    ],
+  },
+} as const;
+
+/* ─────────────────────────── 能力全景（开发者页） ─────────────────────────── */
 
 export type HomeCapability = {
   /** 逐项各配一个图标：六项共用分组图标等于没有图标，只是把同一个形状重复六遍 */
@@ -306,7 +349,7 @@ export const capabilityGroups: HomeCapabilityGroup[] = [
   },
 ];
 
-/* ─────────────────────────── 架构 ─────────────────────────── */
+/* ─────────────────────────── 架构（开发者页） ─────────────────────────── */
 
 export type HomeArchLayer = {
   name: string;
@@ -343,6 +386,14 @@ export const archLayers: HomeArchLayer[] = [
 ];
 
 /* ─────────────────────────── 接入 ─────────────────────────── */
+
+export const integrationSection = {
+  eyebrow: "接入",
+  title: "单一命名空间，三档安全等级",
+  description: "三档共用同一批路径与 JSON 结构，每一档都叠加在上一档之上。",
+  docs: { label: "完整接入文档", href: "/developers" },
+  api: { label: "浏览全部接口", href: "/developers/api" },
+} as const;
 
 export type HomeSecurityLevel = {
   key: string;
@@ -401,7 +452,7 @@ X-Aegis-Plain-Content-Type: multipart/form-data; boundary=…`,
   },
 ];
 
-/* ─────────────────────────── 常见问题 ─────────────────────────── */
+/* ─────────────────────────── 常见问题（开发者页） ─────────────────────────── */
 
 export type HomeFaq = {
   question: string;
@@ -455,9 +506,9 @@ export type HomeSponsor = {
 };
 
 /**
- * 排列顺序即三行跑马灯的分行依据（按下标均分），因此是按**字标宽度**穿插的：
- * Cloudflare 的字标有 10 个字高宽，Kimi 只有 2.7，同宽的排在一起会让某一行
- * 明显比另外两行长，滚起来三行的节奏对不齐。
+ * 排列顺序即收尾处标识墙的换行顺序，按**字标宽度**穿插：
+ * Cloudflare 的字标有 10 个字高宽，Kimi 只有 2.7，同宽的排在一起会让
+ * 某一行明显比相邻行长，居中换行后两侧参差不齐。
  */
 export const sponsors: HomeSponsor[] = [
   {
@@ -617,10 +668,7 @@ export const sponsors: HomeSponsor[] = [
 ];
 
 export const sponsorsSection = {
-  eyebrow: "赞助商",
   title: "由这些厂商提供支持",
-  description:
-    "从云资源、模型能力到开发工具。其中存储、邮件出口与登录渠道已内置官方适配，在控制台配置后即可启用。",
   disclaimer: "商标与图形归各自所有者所有，出现于此不代表其对本项目的背书。",
 } as const;
 
@@ -628,8 +676,7 @@ export const sponsorsSection = {
 
 export const closing = {
   title: "开始接入 Aegis",
-  description:
-    "管理控制台提供全部可配置项，对应能力均有开放接口。登录后即可查看完整的功能范围与配置入口。",
+  description: "全部能力均有开放接口，在控制台完成配置即可启用。",
   primary: { authed: "进入控制台", guest: "登录控制台" },
   secondary: { label: "阅读接入文档", href: "/developers" },
 } as const;

@@ -6,6 +6,11 @@ import { AlertTriangle, BookOpen, CheckCircle2, Loader2, Lock, ShieldCheck, Zap 
 import { CodeBlock, InlineCode } from "@/components/developers/code-block";
 import { CodeSamples } from "@/components/developers/code-samples";
 import {
+  ArchitectureLayers,
+  CapabilityCatalog,
+  FaqList
+} from "@/components/developers/platform-reference";
+import {
   getAppIntegrationConfig,
   type AppIntegrationConfig,
   type CaptchaRequirement,
@@ -25,7 +30,10 @@ const SECTIONS = [
   { id: "config", label: "应用配置" },
   { id: "levels", label: "安全等级" },
   { id: "errors", label: "错误码" },
-  { id: "reference", label: "接口清单" }
+  { id: "reference", label: "接口清单" },
+  { id: "capabilities", label: "能力清单" },
+  { id: "architecture", label: "架构分层" },
+  { id: "faq", label: "常见问题" }
 ] as const;
 
 const PLACEHOLDER_APP_KEY = "your_app_key";
@@ -512,6 +520,23 @@ export default function DevelopersQuickStartPage() {
               </Link>
               。
             </p>
+          </Section>
+
+          <Section id="capabilities" index={6} title="能力清单">
+            <p>按使用场景分为六组，每一项在管理控制台中均有对应页面，并提供对应的开放接口。</p>
+            <CapabilityCatalog />
+          </Section>
+
+          <Section id="architecture" index={7} title="架构分层">
+            <p>
+              请求自上而下经过五层，每层职责单一。权限与作用域校验统一在业务层完成，
+              控制台、SDK 与远程函数等不同入口均无法绕过判定。
+            </p>
+            <ArchitectureLayers />
+          </Section>
+
+          <Section id="faq" index={8} title="常见问题">
+            <FaqList />
           </Section>
         </div>
       </div>

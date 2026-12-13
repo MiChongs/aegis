@@ -207,13 +207,15 @@ src/
 
 | 文件 | 职责 |
 |---|---|
-| `brand/brand-home.tsx` | 首页装配：九个分区的顺序即阅读顺序 |
-| `brand/home/home-content.ts` | **文案与数据的单一事实源**（首屏 / 数字 / 能力 / 架构 / 接入 / FAQ / 赞助商 / 页脚） |
-| `brand/home/section.tsx` | 容器宽度、标题组 `SectionHeading`、入场动效 `Reveal` |
-| `brand/home/visuals.tsx` | 视觉原语：底纹 `Pattern`、光晕 `AuroraOrbs`、聚光卡 `SpotlightCard`、跑马灯 `Marquee`、数字滚动 `CountUp` |
-| `brand/home/feature-visuals.tsx` | 六张能力卡各自的配图（两张走 recharts，四张纯 CSS） |
-| `brand/home/*-section.tsx` | 各分区，只排版不写文案 |
-| `brand/home/sponsors-section.tsx` | 赞助商跑马灯（`kibo-ui/marquee`，两行反向 + 渐变边缘） |
+| `brand/brand-home.tsx` | 首页装配：六幕滚动叙事，顺序即阅读顺序 |
+| `brand/home/home-content.ts` | **文案与数据的单一事实源**（首屏 / 宣言 / 能力域 / 接入 / 数字 / 赞助商 / 页脚，以及开发者页用的能力清单、架构、常见问题） |
+| `brand/home/scroll.tsx` | 滚动叙事的公共部件：Lenis 平滑滚动 `SmoothScroll`、是否钉住 `usePinned`、分段交替 `useSegment`、合成层开关 `useWillChange` |
+| `brand/home/section.tsx` | 容器宽度、标题组 `SectionHeading`、触发式入场动效 `Reveal` |
+| `brand/home/visuals.tsx` | 视觉原语：底纹 `Pattern`、遮罩逐行揭示 `MaskLine`、数字滚动 `CountUp` |
+| `brand/home/console-preview.tsx` | 首屏的控制台概览示意画面（排版画出，跟随主题） |
+| `brand/home/domain-panels.tsx` | 能力域右栏的四块示意面板 |
+| `brand/home/*-section.tsx` | 各幕，只排版不写文案 |
+| `developers/platform-reference.tsx` | 开发者页的能力清单、架构分层、常见问题（数据与首页共用 `home-content.ts`） |
 | `brand/sponsors/brand-logo.tsx` | 品牌标识渲染：图形标 + 字标，尺寸由字号决定，颜色走 `currentColor` |
 | `brand/sponsors/brand-logos.generated.ts` | **生成产物**，由 `bun run logos:sync` 从 `@lobehub/icons-static-svg` 抽出 |
 | `brand/public-header.tsx` | 公开顶栏（首页与状态页共用），`NavigationMenu` + 主题开关 + 移动端抽屉 |
@@ -230,15 +232,44 @@ src/
    改一句话不必在八个 tsx 里找它在哪。撰写口径是**产品文档的中性书面语**：
    不用第一人称口吻、反问句与旁白（「先进去看一眼」「不是…而是…」都不要），
    也**不要用破折号 `——`**，该断句就断句，该用冒号就用冒号。
-3. **内容动效只有一种**：进入视口时淡入上移一次（`Reveal`），`prefers-reduced-motion`
-   下直接不放。旧版为了播两段"卡片浮入"要了 **750vh** 的 sticky 滚动距离换四屏内容，
-   用户以为在往下翻，实际什么都没翻到。装饰动效（光晕漂移 / 跑马灯 / 描边流光 /
-   请求光点）走 CSS keyframes，**一律只做 transform 与 opacity**，
-   并在 `globals.css` 末尾由一条 `prefers-reduced-motion` 规则统一停掉。
+3. **滚动叙事的写法见下一节**：每幕只有一个标题与一句话，钉住的舞台按滚动进度过渡，
+   只动 transform 与 opacity，`prefers-reduced-motion` 下整页静态。
 4. **数字必须能核对。** 「1000+ 接口」「16 支付渠道」「9 邮件服务商」都数得出来，
-   每个下面还写了它是怎么来的。核不了的数字读者只能选择信或不信，两种反应都没用。
-5. **顶栏里的分区锚点写绝对路径**（`/#features`）。这个顶栏也挂在 `/status` 上，
-   裸 `#features` 在那里指向一个不存在的锚点。
+   出处写在 `metrics` 的 `hint` 字段，数字带上以悬停提示给出。
+   首屏示意画面与能力域面板里的数是示意值，只能出现在示意画面里。
+5. **顶栏里的分区锚点写绝对路径**（`/#domains`）。这个顶栏也挂在其他公开页上，
+   裸 `#domains` 在那里指向一个不存在的锚点。
+
+### 滚动叙事（六幕）
+
+| 幕 | 文件 | 滚动方式 | 滚动距离 |
+|---|---|---|---|
+| 首屏 | `hero-section.tsx` | 钉住：标题淡出上移，示意画面从 24° 倾斜放平、0.84 倍放大到原尺寸 | 宽屏 230vh / 窄屏 170vh |
+| 宣言 | `manifesto-section.tsx` | 钉住：整段浅灰，随进度逐字点亮 | 200vh / 160vh |
+| 能力域 | `domains-section.tsx` | 宽屏钉住：左栏名称依次高亮，说明与右栏面板交叉淡化 | 400vh（每项 100vh） |
+| 接入 | `integration-section.tsx` | 宽屏钉住：三张代码卡逐层叠加，上一张缩小变暗 | 300vh |
+| 数字 | `metrics-section.tsx` | 不钉住：进入时计数，背景点阵约 0.3 倍速反向位移 | 一屏 |
+| 收尾 | `closing-section.tsx` | 不钉住：标题、入口与灰度赞助商标识墙淡入 | 一屏 |
+
+做法与 apple.com 产品页相同：外层容器给出滚动距离，里面一层 `sticky top-0 h-svh` 的舞台，
+舞台里的元素读 `useScroll({ target, offset: ["start start", "end end"] })` 的进度。
+架构分层、能力清单与常见问题在开发者页（`/developers#capabilities` 等）。
+
+六条约束：
+
+1. **平滑只做一层。** Lenis（`lenis/react` 的 `<ReactLenis root>`，`lerp: 0.1`）只挂在首页；
+   各幕直接读滚动进度，不再叠加弹簧或缓动，否则画面落后于手指。
+2. **`useTransform` 的输入区间严格递增，且全部在 0 到 1 之内。** motion 会把由滚动进度
+   派生的 opacity / transform 交给 ScrollTimeline 在合成线程播放，关键帧偏移量取
+   `[0, ...输入区间, 1]`；区间里写了 -1、2 或负数起点，偏移量不再单调，WAAPI 抛出
+   「Offsets must be monotonically non-decreasing」。需要「从一开始就到位」时省掉那一端的点
+   （`useSegment` 已按这个写法处理首尾两段）。
+3. **只动 transform 与 opacity**，`will-change` 只给视口内的那一幕（`useWillChange`）。
+4. **窄屏只钉首屏与宣言。** 能力域与接入在 768px 以下改为纵向排列加 `Reveal` 淡入；
+   服务端按宽屏渲染，这两幕在首屏以下，水合时切换版式看不出来。
+5. **「减少动态效果」下不钉住任何一幕**，各幕直接呈现最终状态；Lenis 自动退回原生滚动。
+6. **首屏用负外边距拉到顶栏底下**（`-mt-12 md:-mt-11`，与顶栏高度 48 / 44px 一致），
+   顶栏是透明玻璃，着色器从页面最上沿开始。改顶栏高度时同步改这里。
 
 `ButtonGroup` 只用在**同一件事的两个去处**（接入分区的「文档 / 接口」），
 不要拿它摆首屏那对 CTA —— 它会把两个按钮粘成一个分段控件并吃掉次按钮的左边框，
@@ -256,19 +287,15 @@ src/
 
 | 令牌 | 取值 | 用途 |
 |---|---|---|
-| `--home-accent` / `--home-accent-soft` | 暖铜（浅 `#b45309` / 深 `#f0a339`） | 唯一强调色，覆盖率约 5% |
-| `--home-accent-alt` | 中性石灰 | 图表第二序列。**不给第二种色相**，墨色加一个暖色永远比蓝配紫耐看 |
+| `--home-accent` | 暖铜（浅 `#b45309` / 深 `#f0a339`） | 唯一强调色，覆盖率约 5% |
+| `--home-accent-ok` | 橄榄绿 | 进项、放行、在线 |
 | `--home-accent-warm` | 暗酒红 | 出项 / 告警，与暖铜同色系但明显更沉，一眼分得出进项出项 |
-| `--home-spotlight` / `--home-beam` | 由强调色 `color-mix` 派生 | 鼠标聚光、收尾 CTA 的描边流光 |
-| `--home-vignette` | 中性 | 暗角，**取代**了原来的发光球 |
+| `--home-grid` | 中性 | 网格 / 点阵底纹 |
 
 | 原语（`home/visuals.tsx`） | 用在哪 |
 |---|---|
-| `Pattern` | 网格 / 点阵底纹，靠 mask 在边缘溶解 |
-| `Vignette` | 中性暗角，把视线压回版心 |
-| `SpotlightCard` | 鼠标跟随高光（能力卡、架构卡、全景条目） |
-| `Marquee` | 首屏底部的技术栈跑马灯（与赞助商那套是两回事，见下节） |
-| `MaskLine` / `Typewriter` | 文字动画：遮罩逐行揭示 / 打字机 |
+| `Pattern` | 网格 / 点阵底纹，靠 mask 在边缘溶解（数字带背景） |
+| `MaskLine` | 首屏标题的遮罩逐行揭示 |
 | `CountUp` | 数字带进入视口时从 0 滚上来 |
 
 五条约束：
@@ -279,47 +306,26 @@ src/
    CSS 变量在使用点解析，一份配置同时管住深浅两色。
 3. **文字动画的核心是遮罩，不是位移。** `MaskLine` 外层 `overflow-hidden`、
    内层从 `y: 108%` 升上来，看起来是被"印"出来的；淡入加位移只是元素在飘。
-   `Typewriter` 用 `clipPath` 沿宽度展开而不是逐字 `setState`，
-   代价是只能用等宽字体（否则裁切点会落在字形中间），这也是它只用在 mono 标签上的原因。
-4. **鼠标跟随与数字滚动不许在动画帧里 `setState`。** 前者用 `useMotionTemplate`
-   把指针位置直接喂给 style，后者用 `useMotionValueEvent` 写 `textContent`，两者都零 re-render。
+4. **动画帧里不许 `setState`。** 滚动驱动的过渡一律用 `useTransform` 得到的 MotionValue
+   直接喂给 style，数字滚动用 `useMotionValueEvent` 写 `textContent`，全程零 re-render。
 5. **`CountUp` 的静态值必须留在 SSR 输出里**（滚动只是覆盖 `textContent`），
    否则没有 JS 或 reduce 档下，页面上会是一排 0。
 
-### 赞助商跑马灯
+### 赞助商标识墙
 
-第 3 条（动效只有一种）在这里有唯一一处例外：跑马灯本身就是这个分区的形态。
-它同样受 `prefers-reduced-motion` 约束 —— 命中时 `play={false}` 直接停住，
-名单仍然完整可读。
+收尾一幕里居中换行的一组标识，默认 `grayscale` 加 55% 不透明度，悬停恢复原色；
+领域与在 Aegis 里承担的角色写在链接的 `title` 里。排列顺序按字标宽度穿插，换行后两侧不参差。
 
 | 部件 | 来源 |
 |---|---|
-| 跑马灯 | shadcn 注册表 `@kibo-ui/marquee`（底层 `react-fast-marquee`，`autoFill` 自动按容器宽度补足份数），三行逐行反向、行速互不相同 |
-| 边缘处理 | `MarqueeFade` + 单层 arbitrary `mask-image` |
 | 品牌标识 | `@lobehub/icons-static-svg`（零依赖 SVG 资源包）经 `bun run logos:sync` 抽成内联标记 |
-| 单条目 | shadcn `Item` + `Tooltip`（品牌名 + 领域，已内置适配的另说明它在 Aegis 里承担什么） |
 
-五条约束，每一条都是踩过的坑：
+两条约束：
 
 1. **字标是品牌自有字体的轮廓，不是排出来的文字。** 用 `font-semibold` 打一行
    "Cloudflare" 单看像回事，二十几个 logo 摆在一起就会发现只有它是 Geist。
-   图形标彩色、字标单色：整排全上色会让二十几套配色互相打架。
-2. **不要用 Tailwind 的 `mask-r-from-*` / `mask-x-from-*` 做这个边缘。**
-   它们会展开成六层 `mask-image` 再用 `mask-composite: intersect` 合成，
-   在 Chromium 上合成结果恒为全透明，整个边缘层直接消失。这件事**不报错**，
-   计算样式看上去也完全正常（宽度、底色、mask 渐变全对），只是画面上什么都没有。
-   写成单层的 `[mask-image:linear-gradient(...)]` 就没有合成这一步。
-3. **带子用 `bg-card`，不能用 `bg-background`。** 浅色档里 `--muted` 与 `--background`
-   是同一个色值（都是 `#f4f4f5`），分区底色 `muted/30` 叠上去还是它自己，
-   `background` 的带子在浅色模式下完全看不见。`--card`(`#ffffff`) 是浅色档里唯一
-   与之有对比的中性面，深色档里它也比 `background` 亮一档。
-   `MarqueeFade` 的底色必须与带子**完全**一致，因此它也是 `bg-card`。
-4. **每行要占位高度。** `react-fast-marquee` 挂载前返回 `null`（它靠测量容器宽度
-   决定复制几份），不占位的话页面会在水合那一刻整体上跳。`ROW_HEIGHT` 同时钉住
-   跑马灯容器与条目，两者必须一致。
-   同一个原因：**这一排不进服务端 HTML**，水合后才出现。
-5. **彩色版主体是白色的品牌要退回单色版**（生成器里的 `mono: true`）。
-   Kimi 的彩色标是白色字形加一个小蓝点，放在 `card` 色的带子上只剩那个点，
+2. **彩色版主体是白色的品牌要退回单色版**（生成器里的 `mono: true`）。
+   Kimi 的彩色标是白色字形加一个小蓝点，放在浅色底上只剩那个点，
    看起来像图裂了。单色版走 `currentColor`，两种主题都成立。
    本身就没有彩色版的（Vercel / GitHub / Anthropic / OpenAI / Cursor / Notion）同理。
 
@@ -486,7 +492,11 @@ bun 只负责**装依赖和跑脚本**。`next`、`tsc`、`eslint` 的 bin 都�
 2. **新增带安装脚本的依赖要看一眼 `bun pm untrusted`。** 被跳过不会报错，
    要放行就加进 `trustedDependencies`（现在只有 `unrs-resolver`，eslint-config-next 的原生解析器）。
 3. **补装 shadcn 组件用 `bunx shadcn@latest add <name>`**，同样永远不带 `--overwrite`。
-4. **Zeabur 的 zbpack 不读 `packageManager` 里的版本号**：它从这个字段认出 bun，
+4. **Windows 上 `bun add` 会改写整份 `bun.lock`**：所有 linux 原生包（sharp、swc、
+   lightningcss、oxide 等）条目里的 `"libc": "glibc" / "musl"` 被删掉，镜像里按 libc 选包会出错。
+   在 Windows 上加依赖后，只保留新包的两处条目（`dependencies` 一行与包条目一行），
+   其余改动丢弃，再用 `bun install --frozen-lockfile` 确认锁文件一致。
+5. **Zeabur 的 zbpack 不读 `packageManager` 里的版本号**：它从这个字段认出 bun，
    但装的是 `bun@latest`，再跑 `bun install`（不带 `--frozen-lockfile`）。版本以 CI 与镜像为准。
 
 ### 构建缓存：`.next/cache` 不要删

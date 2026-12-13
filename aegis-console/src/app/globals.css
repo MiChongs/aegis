@@ -1321,19 +1321,12 @@
      它出现在哪一页，哪一页就立刻显得像是随手生成的。这里换成暖铜（amber-700），
      与近黑的墨色搭配，读起来是印刷品/仪器面板，而不是渐变海报。 */
   --home-accent: #b45309;
-  --home-accent-soft: #d97706;
-  /* 第二序列**不给第二种颜色**，只给一档中性石灰。图表上"墨色 + 一个暖色"
-     永远比"蓝配紫"耐看，也不会让两条线抢同一个视觉层级。 */
-  --home-accent-alt: #57534e;
   /* 出项 / 告警：暗酒红。它与暖铜同属暖色系但明显更沉，
      在同一张图里能一眼分出"进来的钱"和"退出去的钱"。 */
   --home-accent-warm: #9f1239;
   --home-accent-ok: #3f6212;
 
-  --home-spotlight: color-mix(in srgb, var(--home-accent) 10%, transparent);
-  --home-beam: color-mix(in srgb, var(--home-accent) 42%, transparent);
   --home-grid: color-mix(in srgb, var(--foreground) 8%, transparent);
-  --home-vignette: color-mix(in srgb, var(--foreground) 7%, transparent);
 
   /* 首屏着色器（GrainGradient）的两档色块，底色直接取 --background。
      ring 是色块外缘（颗粒散开的那一圈），core 是贴角的色块中心。
@@ -1341,7 +1334,7 @@
      近黑底上贴角的两大块淡紫亮过了前景字，说明文字与顶栏右侧按钮整段看不清。 */
   --home-hero-ring: #b8a2fb;
   --home-hero-core: #ede4ff;
-  /* 标题第二行的轮播短语 */
+  /* 标题第二行 */
   --home-hero-ink: #6d28d9;
   /* 首屏说明文字。muted-foreground 压在浅色外缘上最差只剩约 3:1，
      这里由前景色与底色混出一档：浅色约为 zinc-600，深色与 muted-foreground
@@ -1351,15 +1344,10 @@
 
 .dark {
   --home-accent: #f0a339;
-  --home-accent-soft: #fbbf24;
-  --home-accent-alt: #a8a29e;
   --home-accent-warm: #fb7185;
   --home-accent-ok: #a3e635;
 
-  --home-spotlight: color-mix(in srgb, var(--home-accent) 12%, transparent);
-  --home-beam: color-mix(in srgb, var(--home-accent) 50%, transparent);
   --home-grid: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --home-vignette: color-mix(in srgb, #000 55%, transparent);
 
   --home-hero-ring: #5b21b6;
   --home-hero-core: #2e1065;
@@ -1383,168 +1371,6 @@
   mask-image: var(--home-grid-mask, radial-gradient(ellipse 70% 70% at 50% 50%, #000, transparent 75%));
 }
 
-/* ── 暗角：把视线压回版心。中性色，不带任何色相 ── */
-.home-vignette {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse var(--home-vignette-size, 78% 70%) at 50% 45%,
-    transparent 40%,
-    var(--home-vignette) 100%
-  );
-}
-
-/* ── 跑马灯：技术栈品牌图标无缝横向滚动 ──
-   轨道里同一组内容渲染两遍，位移恰好 -50% 时首尾像素重合，循环无缝。 */
-.home-marquee {
-  display: flex;
-  width: max-content;
-  animation: home-marquee var(--home-marquee-duration, 42s) linear infinite;
-}
-
-.home-marquee--reverse {
-  animation-direction: reverse;
-}
-
-.home-marquee-viewport:hover .home-marquee {
-  animation-play-state: paused;
-}
-
-@keyframes home-marquee {
-  to {
-    transform: translate3d(-50%, 0, 0);
-  }
-}
-
-/* ── 描边流光：一段强调色沿卡片边框跑一圈，用于收尾 CTA ──
-   conic 渐变整块旋转，再由内层实心卡片盖住中心，只露出 1px 边。 */
-.home-beam-frame {
-  position: relative;
-  isolation: isolate;
-}
-
-.home-beam-frame::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  z-index: -1;
-  border-radius: inherit;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    var(--home-beam) 40deg,
-    transparent 110deg,
-    transparent 360deg
-  );
-  animation: home-beam-spin 6s linear infinite;
-}
-
-@keyframes home-beam-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}
-
-/* ── 徽章微光：一道柔光横扫过 badge，暗示"在线/实时" ── */
-.home-shimmer {
-  position: relative;
-  overflow: hidden;
-}
-
-.home-shimmer::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    100deg,
-    transparent 20%,
-    color-mix(in srgb, var(--home-accent) 26%, transparent) 50%,
-    transparent 80%
-  );
-  transform: translateX(-100%);
-  animation: home-shimmer 4.5s ease-in-out infinite;
-}
-
-@keyframes home-shimmer {
-  0%,
-  60% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-/* ── 架构图：一颗"请求"沿着五层向下走，走到底再回到顶 ── */
-@keyframes home-request-travel {
-  0% {
-    top: 0;
-    opacity: 0;
-  }
-  8% {
-    opacity: 1;
-  }
-  92% {
-    opacity: 1;
-  }
-  100% {
-    top: 100%;
-    opacity: 0;
-  }
-}
-
-.home-request-dot {
-  animation: home-request-travel 5.5s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-}
-
-/* ── 光标：远程函数卡片里那根打字光标 ── */
-@keyframes home-caret {
-  0%,
-  45% {
-    opacity: 1;
-  }
-  50%,
-  95% {
-    opacity: 0;
-  }
-}
-
-.home-caret {
-  animation: home-caret 1.1s steps(1) infinite;
-}
-
-/* ── 脉冲环：多租户卡片里逐个亮起的应用块 ── */
-@keyframes home-tile-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-.home-tile-pulse {
-  animation: home-tile-pulse 3.2s ease-in-out infinite;
-}
-
-/* 首页的装饰动效一律在 reduce 档下停掉。它们都是"锦上添花"层，
-   停掉之后信息一条不少 —— 这也是它们只做 transform / opacity 的原因。 */
-@media (prefers-reduced-motion: reduce) {
-  .home-marquee,
-  .home-beam-frame::before,
-  .home-shimmer::after,
-  .home-request-dot,
-  .home-caret,
-  .home-tile-pulse {
-    animation: none;
-  }
-
-  .home-shimmer::after {
-    opacity: 0;
-  }
-}
 
 /* ==================================================================== */
 /*  法律文本正文（.legal-prose）                                        */

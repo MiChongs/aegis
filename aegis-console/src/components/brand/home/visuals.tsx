@@ -5,7 +5,6 @@ import {
   animate,
   m,
   useInView,
-  useMotionTemplate,
   useMotionValue,
   useMotionValueEvent,
   useReducedMotion,
@@ -13,19 +12,13 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * 首页的视觉原语。
- *
- * 这一层的存在理由：控制台通体 zinc 单色是对的（长时间盯着看的界面该克制），
- * 但同一套克制搬到门面上就只剩朴素。所以首页额外有一层底纹、光晕与动效，
+ * 首页的视觉原语：底纹、遮罩逐行揭示与数字滚动。
  * 全部由 `globals.css` 里 `--home-*` 那组令牌着色，深浅两套各自成立。
  *
- * 三条约束：
+ * 两条约束：
  *
- * 1. **只做 transform / opacity。** 装饰层不该引起重排，也因此
- *    `prefers-reduced-motion` 下可以整体停掉而不丢任何信息。
- * 2. **不在动画帧里 setState。** 鼠标跟随与数字滚动都走 MotionValue，
- *    前者用 `useMotionTemplate` 直接喂给 style，后者写 `textContent`。
- * 3. **数字的静态值必须出现在 SSR 输出里。** 滚动只是动效，
+ * 1. **不在动画帧里 setState。** 数字滚动走 MotionValue 写 `textContent`。
+ * 2. **数字的静态值必须出现在 SSR 输出里。** 滚动只是动效，
  *    没有 JS 的时候页面上得是真实数字而不是 0。
  */
 
@@ -59,108 +52,6 @@ export function Pattern({ variant = "grid", size, mask, className }: PatternProp
   );
 }
 
-/** 中性暗角，把视线压回版心。不带色相，因此不会和强调色打架。 */
-export function Vignette({ size, className }: { size?: string; className?: string }) {
-  return (
-    <div
-      aria-hidden
-      className={cn("home-vignette", className)}
-      style={size ? ({ "--home-vignette-size": size } as React.CSSProperties) : undefined}
-    />
-  );
-}
-
-/* ─────────────────────────── 聚光卡片 ─────────────────────────── */
-
-/**
- * 鼠标跟随的高光。指针位置写进 MotionValue 再由 `useMotionTemplate`
- * 拼成 background，全程零 re-render —— 每帧 setState 会把整张卡重渲一遍。
- */
-export function SpotlightCard({
-  children,
-  className,
-  as: Tag = "div",
-}: {
-  children: ReactNode;
-  className?: string;
-  as?: "div" | "article";
-}) {
-  const reduced = useReducedMotion();
-  const x = useMotionValue(-9999);
-  const y = useMotionValue(-9999);
-  const background = useMotionTemplate`radial-gradient(16rem circle at ${x}px ${y}px, var(--home-spotlight), transparent 70%)`;
-
-  return (
-    <Tag
-      className={cn("group/spotlight relative overflow-hidden", className)}
-      onMouseMove={
-        reduced
-          ? undefined
-          : (event: React.MouseEvent<HTMLElement>) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              x.set(event.clientX - rect.left);
-              y.set(event.clientY - rect.top);
-            }
-      }
-      onMouseLeave={
-        reduced
-          ? undefined
-          : () => {
-              x.set(-9999);
-              y.set(-9999);
-            }
-      }
-    >
-      {reduced ? null : (
-        <m.div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover/spotlight:opacity-100"
-          style={{ background }}
-        />
-      )}
-      {children}
-    </Tag>
-  );
-}
-
-/* ─────────────────────────── 跑马灯 ─────────────────────────── */
-
-/**
- * 无缝横向滚动。同一组内容渲染两遍，轨道位移 -50% 时首尾像素重合。
- * 第二遍对读屏软件隐藏，否则技术栈会被念两次。
- */
-export function Marquee({
-  children,
-  duration = 42,
-  reverse = false,
-  className,
-}: {
-  children: ReactNode;
-  duration?: number;
-  reverse?: boolean;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "home-marquee-viewport relative overflow-hidden",
-        "[mask-image:linear-gradient(90deg,transparent,#000_8%,#000_92%,transparent)]",
-        className
-      )}
-    >
-      <div
-        className={cn("home-marquee", reverse && "home-marquee--reverse")}
-        style={{ "--home-marquee-duration": `${duration}s` } as React.CSSProperties}
-      >
-        <div className="flex shrink-0 items-center">{children}</div>
-        <div className="flex shrink-0 items-center" aria-hidden>
-          {children}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /* ─────────────────────────── 文字动画 ─────────────────────────── */
 
 /** 与全站切换同一条曲线族，收尾极慢，像被"推"到位而不是弹到位 */
@@ -170,7 +61,7 @@ export const TEXT_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
  * 遮罩逐行揭示。
  *
  * 外层 `overflow-hidden` 是关键：文字从自己那一行的下沿升上来，
- * 看起来是被"印"出来的。淡入 + 位移做不出这个效果 —— 那只是元素在飘。
+ * 看起来是被"印"出来的。淡入 + 位移做不出这个效果，那只是元素在飘。
  */
 export function MaskLine({
   children,
@@ -196,42 +87,6 @@ export function MaskLine({
         transition={{ duration, ease: TEXT_EASE, delay }}
       >
         {children}
-      </m.span>
-    </span>
-  );
-}
-
-/**
- * 打字机。
- *
- * 用 `steps()` 沿宽度展开而不是逐字 setState：后者每个字符一次 re-render，
- * 一行 20 字就是 20 次。宽度动画只跑在合成层上。
- * 代价是只能用等宽字体（不然裁切点会落在字形中间），这里正好都是 mono 标签。
- */
-export function Typewriter({
-  text,
-  delay = 0,
-  duration = 1.1,
-  className,
-}: {
-  text: string;
-  delay?: number;
-  duration?: number;
-  className?: string;
-}) {
-  const reduced = useReducedMotion();
-
-  if (reduced) return <span className={className}>{text}</span>;
-
-  return (
-    <span className={cn("inline-flex overflow-hidden whitespace-nowrap", className)}>
-      <m.span
-        className="inline-block whitespace-nowrap"
-        initial={{ clipPath: "inset(0 100% 0 0)" }}
-        animate={{ clipPath: "inset(0 0% 0 0)" }}
-        transition={{ duration, ease: "linear", delay }}
-      >
-        {text}
       </m.span>
     </span>
   );

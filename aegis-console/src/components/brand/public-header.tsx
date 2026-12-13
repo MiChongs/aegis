@@ -39,15 +39,15 @@ type PublicHeaderProps = {
  * 做的那件事（进控制台）和「状态页在哪」一样重 —— 结果就是没有主操作。
  * 左边一组回答**去哪看**，右边一组回答**要做什么**。
  *
- * 分区锚点一律写成绝对路径（`/#features`），因为这个顶栏也挂在状态页上，
- * 裸 `#features` 在那里会指向一个不存在的锚点。
+ * 分区锚点一律写成绝对路径（`/#domains`），因为这个顶栏也挂在其他公开页上，
+ * 裸 `#domains` 在那里会指向一个不存在的锚点。
  */
 
 const PRODUCT_LINKS = [
-  { href: "/#features", label: "核心能力", description: "平台层提供的六项基础能力" },
-  { href: "/#capabilities", label: "能力全景", description: "按使用场景分组的完整清单" },
-  { href: "/#architecture", label: "架构分层", description: "请求经过的五层结构" },
+  { href: "/#domains", label: "能力域", description: "认证、组织、资产与风控" },
   { href: "/#integration", label: "接入方式", description: "单一命名空间与三档安全等级" },
+  { href: "/developers#capabilities", label: "能力清单", description: "按使用场景分组的完整清单" },
+  { href: "/developers#architecture", label: "架构分层", description: "请求经过的五层结构" },
 ] as const;
 
 const DEVELOPER_LINKS = [
