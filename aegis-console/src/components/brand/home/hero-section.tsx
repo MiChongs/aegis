@@ -6,7 +6,7 @@ import { GrainGradient } from "@paper-design/shaders-react";
 import { ArrowRight } from "lucide-react";
 import { m, useReducedMotion, useScroll, useTransform } from "motion/react";
 import { Button } from "@/components/ui/button";
-import { ConsolePreview } from "@/components/brand/home/console-preview";
+import { ConsoleShot } from "@/components/brand/home/console-shot";
 import { hero } from "@/components/brand/home/home-content";
 import { usePinned, useWillChange } from "@/components/brand/home/scroll";
 import { MaskLine, TEXT_EASE } from "@/components/brand/home/visuals";
@@ -152,8 +152,8 @@ function HeroCopy() {
 }
 
 /**
- * 示意画面的尺寸：宽度取视口宽、版心上限与「视口高度换算出的宽度」三者最小，
- * 放平铺满时上下都留得出顶栏与呼吸空间。
+ * 截图的尺寸：宽度取视口宽、版心上限与「视口高度换算出的宽度」三者最小，
+ * 放平铺满时上下都留得出顶栏与呼吸空间。比例与截图本身（1600×1000）一致。
  */
 const PREVIEW_SIZE = "aspect-[16/10] w-[min(92vw,72rem,calc((100svh-7rem)*1.6))]";
 
@@ -162,7 +162,7 @@ const PREVIEW_SIZE = "aspect-[16/10] w-[min(92vw,72rem,calc((100svh-7rem)*1.6))]
  *
  * 舞台钉住期间（宽屏 230vh、窄屏 170vh 的滚动距离）：
  * - 进度 0 → 0.3：标题组上移、略微缩小并淡出；
- * - 进度 0 → 0.65：示意画面从视口下半部升到正中，倾角 24° 转平，0.84 倍放大到原尺寸；
+ * - 进度 0 → 0.65：控制台概览截图从视口下半部升到正中，倾角 24° 转平，0.84 倍放大到原尺寸；
  * - 进度 0.65 → 1：画面停在正中，留给访客看清。
  *
  * 顶栏是透明玻璃，首屏用负外边距拉到顶栏底下，着色器从页面最上沿开始。
@@ -189,7 +189,7 @@ export function HeroSection() {
         <HeroBackdrop />
         <div className="relative flex flex-col items-center gap-14 pt-36 pb-20 md:pt-44">
           <HeroCopy />
-          <ConsolePreview className={PREVIEW_SIZE} />
+          <ConsoleShot name="overview" alt={hero.shotAlt} priority className={PREVIEW_SIZE} />
         </div>
       </section>
     );
@@ -218,7 +218,7 @@ export function HeroSection() {
               transformPerspective: 1600,
             }}
           >
-            <ConsolePreview className="size-full" />
+            <ConsoleShot name="overview" alt={hero.shotAlt} priority className="size-full" />
           </m.div>
         </div>
       </div>

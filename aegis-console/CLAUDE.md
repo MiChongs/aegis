@@ -213,13 +213,12 @@ src/
 | `brand/home/scroll.tsx` | 滚动叙事的公共部件：Lenis 平滑滚动 `SmoothScroll`、是否钉住 `usePinned`、分段交替 `useSegment`、合成层开关 `useWillChange` |
 | `brand/home/section.tsx` | 容器宽度、标题组 `SectionHeading`、触发式入场动效 `Reveal` |
 | `brand/home/visuals.tsx` | 视觉原语：底纹 `Pattern`、遮罩逐行揭示 `MaskLine`、数字滚动 `CountUp` |
-| `brand/home/console-preview.tsx` | 首屏的控制台概览示意画面（排版画出，跟随主题） |
-| `brand/home/domain-panels.tsx` | 能力域右栏的四块示意面板 |
+| `brand/home/console-shot.tsx` | 控制台真实页面的截图（`public/home/*.webp`，浅色深色各一张，随主题切换） |
 | `brand/home/*-section.tsx` | 各幕，只排版不写文案 |
 | `developers/platform-reference.tsx` | 开发者页的能力清单、架构分层、常见问题（数据与首页共用 `home-content.ts`） |
 | `brand/sponsors/brand-logo.tsx` | 品牌标识渲染：图形标 + 字标，尺寸由字号决定，颜色走 `currentColor` |
 | `brand/sponsors/brand-logos.generated.ts` | **生成产物**，由 `bun run logos:sync` 从 `@lobehub/icons-static-svg` 抽出 |
-| `brand/public-header.tsx` | 公开顶栏（首页与状态页共用），`NavigationMenu` + 主题开关 + 移动端抽屉 |
+| `brand/public-header.tsx` | 公开顶栏（首页与状态页共用），`NavigationMenu` + 主题开关 + 移动端抽屉；进入控制台的入口只在首屏主按钮上 |
 | `brand/site-footer.tsx` | 公开页脚（三栏导航 + 版权），法律条款入口在这里 |
 | `brand/public-entry-actions.tsx` | 「进控制台 / 次操作」一对入口 |
 
@@ -237,7 +236,7 @@ src/
    只动 transform 与 opacity，`prefers-reduced-motion` 下整页静态。
 4. **数字必须能核对。** 「1000+ 接口」「16 支付渠道」「9 邮件服务商」都数得出来，
    出处写在 `metrics` 的 `hint` 字段，数字带上以悬停提示给出。
-   首屏示意画面与能力域面板里的数是示意值，只能出现在示意画面里。
+   首屏与能力域截图里的数是截图时灌入的示意数据，只出现在截图里。
 5. **顶栏里的分区锚点写绝对路径**（`/#domains`）。这个顶栏也挂在其他公开页上，
    裸 `#domains` 在那里指向一个不存在的锚点。
 
@@ -245,9 +244,9 @@ src/
 
 | 幕 | 文件 | 滚动方式 | 滚动距离 |
 |---|---|---|---|
-| 首屏 | `hero-section.tsx` | 钉住：标题淡出上移，示意画面从 24° 倾斜放平、0.84 倍放大到原尺寸 | 宽屏 230vh / 窄屏 170vh |
+| 首屏 | `hero-section.tsx` | 钉住：标题淡出上移，控制台概览截图从 24° 倾斜放平、0.84 倍放大到原尺寸 | 宽屏 230vh / 窄屏 170vh |
 | 宣言 | `manifesto-section.tsx` | 钉住：整段浅灰，随进度逐字点亮 | 200vh / 160vh |
-| 能力域 | `domains-section.tsx` | 宽屏钉住：左栏名称依次高亮，说明与右栏面板交叉淡化 | 400vh（每项 100vh） |
+| 能力域 | `domains-section.tsx` | 宽屏钉住：横向轨道，每屏左侧文字、右侧控制台对应页截图；只在交界点前后 0.07 的进度里整屏平移，其余进度停稳，顶部四段进度标明当前屏 | 400vh（每屏 100vh） |
 | 接入 | `integration-section.tsx` | 宽屏钉住：三张代码卡逐层叠加，上一张缩小变暗 | 300vh |
 | 数字 | `metrics-section.tsx` | 不钉住：进入时计数，背景点阵约 0.3 倍速反向位移 | 一屏 |
 | 收尾 | `closing-section.tsx` | 不钉住：标题、入口与灰度赞助商标识墙淡入 | 一屏 |
@@ -256,7 +255,7 @@ src/
 舞台里的元素读 `useScroll({ target, offset: ["start start", "end end"] })` 的进度。
 架构分层、能力清单与常见问题在开发者页（`/developers#capabilities` 等）。
 
-六条约束：
+八条约束：
 
 1. **平滑只做一层。** Lenis（`lenis/react` 的 `<ReactLenis root>`，`lerp: 0.1`）只挂在首页；
    各幕直接读滚动进度，不再叠加弹簧或缓动，否则画面落后于手指。
@@ -271,6 +270,26 @@ src/
 5. **「减少动态效果」下不钉住任何一幕**，各幕直接呈现最终状态；Lenis 自动退回原生滚动。
 6. **首屏用负外边距拉到顶栏底下**（`-mt-12 md:-mt-11`，与顶栏高度 48 / 44px 一致），
    顶栏是透明玻璃，着色器从页面最上沿开始。改顶栏高度时同步改这里。
+7. **首屏标题层叠在截图之上**（`z-10`），淡出后 `pointer-events: none`。截图层在 DOM 里排在后面，
+   不提层级时它会盖住两个入口按钮，按钮看得见点不了。
+8. **画面上同一时刻只有一组内容。** 两段文字或两张图在同一位置交叉淡化，过渡途中会叠在一起；
+   多项内容按位置分开（横向轨道、叠卡），交界处整块移走再换下一块。
+
+### 首页截图（`public/home/`）
+
+首屏与能力域用的是控制台真实页面的截图，不画示意界面。五页各两张（`{name}-light|dark.webp`）：
+概览 `/overview`、认证与会话 `/apps/starriver?tab=policy`、组织 `/organization`、
+交易 `/commerce?tab=overview`、风控 `/risk-control?tab=overview`。
+
+重新截取：`bun run dev` 起控制台后执行 `node scripts/home-shots/capture.mjs`。
+脚本用无头 Chrome 打开这几页，经 DevTools 协议拦截全部 `/api/*` 请求，返回 `mocks-pages.mjs`
+里的示意数据（虚构的应用、组织与金额，不连任何后端），按 1600×1000、1.5 倍像素截取并写入 `public/home/`。
+
+- 控制台这几页改版后要重截，否则首页展示的是旧界面。
+- 页面请求了新接口时加 `--log` 看每页请求清单，在 `mocks-pages.mjs` 里按接口类型补齐字段；
+  未登记的接口返回 `data: null`，页面按空状态渲染。
+- 概览页有秒级时钟，截图前等到秒内 600ms 再拍，避开数字翻动的中间帧。
+- 截图里出现异常即终止并报出页面名，不输出带报错界面的图。
 
 `ButtonGroup` 只用在**同一件事的两个去处**（接入分区的「文档 / 接口」），
 不要拿它摆首屏那对 CTA —— 它会把两个按钮粘成一个分段控件并吃掉次按钮的左边框，

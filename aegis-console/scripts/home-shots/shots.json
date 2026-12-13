@@ -1,0 +1,29 @@
+{
+  "origin": "http://localhost:3000",
+  "format": "webp",
+  "quality": 86,
+  "width": 1600,
+  "height": 1000,
+  "scale": 1.5,
+  "auth": {
+    "state": {
+      "accessToken": "demo-token",
+      "refreshToken": "demo-refresh",
+      "operator": { "id": 1, "account": "admin", "displayName": "管理员", "isSuperAdmin": true }
+    },
+    "version": 0
+  },
+  "shots": [
+    {
+      "name": "overview",
+      "path": "/overview",
+      "wait": 10000,
+      "script": "new Promise((r) => { const t = () => { const ms = Date.now() % 1000; ms > 600 && ms < 700 ? r() : setTimeout(t, 5); }; t(); })",
+      "afterScript": 0
+    },
+    { "name": "identity", "path": "/apps/starriver?tab=policy", "wait": 8000 },
+    { "name": "organization", "path": "/organization", "wait": 8000 },
+    { "name": "commerce", "path": "/commerce?tab=overview", "wait": 8000 },
+    { "name": "risk", "path": "/risk-control?tab=overview", "wait": 8000 }
+  ]
+}

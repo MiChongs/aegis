@@ -63,8 +63,9 @@ import type { BrandLogoSlug } from "@/components/brand/sponsors/brand-logos.gene
 /* ─────────────────────────── 首屏 ─────────────────────────── */
 
 /**
- * 首屏：两行标题、一句说明、两个入口。标题下方是控制台概览的示意画面，
+ * 首屏：两行标题、一句说明、两个入口。标题下方是控制台概览页的截图，
  * 随滚动从倾斜放平、放大铺满，画面本身就是这一屏的主角。
+ * 截图里的数字是截图时灌入的示意数据，不代表任何真实部署，因此不进数字带。
  */
 export const hero = {
   title: "统一用户系统平台",
@@ -72,31 +73,7 @@ export const hero = {
   description: "认证、授权、组织、资产与风控，由平台统一承载。",
   primary: { authed: "进入控制台", guest: "登录控制台" },
   secondary: { label: "查看接入文档", href: "/developers" },
-} as const;
-
-/**
- * 首屏示意画面里的控制台概览。数字是示意值，不代表任何真实部署，
- * 因此只出现在示意画面里，不进数字带。
- */
-export const consolePreview = {
-  windowTitle: "Aegis 控制台",
-  nav: ["概览", "应用", "用户", "交易", "风控", "工单"],
-  heading: "概览",
-  kpis: [
-    { label: "今日登录", value: "18,204" },
-    { label: "活跃会话", value: "6,931" },
-    { label: "接入应用", value: "24" },
-    { label: "风控拦截", value: "312" },
-  ],
-  chartTitle: "近 14 天登录",
-  chart: [62, 70, 66, 81, 77, 92, 88, 97, 94, 110, 104, 121, 117, 132],
-  eventsTitle: "最近事件",
-  events: [
-    { app: "app_web", text: "新用户注册", time: "刚刚" },
-    { app: "app_ios", text: "通行密钥登录", time: "1 分钟前" },
-    { app: "app_web", text: "订单支付成功", time: "3 分钟前" },
-    { app: "app_ops", text: "异地登录已拦截", time: "6 分钟前" },
-  ],
+  shotAlt: "Aegis 控制台概览页：问候与时钟、全站指标、用户活跃趋势与待处理事项",
 } as const;
 
 /* ─────────────────────────── 宣言 ─────────────────────────── */
@@ -151,15 +128,16 @@ export const metrics: HomeMetric[] = [
 
 /* ─────────────────────────── 能力域 ─────────────────────────── */
 
-/** 能力域右栏示意面板的键，对应 `domain-panels.tsx` 里的组件 */
-export type HomeDomainPanel = "identity" | "organization" | "commerce" | "risk";
-
 export type HomeDomain = {
-  key: HomeDomainPanel;
+  /** 同时是截图名：`public/home/{key}-light|dark.webp` */
+  key: "identity" | "organization" | "commerce" | "risk";
   label: string;
   /** 一句结论 */
   title: string;
   tags: string[];
+  /** 截图取自哪一页，显示在截图上方 */
+  page: string;
+  shotAlt: string;
 };
 
 export const domainsSection = {
@@ -173,77 +151,34 @@ export const domains: HomeDomain[] = [
     label: "认证与账号",
     title: "密码、短信、第三方与通行密钥，登录方式逐应用配置。",
     tags: ["多因子认证", "通行密钥", "会话与设备", "动态验证码"],
+    page: "应用 / 认证与会话",
+    shotAlt: "控制台应用详情的认证与会话页：登录身份绑定、设备换绑冷却与同时登录设备",
   },
   {
     key: "organization",
     label: "组织与权限",
     title: "平台、应用、组织三种作用域，共用一个策略引擎。",
     tags: ["部门树", "组织角色", "审批链", "临时权限"],
+    page: "组织与成员中心",
+    shotAlt: "控制台组织与成员中心：组织切换、成员与部门统计、角色分布与最近动态",
   },
   {
     key: "commerce",
     label: "资产与交易",
     title: "积分、钱包、订单与会员，记录在同一套账本。",
     tags: ["16 个支付渠道", "退款反向记账", "会员功能标识", "10 种语言凭证"],
+    page: "交易中心",
+    shotAlt: "控制台交易中心概览：资金流向、订单健康与按天的交易趋势",
   },
   {
     key: "risk",
     label: "风控与治理",
     title: "规则在控制台编辑，先以草稿回放真实流量再发布。",
     tags: ["WAF", "设备指纹", "地理风控", "封禁与申诉"],
+    page: "风控平台",
+    shotAlt: "控制台风控平台总览：评估次数与拦截率、处置漏斗、评估趋势与处置构成",
   },
 ];
-
-/** 四块示意面板的样例数据，只用于示意画面 */
-export const domainPanels = {
-  identity: {
-    title: "登录方式",
-    methods: [
-      { name: "密码", on: true },
-      { name: "短信验证码", on: true },
-      { name: "微信", on: true },
-      { name: "GitHub", on: false },
-      { name: "通行密钥", on: true },
-    ],
-    sessionsTitle: "在线设备",
-    sessions: [
-      { device: "iPhone 17 Pro", place: "武汉", current: true },
-      { device: "Windows · Chrome", place: "上海", current: false },
-    ],
-  },
-  organization: {
-    title: "部门",
-    tree: [
-      { name: "总部", depth: 0 },
-      { name: "研发中心", depth: 1 },
-      { name: "客户端组", depth: 2 },
-      { name: "平台组", depth: 2 },
-      { name: "运营中心", depth: 1 },
-    ],
-    policyTitle: "策略判定",
-    legend: { allow: "放行", deny: "显式拒绝", none: "未命中" },
-  },
-  commerce: {
-    title: "近 8 日资金流水",
-    ledger: [42, 58, -18, 74, 66, -26, 88, 71],
-    entriesTitle: "流水",
-    entries: [
-      { text: "订单支付", amount: "+¥128.00", out: false },
-      { text: "订单退款", amount: "-¥30.00", out: true },
-      { text: "签到积分", amount: "+200", out: false },
-    ],
-  },
-  risk: {
-    title: "规则命中",
-    hits: [12, 19, 14, 31, 26, 48, 39, 62, 51, 44, 57, 49],
-    rulesTitle: "规则",
-    rules: [
-      { name: "异地登录", hits: "1,204", action: "复核" },
-      { name: "注册频率", hits: "862", action: "拦截" },
-      { name: "高危 IP", hits: "417", action: "拦截" },
-    ],
-  },
-} as const;
 
 /* ─────────────────────────── 能力全景（开发者页） ─────────────────────────── */
 
