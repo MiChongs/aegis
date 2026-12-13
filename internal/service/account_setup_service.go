@@ -33,7 +33,7 @@ import (
 const (
 	// errCodeUsernameTaken 用户名已被占用
 	errCodeUsernameTaken = 40963
-	// errCodeAccountSetupDone 用户名已设置过（自助只能设一次，之后找管理员改）
+	// errCodeAccountSetupDone 用户名已设置过（初始化只能设一次，之后走修改用户名，见 account_rename_service.go）
 	errCodeAccountSetupDone = 40964
 	// errCodePasswordAlreadySet 已有密码，应走修改密码
 	errCodePasswordAlreadySet = 40967
@@ -283,7 +283,7 @@ func (s *AuthService) CompleteAccountSetup(ctx context.Context, session *authdom
 	if account != "" {
 		if record == nil || !record.AccountPending {
 			if accountChanging {
-				return nil, apperrors.New(errCodeAccountSetupDone, http.StatusConflict, "用户名已设置，如需修改请联系客服")
+				return nil, apperrors.New(errCodeAccountSetupDone, http.StatusConflict, "用户名已设置，如需修改请在账号安全中修改")
 			}
 		}
 	}
