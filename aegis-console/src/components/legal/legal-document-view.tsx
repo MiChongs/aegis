@@ -84,10 +84,15 @@ export function LegalDocumentView({
                   </SelectTrigger>
                   <SelectContent align="end">
                     {doc.locales.map((option) => (
-                      <SelectItem key={option.locale} value={option.locale} className="text-xs">
+                      // 文本区占满整行，「内置」用 ml-auto 推到右侧，各行标签不随语言名长短错开
+                      <SelectItem
+                        key={option.locale}
+                        value={option.locale}
+                        className="text-xs *:[span]:last:flex-1"
+                      >
                         {option.nativeName || option.locale}
                         {option.source === "default" ? (
-                          <span className="ml-1.5 text-[10px] text-muted-foreground">内置</span>
+                          <span className="ml-auto pl-4 text-[10px] text-muted-foreground">内置</span>
                         ) : null}
                       </SelectItem>
                     ))}

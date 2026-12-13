@@ -581,9 +581,9 @@ function AddLocaleForm({
             </SelectTrigger>
             <SelectContent>
               {docs.map((item) => (
-                <SelectItem key={item.locale} value={item.locale}>
+                <SelectItem key={item.locale} value={item.locale} className="*:[span]:last:flex-1">
                   {item.locale} · {item.title}
-                  <span className="ml-1.5 text-xs text-muted-foreground">
+                  <span className="ml-auto pl-4 text-xs text-muted-foreground">
                     {item.source === "custom" ? "自定义" : "内置"}
                   </span>
                 </SelectItem>
