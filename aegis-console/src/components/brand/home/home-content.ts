@@ -328,15 +328,17 @@ export const integrationSection = {
   description: "三档共用同一批路径与 JSON 结构，每一档都叠加在上一档之上。",
   docs: { label: "完整接入文档", href: "/developers" },
   api: { label: "浏览全部接口", href: "/developers/api" },
+  requestLabel: "登录请求",
 } as const;
 
+export type HomeSecurityLevelKey = "standard" | "signed" | "sealed";
+
 export type HomeSecurityLevel = {
-  key: string;
+  key: HomeSecurityLevelKey;
   label: string;
   tagline: string;
-  description: string;
-  requirement: string;
-  code: string;
+  /** 报文下方的说明：这一档在上一档之上多了什么 */
+  note: string;
 };
 
 export const securityLevels: HomeSecurityLevel[] = [
@@ -344,47 +346,49 @@ export const securityLevels: HomeSecurityLevel[] = [
     key: "standard",
     label: "standard",
     tagline: "默认档",
-    description:
-      "仅需 HTTPS 与 JSON。不涉及密钥交换与握手流程，客户端无需引入密码学依赖，适用于功能联调阶段。",
-    requirement: "客户端无需额外处理",
-    code: `curl -X POST https://your-host/api/v1/apps/\${APP_KEY}/auth/login \\
-  -H 'Content-Type: application/json' \\
-  -d '{"method":"password","identifier":"demo","password":"******"}'
-
-# → { "code": 0, "data": { "accessToken": "…", "user": { … } } }`,
+    note: "明文 JSON 由 HTTPS 保护，客户端不做额外处理，适合功能联调。",
   },
   {
     key: "signed",
     label: "signed",
     tagline: "验证调用方身份",
-    description:
-      "在标准档基础上增加 HMAC-SHA256 请求签名，用于验证调用方持有 appSecret。签名 v2 覆盖 query string，避免请求参数在传输过程中被篡改。",
-    requirement: "客户端需拼接 canonical 串并计算一次签名",
-    code: `val canonical = listOf(method, path, query, timestamp, nonce, sha256(body))
-  .joinToString("\\n")
-val signature = hmacSha256(appSecret, canonical).toHex()
-
-request.header("X-Aegis-Timestamp", timestamp)
-request.header("X-Aegis-Nonce", nonce)
-request.header("X-Aegis-Signature", "v2=\${signature}")`,
+    note: "新增四个请求头。HMAC-SHA256 签名覆盖方法、路径、query、时间戳、nonce 与请求体摘要。",
   },
   {
     key: "sealed",
     label: "sealed",
     tagline: "请求体端到端加密",
-    description:
-      "在签名档基础上叠加端到端加密载荷。AEAD 保证密文完整性，签名证明调用方身份，二者共同生效，因此 sealed 是 signed 的叠加而非替代。",
-    requirement: "客户端需先完成签名，再加密载荷",
-    code: `// 有请求体：密文走 body
-POST /api/v1/apps/{appKey}/me/profile
-{ "payload": "<base64 ciphertext>" }
-
-// 无请求体：密文走 query，GET 不能带 body
-GET /api/v1/apps/{appKey}/me?_payload=<base64 ciphertext>
-
-// 上传：整个 multipart 体加密
-X-Aegis-Plain-Content-Type: multipart/form-data; boundary=…`,
+    note: "请求体换成 XChaCha20-Poly1305 密文，签名改为覆盖密文，响应同样加密返回。",
   },
+];
+
+/**
+ * 接入一幕的示例报文：同一个登录请求在三档下的全部行。
+ *
+ * `from` 是这一行出现的档位，`until` 是这一行被替换掉的档位（不写表示一直保留）。
+ * 字段名与取值和 `lib/integration-snippets.ts` 的接入代码一致。
+ */
+export type HomeRequestLine = {
+  kind: "request" | "header" | "blank" | "body" | "cipher";
+  text: string;
+  from: HomeSecurityLevelKey;
+  until?: HomeSecurityLevelKey;
+};
+
+export const integrationRequest: HomeRequestLine[] = [
+  { kind: "request", text: "POST /api/v1/apps/ak_demo/auth/login", from: "standard" },
+  { kind: "header", text: "Content-Type: application/json", from: "standard", until: "sealed" },
+  { kind: "header", text: "Content-Type: application/octet-stream", from: "sealed" },
+  { kind: "header", text: "X-Aegis-Protocol: aegis-transport-v2", from: "sealed" },
+  { kind: "header", text: "X-Aegis-App-Key: ak_demo", from: "signed" },
+  { kind: "header", text: "X-Aegis-Key-Id: tk_202612", from: "sealed" },
+  { kind: "header", text: "X-Aegis-Client-Key: 3vQb9Lx0…Jm4w", from: "sealed" },
+  { kind: "header", text: "X-Aegis-Timestamp: 1765584000", from: "signed" },
+  { kind: "header", text: "X-Aegis-Nonce: n8Kd2pQw…7c", from: "signed" },
+  { kind: "header", text: "X-Aegis-Signature: v2=9b1f6e0c…a4c0", from: "signed" },
+  { kind: "blank", text: "", from: "standard" },
+  { kind: "body", text: '{"account":"alice","password":"secret"}', from: "standard", until: "sealed" },
+  { kind: "cipher", text: "hV3mQx7RkT0aYw2LcN5u…f9Qe", from: "sealed" },
 ];
 
 /* ─────────────────────────── 常见问题（开发者页） ─────────────────────────── */
