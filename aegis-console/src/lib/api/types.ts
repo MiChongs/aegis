@@ -1423,17 +1423,43 @@ export type ReleaseNotesPreview = {
   summary: string;
 };
 
+/** 工具变更类型：新上架 / 功能更新 / 问题修复。 */
+export type ReleaseToolChangeType = "new" | "improved" | "fixed";
+
+/** 一个版本里一个工具的变更（docs/releases.md「工具变更」）。title 是保存时从工具目录取的名称快照。 */
+export type ReleaseToolChange = {
+  toolId: string;
+  title?: string;
+  type: ReleaseToolChangeType;
+  notes: string[];
+};
+
+export type ToolCatalogEntry = {
+  id: string;
+  title: string;
+  category?: string;
+};
+
+/** 应用的工具目录，由应用仓库的 CI 推送。还没推送过时 tools 为空、没有 syncedAt。 */
+export type ToolCatalog = {
+  tools: ToolCatalogEntry[];
+  source?: string;
+  syncedAt?: string;
+  syncedBy?: number | null;
+};
+
 export type Release = {
   id: number;
   appid: number;
   version: string;
   versionCode: number;
   title?: string;
-  /** 净化后的 HTML；markdown 格式下由服务端从 notesMarkdown 渲染。 */
+  /** 净化后的 HTML，只含作者正文；由 toolChanges 生成的「工具更新」一节只在客户端视图里接上。 */
   notes: string;
   notesFormat?: ReleaseNotesFormat;
   notesMarkdown?: string;
   summary?: string;
+  toolChanges: ReleaseToolChange[];
   platform: string;
   minOsVersion?: string;
   updateType: ReleaseUpdateType;
@@ -1477,6 +1503,8 @@ export type ReleaseSavePayload = {
   notes?: string;
   notesFormat?: ReleaseNotesFormat;
   notesMarkdown?: string;
+  /** 提交即整组替换；省略表示不修改。 */
+  toolChanges?: ReleaseToolChange[];
   platform?: string;
   minOsVersion?: string;
   updateType?: ReleaseUpdateType;

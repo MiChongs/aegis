@@ -10,6 +10,9 @@ import type {
   ReleaseSimulateInput,
   ReleaseSimulation,
   ReleaseStats,
+  ReleaseToolChange,
+  ToolCatalog,
+  ToolCatalogEntry,
   VersionChannel
 } from "./types";
 
@@ -92,7 +95,7 @@ export function simulateAdminRelease(token: string, appKey: string, input: Relea
 export function previewAdminReleaseNotes(
   token: string,
   appKey: string,
-  payload: { format: ReleaseNotesFormat; markdown?: string; notes?: string },
+  payload: { format: ReleaseNotesFormat; markdown?: string; notes?: string; toolChanges?: ReleaseToolChange[] },
   signal?: AbortSignal
 ) {
   return apiRequest<ReleaseNotesPreview>(`${base(appKey)}/notes/preview`, {
@@ -100,6 +103,20 @@ export function previewAdminReleaseNotes(
     token,
     body: JSON.stringify(payload),
     signal
+  });
+}
+
+/** 工具目录：选择工具与校验 toolId 用。 */
+export function getAdminToolCatalog(token: string, appKey: string) {
+  return apiRequest<ToolCatalog>(`${base(appKey)}/tool-catalog`, { token });
+}
+
+/** 整份替换工具目录。通常由应用仓库的 CI 推送，控制台只在需要时手动导入。 */
+export function saveAdminToolCatalog(token: string, appKey: string, payload: { tools: ToolCatalogEntry[]; source?: string }) {
+  return apiRequest<ToolCatalog>(`${base(appKey)}/tool-catalog`, {
+    method: "PUT",
+    token,
+    body: JSON.stringify(payload)
   });
 }
 

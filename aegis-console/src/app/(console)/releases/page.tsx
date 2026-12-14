@@ -21,6 +21,7 @@ import {
   platformLabel
 } from "@/components/releases/release-shared";
 import { ReleaseSimulator } from "@/components/releases/release-simulator";
+import { ReleaseToolCatalog } from "@/components/releases/release-tool-catalog";
 import { Button } from "@/components/ui/button";
 import { EmptyState, LoadingState } from "@/components/ui/data-state";
 import { Input } from "@/components/ui/input";
@@ -127,6 +128,7 @@ export default function ReleasesPage() {
           <TabsTrigger value="releases">版本</TabsTrigger>
           <TabsTrigger value="channels">渠道</TabsTrigger>
           <TabsTrigger value="simulate">模拟检测</TabsTrigger>
+          <TabsTrigger value="tools">工具目录</TabsTrigger>
         </TabsList>
 
         <TabsContent value="releases" className="space-y-4">
@@ -261,6 +263,10 @@ export default function ReleasesPage() {
 
         <TabsContent value="simulate">
           <ReleaseSimulator appKey={appKey} />
+        </TabsContent>
+
+        <TabsContent value="tools">
+          <ReleaseToolCatalog appKey={appKey} />
         </TabsContent>
       </Tabs>
 

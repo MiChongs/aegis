@@ -12,6 +12,7 @@ import {
   getAdminReleaseOverview,
   getAdminReleaseStats,
   getAdminReleases,
+  getAdminToolCatalog,
   getAdminVersionChannelUsers,
   getAdminVersionChannels,
   publishAdminRelease,
@@ -40,6 +41,7 @@ const DETAIL_KEY = "release-detail";
 const STATS_KEY = "release-stats";
 const CHANNELS_KEY = "release-channels";
 const CHANNEL_USERS_KEY = "release-channel-users";
+const TOOL_CATALOG_KEY = "release-tool-catalog";
 
 function useReleaseInvalidator() {
   const queryClient = useQueryClient();
@@ -66,6 +68,17 @@ export function useReleaseOverviewQuery(appKey?: string | null) {
     queryKey: [OVERVIEW_KEY, token, appKey],
     queryFn: () => getAdminReleaseOverview(token as string, appKey as string),
     enabled: Boolean(token && appKey)
+  });
+}
+
+/** 工具目录：由应用仓库的 CI 推送，控制台只读。 */
+export function useToolCatalogQuery(appKey?: string | null) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: [TOOL_CATALOG_KEY, token, appKey],
+    queryFn: () => getAdminToolCatalog(token as string, appKey as string),
+    enabled: Boolean(token && appKey),
+    staleTime: 60_000
   });
 }
 

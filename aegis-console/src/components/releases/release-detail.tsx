@@ -38,6 +38,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
+import { TOOL_CHANGE_TYPES } from "./release-tool-changes";
 import {
   ChannelDot,
   DATA_FONT,
@@ -352,6 +353,37 @@ function DetailBody({
           <RichContent html={release.notes} className="rounded-xl border px-4 py-3" />
         ) : (
           <p className="text-sm text-muted-foreground">未填写</p>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold">
+          工具变更
+          {release.toolChanges?.length ? <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{release.toolChanges.length}</span> : null}
+        </h3>
+        {release.toolChanges?.length ? (
+          <ul className="divide-y rounded-xl border">
+            {release.toolChanges.map((change) => (
+              <li key={change.toolId} className="space-y-1.5 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={change.type === "new" ? "success" : change.type === "fixed" ? "warning" : "info"} size="sm">
+                    {TOOL_CHANGE_TYPES.find((option) => option.value === change.type)?.label ?? change.type}
+                  </Badge>
+                  <span className="text-sm font-medium">{change.title || change.toolId}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{change.toolId}</span>
+                </div>
+                {change.notes.length ? (
+                  <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
+                    {change.notes.map((note, index) => (
+                      <li key={index}>{note}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">未记录</p>
         )}
       </section>
 

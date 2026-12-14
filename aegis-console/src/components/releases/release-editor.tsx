@@ -15,14 +15,15 @@ import {
   Rocket,
   Sparkles,
   Tag,
-  Users
+  Users,
+  Wrench
 } from "lucide-react";
 import { ApiError } from "@/lib/api-client";
 import type { Release, ReleaseNotesFormat, ReleaseSavePayload, ReleaseTargeting, ReleaseUpdateType, ReleaseVisibility, VersionChannel } from "@/lib/api/types";
 import { useAuthStore } from "@/lib/auth-store";
 import { inspectPackage, releasePackageInfo, type PackageInfo } from "@/lib/package-inspector/inspect";
 import { hashBlob } from "@/lib/package-inspector/sha256";
-import { usePublishReleaseMutation, useSaveReleaseMutation } from "@/lib/release-hooks";
+import { usePublishReleaseMutation, useSaveReleaseMutation, useToolCatalogQuery } from "@/lib/release-hooks";
 import { DIRECT_UPLOAD_MAX_BYTES, isUploadAborted, uploadReleaseAsset } from "@/lib/release-upload";
 import {
   AlertDialog,
@@ -43,6 +44,7 @@ import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { RELEASE_NOTES_MAX, ReleaseNotesEditor } from "./release-notes-editor";
+import { ReleaseToolChangesEditor, toToolChangeRows, toToolChanges, validateToolChangeRows, type ToolChangeRow } from "./release-tool-changes";
 import { AppIcon, AssetCard, PackageDropzone, computeAssetIssues, type AssetItem } from "./release-assets";
 import { ApiLevelRange, DevicePicker, LocalePicker, ModelPicker, RegionPicker, SourceVersionRange, UserPicker } from "./release-audience";
 import {
@@ -74,6 +76,7 @@ type Form = {
   notesFormat: ReleaseNotesFormat;
   notes: string;
   notesMarkdown: string;
+  toolChanges: ToolChangeRow[];
   platform: string;
   minOsVersion: string;
   updateType: ReleaseUpdateType;
@@ -113,6 +116,7 @@ function toForm(item?: Release | null): Form {
     notesFormat: item ? (item.notesFormat ?? "html") : "markdown",
     notes: item?.notes ?? "",
     notesMarkdown: item?.notesMarkdown ?? "",
+    toolChanges: toToolChangeRows(item?.toolChanges),
     platform: item?.platform ?? "android",
     minOsVersion: item?.minOsVersion ?? "",
     updateType: item?.updateType ?? "optional",
@@ -158,13 +162,16 @@ const toInt = (value: string) => {
 
 /** 与保存相关的部分，用于判断有没有未保存的改动 */
 function snapshot(form: Form, assets: AssetItem[]) {
-  return JSON.stringify({ form, assets: assets.map((a) => [a.id, a.abi, a.label, a.url, a.fileSize, a.sha256]) });
+  // 工具变更行的 key 每次生成都不同，只比内容
+  const tools = form.toolChanges.map((row) => [row.toolId, row.type, row.notesText]);
+  return JSON.stringify({ form: { ...form, toolChanges: tools }, assets: assets.map((a) => [a.id, a.abi, a.label, a.url, a.fileSize, a.sha256]) });
 }
 
 const SECTIONS = [
   { id: "assets", label: "安装包", icon: Package },
   { id: "basics", label: "版本信息", icon: Tag },
   { id: "notes", label: "更新说明", icon: FileText },
+  { id: "tools", label: "工具变更", icon: Wrench },
   { id: "policy", label: "更新策略", icon: Megaphone },
   { id: "audience", label: "受众与灰度", icon: Users },
   { id: "targeting", label: "定向与名单", icon: Crosshair }
@@ -216,6 +223,7 @@ export function ReleaseEditor({
 
   const save = useSaveReleaseMutation(appKey);
   const publish = usePublishReleaseMutation(appKey);
+  const toolCatalog = useToolCatalogQuery(appKey);
   const busyRows = assets.filter((a) => a.phase === "parsing" || a.phase === "hashing" || a.phase === "uploading");
   const failedRows = assets.filter((a) => a.phase === "error");
   const saving = save.isPending || publish.isPending;
@@ -395,12 +403,17 @@ export function ReleaseEditor({
     if (form.notesFormat === "markdown" && [...form.notesMarkdown].length > RELEASE_NOTES_MAX) {
       next.notes = `更新说明不超过 ${RELEASE_NOTES_MAX} 个字符`;
     }
+    if (form.toolChanges.length) {
+      const toolError = validateToolChangeRows(form.toolChanges, toolCatalog.data?.tools ?? []);
+      if (toolError) next.toolChanges = toolError;
+    }
     setErrors(next);
     const firstError = Object.keys(next)[0] as keyof Errors | undefined;
     if (firstError) {
       const sectionOf: Partial<Record<keyof Errors, SectionId>> = {
         assets: "assets",
         notes: "notes",
+        toolChanges: "tools",
         minSupportedCode: "policy",
         minOsApi: "targeting",
         minSourceCode: "targeting"
@@ -430,6 +443,7 @@ export function ReleaseEditor({
       title: form.title.trim(),
       notesFormat: form.notesFormat,
       ...(form.notesFormat === "markdown" ? { notesMarkdown: form.notesMarkdown } : { notes: form.notes }),
+      toolChanges: toToolChanges(form.toolChanges),
       platform: form.platform,
       minOsVersion: form.minOsVersion.trim(),
       updateType: form.updateType,
@@ -533,6 +547,7 @@ export function ReleaseEditor({
       form.notesFormat === "markdown"
         ? form.notesMarkdown.trim().length > 0 && [...form.notesMarkdown].length <= RELEASE_NOTES_MAX
         : form.notes.replace(/<[^>]*>/g, "").trim().length > 0,
+    tools: form.toolChanges.some((row) => row.toolId),
     policy: true,
     audience: true,
     targeting: targetingCount > 0
@@ -589,6 +604,8 @@ export function ReleaseEditor({
                       <span className="flex-1 truncate">{s.label}</span>
                       {s.id === "assets" && assets.length ? (
                         <span className="text-[11px] tabular-nums text-muted-foreground">{assets.length}</span>
+                      ) : s.id === "tools" && form.toolChanges.length ? (
+                        <span className="text-[11px] tabular-nums text-muted-foreground">{form.toolChanges.length}</span>
                       ) : s.id === "targeting" && targetingCount ? (
                         <span className="text-[11px] tabular-nums text-muted-foreground">{targetingCount}</span>
                       ) : sectionDone[s.id] && s.id !== "policy" && s.id !== "audience" ? (
@@ -684,6 +701,15 @@ export function ReleaseEditor({
                   onHtmlChange={(value) => patch("notes", value)}
                 />
                 {errors.notes ? <p className="text-xs text-destructive">{errors.notes}</p> : null}
+              </Section>
+
+              <Section id="tools" title="工具变更" description="客户端按它点亮工具角标、列出工具更新日志；说明末尾的「工具更新」一节由它自动生成，正文里不必重复">
+                <ReleaseToolChangesEditor
+                  appKey={appKey}
+                  rows={form.toolChanges}
+                  error={errors.toolChanges}
+                  onChange={(rows) => patch("toolChanges", rows)}
+                />
               </Section>
 
               <Section id="policy" title="更新策略">
