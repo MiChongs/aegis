@@ -17,6 +17,8 @@ func init() {
 		View("POST /api/admin/apps/:appkey/releases/simulate", "模拟检测更新", ""),
 		Write("POST /api/admin/apps/:appkey/releases/import", "导入历史版本", "版本", SeverityHigh),
 		View("POST /api/admin/apps/:appkey/releases/notes/preview", "预览更新说明", ""),
+		View("GET /api/admin/apps/:appkey/releases/tool-catalog", "查看工具目录", ""),
+		Write("PUT /api/admin/apps/:appkey/releases/tool-catalog", "同步工具目录", "", SeverityLow),
 		Write("POST /api/admin/apps/:appkey/releases/:rid/publish", "发布版本", "版本", SeverityHigh),
 		Write("POST /api/admin/apps/:appkey/releases/:rid/pause", "暂停下发", "版本", SeverityMedium),
 		Write("POST /api/admin/apps/:appkey/releases/:rid/resume", "恢复下发", "版本", SeverityMedium),

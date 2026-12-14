@@ -2,7 +2,7 @@
 
 > 由 `scripts/gen_tools_doc.py` 生成，勿手改。
 
-共 642 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
+共 643 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
 
 ## admins（20）
 
@@ -578,7 +578,7 @@
 | `register_update_policy` | 写 | 修改注册准入策略。只传要改的字段：工具先读现有策略再合并保存（嵌套对象按字段合并，rules 整体替换）。需要 app:write。收紧规则前建议先 register_simulate 或把 mode 设为 observe 观察几天。 |
 | `register_upsert_rule` | 写 | 新增或修改一条配额规则（按 rule_id），其余规则不动。新增时 scope、limit 必填，window_seconds 默认 3600、action 默认 reject。 |
 
-## releases（13）
+## releases（14）
 
 发布中心：版本发布（灰度、定向、暂停 / 恢复 / 撤回、更新说明预览、命中模拟）、发布渠道与成员、旧版本记录。
 
@@ -595,6 +595,7 @@
 | `releases_save_channel` | 写 | 新建或修改发布渠道。 |
 | `releases_save_version` | 写 | 新建或修改旧版本记录。 |
 | `releases_simulate` | 读 | 模拟一个客户端检查更新：会命中哪个发布、为什么没命中（渠道、可见范围、定向、灰度逐项说明）。 |
+| `releases_tool_catalog` | 读 | 应用的工具目录（id、名称、分类、最近一次同步时间），记录工具变更时 toolId 取自这里。目录由应用仓库的 CI 推送。 |
 | `releases_version_control` | 危险 | 发布、撤回或删除旧版本记录。 |
 | `releases_versions` | 读 | 旧版本记录：列表、详情或分布统计（新功能优先用 releases_*）。 |
 

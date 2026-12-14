@@ -27,6 +27,7 @@ RELEASE_REVOKE = POST("/api/admin/apps/:appkey/releases/:rid/revoke")
 RELEASE_ROLLOUT = PUT("/api/admin/apps/:appkey/releases/:rid/rollout")
 RELEASE_SIMULATE = POST("/api/admin/apps/:appkey/releases/simulate")
 RELEASE_NOTES_PREVIEW = POST("/api/admin/apps/:appkey/releases/notes/preview")
+TOOL_CATALOG = GET("/api/admin/apps/:appkey/releases/tool-catalog")
 
 CHANNELS = GET("/api/admin/apps/:appkey/channels")
 CHANNEL = GET("/api/admin/apps/:appkey/channels/:cid")
@@ -95,11 +96,13 @@ async def save(
     min_os_version: str = "",
     assets: Annotated[list[dict[str, Any]] | None, Field(description="安装包：[{url, abi, fileSize, sha256, label}]（文件上传请在控制台完成）")] = None,
     targeting: Annotated[dict[str, Any] | None, Field(description="定向条件：regions / locales / deviceModels / abis / minOsVersion / maxOsVersion / minSourceVersionCode / maxSourceVersionCode / excludeUserIds / excludeDeviceIds / testerUserIds / testerDeviceIds")] = None,
+    tool_changes: Annotated[list[dict[str, Any]] | None, Field(description="工具变更，整组替换：[{toolId, type: new|improved|fixed, notes: [一行一条]}]，toolId 取自 releases_tool_catalog；说明正文末尾的「工具更新」一节由它自动生成，正文里不必重复")] = None,
 ) -> Any:
     """新建或修改发布草稿（不会推送给用户，发布用 releases_control）。"""
     payload = body(
         version=version, versionCode=version_code, platform=platform, title=title or None,
         notesMarkdown=notes_markdown or None, notesFormat="markdown" if notes_markdown else None,
+        toolChanges=tool_changes,
         updateType=update_type, visibility=visibility, channelId=channel_id, rolloutPct=rollout_pct,
         minSupportedCode=min_supported_code, minOsVersion=min_os_version or None, assets=assets, targeting=targeting,
     )
@@ -156,6 +159,12 @@ async def simulate(
 async def preview_notes(app: AppRef, markdown: Annotated[str, Field(min_length=1, description="Markdown 更新说明")]) -> Any:
     """预览更新说明渲染后的净化 HTML（客户端看到的样子）。"""
     return await RELEASE_NOTES_PREVIEW(appkey=app, body={"format": "markdown", "markdown": markdown})
+
+
+@server.tool(**READ("releases"))
+async def tool_catalog(app: AppRef) -> Any:
+    """应用的工具目录（id、名称、分类、最近一次同步时间），记录工具变更时 toolId 取自这里。目录由应用仓库的 CI 推送。"""
+    return await TOOL_CATALOG(appkey=app)
 
 
 # ── 渠道 ──

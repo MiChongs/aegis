@@ -37,6 +37,49 @@ Markdown 的渲染规则（客户端自己排版时照这几条来，两边才�
 
 白名单与公告共用：公告正文里的文字颜色同样会保留。旧接口（`/versions`）改了 `release_notes` 时格式退回 `html`、原文清空。
 
+### 工具变更
+
+工具箱类应用的版本除了更新说明，还按工具记录变更，写一次即可：客户端靠它点亮工具格子上的角标、列出各工具的更新日志，
+说明正文末尾的「🧰 工具更新」一节也由它生成，作者不必在正文里再写一遍。
+
+`toolChanges` 是数组，每项：
+
+| 字段 | 说明 |
+|---|---|
+| `toolId` | 工具 id，必须在本应用的工具目录里 |
+| `title` | 保存时从工具目录取的名称快照，提交时可省略；工具日后改名不影响已发布的说明 |
+| `type` | `new`（新上架）、`improved`（功能更新）、`fixed`（问题修复） |
+| `notes` | 变更点，一条一行，≤20 条、每条 ≤500 字；可以为空，客户端退回工具自己的描述 |
+
+规则：同一版本里一个工具只出现一次；一个版本最多 200 项；数组顺序即说明里的先后。
+
+生成的一节按新上架、功能更新、问题修复分组，一条说明写在工具名后面，多条列成下一级列表：
+
+```markdown
+### 🧰 工具更新
+
+**新上架**
+
+- **钢琴**：88 键与节拍器
+
+**问题修复**
+
+- **便签**
+  - 保存不再丢字
+  - 长文本滚动不再卡顿
+```
+
+各视图里的样子：
+
+- 公开视图（检测、最新版本、历史）：`notes`、`summary` 与 `notesMarkdown` 都已含这一节，`toolChanges` 另外给出；
+- 管理端视图：`notesMarkdown` 与 `notes` 只是作者写的正文，控制台编辑的就是它们，`toolChanges` 单独编辑；
+- `html` 格式的版本，这一节夹在 `<!--aegis:tool-changes-->` 注释之间存进 `release_notes`，每次保存按注释去掉旧的再重新生成。
+
+**工具目录**（`app_tool_catalogs`）每个应用一份：`{tools: [{id, title, category}], source, syncedAt, syncedBy}`。
+由应用仓库的 CI 从源码推送（`PUT /releases/tool-catalog`，权限点 `version:release:catalog`，CI 用一把只有这一项权限、
+限定这个应用的 MCP 密钥作 Bearer）；控制台选择工具与保存时校验 `toolId` 都以它为准。id 只能由小写字母、数字与下划线组成，
+目录 1–2000 个工具。还没推送过目录的应用不能记录工具变更。
+
 ### 状态
 
 ```
@@ -141,7 +184,9 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 | `POST` | `/releases/assets` | 上传安装包（multipart，`file` 字段，≤2 GB），返回 `{reference, downloadUrl, fileName, fileSize, sha256, abi}`；`reference` 填进安装包的 `url`，`abi` 由文件名猜出 |
 | `POST` | `/releases/assets/presign` | 申请浏览器直传：`{fileName, fileSize, contentType?, configName?}` → `{mode, method, uploadUrl, headers, token, expiresAt, provider, reason}`。`mode=direct` 时浏览器带 `headers` 直接 `PUT` 到 `uploadUrl`（1 小时内有效）；`mode=server` 表示当前存储不支持直传，改用上面的 multipart 接口 |
 | `POST` | `/releases/assets/complete` | 直传完成：`{token, sha256?}` → 与 multipart 上传相同的结果。服务端 HEAD 一次确认对象存在且大小与申请时一致，令牌只能用一次 |
-| `POST` | `/releases/notes/preview` | 更新说明预览：`{format, markdown, notes}` → `{format, html, summary}`，与保存走同一条渲染与净化，不落库 |
+| `POST` | `/releases/notes/preview` | 更新说明预览：`{format, markdown, notes, toolChanges?}` → `{format, html, summary}`，与保存走同一条渲染与净化（含生成的「工具更新」一节），不落库 |
+| `GET` | `/releases/tool-catalog` | 工具目录（见上文「工具变更」），还没推送过时 `tools` 为空 |
+| `PUT` | `/releases/tool-catalog` | 整份替换工具目录：`{tools: [{id, title, category}], source}`；权限点 `version:release:catalog` |
 | `POST` | `/releases/simulate` | 模拟检测：`{versionCode, platform, userId, deviceId, abis, osVersion, deviceModel, locale, region}` → `{result, decisions}`，`decisions` 给出每个候选版本能否收到与原因 |
 | `POST` | `/releases/import` | 导入历史版本，保留原始发布时间（见下文「导入历史版本」）；权限同发布（`version:release:publish`） |
 | `GET` | `/releases/{rid}` | 详情 |
@@ -160,6 +205,7 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 {
   "version": "1.1.0", "versionCode": 1010099, "title": "秋季更新",
   "notesFormat": "markdown", "notesMarkdown": "## 新增\n- **钢琴**\n- <span style=\"color:#D32F2F\">重要</span>",
+  "toolChanges": [{"toolId": "piano", "type": "new", "notes": ["88 键与节拍器"]}],
   "platform": "android", "minOsVersion": "7.0", "updateType": "recommended", "minSupportedCode": 1000099,
   "visibility": "public", "rolloutPct": 20, "channelId": null,
   "targeting": {

@@ -30,6 +30,8 @@ type AdminReleaseSaveRequest struct {
 	Notes            *string                       `json:"notes"`
 	NotesFormat      *string                       `json:"notesFormat"`
 	NotesMarkdown    *string                       `json:"notesMarkdown"`
+	// ToolChanges 按工具的变更，提交即整组替换；省略表示不修改。title 由服务端从工具目录补上，提交时可省略
+	ToolChanges      []appdomain.ReleaseToolChange `json:"toolChanges"`
 	Platform         *string                       `json:"platform"`
 	MinOSVersion     *string                       `json:"minOsVersion"`
 	UpdateType       *string                       `json:"updateType"`
@@ -52,6 +54,7 @@ func (req AdminReleaseSaveRequest) mutation(appID int64, releaseID int64, create
 		Notes:            req.Notes,
 		NotesFormat:      req.NotesFormat,
 		NotesMarkdown:    req.NotesMarkdown,
+		ToolChanges:      req.ToolChanges,
 		Platform:         req.Platform,
 		MinOSVersion:     req.MinOSVersion,
 		UpdateType:       req.UpdateType,
@@ -97,6 +100,14 @@ type AdminReleaseNotesPreviewRequest struct {
 	Format   string `json:"format"`
 	Markdown string `json:"markdown"`
 	Notes    string `json:"notes"`
+	// ToolChanges 预览里同样接上由它生成的「工具更新」一节
+	ToolChanges []appdomain.ReleaseToolChange `json:"toolChanges"`
+}
+
+// AdminToolCatalogSaveRequest 整份替换工具目录。source 记录这份目录从哪来（如提交号），只供控制台展示。
+type AdminToolCatalogSaveRequest struct {
+	Tools  []appdomain.ToolCatalogEntry `json:"tools" binding:"required"`
+	Source string                       `json:"source"`
 }
 
 // AdminReleaseSimulateRequest 以某个客户端的身份模拟一次检测。
@@ -437,7 +448,8 @@ func (h *Handler) AdminSimulateRelease(c *gin.Context) {
 //
 // 与保存走同一条渲染与净化，控制台的预览就是保存后客户端拿到的 HTML。
 func (h *Handler) AdminPreviewReleaseNotes(c *gin.Context) {
-	if _, ok := resolveAppID(c, h.app); !ok || !h.releaseReady(c) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.releaseReady(c) {
 		return
 	}
 	var req AdminReleaseNotesPreviewRequest
@@ -445,12 +457,49 @@ func (h *Handler) AdminPreviewReleaseNotes(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	preview, err := h.release.PreviewReleaseNotes(req.Format, req.Markdown, req.Notes)
+	preview, err := h.release.PreviewReleaseNotes(c.Request.Context(), appID, req.Format, req.Markdown, req.Notes, req.ToolChanges)
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
 	response.Success(c, http.StatusOK, "获取成功", preview)
+}
+
+// AdminGetToolCatalog GET /api/admin/apps/:appkey/releases/tool-catalog
+//
+// 应用的工具目录：控制台选择工具用，保存工具变更时按它校验 toolId。还没推送过时 tools 为空。
+func (h *Handler) AdminGetToolCatalog(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.releaseReady(c) {
+		return
+	}
+	catalog, err := h.release.ToolCatalog(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "获取成功", catalog)
+}
+
+// AdminSaveToolCatalog PUT /api/admin/apps/:appkey/releases/tool-catalog
+//
+// 整份替换工具目录。由应用仓库的 CI 从源码推送（见 docs/releases.md「工具变更」）。
+func (h *Handler) AdminSaveToolCatalog(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.releaseReady(c) {
+		return
+	}
+	var req AdminToolCatalogSaveRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	catalog, err := h.release.SaveToolCatalog(c.Request.Context(), appID, req.Tools, req.Source, currentAdminID(c))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "保存成功", catalog)
 }
 
 // AdminUploadReleaseAsset POST /api/admin/apps/:appkey/releases/assets（multipart，file 字段）

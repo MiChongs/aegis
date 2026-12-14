@@ -299,6 +299,17 @@ func (s *ReleaseService) prepareRelease(ctx context.Context, mutation appdomain.
 	if len([]rune(item.Title)) > 120 {
 		return nil, apperrors.New(40045, http.StatusBadRequest, "版本标题不超过 120 个字符")
 	}
+	// 工具变更先定下来：说明正文末尾的「工具更新」一节由它生成
+	if mutation.ToolChanges != nil {
+		changes, err := s.resolveReleaseToolChanges(ctx, mutation.AppID, mutation.ToolChanges)
+		if err != nil {
+			return nil, err
+		}
+		item.ToolChanges = changes
+	}
+	if item.ToolChanges == nil {
+		item.ToolChanges = []appdomain.ReleaseToolChange{}
+	}
 	if err := applyReleaseNotes(&item, mutation); err != nil {
 		return nil, err
 	}
@@ -907,7 +918,10 @@ func (s *ReleaseService) publishEvent(ctx context.Context, rel *appdomain.Releas
 	}
 }
 
+// decorate 管理端视图：补实际状态与下载地址。Notes 只留作者正文，生成的「工具更新」一节去掉 ——
+// 控制台的富文本编辑器会把注释标记丢掉，带着那一节回存就会叠两遍；工具变更另在 ToolChanges 里给出。
 func (s *ReleaseService) decorate(ctx context.Context, rel *appdomain.Release, baseURL string, now time.Time) {
+	rel.Notes = stripReleaseToolSection(rel.Notes)
 	rel.EffectiveStatus = rel.Status
 	if rel.IsLive(now) {
 		rel.EffectiveStatus = appdomain.ReleaseStatusPublished

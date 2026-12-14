@@ -23,13 +23,13 @@ COALESCE(c.code, ''), COALESCE(c.name, ''), COALESCE(c.level, ''), COALESCE(c.co
 v.publish_at, COALESCE(v.published_at, CASE WHEN v.status = 'published' THEN v.created_at END),
 v.download_count, v.created_by, v.created_at, v.updated_at,
 COALESCE(v.download_url, ''), v.file_size, COALESCE(v.file_hash, ''),
-v.notes_format, v.notes_markdown`
+v.notes_format, v.notes_markdown, COALESCE(v.tool_changes, '[]'::jsonb)`
 
 const releaseFrom = ` FROM app_versions v LEFT JOIN app_version_channels c ON c.id = v.channel_id`
 
 func scanRelease(row interface{ Scan(dest ...any) error }) (*appdomain.Release, error) {
 	var item appdomain.Release
-	var targetingRaw []byte
+	var targetingRaw, toolChangesRaw []byte
 	var channelID *int64
 	var channelCode, channelName, channelLevel, channelColor string
 	var legacyURL, legacyHash string
@@ -41,10 +41,14 @@ func scanRelease(row interface{ Scan(dest ...any) error }) (*appdomain.Release, 
 		&item.PublishAt, &item.PublishedAt,
 		&item.DownloadCount, &item.CreatedBy, &item.CreatedAt, &item.UpdatedAt,
 		&legacyURL, &legacySize, &legacyHash,
-		&item.NotesFormat, &item.NotesMarkdown); err != nil {
+		&item.NotesFormat, &item.NotesMarkdown, &toolChangesRaw); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(targetingRaw, &item.Targeting)
+	_ = json.Unmarshal(toolChangesRaw, &item.ToolChanges)
+	if item.ToolChanges == nil {
+		item.ToolChanges = []appdomain.ReleaseToolChange{}
+	}
 	if channelID != nil {
 		item.Channel = &appdomain.ReleaseChannelRef{ID: *channelID, Code: channelCode, Name: channelName, Level: channelLevel, Color: channelColor}
 	}
@@ -183,6 +187,7 @@ WHERE appid = $1 AND platform = $2 AND version_code = $3 AND id <> $4 AND status
 // 主下载地址同步写回 download_url / file_size / file_hash，旧检测接口读到的仍是最新的包。
 func (r *Repository) SaveRelease(ctx context.Context, item appdomain.Release, assets []appdomain.ReleaseAssetInput) (int64, error) {
 	targeting, _ := json.Marshal(item.Targeting)
+	toolChanges := releaseToolChangesJSON(item.ToolChanges)
 	var channelID *int64
 	if item.Channel != nil {
 		channelID = &item.Channel.ID
@@ -202,12 +207,12 @@ func (r *Repository) SaveRelease(ctx context.Context, item appdomain.Release, as
 channel_id = $3, version = $4, version_code = $5, title = $6, release_notes = $7, notes_summary = $8::text, description = $8::text,
 platform = $9, min_os_version = $10, update_type = $11::text, force_update = $11::text = 'force', min_supported_code = $12,
 status = $13, visibility = $14, targeting = $15, rollout_pct = $16, publish_at = $17, published_at = $18,
-notes_format = $19, notes_markdown = $20, updated_at = NOW()
+notes_format = $19, notes_markdown = $20, tool_changes = $21, updated_at = NOW()
 WHERE appid = $1 AND id = $2`,
 			item.AppID, id, channelID, item.Version, item.VersionCode, item.Title, item.Notes, item.Summary,
 			item.Platform, item.MinOSVersion, item.UpdateType, item.MinSupportedCode,
 			item.Status, item.Visibility, targeting, item.RolloutPct, item.PublishAt, item.PublishedAt,
-			item.NotesFormat, item.NotesMarkdown)
+			item.NotesFormat, item.NotesMarkdown, toolChanges)
 		if err == nil && tag.RowsAffected() == 0 {
 			return 0, pgx.ErrNoRows
 		}
@@ -238,15 +243,60 @@ func insertRelease(ctx context.Context, tx pgx.Tx, item appdomain.Release, creat
 	err := tx.QueryRow(ctx, `INSERT INTO app_versions
 (appid, channel_id, version, version_code, title, release_notes, notes_summary, description, platform, min_os_version,
  update_type, force_update, min_supported_code, status, visibility, targeting, rollout_pct, publish_at, published_at, created_by,
- notes_format, notes_markdown, created_at, updated_at)
+ notes_format, notes_markdown, created_at, updated_at, tool_changes)
 VALUES ($1, $2, $3, $4, $5, $6, $7::text, $7::text, $8, $9, $10::text, $10::text = 'force', $11, $12, $13, $14, $15, $16, $17, $18,
- $19, $20, COALESCE($21::timestamptz, NOW()), NOW())
+ $19, $20, COALESCE($21::timestamptz, NOW()), NOW(), $22)
 RETURNING id`,
 		item.AppID, channelID, item.Version, item.VersionCode, item.Title, item.Notes, item.Summary, item.Platform, item.MinOSVersion,
 		item.UpdateType, item.MinSupportedCode, item.Status, item.Visibility, targeting, item.RolloutPct, item.PublishAt, item.PublishedAt, item.CreatedBy,
-		item.NotesFormat, item.NotesMarkdown, createdAt,
+		item.NotesFormat, item.NotesMarkdown, createdAt, releaseToolChangesJSON(item.ToolChanges),
 	).Scan(&id)
 	return id, err
+}
+
+// releaseToolChangesJSON 工具变更写库用的 JSON；nil 写成空数组，列上不出现 null。
+func releaseToolChangesJSON(changes []appdomain.ReleaseToolChange) []byte {
+	if changes == nil {
+		changes = []appdomain.ReleaseToolChange{}
+	}
+	raw, _ := json.Marshal(changes)
+	return raw
+}
+
+// GetToolCatalog 读取应用的工具目录；还没推送过时返回 nil。
+func (r *Repository) GetToolCatalog(ctx context.Context, appID int64) (*appdomain.ToolCatalog, error) {
+	var raw []byte
+	catalog := appdomain.ToolCatalog{}
+	var syncedAt time.Time
+	err := r.pool.QueryRow(ctx, `SELECT tools, source, synced_at, synced_by FROM app_tool_catalogs WHERE appid = $1`, appID).
+		Scan(&raw, &catalog.Source, &syncedAt, &catalog.SyncedBy)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &catalog.Tools); err != nil {
+		return nil, fmt.Errorf("decode tool catalog: %w", err)
+	}
+	if catalog.Tools == nil {
+		catalog.Tools = []appdomain.ToolCatalogEntry{}
+	}
+	catalog.SyncedAt = &syncedAt
+	return &catalog, nil
+}
+
+// SaveToolCatalog 整份替换应用的工具目录。
+func (r *Repository) SaveToolCatalog(ctx context.Context, appID int64, tools []appdomain.ToolCatalogEntry, source string, syncedBy *int64) error {
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		return err
+	}
+	_, err = r.pool.Exec(ctx, `INSERT INTO app_tool_catalogs (appid, tools, source, synced_at, synced_by)
+VALUES ($1, $2, $3, NOW(), $4)
+ON CONFLICT (appid) DO UPDATE SET tools = EXCLUDED.tools, source = EXCLUDED.source, synced_at = NOW(), synced_by = EXCLUDED.synced_by`,
+		appID, raw, source, syncedBy)
+	return err
 }
 
 // ReleaseImportRow 导入的一个历史版本：已校验好的版本（状态与 PublishedAt 已定）与它的安装包。

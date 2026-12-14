@@ -347,6 +347,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/import"):                                                       AdminReleaseImportRequest{},              // AdminImportReleases
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/notes/preview"):                                                AdminReleaseNotesPreviewRequest{},        // AdminPreviewReleaseNotes
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/simulate"):                                                     AdminReleaseSimulateRequest{},            // AdminSimulateRelease
+		routeKey("PUT", "/api/admin/apps/{appkey}/releases/tool-catalog"):                                                  AdminToolCatalogSaveRequest{},            // AdminSaveToolCatalog
 		routeKey("PUT", "/api/admin/apps/{appkey}/releases/{rid}"):                                                         AdminReleaseSaveRequest{},                // AdminUpdateRelease
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/{rid}/publish"):                                                AdminReleasePublishRequest{},             // AdminPublishRelease
 		routeKey("PUT", "/api/admin/apps/{appkey}/releases/{rid}/rollout"):                                                 AdminReleaseRolloutRequest{},             // AdminSetReleaseRollout

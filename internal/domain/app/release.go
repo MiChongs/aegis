@@ -102,6 +102,43 @@ type ReleaseAsset struct {
 	DownloadCount int64  `json:"downloadCount"`
 }
 
+// 工具变更的类型：新上架 / 功能更新 / 问题修复。
+const (
+	ReleaseToolChangeNew      = "new"
+	ReleaseToolChangeImproved = "improved"
+	ReleaseToolChangeFixed    = "fixed"
+)
+
+var ValidReleaseToolChangeTypes = map[string]struct{}{
+	ReleaseToolChangeNew: {}, ReleaseToolChangeImproved: {}, ReleaseToolChangeFixed: {},
+}
+
+// ReleaseToolChange 这一版里一个工具的变更。客户端按 ToolID 点亮工具角标、列出更新日志；
+// 说明正文末尾的「工具更新」一节由全部 ToolChange 生成。
+type ReleaseToolChange struct {
+	ToolID string `json:"toolId"`
+	// Title 保存时从工具目录取的名称快照；生成说明正文时用它，工具日后改名不影响已发布的说明
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	// Notes 一条一个变更点；可以为空，客户端退回工具自己的描述
+	Notes []string `json:"notes"`
+}
+
+// ToolCatalogEntry 工具目录里的一个工具。
+type ToolCatalogEntry struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Category string `json:"category,omitempty"`
+}
+
+// ToolCatalog 一个应用的工具目录，由应用仓库的 CI 从源码推送。
+type ToolCatalog struct {
+	Tools    []ToolCatalogEntry `json:"tools"`
+	Source   string             `json:"source,omitempty"`
+	SyncedAt *time.Time         `json:"syncedAt,omitempty"`
+	SyncedBy *int64             `json:"syncedBy,omitempty"`
+}
+
 // ReleaseChannelRef 版本所在渠道的摘要。
 type ReleaseChannelRef struct {
 	ID    int64  `json:"id"`
@@ -122,10 +159,12 @@ type Release struct {
 	NotesFormat      string `json:"notesFormat"`
 	NotesMarkdown    string `json:"notesMarkdown,omitempty"`
 	Summary          string `json:"summary,omitempty"`
-	Platform         string `json:"platform"`
-	MinOSVersion     string `json:"minOsVersion,omitempty"`
-	UpdateType       string `json:"updateType"`
-	MinSupportedCode int64  `json:"minSupportedCode"`
+	// ToolChanges 按工具的变更；NotesMarkdown 只是作者写的原文，不含由它生成的「工具更新」一节
+	ToolChanges      []ReleaseToolChange `json:"toolChanges"`
+	Platform         string              `json:"platform"`
+	MinOSVersion     string              `json:"minOsVersion,omitempty"`
+	UpdateType       string              `json:"updateType"`
+	MinSupportedCode int64               `json:"minSupportedCode"`
 	Status           string `json:"status"`
 	// EffectiveStatus 计入定时发布之后的实际状态：到点的 scheduled 即 published
 	EffectiveStatus string             `json:"effectiveStatus"`
@@ -162,14 +201,16 @@ type PublicRelease struct {
 	Title         string             `json:"title,omitempty"`
 	Notes         string             `json:"notes"`
 	NotesFormat   string             `json:"notesFormat"`
-	NotesMarkdown string             `json:"notesMarkdown,omitempty"`
-	Summary       string             `json:"summary,omitempty"`
-	Platform      string             `json:"platform"`
-	MinOSVersion  string             `json:"minOsVersion,omitempty"`
-	UpdateType    string             `json:"updateType"`
-	Channel       *ReleaseChannelRef `json:"channel,omitempty"`
-	Assets        []ReleaseAsset     `json:"assets"`
-	PublishedAt   *time.Time         `json:"publishedAt,omitempty"`
+	// NotesMarkdown 与 Notes 都已含由 ToolChanges 生成的「工具更新」一节
+	NotesMarkdown string              `json:"notesMarkdown,omitempty"`
+	Summary       string              `json:"summary,omitempty"`
+	ToolChanges   []ReleaseToolChange `json:"toolChanges"`
+	Platform      string              `json:"platform"`
+	MinOSVersion  string              `json:"minOsVersion,omitempty"`
+	UpdateType    string              `json:"updateType"`
+	Channel       *ReleaseChannelRef  `json:"channel,omitempty"`
+	Assets        []ReleaseAsset      `json:"assets"`
+	PublishedAt   *time.Time          `json:"publishedAt,omitempty"`
 }
 
 // ReleaseAssetInput 保存版本时提交的安装包。整组替换：提交的就是最终集合。
@@ -194,6 +235,8 @@ type ReleaseMutation struct {
 	Notes            *string
 	NotesFormat      *string
 	NotesMarkdown    *string
+	// ToolChanges 为 nil 表示不修改；空切片表示清空
+	ToolChanges      []ReleaseToolChange
 	Platform         *string
 	MinOSVersion     *string
 	UpdateType       *string
@@ -268,9 +311,10 @@ type ReleaseChangelogEntry struct {
 	Summary       string     `json:"summary,omitempty"`
 	Notes         string     `json:"notes"`
 	NotesFormat   string     `json:"notesFormat"`
-	NotesMarkdown string     `json:"notesMarkdown,omitempty"`
-	UpdateType    string     `json:"updateType"`
-	PublishedAt   *time.Time `json:"publishedAt,omitempty"`
+	NotesMarkdown string              `json:"notesMarkdown,omitempty"`
+	ToolChanges   []ReleaseToolChange `json:"toolChanges"`
+	UpdateType    string              `json:"updateType"`
+	PublishedAt   *time.Time          `json:"publishedAt,omitempty"`
 }
 
 // ReleaseCheckResult 检测结果。没有更新时 HasUpdate=false，其余字段为空。

@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"html"
 	"net/http"
 	"regexp"
@@ -84,12 +85,13 @@ func releaseNotesFormatOf(format string) string {
 	return appdomain.ReleaseNotesHTML
 }
 
-// releaseNotesMarkdownOf 只有 markdown 格式才带原文出去；html 格式下即便库里残留了原文也不发。
+// releaseNotesMarkdownOf 发给客户端的 Markdown：作者原文接上由工具变更生成的「工具更新」一节。
+// 只有 markdown 格式才带原文出去；html 格式下即便库里残留了原文也不发（那一节已含在 Notes 里）。
 func releaseNotesMarkdownOf(rel *appdomain.Release) string {
 	if releaseNotesFormatOf(rel.NotesFormat) != appdomain.ReleaseNotesMarkdown {
 		return ""
 	}
-	return rel.NotesMarkdown
+	return joinReleaseMarkdown(rel.NotesMarkdown, releaseToolChangesMarkdown(rel.ToolChanges))
 }
 
 // applyReleaseNotes 把一次保存里的说明字段合进版本。
@@ -97,6 +99,8 @@ func releaseNotesMarkdownOf(rel *appdomain.Release) string {
 //   - 指定了 notesFormat 就按它；没指定但只交了 notesMarkdown，按 markdown；都没有则沿用原格式。
 //   - markdown 格式每次保存都从原文重新渲染：白名单收紧或放宽之后，下一次保存就按新规则出 HTML。
 //   - html 格式清掉 Markdown 原文，免得客户端拿到一份和正文对不上的过期原文。
+//   - Notes 是作者正文加上由 item.ToolChanges 生成的「工具更新」一节；NotesMarkdown 只存作者原文，
+//     控制台编辑的就是它。调用前 item.ToolChanges 要先定下来。
 func applyReleaseNotes(item *appdomain.Release, mutation appdomain.ReleaseMutation) error {
 	switch {
 	case mutation.NotesFormat != nil:
@@ -121,7 +125,9 @@ func applyReleaseNotes(item *appdomain.Release, mutation appdomain.ReleaseMutati
 		item.Notes = renderReleaseMarkdown(item.NotesMarkdown)
 	} else {
 		if mutation.Notes != nil {
-			item.Notes = sanitizeRichText(*mutation.Notes)
+			item.Notes = sanitizeRichText(stripReleaseToolSection(*mutation.Notes))
+		} else {
+			item.Notes = stripReleaseToolSection(item.Notes)
 		}
 		item.NotesMarkdown = ""
 	}
@@ -129,8 +135,31 @@ func applyReleaseNotes(item *appdomain.Release, mutation appdomain.ReleaseMutati
 		item.Notes = ""
 		item.NotesMarkdown = ""
 	}
+	if generated := releaseToolChangesMarkdown(item.ToolChanges); generated != "" {
+		item.Notes += releaseToolSectionStart + renderReleaseMarkdown(generated) + releaseToolSectionEnd
+	}
 	item.Summary = releaseSummary(item.Notes)
 	return nil
+}
+
+// html 格式下生成的「工具更新」一节夹在这对注释之间存进 release_notes。再次保存时先按注释把旧的一节去掉，
+// 再按新的工具变更重新生成，富文本编辑器交回来的正文里即使还带着旧的一节也不会叠两遍。
+// 净化器不留注释，所以这对标记在 sanitizeRichText 之后拼接。
+const (
+	releaseToolSectionStart = "<!--aegis:tool-changes-->"
+	releaseToolSectionEnd   = "<!--/aegis:tool-changes-->"
+)
+
+func stripReleaseToolSection(notes string) string {
+	start := strings.Index(notes, releaseToolSectionStart)
+	if start < 0 {
+		return notes
+	}
+	end := strings.Index(notes[start:], releaseToolSectionEnd)
+	if end < 0 {
+		return notes[:start]
+	}
+	return notes[:start] + notes[start+end+len(releaseToolSectionEnd):]
 }
 
 // ReleaseNotesPreview 控制台编辑时的预览：与保存走同一条渲染与净化，所见即所存。
@@ -141,12 +170,16 @@ type ReleaseNotesPreview struct {
 }
 
 // PreviewReleaseNotes 不落库，只返回保存后会得到的 HTML 与摘要。
-func (s *ReleaseService) PreviewReleaseNotes(format string, markdown string, notes string) (*ReleaseNotesPreview, error) {
+func (s *ReleaseService) PreviewReleaseNotes(ctx context.Context, appID int64, format string, markdown string, notes string, toolChanges []appdomain.ReleaseToolChange) (*ReleaseNotesPreview, error) {
 	parsed, err := parseReleaseNotesFormat(format)
 	if err != nil {
 		return nil, err
 	}
-	item := appdomain.Release{}
+	changes, err := s.resolveReleaseToolChanges(ctx, appID, toolChanges)
+	if err != nil {
+		return nil, err
+	}
+	item := appdomain.Release{ToolChanges: changes}
 	mutation := appdomain.ReleaseMutation{NotesFormat: &parsed}
 	if parsed == appdomain.ReleaseNotesMarkdown {
 		mutation.NotesMarkdown = &markdown

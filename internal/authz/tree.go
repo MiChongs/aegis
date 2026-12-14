@@ -600,6 +600,8 @@ func permissionTree() []PermissionNode {
 					rt(mPost, pApp+"/releases/import"),
 				), danger()),
 				act("version:release:delete", "删除", LegacyVersionWrite, routes(under(mDelete, pApp+"/releases"))),
+				// 工具目录由应用仓库的 CI 推送，单独一档，CI 用的密钥只给这一项
+				act("version:release:catalog", "同步工具目录", LegacyVersionWrite, routes(rt(mPut, pApp+"/releases/tool-catalog"))),
 				act("version:release:write", "编辑", LegacyVersionWrite, routes(under(mWrite, pApp+"/releases"))),
 			),
 			menu("version.control", "版本管控", "shield-check", ScopeAppOnly,

@@ -390,6 +390,7 @@ GET	/api/admin/apps/:appkey/releases	AdminListReleases
 GET	/api/admin/apps/:appkey/releases/:rid	AdminGetRelease
 GET	/api/admin/apps/:appkey/releases/:rid/stats	AdminReleaseStats
 GET	/api/admin/apps/:appkey/releases/overview	AdminReleaseOverview
+GET	/api/admin/apps/:appkey/releases/tool-catalog	AdminGetToolCatalog
 GET	/api/admin/apps/:appkey/reports/active	ReportActive
 GET	/api/admin/apps/:appkey/reports/activity	ReportActivity
 GET	/api/admin/apps/:appkey/reports/channel	ReportChannel
@@ -1852,6 +1853,7 @@ PUT	/api/admin/apps/:appkey/register-ip/lists/:id	AdminUpdateRegisterIPList
 PUT	/api/admin/apps/:appkey/register-ip/policy	AdminUpdateRegisterIPPolicy
 PUT	/api/admin/apps/:appkey/releases/:rid	AdminUpdateRelease
 PUT	/api/admin/apps/:appkey/releases/:rid/rollout	AdminSetReleaseRollout
+PUT	/api/admin/apps/:appkey/releases/tool-catalog	AdminSaveToolCatalog
 PUT	/api/admin/apps/:appkey/rewarded-ads/config	AdminSaveRewardedAdConfig
 PUT	/api/admin/apps/:appkey/signin-reward	UpdateAdminAppSignInReward
 PUT	/api/admin/apps/:appkey/users/:userId/account	AdminRenameAppUser
