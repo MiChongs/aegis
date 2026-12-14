@@ -14,10 +14,11 @@ import (
 
 // Worker 侧的后台任务租约名（规则见 cluster_wiring.go 顶部）。
 const (
-	leaseGeoAnalytics = "geo.analytics" // 小时聚合与每日分区维护：幂等，但只需全集群跑一份
-	leaseTicketSLA    = "ticket.sla"    // SLA 巡检：条件更新防重，但告警投递只该有一个实例在扫
-	leaseTicketQueue  = "ticket.queue"  // 排队自动派单：比较交换防重，但多个实例同时派会把负载算偏
-	leaseIPBanCleanup = "ipban.cleanup" // 过期封禁清理
+	leaseGeoAnalytics = "geo.analytics"  // 小时聚合与每日分区维护：幂等，但只需全集群跑一份
+	leaseTicketSLA    = "ticket.sla"     // SLA 巡检：条件更新防重，但告警投递只该有一个实例在扫
+	leaseTicketQueue  = "ticket.queue"   // 排队自动派单：比较交换防重，但多个实例同时派会把负载算偏
+	leaseTicketPend   = "ticket.pending" // 等待中自动关闭：条件更新防重，但关闭通知只该有一个实例发
+	leaseIPBanCleanup = "ipban.cleanup"  // 过期封禁清理
 )
 
 // workerGate 返回 name 的租约判定。没有集群句柄时恒为 true。
@@ -38,7 +39,7 @@ func (w *WorkerApp) workerGate(name string) func() bool {
 
 // attachCluster 在 Elector.Start 之前登记全部租约名，第一轮就能抢到。
 func (w *WorkerApp) attachCluster() {
-	for _, name := range []string{leaseAutoSign, leaseGeoAnalytics, leaseTicketSLA, leaseTicketQueue, leaseIPBanCleanup} {
+	for _, name := range []string{leaseAutoSign, leaseGeoAnalytics, leaseTicketSLA, leaseTicketQueue, leaseTicketPend, leaseIPBanCleanup} {
 		w.workerGate(name)
 	}
 }

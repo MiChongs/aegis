@@ -618,6 +618,49 @@ func (r *Repository) UpdateTicketStatus(ctx context.Context, id int64, status st
 	return err
 }
 
+// ListPendingExpired 等待提单人回复已到期的意见反馈：等待中、最后一条对外消息是处理人发的、
+// 从 pending_since 起等过了 before。公开提议不在内（它们按投票流程结束）。老的在前，最多 limit 条。
+func (r *Repository) ListPendingExpired(ctx context.Context, before time.Time, limit int) ([]int64, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT t.id FROM tickets t
+		WHERE t.status = 'pending' AND t.kind = 'feedback'
+		  AND t.pending_since IS NOT NULL AND t.pending_since < $1
+		  AND t.last_message_role = 'agent'
+		  AND NOT EXISTS (SELECT 1 FROM feedback_proposals p WHERE p.ticket_id = t.id)
+		ORDER BY t.pending_since ASC
+		LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// ClosePendingExpired 把一条到期的等待中反馈关闭。条件在同一条 UPDATE 里再判一次：
+// 提单人恰好在这之前回复（状态已回到处理中）或处理人刚又回复（pending_since 刷新）时不关。返回是否关闭。
+func (r *Repository) ClosePendingExpired(ctx context.Context, id int64, before time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE tickets
+		SET status = 'closed',
+		    closed_at = NOW(),
+		    sla_state = CASE WHEN sla_state <> 'breached' THEN 'met' ELSE sla_state END,
+		    locked = TRUE,
+		    updated_at = NOW()
+		WHERE id = $1 AND status = 'pending' AND pending_since < $2 AND last_message_role = 'agent'`, id, before)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // UpdateTicketSLAWindow 重开或改优先级后重算 SLA 时限。
 func (r *Repository) UpdateTicketSLAWindow(ctx context.Context, id int64, policyID *int64, firstResponseDue, resolveDue *time.Time) error {
 	_, err := r.pool.Exec(ctx,

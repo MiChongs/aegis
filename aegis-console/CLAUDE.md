@@ -1695,7 +1695,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 
 **状态共七个、全是三个字**（工单与反馈同一套，标签 / 徽标变体 / 色点在 `tickets/ticket-shared.tsx`）：
 进行中 `open` 待受理、`processing` 处理中、`pending` 等待中；`resolved` 已解决；终态 `rejected` 不采纳、`closed` 已关闭、`cancelled` 已撤销
-（终态不可回复、不计时效，`isFinalStatus`）。「已有结论」= 已解决 + 终态（`isTerminalStatus`），从已有结论改回进行中算重开。
+（终态不可回复、不计时效，`isFinalStatus`）。意见反馈在等待中、客服回复后对方 3 天没有回复时由服务端自动关闭（docs/app-integration.md「等待中自动关闭」），时间线里是一条操作人为「等待超时」的系统事件。「已有结论」= 已解决 + 终态（`isTerminalStatus`），从已有结论改回进行中算重开。
 统计接口的 `closed` 是已关闭 + 已撤销，`rejected` 单独给；收件箱视图里「不采纳」「已关闭」分开两个页签。
 改为「不采纳」与「关闭」都先弹确认（属性胶囊、操作菜单、批量条三处一致），不采纳带选填理由 `reason`，后端会通知对方。
 控制台不提供改为「已撤销」的入口（撤销是对方的动作）。

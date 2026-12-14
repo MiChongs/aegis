@@ -368,6 +368,10 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 		SafeGo(w.Logger, w.CrashLog, "worker.ticket_queue", true, func() {
 			w.runTicketQueueLoop(ctx)
 		})
+		// 等待中自动关闭：处理人回复后提单人逾期没有回复的意见反馈
+		SafeGo(w.Logger, w.CrashLog, "worker.ticket_pending", true, func() {
+			w.runTicketPendingLoop(ctx)
+		})
 	}
 
 	// 同步 IP 封禁到 Redis 并启动定时清理
@@ -623,6 +627,36 @@ func (w *WorkerApp) runTicketQueueLoop(ctx context.Context) {
 	run()
 
 	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			run()
+		}
+	}
+}
+
+// runTicketPendingLoop 每 10 分钟关闭一批等待提单人回复已到期的意见反馈（期限见 service.PendingAutoCloseAfter）。
+func (w *WorkerApp) runTicketPendingLoop(ctx context.Context) {
+	gate := w.workerGate(leaseTicketPend)
+	run := func() {
+		if !gate() {
+			return
+		}
+		closed, err := w.Tickets.RunPendingAutoClose(ctx, 200)
+		if err != nil {
+			w.Logger.Warn("ticket pending auto close failed", zap.Error(err))
+			return
+		}
+		if closed > 0 {
+			w.Logger.Info("ticket pending auto closed", zap.Int("count", closed))
+		}
+	}
+	run()
+
+	tick := time.NewTicker(10 * time.Minute)
 	defer tick.Stop()
 	for {
 		select {
