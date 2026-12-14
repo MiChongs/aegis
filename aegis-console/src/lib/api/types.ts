@@ -1524,10 +1524,24 @@ export type ReleaseFunnel = {
   dismissed: number;
 };
 
+/** 安装问题明细的一组聚合（服务端 docs/releases.md「安装问题明细」）。 */
+export type ReleaseInstallIssue = {
+  event: "failed" | "install_issue";
+  method: "session" | "system" | "chooser" | "download";
+  stage: string;
+  status: number;
+  message: string;
+  sdk: number;
+  brand: string;
+  count: number;
+};
+
 export type ReleaseStats = {
   releaseId: number;
   total: ReleaseFunnel;
   daily: Array<ReleaseFunnel & { day: string }>;
+  /** 近 14 天，按次数从多到少，最多 50 组；旧服务端没有这一项。 */
+  issues?: ReleaseInstallIssue[];
 };
 
 export type ReleaseOverview = {

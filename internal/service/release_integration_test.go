@@ -114,15 +114,40 @@ func TestReleaseCenterIntegration(t *testing.T) {
 		t.Fatalf("history should list the new and the legacy release: %+v %v", history, err)
 	}
 
-	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventDownloaded, result.Asset.ID, client); err != nil {
+	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventDownloaded, result.Asset.ID, client, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventInstalled, 0, client); err != nil {
+	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventInstalled, 0, client, nil); err != nil {
 		t.Fatal(err)
 	}
 	stats, err := svc.Stats(ctx, appID, created.ID)
 	if err != nil || stats.Total.Offered != 1 || stats.Total.Downloaded != 1 || stats.Total.Installed != 1 || len(stats.Daily) != 1 {
 		t.Fatalf("unexpected stats: %+v %v", stats, err)
+	}
+
+	// 安装问题明细：install_issue 只进明细不计漏斗，failed 两边都计；方式、步骤非法时拒绝
+	hidden := &appdomain.ReleaseInstallDetail{Method: "session", Stage: "confirm_hidden", SDK: 36, Brand: " Xiaomi "}
+	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventInstallIssue, 0, client, hidden); err != nil {
+		t.Fatal(err)
+	}
+	blocked := &appdomain.ReleaseInstallDetail{Method: "session", Stage: "session_status", Status: 2, Message: strings.Repeat("长", 200), SDK: 36, Brand: "xiaomi"}
+	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventFailed, 0, client, blocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventInstallIssue, 0, client, nil); err == nil {
+		t.Fatal("install_issue without detail should be rejected")
+	}
+	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventInstallIssue, 0, client, &appdomain.ReleaseInstallDetail{Method: "magic", Stage: "commit"}); err == nil {
+		t.Fatal("unknown install method should be rejected")
+	}
+	stats, err = svc.Stats(ctx, appID, created.ID)
+	if err != nil || stats.Total.Failed != 1 || len(stats.Issues) != 2 {
+		t.Fatalf("unexpected install issues: %+v %v", stats, err)
+	}
+	for _, issue := range stats.Issues {
+		if issue.Brand != "xiaomi" || issue.SDK != 36 || issue.Count != 1 || len([]rune(issue.Message)) > 120 {
+			t.Fatalf("install issue not normalized: %+v", issue)
+		}
 	}
 
 	// Markdown 撰写：原文与渲染出的 HTML 都落库，检测结果与跨版本说明两份都带

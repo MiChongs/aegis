@@ -484,8 +484,38 @@ ON CONFLICT (version_id, day) DO UPDATE SET %[1]s = app_version_daily_stats.%[1]
 	return nil
 }
 
+// RecordReleaseInstallIssue 计一次安装问题明细。调用方负责校验与截断各字段。
+func (r *Repository) RecordReleaseInstallIssue(ctx context.Context, releaseID int64, event string, detail appdomain.ReleaseInstallDetail, day time.Time) error {
+	_, err := r.pool.Exec(ctx, `INSERT INTO app_version_install_issues (version_id, day, event, method, stage, status, message, sdk, brand, count)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+ON CONFLICT (version_id, day, event, method, stage, status, message, sdk, brand)
+DO UPDATE SET count = app_version_install_issues.count + 1`,
+		releaseID, day.Format("2006-01-02"), event, detail.Method, detail.Stage, detail.Status, detail.Message, detail.SDK, detail.Brand)
+	return err
+}
+
+func (r *Repository) releaseInstallIssues(ctx context.Context, releaseID int64, since time.Time) ([]appdomain.ReleaseInstallIssue, error) {
+	rows, err := r.pool.Query(ctx, `SELECT event, method, stage, status, message, sdk, brand, SUM(count) AS total
+FROM app_version_install_issues WHERE version_id = $1 AND day >= $2
+GROUP BY event, method, stage, status, message, sdk, brand
+ORDER BY total DESC, event, method, stage LIMIT 50`, releaseID, since.Format("2006-01-02"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	issues := []appdomain.ReleaseInstallIssue{}
+	for rows.Next() {
+		var item appdomain.ReleaseInstallIssue
+		if err := rows.Scan(&item.Event, &item.Method, &item.Stage, &item.Status, &item.Message, &item.SDK, &item.Brand, &item.Count); err != nil {
+			return nil, err
+		}
+		issues = append(issues, item)
+	}
+	return issues, rows.Err()
+}
+
 func (r *Repository) ReleaseStats(ctx context.Context, releaseID int64, since time.Time) (*appdomain.ReleaseStats, error) {
-	stats := &appdomain.ReleaseStats{ReleaseID: releaseID, Daily: []appdomain.ReleaseDailyStat{}}
+	stats := &appdomain.ReleaseStats{ReleaseID: releaseID, Daily: []appdomain.ReleaseDailyStat{}, Issues: []appdomain.ReleaseInstallIssue{}}
 	if err := r.pool.QueryRow(ctx, `SELECT COALESCE(SUM(offered),0), COALESCE(SUM(downloaded),0), COALESCE(SUM(installed),0), COALESCE(SUM(failed),0), COALESCE(SUM(dismissed),0)
 FROM app_version_daily_stats WHERE version_id = $1`, releaseID).Scan(
 		&stats.Total.Offered, &stats.Total.Downloaded, &stats.Total.Installed, &stats.Total.Failed, &stats.Total.Dismissed); err != nil {
@@ -504,7 +534,15 @@ FROM app_version_daily_stats WHERE version_id = $1 AND day >= $2 ORDER BY day`, 
 		}
 		stats.Daily = append(stats.Daily, day)
 	}
-	return stats, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	issues, err := r.releaseInstallIssues(ctx, releaseID, since)
+	if err != nil {
+		return nil, err
+	}
+	stats.Issues = issues
+	return stats, nil
 }
 
 // ReleaseOverviewCounts 各状态计数与近 14 天漏斗。到点的定时发布计入下发中。

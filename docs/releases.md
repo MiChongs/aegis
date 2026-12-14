@@ -161,7 +161,27 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 {"releaseId": 12, "event": "downloaded", "assetId": 40, "deviceId": "…"}
 ```
 
-`event`：`downloaded`（开始下载）/ `installed`（新版本首次启动）/ `failed`（下载或校验失败）/ `dismissed`（用户跳过此版本）。
+`event`：`downloaded`（开始下载）/ `installed`（新版本首次启动）/ `failed`（下载、校验或安装失败）/ `dismissed`（用户跳过此版本）/
+`install_issue`（安装没有失败、但走了退路，例如确认页没弹出、改交系统安装器；不计漏斗）。
+
+#### 安装问题明细
+
+`failed` 与 `install_issue` 可以附带安装现场 `install`（`install_issue` 必带），按天聚合进 `app_version_install_issues`：
+
+```json
+{"releaseId": 12, "event": "install_issue", "deviceId": "…",
+ "install": {"method": "session", "stage": "confirm_hidden", "status": 0, "message": "", "sdk": 36, "brand": "xiaomi"}}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `method` | `session`（应用内安装会话）/ `system`（系统安装器）/ `chooser`（用户选的安装器应用）/ `download`（下载阶段） |
+| `stage` | `download` 下载 / `verify` 校验 / `commit` 提交安装会话 / `confirm_launch` 打开确认页 / `confirm_hidden` 确认页没有弹出 / `session_status` 系统返回失败状态 / `stalled` 提交后迟迟没有结果 / `system_ui` 打开系统安装器或安装器应用 |
+| `status` | 系统状态码（`PackageInstaller.STATUS_*`）或下载的 HTTP 状态码，没有为 0 |
+| `message` | 系统给的原因文字，截断到 120 字符 |
+| `sdk` / `brand` | 系统版本（API 级别）与厂商（小写） |
+
+`method`、`stage` 不在上表时返回 40045。同一主体同一天同一事件、同一方式与步骤只计一次。管理端 `stats` 的 `issues` 给出近 14 天的明细，按次数从多到少，最多 50 组。
 
 ### 渠道自助加入（需登录）
 
@@ -200,7 +220,7 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 | `POST` | `/releases/{rid}/resume` | 恢复下发 |
 | `POST` | `/releases/{rid}/revoke` | 撤回 |
 | `PUT` | `/releases/{rid}/rollout` | `{rolloutPct}` 调整灰度 |
-| `GET` | `/releases/{rid}/stats` | 漏斗：`{total, daily[]}`，近 14 天 |
+| `GET` | `/releases/{rid}/stats` | 漏斗与安装问题明细：`{total, daily[], issues[]}`，近 14 天 |
 
 新建 / 更新的请求体：
 

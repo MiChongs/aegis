@@ -355,10 +355,43 @@ const (
 	ReleaseEventInstalled  = "installed"
 	ReleaseEventFailed     = "failed"
 	ReleaseEventDismissed  = "dismissed"
+	// ReleaseEventInstallIssue 安装没有失败、但走了退路（确认页没弹出、改交系统安装器等），只进安装问题明细，不计漏斗。
+	ReleaseEventInstallIssue = "install_issue"
 )
 
 var ValidReleaseEvents = map[string]struct{}{
 	ReleaseEventDownloaded: {}, ReleaseEventInstalled: {}, ReleaseEventFailed: {}, ReleaseEventDismissed: {},
+	ReleaseEventInstallIssue: {},
+}
+
+// ReleaseInstallDetail 客户端随 failed / install_issue 附带的安装现场。
+type ReleaseInstallDetail struct {
+	// Method 安装方式：session（应用内安装会话）/ system（系统安装器）/ chooser（用户选的安装器应用）/ download（下载阶段）。
+	Method string `json:"method"`
+	// Stage 停在哪一步，取值见 ValidReleaseInstallStages。
+	Stage string `json:"stage"`
+	// Status 系统给的状态码（PackageInstaller.STATUS_*）或下载的 HTTP 状态码；没有为 0。
+	Status int `json:"status"`
+	// Message 系统给的原因文字，截断到 120 字符。
+	Message string `json:"message"`
+	SDK     int    `json:"sdk"`
+	Brand   string `json:"brand"`
+}
+
+var ValidReleaseInstallMethods = map[string]struct{}{
+	"session": {}, "system": {}, "chooser": {}, "download": {},
+}
+
+var ValidReleaseInstallStages = map[string]struct{}{
+	"download": {}, "verify": {}, "commit": {}, "confirm_launch": {}, "confirm_hidden": {},
+	"session_status": {}, "stalled": {}, "system_ui": {},
+}
+
+// ReleaseInstallIssue 安装问题明细的一组聚合。
+type ReleaseInstallIssue struct {
+	Event string `json:"event"`
+	ReleaseInstallDetail
+	Count int64 `json:"count"`
 }
 
 type ReleaseFunnel struct {
@@ -378,6 +411,8 @@ type ReleaseStats struct {
 	ReleaseID int64              `json:"releaseId"`
 	Total     ReleaseFunnel      `json:"total"`
 	Daily     []ReleaseDailyStat `json:"daily"`
+	// Issues 近 14 天的安装问题明细，按次数从多到少，最多 50 组。
+	Issues []ReleaseInstallIssue `json:"issues"`
 }
 
 // ReleaseOverview 发布中心总览。

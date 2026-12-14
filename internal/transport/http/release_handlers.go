@@ -155,6 +155,8 @@ type AppReleaseEventRequest struct {
 	Event     string `json:"event" binding:"required"`
 	AssetID   int64  `json:"assetId"`
 	DeviceID  string `json:"deviceId"`
+	// Install 安装现场，随 failed 与 install_issue 上报。
+	Install *appdomain.ReleaseInstallDetail `json:"install"`
 }
 
 /* ───────────────────── 管理端 ───────────────────── */
@@ -691,7 +693,7 @@ func (h *Handler) AppReleaseEvent(c *gin.Context) {
 	if session := gatewayReleaseSession(c); session != nil && session.AppID == app.ID {
 		client.UserID = session.UserID
 	}
-	if err := h.release.RecordEvent(c.Request.Context(), app.ID, req.ReleaseID, strings.TrimSpace(req.Event), req.AssetID, client); err != nil {
+	if err := h.release.RecordEvent(c.Request.Context(), app.ID, req.ReleaseID, strings.TrimSpace(req.Event), req.AssetID, client, req.Install); err != nil {
 		h.writeError(c, err)
 		return
 	}

@@ -2816,15 +2816,24 @@ class AegisReleaseApi internal constructor(private val client: AegisClient) {
         )
 
     /**
-     * 更新漏斗上报。[event] 取 `downloaded` / `installed` / `failed` / `dismissed`；
+     * 更新漏斗上报。[event] 取 `downloaded` / `installed` / `failed` / `dismissed` / `install_issue`；
      * 「下发」由服务端在检测时自己计，不必上报。同一设备同一天同一事件只计一次。
+     *
+     * [install] 是安装现场，随 `failed` 与 `install_issue` 上报（`install_issue` 必带），进发布中心的安装问题明细：
+     * `method`（session / system / chooser / download）、`stage`、`status`、`message`、`sdk`、`brand`，见服务端 docs/releases.md。
      */
     @Throws(IOException::class)
     @JvmOverloads
-    fun reportEvent(releaseId: Long, event: String, assetId: Long? = null, deviceId: String? = null): JsonElement =
+    fun reportEvent(
+        releaseId: Long,
+        event: String,
+        assetId: Long? = null,
+        deviceId: String? = null,
+        install: Map<String, Any?>? = null,
+    ): JsonElement =
         client.call(
             "POST", "/releases/events",
-            buildBody("releaseId" to releaseId, "event" to event, "assetId" to assetId, "deviceId" to deviceId),
+            buildBody("releaseId" to releaseId, "event" to event, "assetId" to assetId, "deviceId" to deviceId, "install" to install),
             optionalAuth = true,
         )
 

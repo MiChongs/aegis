@@ -758,9 +758,23 @@ func (s *ReleaseService) History(ctx context.Context, appID int64, client appdom
 }
 
 // RecordEvent 客户端上报漏斗事件。版本必须是该应用下的，否则静默忽略 —— 上报不该成为探测版本存在与否的口子。
-func (s *ReleaseService) RecordEvent(ctx context.Context, appID int64, releaseID int64, event string, assetID int64, client appdomain.ReleaseClient) error {
+//
+// detail 只对 failed 与 install_issue 有意义，其余事件带了也忽略；install_issue 必须带 detail。
+func (s *ReleaseService) RecordEvent(ctx context.Context, appID int64, releaseID int64, event string, assetID int64, client appdomain.ReleaseClient, detail *appdomain.ReleaseInstallDetail) error {
 	if _, ok := appdomain.ValidReleaseEvents[event]; !ok {
-		return apperrors.New(40045, http.StatusBadRequest, "event 只能是 downloaded、installed、failed 或 dismissed")
+		return apperrors.New(40045, http.StatusBadRequest, "event 只能是 downloaded、installed、failed、dismissed 或 install_issue")
+	}
+	if event != appdomain.ReleaseEventFailed && event != appdomain.ReleaseEventInstallIssue {
+		detail = nil
+	}
+	if detail != nil {
+		normalized, err := normalizeInstallDetail(*detail)
+		if err != nil {
+			return err
+		}
+		detail = &normalized
+	} else if event == appdomain.ReleaseEventInstallIssue {
+		return apperrors.New(40045, http.StatusBadRequest, "install_issue 必须附带 install")
 	}
 	candidates, err := s.candidates(ctx, appID)
 	if err != nil {
@@ -773,8 +787,49 @@ func (s *ReleaseService) RecordEvent(ctx context.Context, appID int64, releaseID
 			return err
 		}
 	}
-	s.record(ctx, releaseID, event, assetID, releaseSubject(client))
+	subject := releaseSubject(client)
+	if event != appdomain.ReleaseEventInstallIssue {
+		s.record(ctx, releaseID, event, assetID, subject)
+	}
+	if detail != nil {
+		s.recordInstallIssue(ctx, releaseID, event, *detail, subject)
+	}
 	return nil
+}
+
+const releaseInstallMessageMax = 120
+
+// normalizeInstallDetail 校验安装方式与步骤，截断与归一自由文本，避免明细表的分组无限膨胀。
+func normalizeInstallDetail(detail appdomain.ReleaseInstallDetail) (appdomain.ReleaseInstallDetail, error) {
+	detail.Method = strings.ToLower(strings.TrimSpace(detail.Method))
+	detail.Stage = strings.ToLower(strings.TrimSpace(detail.Stage))
+	if _, ok := appdomain.ValidReleaseInstallMethods[detail.Method]; !ok {
+		return detail, apperrors.New(40045, http.StatusBadRequest, "install.method 只能是 session、system、chooser 或 download")
+	}
+	if _, ok := appdomain.ValidReleaseInstallStages[detail.Stage]; !ok {
+		return detail, apperrors.New(40045, http.StatusBadRequest, "install.stage 取值无效")
+	}
+	detail.Message = truncateRunes(strings.TrimSpace(detail.Message), releaseInstallMessageMax)
+	detail.Brand = truncateRunes(strings.ToLower(strings.TrimSpace(detail.Brand)), 32)
+	if detail.SDK < 0 || detail.SDK > 1000 {
+		detail.SDK = 0
+	}
+	return detail, nil
+}
+
+// recordInstallIssue 计一次安装问题明细；同一主体同一天同一事件、同一步骤只计一次。
+func (s *ReleaseService) recordInstallIssue(ctx context.Context, releaseID int64, event string, detail appdomain.ReleaseInstallDetail, subject string) {
+	day := time.Now().In(s.location)
+	if subject != "" && s.redis != nil {
+		key := fmt.Sprintf("release:issue:%d:%s:%s:%s:%s:%s", releaseID, event, detail.Method, detail.Stage, day.Format("20060102"), subject)
+		fresh, err := s.redis.SetNX(ctx, key, 1, releaseEventDedupeTTL).Result()
+		if err == nil && !fresh {
+			return
+		}
+	}
+	if err := s.pg.RecordReleaseInstallIssue(ctx, releaseID, event, detail, day); err != nil {
+		s.log.Warn("record release install issue failed", zap.Int64("release_id", releaseID), zap.String("stage", detail.Stage), zap.Error(err))
+	}
 }
 
 // Channels 客户端可见的渠道：开放自助加入的，以及他已经在的。
