@@ -387,3 +387,27 @@ WHERE v.appid = $1`, appID).Scan(
 	}
 	return stats, nil
 }
+
+// ListRewardedAdServerOnlyPending 只有平台回调、客户端在 before 之前都没上报的待结算观看（兜底结算用），
+// 老的在前，最多 limit 条。走迁移 000206 的部分索引。
+func (r *Repository) ListRewardedAdServerOnlyPending(ctx context.Context, before time.Time, limit int) ([]rewardedad.ServerOnlyView, error) {
+	rows, err := r.pool.Query(ctx, `SELECT appid, trans_id, scene, placement_id, extra
+FROM app_rewarded_ad_views
+WHERE status = 'pending' AND client_reported_at IS NULL AND server_verified_at IS NOT NULL
+  AND server_verified_at < $1
+ORDER BY server_verified_at ASC
+LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]rewardedad.ServerOnlyView, 0)
+	for rows.Next() {
+		var item rewardedad.ServerOnlyView
+		if err := rows.Scan(&item.AppID, &item.TransID, &item.Scene, &item.PlacementID, &item.Extra); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}

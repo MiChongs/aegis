@@ -201,6 +201,22 @@ func (c *Config) FindScene(key string) (Scene, bool) {
 	return Scene{}, false
 }
 
+// OnlySceneForPlacement 广告位只挂了一个启用场景时返回它；挂了几个（一个广告位给多个场景用）时说不清是哪个，返回 false。
+func (c *Config) OnlySceneForPlacement(placementID string) (Scene, bool) {
+	if c == nil || placementID == "" {
+		return Scene{}, false
+	}
+	var found Scene
+	count := 0
+	for _, scene := range c.Scenes {
+		if scene.Enabled && scene.PlacementID == placementID {
+			found = scene
+			count++
+		}
+	}
+	return found, count == 1
+}
+
 // SceneForPlacement 广告位对应的第一个启用场景。只在 server 模式、客户端没说是哪个场景时兜底用。
 func (c *Config) SceneForPlacement(placementID string) (Scene, bool) {
 	if c == nil || placementID == "" {
@@ -317,7 +333,24 @@ const (
 	SideServer = "server"
 	SideClient = "client"
 	SideAdmin  = "admin"
+	// SideFallback 双方确认模式的兜底：平台回调已经验签到达，客户端过了 ClientReportGrace 仍没上报，
+	// 由 worker 按平台的确认结算。只补场景（客户端没说时取回调 EXTRAINFO 或广告位唯一的场景）。
+	SideFallback = "fallback"
 )
+
+// ServerOnlyView 一条只有平台回调、等不到客户端上报的待结算观看（兜底结算的输入）。
+type ServerOnlyView struct {
+	AppID       int64
+	TransID     string
+	Scene       string
+	PlacementID string
+	Extra       string
+}
+
+// ClientReportGrace 双方确认模式下等客户端上报的时长。超过之后只凭平台回调结算：
+// 有些广告网络在平台已经记下奖励之后，交给 SDK 的却是播放出错（腾讯广告的 5002 素材下载错误）
+// 或在关闭之后才给奖励回调，客户端于是永远不会上报，这次观看就一直挂着。
+const ClientReportGrace = 5 * time.Minute
 
 // RecordInput 一方带来的事实。仓储层据此补齐记录，并在条件满足时同事务发奖。
 type RecordInput struct {
@@ -356,6 +389,8 @@ type SettlePolicy struct {
 	DayStart time.Time
 	// ForceGrant 管理端补发：跳过另一方是否到齐与限额判定。
 	ForceGrant bool
+	// ServerFallback 兜底结算（SideFallback）：平台回调到了就算到齐，限额照常判定。
+	ServerFallback bool
 }
 
 // FindScene 按 key 取场景。
@@ -375,6 +410,9 @@ func (p SettlePolicy) Ready(view *View) bool {
 	}
 	server := view.ServerVerifiedAt != nil
 	client := view.ClientReportedAt != nil
+	if p.ServerFallback {
+		return server
+	}
 	switch p.VerifyMode {
 	case VerifyServer:
 		return server

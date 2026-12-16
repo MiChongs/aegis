@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS idx_app_rewarded_ad_views_server_only;

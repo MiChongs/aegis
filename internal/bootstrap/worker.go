@@ -52,6 +52,8 @@ type WorkerApp struct {
 	GeoAnalytics   *service.GeoAnalyticsService
 	// Tickets 只用于 SLA 巡检（预警 / 超时告警），工单读写走 API 侧
 	Tickets *service.TicketService
+	// RewardedAds 只用于激励广告的兜底结算（只等到平台回调的观看），回调与上报走 API 侧
+	RewardedAds *service.RewardedAdService
 	// Governance 平台治理判定（只读快照）：Worker 侧的发信同样要受治理约束。
 	// 到期结算由 API 侧的循环负责，Worker 只跟着刷新快照。
 	Governance *service.PlatformGovernanceService
@@ -250,6 +252,7 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 		Risk:            workerRisk,
 		GeoAnalytics:    geoAnalyticsService,
 		Tickets:         ticketService,
+		RewardedAds:     service.NewRewardedAdService(log, pg, cfg),
 		Governance:      workerGovernance,
 		Egress:          egressService,
 		EgressGateway:   egressGateway,
@@ -371,6 +374,13 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 		// 等待中自动关闭：处理人回复后提单人逾期没有回复的意见反馈
 		SafeGo(w.Logger, w.CrashLog, "worker.ticket_pending", true, func() {
 			w.runTicketPendingLoop(ctx)
+		})
+	}
+
+	// 激励广告兜底结算：平台已确认、客户端迟迟没上报的观看按平台的确认发奖
+	if w.RewardedAds != nil {
+		SafeGo(w.Logger, w.CrashLog, "worker.rewarded_ad_fallback", true, func() {
+			w.runRewardedAdFallbackLoop(ctx)
 		})
 	}
 
@@ -657,6 +667,36 @@ func (w *WorkerApp) runTicketPendingLoop(ctx context.Context) {
 	run()
 
 	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			run()
+		}
+	}
+}
+
+// runRewardedAdFallbackLoop 每分钟结算一批只等到平台回调的激励广告观看（宽限期见 rewardedad.ClientReportGrace）。
+func (w *WorkerApp) runRewardedAdFallbackLoop(ctx context.Context) {
+	gate := w.workerGate(leaseRewardedAd)
+	run := func() {
+		if !gate() {
+			return
+		}
+		granted, err := w.RewardedAds.RunServerOnlyFallback(ctx, 200)
+		if err != nil {
+			w.Logger.Warn("rewarded ad fallback failed", zap.Error(err))
+			return
+		}
+		if granted > 0 {
+			w.Logger.Info("rewarded ad fallback granted", zap.Int("count", granted))
+		}
+	}
+	run()
+
+	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
 		select {

@@ -52,7 +52,8 @@ func (r *Repository) RecordRewardedAdView(ctx context.Context, input rewardedad.
 		}
 	}()
 
-	if input.Side != rewardedad.SideAdmin {
+	// 管理端补发与兜底结算只处理已有的行，不建新行。
+	if input.Side != rewardedad.SideAdmin && input.Side != rewardedad.SideFallback {
 		if _, err := tx.Exec(ctx, `INSERT INTO app_rewarded_ad_views (appid, user_id, trans_id)
 VALUES ($1, $2, $3) ON CONFLICT (appid, trans_id) DO NOTHING`,
 			input.AppID, nullableInt64(input.UserID), input.TransID); err != nil {
@@ -178,6 +179,11 @@ func mergeRewardedAdFacts(view *rewardedad.View, input rewardedad.RecordInput, n
 			view.Scene = truncateColumn(input.Scene, 64)
 		}
 		view.Operator = truncateColumn(input.Operator, 128)
+	case rewardedad.SideFallback:
+		// 只在客户端没说过场景时补上；客户端说过的以它为准。
+		if view.Scene == "" && input.Scene != "" {
+			view.Scene = truncateColumn(input.Scene, 64)
+		}
 	}
 }
 

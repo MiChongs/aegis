@@ -155,6 +155,9 @@ func TestSceneFromExtra(t *testing.T) {
 		`not json and not query`:              "",
 		`{"aegis_scene":" daily ","other":1}`: "daily",
 		`{"aegisScene":123}`:                  "",
+		// 线上回调的真实形态：JSON 被百分号编码了一遍
+		`%7B%22aegisScene%22%3A%22support%22%2C%22AD_BTD%22%3A%22578955fa_51533399%22%7D`: "support",
+		`%7b%22aegisScene%22%3a%22scene2%22%7d`:                                           "scene2",
 	}
 	for input, want := range cases {
 		if got := SceneFromExtra(input); got != want {

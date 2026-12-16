@@ -486,6 +486,13 @@ func SceneFromExtra(extra string) string {
 	if extra == "" {
 		return ""
 	}
+	// Apex 把 EXTRAINFO 的 JSON 再百分号编码一遍放进回调（`%7B%22aegisScene%22%3A%22support%22…%7D`），
+	// 查询串解码之后仍是编码过的形态：先还原成 JSON 再读，否则场景永远是空的。
+	if strings.HasPrefix(extra, "%7B") || strings.HasPrefix(extra, "%7b") {
+		if decoded, err := url.QueryUnescape(extra); err == nil {
+			extra = strings.TrimSpace(decoded)
+		}
+	}
 	var object map[string]any
 	if err := json.Unmarshal([]byte(extra), &object); err == nil {
 		for _, key := range sceneExtraKeys {
