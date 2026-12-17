@@ -104,6 +104,8 @@ type ProposalStats struct {
 	Public       bool      `json:"public"`
 	// Decided 当前阶段是处理人在提议页直接定的（待做、未通过），不是投票结果
 	Decided bool `json:"decided"`
+	// CommentCount 评论条数（含官方评论）
+	CommentCount int64 `json:"commentCount"`
 }
 
 // NewProposalStats 按票数、工单状态与处理人结论填好阶段。

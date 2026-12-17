@@ -128,6 +128,10 @@ const (
 	EventMessageRetracted = "message_retracted"
 	// EventProposalPhase 处理人在提议页改了新功能提议的阶段
 	EventProposalPhase = "proposal_phase"
+	// EventProposalComment 处理人以官方身份在提议下发了评论
+	EventProposalComment = "proposal_comment"
+	// EventProposalCommentDeleted 处理人删除了提议下的一条评论
+	EventProposalCommentDeleted = "proposal_comment_deleted"
 )
 
 // ValidStatuses 是否为受支持的工单状态。
@@ -280,9 +284,11 @@ type Message struct {
 // Attachment 附件。DownloadURL 为即时换取的带票据代理地址，不落库。
 // TicketID 为 nil 表示已上传但尚未归属工单（提单表单先传附件、建单时回填）。
 type Attachment struct {
-	ID             int64     `json:"id"`
-	TicketID       *int64    `json:"ticketId,omitempty"`
-	MessageID      *int64    `json:"messageId,omitempty"`
+	ID        int64  `json:"id"`
+	TicketID  *int64 `json:"ticketId,omitempty"`
+	MessageID *int64 `json:"messageId,omitempty"`
+	// CommentID 挂在哪条提议评论上（评论配图）
+	CommentID      *int64    `json:"commentId,omitempty"`
 	Kind           string    `json:"kind"`
 	FileName       string    `json:"fileName"`
 	ContentType    string    `json:"contentType"`

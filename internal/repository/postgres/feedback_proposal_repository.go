@@ -34,6 +34,9 @@ const proposalPhaseSQL = `(CASE
 	WHEN pv.want > pv.unwant THEN 'planned'
 	ELSE 'declined' END)`
 
+// proposalCommentCountColumn 列表与详情里每条提议的评论数。
+var proposalCommentCountColumn = fmt.Sprintf(proposalCommentCountSQL, "t.id")
+
 // ProposalRow 一条提议：工单本身（含提单人头像引用、正文开头、图片数）+ 票数 + 截止时刻 + 当前用户的票。
 type ProposalRow struct {
 	Ticket       ticketdomain.Ticket
@@ -46,6 +49,8 @@ type ProposalRow struct {
 	MyVote int16
 	// SQLPhase 库里按 proposalPhaseSQL 判定的阶段（只有管理端列表带），用来核对与 Go 的判定一致
 	SQLPhase string
+	// CommentCount 评论条数（含官方评论）
+	CommentCount int64
 }
 
 // PublicProposalQuery 用户端列表。
@@ -85,6 +90,7 @@ func scanProposalRow(rows pgx.Row, withMyVote bool) (*ProposalRow, error) {
 	} else {
 		extra = append(extra, &row.SQLPhase)
 	}
+	extra = append(extra, &row.CommentCount)
 	item, err := scanTicket(rows, extra...)
 	if err != nil {
 		return nil, err
@@ -117,8 +123,8 @@ func (r *Repository) ListPublicProposals(ctx context.Context, q PublicProposalQu
 	}
 	args = append(args, q.UserID, q.Limit, (q.Page-1)*q.Limit)
 	listSQL := "SELECT " + ticketColumns + `, pv.want, pv.unwant, fp.voting_ends_at, COALESCE(fp.decision, ''),
-		COALESCE((SELECT mv.vote FROM feedback_proposal_votes mv WHERE mv.ticket_id = t.id AND mv.user_id = $4), 0) ` +
-		ticketJoins + proposalJoins + where + order + " LIMIT $5 OFFSET $6"
+		COALESCE((SELECT mv.vote FROM feedback_proposal_votes mv WHERE mv.ticket_id = t.id AND mv.user_id = $4), 0), ` +
+		proposalCommentCountColumn + " " + ticketJoins + proposalJoins + where + order + " LIMIT $5 OFFSET $6"
 	rows, err := r.pool.Query(ctx, listSQL, args...)
 	if err != nil {
 		return nil, 0, err
@@ -138,8 +144,8 @@ func (r *Repository) ListPublicProposals(ctx context.Context, q PublicProposalQu
 // GetProposal 一条提议（不论阶段、不做应用校验，由服务层判定）；不是提议时返回 nil。
 func (r *Repository) GetProposal(ctx context.Context, ticketID, userID int64) (*ProposalRow, error) {
 	row := r.pool.QueryRow(ctx, "SELECT "+ticketColumns+`, pv.want, pv.unwant, fp.voting_ends_at, COALESCE(fp.decision, ''),
-		COALESCE((SELECT mv.vote FROM feedback_proposal_votes mv WHERE mv.ticket_id = t.id AND mv.user_id = $2), 0) `+
-		ticketJoins+proposalJoins+" WHERE t.id = $1", ticketID, userID)
+		COALESCE((SELECT mv.vote FROM feedback_proposal_votes mv WHERE mv.ticket_id = t.id AND mv.user_id = $2), 0), `+
+		proposalCommentCountColumn+" "+ticketJoins+proposalJoins+" WHERE t.id = $1", ticketID, userID)
 	item, err := scanProposalRow(row, true)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -281,7 +287,7 @@ func (r *Repository) ListAdminProposals(ctx context.Context, q ticketdomain.Prop
 		order = " ORDER BY (pv.want + pv.unwant) DESC, t.created_at DESC, t.id DESC"
 	}
 	args = append(args, q.Limit, (q.Page-1)*q.Limit)
-	listSQL := "SELECT " + ticketColumns + ", pv.want, pv.unwant, fp.voting_ends_at, COALESCE(fp.decision, ''), " + phase + " " + ticketJoins + proposalJoins + where + order +
+	listSQL := "SELECT " + ticketColumns + ", pv.want, pv.unwant, fp.voting_ends_at, COALESCE(fp.decision, ''), " + phase + ", " + proposalCommentCountColumn + " " + ticketJoins + proposalJoins + where + order +
 		fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := r.pool.Query(ctx, listSQL, args...)
 	if err != nil {

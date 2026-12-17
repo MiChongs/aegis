@@ -14,6 +14,8 @@ import {
   Hand,
   ListOrdered,
   Lock,
+  MessageSquare,
+  MessageSquareX,
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
@@ -76,6 +78,7 @@ import { AppMark } from "./desk-app-rail";
 import { useDesk } from "./desk-context";
 import { QUEUE_EVENT_LABEL } from "./desk-queue-kit";
 import { ThreadSearchHighlights } from "./desk-thread-search";
+import { ProposalCommentsButton } from "./desk-proposal-comments";
 import { ProposalPhaseMenu, VotePanel, useProposalPhaseRequest } from "./desk-proposal-phase";
 
 // 详情（工单与反馈共用）：页头 + 会话 + 回复框。
@@ -426,7 +429,12 @@ function ThreadHeader({
         onRequestConfirm={setConfirm}
         proposal={isProposal ? { editable: proposalPhase.editable, onSelect: proposalPhase.request } : undefined}
       />
-      {ticket.proposal ? <VotePanel stats={ticket.proposal} className="mt-3 md:w-full md:max-w-md" /> : null}
+      {ticket.proposal ? (
+        <div className="flex flex-wrap items-end gap-3">
+          <VotePanel stats={ticket.proposal} className="mt-3 md:w-full md:max-w-md" />
+          <ProposalCommentsButton ticket={ticket} />
+        </div>
+      ) : null}
       {proposalPhase.dialog}
 
       <DeskActionMenu
@@ -669,7 +677,10 @@ const INLINE_EVENTS = new Set([
   "queue_claimed",
   "queue_dispatched",
   // 新功能提议改阶段（投票中 → 待做 等）
-  "proposal_phase"
+  "proposal_phase",
+  // 新功能提议下发了官方评论、删了一条评论
+  "proposal_comment",
+  "proposal_comment_deleted"
 ]);
 
 const RETRACT_REASON_MAX = 200;
@@ -997,7 +1008,9 @@ const EVENT_ICON: Record<string, typeof ArrowRightLeft> = {
   queue_unpinned: PinOff,
   queue_claimed: Hand,
   queue_dispatched: Send,
-  proposal_phase: Rocket
+  proposal_phase: Rocket,
+  proposal_comment: MessageSquare,
+  proposal_comment_deleted: MessageSquareX
 };
 
 function EventLine({ event }: { event: TicketEvent }) {

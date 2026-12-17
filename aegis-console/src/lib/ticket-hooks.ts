@@ -29,6 +29,9 @@ import {
   listTicketSLAPolicies,
   listTickets,
   listProposals,
+  listProposalComments,
+  createProposalComment,
+  deleteProposalComment,
   replyTicket,
   retractTicketMessage,
   saveTicketCategory,
@@ -50,6 +53,7 @@ import {
   type TicketKind,
   type TicketListParams,
   type ProposalListParams,
+  type ProposalCommentParams,
   type ProposalPhase,
   type TicketQuickReplyPayload,
   type TicketReplyPayload,
@@ -332,6 +336,42 @@ export function useChangeTicketStatusMutation() {
 }
 
 /** 新功能提议改阶段（投票中 / 待做 / 已上线 / 未通过 / 已结束），工单状态由后端跟着改 */
+export function useProposalCommentsQuery(id: number, params: ProposalCommentParams, enabled = true) {
+  const token = useToken();
+  return useQuery({
+    queryKey: ["proposal-comments", token, id, params],
+    queryFn: () => listProposalComments(token as string, id, params),
+    enabled: Boolean(token) && enabled,
+    placeholderData: keepPreviousData
+  });
+}
+
+/** 发官方评论、删评论后刷新评论列表与详情里的评论数，时间线也随之多一条 */
+function invalidateProposalComments(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ["proposal-comments"] });
+  qc.invalidateQueries({ queryKey: ["ticket-detail"] });
+  qc.invalidateQueries({ queryKey: ["tickets"] });
+}
+
+export function useCreateProposalCommentMutation() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: number; content: string; imageIds: number[] }) =>
+      createProposalComment(token as string, args.id, { content: args.content, imageIds: args.imageIds }),
+    onSuccess: () => invalidateProposalComments(qc)
+  });
+}
+
+export function useDeleteProposalCommentMutation() {
+  const token = useToken();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: number; commentId: number }) => deleteProposalComment(token as string, args.id, args.commentId),
+    onSuccess: () => invalidateProposalComments(qc)
+  });
+}
+
 export function useSetProposalPhaseMutation() {
   const token = useToken();
   const qc = useQueryClient();

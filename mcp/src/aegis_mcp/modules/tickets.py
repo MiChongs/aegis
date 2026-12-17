@@ -57,6 +57,9 @@ QUEUE_CLAIM = POST("/api/admin/tickets/queue/claim")
 QUEUE_DISPATCH = POST("/api/admin/tickets/queue/dispatch")
 QUEUE_PIN = POST("/api/admin/tickets/:ticketId/queue/pin")
 PROPOSALS = GET("/api/admin/tickets/proposals")
+PROPOSAL_COMMENTS = GET("/api/admin/tickets/:ticketId/proposal-comments")
+PROPOSAL_COMMENT_CREATE = POST("/api/admin/tickets/:ticketId/proposal-comments")
+PROPOSAL_COMMENT_DELETE = DELETE("/api/admin/tickets/:ticketId/proposal-comments/:commentId")
 
 # 状态一律三个字：待受理 / 处理中 / 等待中 / 已解决 / 不采纳 / 已关闭 / 已撤销
 Status = Literal["open", "processing", "pending", "resolved", "rejected", "closed", "cancelled"]
@@ -441,6 +444,38 @@ async def proposals(
     每项是反馈工单加 proposal 区块（wantCount、unwantCount、votingEndsAt、phase、public）；phases 是各阶段条数。
     处理提议（回复、改状态）仍用 tickets_get / tickets_reply，标为已解决即公开为已上线。"""
     return await PROPOSALS(query=q(appid=await _appid(app), phase=phase, sort=sort, page=page, limit=limit))
+
+
+@server.tool(**READ("tickets"))
+async def proposal_comments(
+    ticket_id: TicketID,
+    sort: Annotated[Literal["hot", "latest"], Field(description="hot 赞多的在前 / latest 新的在前；官方评论总在最前")] = "hot",
+    reported: Annotated[bool, Field(description="只看被举报过的")] = False,
+    page: Page = 1,
+    limit: Limit = 20,
+) -> Any:
+    """一条新功能提议下的评论：作者（authorType user / admin，用户评论带 userId 与此刻的昵称）、身份（role：author 提议人 / official 官方）、
+    配图、赞数、举报数。canComment 是此刻能不能发官方评论（投票中与待做阶段可以，已上线与不再公开的只能看）。"""
+    return await PROPOSAL_COMMENTS(ticketId=ticket_id, query=q(sort=sort, reported="true" if reported else None, page=page, limit=limit))
+
+
+@server.tool(**WRITE("tickets"))
+async def proposal_comment(
+    ticket_id: TicketID,
+    content: Annotated[str, Field(min_length=1, max_length=1000, description="评论正文，1000 字内")],
+) -> Any:
+    """以官方身份在新功能提议下发评论：所有能看到这条提议的用户都看得到，用户端以应用名署名、标为「官方」、置顶。
+    只在投票中与待做阶段可以发（否则 40987）。发出前先让用户确认内容。"""
+    return await PROPOSAL_COMMENT_CREATE(ticketId=ticket_id, body=body(content=content))
+
+
+@server.tool(**DESTRUCTIVE("tickets"))
+async def delete_proposal_comment(
+    ticket_id: TicketID,
+    comment_id: Annotated[int, Field(gt=0, description="评论 ID（tickets_proposal_comments 查）")],
+) -> Any:
+    """删除新功能提议下的一条评论（用户的或官方的），赞、举报与配图随之删除，时间线留一条记录。删除前先向用户复述并确认。"""
+    return await PROPOSAL_COMMENT_DELETE(ticketId=ticket_id, commentId=comment_id)
 
 
 @server.tool(**WRITE("tickets"))

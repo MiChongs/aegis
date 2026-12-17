@@ -50,10 +50,12 @@ type ProposalSummary struct {
 	PhaseText    string    `json:"phaseText"`
 	VotingEndsAt time.Time `json:"votingEndsAt"`
 	// CanVote 此刻能不能投（投票中）
-	CanVote    bool      `json:"canVote"`
-	Mine       bool      `json:"mine"`
-	ImageCount int       `json:"imageCount"`
-	CreatedAt  time.Time `json:"createdAt"`
+	CanVote    bool `json:"canVote"`
+	Mine       bool `json:"mine"`
+	ImageCount int  `json:"imageCount"`
+	// CommentCount 评论条数（含官方评论）
+	CommentCount int64     `json:"commentCount"`
+	CreatedAt    time.Time `json:"createdAt"`
 
 	// 回填头像用，不出网
 	AppID       int64                  `json:"-"`
@@ -250,6 +252,7 @@ func proposalSummary(row *pgrepo.ProposalRow, userID int64, now time.Time) Propo
 		VotingEndsAt: row.VotingEndsAt,
 		CanVote:      phase == ticketdomain.ProposalVoting,
 		ImageCount:   item.ImageCount,
+		CommentCount: row.CommentCount,
 		CreatedAt:    item.CreatedAt,
 		AppID:        item.AppID,
 		AuthorRef:    item.RequesterAvatarRef,
@@ -307,6 +310,7 @@ func (s *TicketService) ListAdminProposals(ctx context.Context, access *admindom
 	for i := range rows {
 		item := rows[i].Ticket
 		item.Proposal = ticketdomain.NewProposalStats(&item, rows[i].Decision, rows[i].WantCount, rows[i].UnwantCount, rows[i].VotingEndsAt, now)
+		item.Proposal.CommentCount = rows[i].CommentCount
 		items = append(items, item)
 	}
 	return &AdminProposalList{
@@ -325,6 +329,11 @@ func (s *TicketService) attachProposalStats(ctx context.Context, item *ticketdom
 		return err
 	}
 	item.Proposal = ticketdomain.NewProposalStats(item, votes.Decision, votes.Want, votes.Unwant, votes.VotingEndsAt, timeutil.Now())
+	comments, err := s.pg.CountProposalComments(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	item.Proposal.CommentCount = comments
 	return nil
 }
 

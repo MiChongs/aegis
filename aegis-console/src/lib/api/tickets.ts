@@ -216,6 +216,8 @@ export type ProposalStats = {
   public: boolean;
   /** 当前阶段是处理人在提议页直接定的（待做、未通过），不是投票结果 */
   decided?: boolean;
+  /** 评论条数（含官方评论） */
+  commentCount?: number;
 };
 
 /**
@@ -253,6 +255,67 @@ export type ProposalListResponse = {
 
 export function listProposals(token: string, params: ProposalListParams = {}) {
   return apiRequest<ProposalListResponse>(`/api/admin/tickets/proposals${buildQuery(params)}`, { token });
+}
+
+// 提议的评论（后端 docs/feedback-proposals.md「评论」）：同应用的用户补充想法、点赞；处理人以官方身份发评论，
+// 用户端以应用名署名、置顶。投票中与待做阶段能发，已上线与不再公开的只能看。
+
+export type ProposalCommentRole = "" | "author" | "official";
+
+export type ProposalComment = {
+  id: number;
+  content: string;
+  images: TicketAttachment[];
+  authorType: "user" | "admin";
+  userId?: number;
+  adminId?: number;
+  /** 用户是此刻的昵称，官方评论是发评论的处理人 */
+  authorName: string;
+  authorAvatar: string;
+  role: ProposalCommentRole;
+  likeCount: number;
+  reportCount: number;
+  createdAt: string;
+};
+
+export type ProposalCommentSort = "hot" | "latest";
+
+export type ProposalCommentParams = {
+  sort?: ProposalCommentSort;
+  /** 只看被举报过的 */
+  reported?: boolean;
+  page?: number;
+  limit?: number;
+};
+
+export type ProposalCommentList = {
+  items: ProposalComment[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  /** 此刻能不能以官方身份发评论 */
+  canComment: boolean;
+};
+
+export function listProposalComments(token: string, id: number, params: ProposalCommentParams = {}) {
+  return apiRequest<ProposalCommentList>(
+    `/api/admin/tickets/${id}/proposal-comments${buildQuery({ ...params, reported: params.reported ? "true" : undefined })}`,
+    { token }
+  );
+}
+
+/** 以官方身份发评论；配图先经 uploadTicketAttachment 上传，不带 ticketId */
+export function createProposalComment(token: string, id: number, payload: { content: string; imageIds: number[] }) {
+  return apiRequest<ProposalComment>(`/api/admin/tickets/${id}/proposal-comments`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload)
+  });
+}
+
+export function deleteProposalComment(token: string, id: number, commentId: number) {
+  return apiRequest<null>(`/api/admin/tickets/${id}/proposal-comments/${commentId}`, { method: "DELETE", token });
 }
 
 // ─────────────── 搜索 ───────────────

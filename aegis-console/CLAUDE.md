@@ -1729,6 +1729,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `service-desk/desk-kit.tsx` | `PropertyMenu`（属性胶囊）、`Facts`/`Fact`、分类色点 |
 | `service-desk/desk-number-applications.tsx` | 意见反馈的「短号申请」页签（`?tab=numbers&nstatus=&nq=&npage=`，应用范围 `?app=` 共用；接口按应用分开，没选应用时落在列表第一个）：每行申请人资料与风险提示、申请的号码与理由、发放 / 不发放（原因必填，带常用原因）、勾选后批量处理。审核接口与号码模块同一套 hooks（`lib/user-number-hooks.ts`），写操作后号码相关查询一起失效；开关在应用配置「用户号码 › 设置」的短号卡里（后端 `docs/user-number.md`「短号申请」） |
 | `service-desk/desk-proposals.tsx` | 意见反馈的「新功能提议」页签（`?tab=proposals&phase=&psort=&ppage=&pid=`，应用范围 `?app=` 与统计分析共用）：按阶段筛选的列表，点一行在右侧抽屉打开详情（`DeskThread`） |
+| `service-desk/desk-proposal-comments.tsx` | 提议的评论：页头「评论 N」按钮与对话框（列表、只看被举报的、删除、官方评论框） |
 | `service-desk/desk-proposal-phase.tsx` | 提议的五个阶段：阶段胶囊 `ProposalPhaseMenu`、改阶段入口 `useProposalPhaseRequest`（已上线 / 未通过 / 已结束先确认并可填说明）、票数条 `VotePanel` |
 | `tickets/ticket-analytics.tsx` | 统计分析（两页共用，`kind` 必传；趋势与处理人绩效也按 kind 分开） |
 | `tickets/ticket-settings-panel.tsx` + `tickets/settings/` | 工单配置：配置范围（`?scope=`，我创建的应用在前）+ 分类 / 处理组 / SLA / 快捷回复 / 反馈奖励 / 排队（`?section=`） |
@@ -1789,6 +1790,10 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 `DeskThread`（`?pid=`），会话、回复、备注与反馈台同一套；`ticket.proposal` 存在时详情页头的状态胶囊换成阶段胶囊、
 「解决」换成「标为已上线」，操作菜单的改状态换成改阶段，回复框不出「发送并转为」（`desk-proposal-phase.tsx`），
 改阶段调 `POST /api/admin/tickets/:id/proposal-phase`，工单状态由后端跟着改。列表 key 以 `tickets` 开头随写操作一起失效。
+详情页头票数条旁的「评论 N」按钮（`desk-proposal-comments.tsx`）打开评论对话框：最热 / 最新、只看被举报的、分页；
+能编辑这张单子（`permissions.edit`）才出删除按钮，删除先确认；后端给 `canComment` 且有 `permissions.reply` 时底部是官方评论框
+（1000 字、最多 4 张图，`Ctrl/⌘ + Enter` 发送），配图经 `uploadTicketAttachment` 上传且**不带 `ticketId`**（带了会挂进工单附件，发评论时绑定失败）。
+评论查询 key 为 `proposal-comments`，发评论、删评论后连同详情与列表一起失效（评论数、时间线跟着变）。
 
 **反馈奖励**（后端 `docs/feedback-rewards.md`）：反馈详情资料栏「详情」页签有「反馈奖励」区块（`service-desk/desk-reward.tsx`），
 「解决」弹层里有「同时发放奖励」（随 `POST /status` 的 `reward` 提交，后端先发奖励、失败则状态不变）。

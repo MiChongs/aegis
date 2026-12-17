@@ -495,7 +495,7 @@ func bindTicketAttachments(ctx context.Context, tx pgx.Tx, ticketID, messageID i
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE ticket_attachments SET ticket_id = $1, message_id = $2
-		WHERE id = ANY($3) AND message_id IS NULL AND (ticket_id IS NULL OR ticket_id = $1)
+		WHERE id = ANY($3) AND message_id IS NULL AND comment_id IS NULL AND (ticket_id IS NULL OR ticket_id = $1)
 		  AND ($4::text = '' OR (uploaded_by_type = $4::text AND uploaded_by_id = $5::bigint))`,
 		ticketID, messageID, ids, ownerType, ownerID)
 	if err != nil {
@@ -1048,12 +1048,12 @@ func collectTicketIDRows(rows pgx.Rows) ([]int64, error) {
 // ─────────────── 附件 ───────────────
 
 const ticketAttachmentColumns = `id, ticket_id, message_id, file_name, content_type, size_bytes, storage_ref,
-	uploaded_by_type, uploaded_by_id, created_at, kind`
+	uploaded_by_type, uploaded_by_id, created_at, kind, comment_id`
 
 func scanTicketAttachment(row interface{ Scan(dest ...any) error }) (*ticketdomain.Attachment, error) {
 	item := &ticketdomain.Attachment{}
 	if err := row.Scan(&item.ID, &item.TicketID, &item.MessageID, &item.FileName, &item.ContentType,
-		&item.SizeBytes, &item.StorageRef, &item.UploadedByType, &item.UploadedByID, &item.CreatedAt, &item.Kind); err != nil {
+		&item.SizeBytes, &item.StorageRef, &item.UploadedByType, &item.UploadedByID, &item.CreatedAt, &item.Kind, &item.CommentID); err != nil {
 		return nil, err
 	}
 	return item, nil

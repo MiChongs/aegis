@@ -703,7 +703,7 @@ func (s *TicketService) checkFeedbackAttachments(ctx context.Context, userID int
 	check := func(ids []int64, wantKind string) error {
 		for _, id := range ids {
 			item, ok := byID[id]
-			if !ok || item.MessageID != nil || item.TicketID != nil || item.UploadedByType != "user" ||
+			if !ok || item.MessageID != nil || item.TicketID != nil || item.CommentID != nil || item.UploadedByType != "user" ||
 				item.UploadedByID == nil || *item.UploadedByID != userID {
 				return apperrors.New(errCodeTicketAttachmentUnavailable, http.StatusUnprocessableEntity, feedbackAttachmentUnavailableNotice)
 			}

@@ -181,3 +181,261 @@ func proposalPathID(c *gin.Context) (int64, bool) {
 	}
 	return id, true
 }
+
+// ─────────────── 评论（docs/feedback-proposals.md「评论」） ───────────────
+
+// ProposalCommentListQuery 评论分页。sort：hot（默认）/ latest。
+type ProposalCommentListQuery struct {
+	Sort  string `form:"sort"`
+	Page  int    `form:"page"`
+	Limit int    `form:"limit"`
+}
+
+// ProposalCommentRequest 发评论：正文与配图 ID（先按图片上传）。正文与配图至少有一样。
+type ProposalCommentRequest struct {
+	Content  string  `json:"content"`
+	ImageIDs []int64 `json:"imageIds"`
+}
+
+// ProposalCommentLikeRequest 点赞：true 点赞、false 取消。
+type ProposalCommentLikeRequest struct {
+	Liked bool `json:"liked"`
+}
+
+// ProposalCommentReportRequest 举报：理由选填，200 字内。
+type ProposalCommentReportRequest struct {
+	Reason string `json:"reason"`
+}
+
+// AdminProposalCommentListQuery 管理端评论分页；reported=true 只看被举报过的。
+type AdminProposalCommentListQuery struct {
+	Sort     string `form:"sort"`
+	Reported bool   `form:"reported"`
+	Page     int    `form:"page"`
+	Limit    int    `form:"limit"`
+}
+
+// AppListProposalComments 新功能提议的评论
+// GET /api/v1/apps/:appkey/feedback/proposals/:proposalId/comments
+func (h *Handler) AppListProposalComments(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "用户未认证")
+		return
+	}
+	proposalID, ok := proposalPathID(c)
+	if !ok {
+		return
+	}
+	var q ProposalCommentListQuery
+	_ = c.ShouldBindQuery(&q)
+	result, err := h.ticket.ListProposalComments(c.Request.Context(), session, proposalID, q.Sort, q.Page, q.Limit)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	for i := range result.Items {
+		h.resolveProposalCommentAuthor(c, &result.Items[i])
+	}
+	response.Success(c, http.StatusOK, "获取成功", result)
+}
+
+// AppCreateProposalComment 在新功能提议下发评论
+// POST /api/v1/apps/:appkey/feedback/proposals/:proposalId/comments
+func (h *Handler) AppCreateProposalComment(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "用户未认证")
+		return
+	}
+	proposalID, ok := proposalPathID(c)
+	if !ok {
+		return
+	}
+	var req ProposalCommentRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	view, err := h.ticket.CreateProposalComment(c.Request.Context(), session, proposalID, service.ProposalCommentInput{Content: req.Content, ImageIDs: req.ImageIDs})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	h.resolveProposalCommentAuthor(c, view)
+	response.Success(c, http.StatusOK, "评论成功", view)
+}
+
+// AppDeleteProposalComment 删除自己的评论
+// DELETE /api/v1/apps/:appkey/feedback/proposals/:proposalId/comments/:commentId
+func (h *Handler) AppDeleteProposalComment(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "用户未认证")
+		return
+	}
+	proposalID, commentID, ok := proposalCommentPathIDs(c)
+	if !ok {
+		return
+	}
+	if err := h.ticket.DeleteProposalComment(c.Request.Context(), session, proposalID, commentID); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "删除成功", nil)
+}
+
+// AppLikeProposalComment 给评论点赞或取消
+// PUT /api/v1/apps/:appkey/feedback/proposals/:proposalId/comments/:commentId/like
+func (h *Handler) AppLikeProposalComment(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "用户未认证")
+		return
+	}
+	proposalID, commentID, ok := proposalCommentPathIDs(c)
+	if !ok {
+		return
+	}
+	var req ProposalCommentLikeRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	view, err := h.ticket.LikeProposalComment(c.Request.Context(), session, proposalID, commentID, req.Liked)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	h.resolveProposalCommentAuthor(c, view)
+	response.Success(c, http.StatusOK, "操作成功", view)
+}
+
+// AppReportProposalComment 举报评论
+// POST /api/v1/apps/:appkey/feedback/proposals/:proposalId/comments/:commentId/report
+func (h *Handler) AppReportProposalComment(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "用户未认证")
+		return
+	}
+	proposalID, commentID, ok := proposalCommentPathIDs(c)
+	if !ok {
+		return
+	}
+	var req ProposalCommentReportRequest
+	_ = c.ShouldBindJSON(&req)
+	if err := h.ticket.ReportProposalComment(c.Request.Context(), session, proposalID, commentID, req.Reason); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "已收到举报", nil)
+}
+
+// AdminListProposalComments 管理端看一条提议的评论
+// GET /api/admin/tickets/:ticketId/proposal-comments
+func (h *Handler) AdminListProposalComments(c *gin.Context) {
+	session, ok := adminAccessSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
+		return
+	}
+	ticketID, err := pathInt64(c, "ticketId")
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, "无效的工单标识")
+		return
+	}
+	var q AdminProposalCommentListQuery
+	_ = c.ShouldBindQuery(&q)
+	result, err := h.ticket.ListAdminProposalComments(c.Request.Context(), session, ticketID, q.Sort, q.Reported, q.Page, q.Limit)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	for i := range result.Items {
+		h.resolveAdminProposalCommentAuthor(c, &result.Items[i])
+	}
+	response.Success(c, http.StatusOK, "获取成功", result)
+}
+
+// AdminCreateProposalComment 以官方身份在提议下发评论
+// POST /api/admin/tickets/:ticketId/proposal-comments
+func (h *Handler) AdminCreateProposalComment(c *gin.Context) {
+	session, ok := adminAccessSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
+		return
+	}
+	ticketID, err := pathInt64(c, "ticketId")
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, "无效的工单标识")
+		return
+	}
+	var req ProposalCommentRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	item, err := h.ticket.CreateOfficialProposalComment(c.Request.Context(), session, ticketID, service.ProposalCommentInput{Content: req.Content, ImageIDs: req.ImageIDs})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	h.resolveAdminProposalCommentAuthor(c, item)
+	response.Success(c, http.StatusOK, "评论成功", item)
+}
+
+// AdminDeleteProposalComment 删除提议下的一条评论
+// DELETE /api/admin/tickets/:ticketId/proposal-comments/:commentId
+func (h *Handler) AdminDeleteProposalComment(c *gin.Context) {
+	session, ok := adminAccessSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
+		return
+	}
+	ticketID, err := pathInt64(c, "ticketId")
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, "无效的工单标识")
+		return
+	}
+	commentID, err := pathInt64(c, "commentId")
+	if err != nil || commentID <= 0 {
+		response.Error(c, http.StatusBadRequest, 40000, "无效的评论标识")
+		return
+	}
+	if err := h.ticket.DeleteAdminProposalComment(c.Request.Context(), session, ticketID, commentID); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "删除成功", nil)
+}
+
+// resolveProposalCommentAuthor 回填用户评论作者头像的出网地址；官方评论不带头像，由客户端画应用图标。
+func (h *Handler) resolveProposalCommentAuthor(c *gin.Context, item *service.ProposalCommentView) {
+	if h.avatar == nil || item == nil || !item.AuthorKnown {
+		return
+	}
+	ref := item.AuthorRef
+	item.Author.Avatar = h.avatar.ResolveUserAvatar(c.Request.Context(), requestBaseURL(c.Request), item.AppID, item.AuthorID, ref.Raw, ref.Email, ref.Account)
+}
+
+func (h *Handler) resolveAdminProposalCommentAuthor(c *gin.Context, item *service.AdminProposalComment) {
+	if h.avatar == nil || item == nil || item.UserID == nil {
+		return
+	}
+	ref := item.AuthorRef
+	item.AuthorAvatar = h.avatar.ResolveUserAvatar(c.Request.Context(), requestBaseURL(c.Request), item.AppID, *item.UserID, ref.Raw, ref.Email, ref.Account)
+}
+
+func proposalCommentPathIDs(c *gin.Context) (int64, int64, bool) {
+	proposalID, ok := proposalPathID(c)
+	if !ok {
+		return 0, 0, false
+	}
+	commentID, err := pathInt64(c, "commentId")
+	if err != nil || commentID <= 0 {
+		response.Error(c, http.StatusBadRequest, 40000, "无效的评论标识")
+		return 0, 0, false
+	}
+	return proposalID, commentID, true
+}

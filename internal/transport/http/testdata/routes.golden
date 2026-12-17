@@ -119,6 +119,7 @@ DELETE	/api/admin/system/user-master/tags/:id	AdminDeleteUserTag
 DELETE	/api/admin/system/user-master/user-lists/:id	AdminDeleteUserListEntry
 DELETE	/api/admin/tickets/:ticketId	AdminDeleteTicket
 DELETE	/api/admin/tickets/:ticketId/messages/:messageId	AdminRetractTicketMessage
+DELETE	/api/admin/tickets/:ticketId/proposal-comments/:commentId	AdminDeleteProposalComment
 DELETE	/api/admin/tickets/categories/:id	AdminDeleteTicketCategory
 DELETE	/api/admin/tickets/groups/:id	AdminDeleteTicketGroup
 DELETE	/api/admin/tickets/quick-replies/:id	AdminDeleteTicketQuickReply
@@ -139,6 +140,7 @@ DELETE	/api/v1/apps/:appkey/cloud/items/:namespace/:key	AppDeleteCloudItem
 DELETE	/api/v1/apps/:appkey/cloud/sync/collections/:collection	AppCloudSyncClearCollection
 DELETE	/api/v1/apps/:appkey/cloud/sync/devices/:deviceId	AppCloudSyncRemoveDevice
 DELETE	/api/v1/apps/:appkey/cosmetics/workshop/items/:itemId	AppDeleteWorkshopItem
+DELETE	/api/v1/apps/:appkey/feedback/proposals/:proposalId/comments/:commentId	AppDeleteProposalComment
 DELETE	/api/v1/apps/:appkey/me/avatar	RemoveUserAvatar
 DELETE	/api/v1/apps/:appkey/me/oauth2/grants/:clientId	AppRevokeMyOAuth2Grant
 DELETE	/api/v1/apps/:appkey/me/passkeys/:credentialId	DeletePasskey
@@ -696,6 +698,7 @@ GET	/api/admin/system/user-master/tags	AdminListUserTags
 GET	/api/admin/system/user-master/user-lists	AdminListUserListEntries
 GET	/api/admin/tickets	AdminListTickets
 GET	/api/admin/tickets/:ticketId	AdminGetTicket
+GET	/api/admin/tickets/:ticketId/proposal-comments	AdminListProposalComments
 GET	/api/admin/tickets/:ticketId/requester	AdminTicketRequester
 GET	/api/admin/tickets/:ticketId/reward	AdminGetFeedbackReward
 GET	/api/admin/tickets/agents	AdminTicketAgentStats
@@ -850,6 +853,7 @@ GET	/api/v1/apps/:appkey/feedback/:feedbackId/queue	AppFeedbackQueueStatus
 GET	/api/v1/apps/:appkey/feedback/categories	AppFeedbackCategories
 GET	/api/v1/apps/:appkey/feedback/proposals	AppListProposals
 GET	/api/v1/apps/:appkey/feedback/proposals/:proposalId	AppGetProposal
+GET	/api/v1/apps/:appkey/feedback/proposals/:proposalId/comments	AppListProposalComments
 GET	/api/v1/apps/:appkey/feedback/queue	AppFeedbackQueue
 GET	/api/v1/apps/:appkey/invite	AppInviteCenter
 GET	/api/v1/apps/:appkey/invite/invitees	AppInvitees
@@ -1487,6 +1491,7 @@ POST	/api/admin/system/user-master/tags/remove	AdminRemoveTag
 POST	/api/admin/system/user-master/user-lists	AdminCreateUserListEntry
 POST	/api/admin/tickets	AdminCreateTicket
 POST	/api/admin/tickets/:ticketId/assign	AdminAssignTicket
+POST	/api/admin/tickets/:ticketId/proposal-comments	AdminCreateProposalComment
 POST	/api/admin/tickets/:ticketId/proposal-phase	AdminSetProposalPhase
 POST	/api/admin/tickets/:ticketId/queue/pin	AdminPinQueuedTicket
 POST	/api/admin/tickets/:ticketId/replies	AdminReplyTicket
@@ -1706,6 +1711,8 @@ POST	/api/v1/apps/:appkey/feedback/:feedbackId/cancel	AppCancelFeedback
 POST	/api/v1/apps/:appkey/feedback/:feedbackId/rating	AppRateFeedback
 POST	/api/v1/apps/:appkey/feedback/:feedbackId/replies	AppReplyFeedback
 POST	/api/v1/apps/:appkey/feedback/attachments	AppUploadFeedbackAttachment
+POST	/api/v1/apps/:appkey/feedback/proposals/:proposalId/comments	AppCreateProposalComment
+POST	/api/v1/apps/:appkey/feedback/proposals/:proposalId/comments/:commentId/report	AppReportProposalComment
 POST	/api/v1/apps/:appkey/invite/bind	AppBindInvite
 POST	/api/v1/apps/:appkey/invite/preview	AppPreviewInvite
 POST	/api/v1/apps/:appkey/listen-together/ticket	AppListenTogetherTicket
@@ -1945,6 +1952,7 @@ PUT	/api/v1/apps/:appkey/cloud/sync/device/activity	AppCloudSyncActivity
 PUT	/api/v1/apps/:appkey/cloud/sync/devices/:deviceId	AppCloudSyncRenameDevice
 PUT	/api/v1/apps/:appkey/cosmetics/me	AppEquipCosmetic
 PUT	/api/v1/apps/:appkey/cosmetics/workshop/items/:itemId	AppUpdateWorkshopItem
+PUT	/api/v1/apps/:appkey/feedback/proposals/:proposalId/comments/:commentId/like	AppLikeProposalComment
 PUT	/api/v1/apps/:appkey/feedback/proposals/:proposalId/vote	AppVoteProposal
 PUT	/api/v1/apps/:appkey/invite/code	AppUpdateInviteCode
 PUT	/api/v1/apps/:appkey/leaderboard/preference	AppUpdateLeaderboardPreference

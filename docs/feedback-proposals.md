@@ -79,11 +79,55 @@
 `canVote`、`mine`（是不是我提的）、`imageCount`、`createdAt`。
 
 - 投票中只给 `participants`，不给想要与不想要各多少，免得后来的人跟着票数投；投票结束后才有 `wantCount` / `unwantCount`。
-- 对外只露提议人的昵称与头像。联系方式、设备信息、之后的补充与处理人的回复都不公开。
+- 对外只露提议人的昵称与头像。联系方式、设备信息、之后的补充与处理人的回复都不公开；要公开说明，处理人以官方身份发评论（见「评论」）。
 - 不公开的提议（未通过、已结束）只有提议人自己还能打开详情，别人一律 40480。
 
 错误码：40480 提议不存在（不是本应用的、已不公开的也这样回答）；40986 投票已结束（期满后投票或改票）；
 `vote` 取值不对 40000。截止判定与写入在同一句 SQL 里，截止前后的并发投票不会漏网。
+
+## 评论
+
+能打开一条提议的人都能看它的评论。投票中与待做阶段可以发评论、点赞；已上线与不再公开的只能看，
+发评论、点赞得到 40987（`ticketdomain.ProposalCommentsOpen`）。评论是一层平铺的，不做楼中楼。
+
+| 表 | 内容 |
+|---|---|
+| `feedback_proposal_comments` | 一条评论一行：`ticket_id`（随提议删除）、`appid`、`author_type`（`user` / `admin`）、`user_id`（随账号删除）或 `admin_id`、`content`（迁移 000207） |
+| `feedback_proposal_comment_likes` | 每人每条一个赞；赞数每次从这里数 |
+| `feedback_proposal_comment_reports` | 每人每条举报一次，带选填理由 |
+| `ticket_attachments.comment_id` | 评论配图：沿用反馈附件的上传通道，上传时三个归属都为空，发评论时在同一事务里挂上 |
+
+- 作者署名是此刻的昵称（没有昵称用账号），改了昵称旧评论跟着变。提议人自己的评论 `role=author`。
+- 处理人在控制台以官方身份发评论（`role=official`）：用户端以应用名署名、不带头像（客户端画应用图标），排序时总在最前。
+- 正文去掉首尾空白后 1000 字内，配图至多 4 张；只发图不写字可以，两样都没有 40000。
+- 配图只认本人上传、类型为图片、还没挂到任何地方的附件，对不上 42271，整条评论不落库。挂到评论上的图不能再用在反馈里，反之亦然。
+- 同一用户每小时 20 条、每天 100 条，超了 42965。
+- 自己的评论任何阶段都能删；删别人的 40316。别人的评论可以举报（自己的 40000），重复举报只记第一次。
+- 列表项与提议详情多一个 `commentCount`（含官方评论）；管理端 `proposal` 区块同样有 `commentCount`。
+
+用户端接口（需登录）：
+
+| 接口 | 说明 |
+|---|---|
+| `GET /feedback/proposals/:id/comments?sort=&page=&limit=` | `sort` 为 `hot`（默认，赞多的在前）或 `latest`；官方评论总在最前。`limit` 至多 50。另给 `canComment` |
+| `POST /feedback/proposals/:id/comments` | `{"content": "", "imageIds": []}`，图片先经 `POST /feedback/attachments`（`kind=image`）上传；返回发出的评论 |
+| `DELETE /feedback/proposals/:id/comments/:commentId` | 删除自己的评论 |
+| `PUT /feedback/proposals/:id/comments/:commentId/like` | `{"liked": true \| false}`，幂等；返回改完的评论 |
+| `POST /feedback/proposals/:id/comments/:commentId/report` | `{"reason": "选填，200 字内"}` |
+
+评论字段：`id`（字符串）、`content`、`images`（同反馈附件）、`author.name` / `author.avatar`、`role`（`author` / `official` / 空串）、
+`likeCount`、`liked`、`mine`、`createdAt`。40482 评论不存在（不属于这条提议的也这样回答）。
+
+管理端接口（细粒度权限在 `TicketService`）：
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/admin/tickets/:ticketId/proposal-comments?sort=&reported=&page=&limit=` | 能看这张单子即可。`reported=true` 只看被举报过的；每条带 `authorType`、`userId` / `adminId`、`authorName`（官方评论是发评论的处理人）、`reportCount`；`canComment` 为此刻能不能发官方评论 |
+| `POST /api/admin/tickets/:ticketId/proposal-comments` | 以官方身份发评论，要求能回复这张单子（40311）；配图经 `POST /api/admin/tickets/attachments` 上传，**不带** `ticketId` |
+| `DELETE /api/admin/tickets/:ticketId/proposal-comments/:commentId` | 删除任何一条评论，要求能编辑这张单子 |
+
+发官方评论与删除评论都在时间线记一条（`proposal_comment`、`proposal_comment_deleted`）。
+MCP 工具 `tickets_proposal_comments`、`tickets_proposal_comment`、`tickets_delete_proposal_comment`。
 
 ## 管理端
 

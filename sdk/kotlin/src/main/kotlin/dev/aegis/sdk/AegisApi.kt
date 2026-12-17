@@ -1888,6 +1888,51 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
     @Throws(IOException::class)
     fun voteFeedbackProposal(proposalId: String, vote: String): JsonElement =
         client.call("PUT", "/feedback/proposals/$proposalId/vote", buildBody("vote" to vote), requireAuth = true)
+
+    // ── 提议的评论 ──
+    // 能看到提议的人都能看；投票中与待做阶段可以发评论、点赞（其余阶段 40987）。官方评论 role=official，总在最前。
+
+    /** 评论列表：[sort] 为 `hot`（默认，赞多的在前）或 `latest`；结果另有 `canComment`。 */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun feedbackProposalComments(proposalId: String, page: Int = 1, limit: Int = 20, sort: String? = null): JsonElement =
+        client.call(
+            "GET", "/feedback/proposals/$proposalId/comments",
+            query = pageQuery(page, limit) + buildQuery("sort" to sort),
+            requireAuth = true,
+        )
+
+    /** 发评论：[content] 1000 字内，[imageIds] 至多 4 张（先经 feedbackAttachment 按图片上传）；返回发出的评论。 */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun createFeedbackProposalComment(proposalId: String, content: String, imageIds: List<Long>? = null): JsonElement =
+        client.call(
+            "POST", "/feedback/proposals/$proposalId/comments",
+            buildBody("content" to content, "imageIds" to imageIds),
+            requireAuth = true,
+        )
+
+    /** 删除自己的评论；删别人的 40316。 */
+    @Throws(IOException::class)
+    fun deleteFeedbackProposalComment(proposalId: String, commentId: String): JsonElement =
+        client.call("DELETE", "/feedback/proposals/$proposalId/comments/$commentId", requireAuth = true)
+
+    /** 点赞或取消（幂等），返回改完的评论。 */
+    @Throws(IOException::class)
+    fun likeFeedbackProposalComment(proposalId: String, commentId: String, liked: Boolean): JsonElement =
+        client.call(
+            "PUT", "/feedback/proposals/$proposalId/comments/$commentId/like",
+            buildBody("liked" to liked), requireAuth = true,
+        )
+
+    /** 举报评论：[reason] 选填，200 字内；重复举报只记第一次。 */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun reportFeedbackProposalComment(proposalId: String, commentId: String, reason: String? = null): JsonElement =
+        client.call(
+            "POST", "/feedback/proposals/$proposalId/comments/$commentId/report",
+            buildBody("reason" to reason), requireAuth = true,
+        )
 }
 
 /**
