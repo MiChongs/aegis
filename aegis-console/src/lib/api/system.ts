@@ -1,6 +1,6 @@
 import { apiRequest, buildQuery } from "./client";
 import type { CaptchaDynamicConfig } from "./captcha";
-import type { AdminLoginResult, BrandingConfig, FirewallLogEntry, FirewallLogPage, FirewallStats, GeoBanEntry, GeoBanScope, IPBanEntry, IPBanMode, IPBanModesResponse, IPBanPage, LDAPTestResult, OIDCTestResult, SAMLTestResult, SystemSettings } from "./types";
+import type { AdminLoginResult, BrandingConfig, FirewallLogEntry, FirewallLogPage, FirewallStats, IPBanEntry, IPBanMode, IPBanModesResponse, IPBanPage, LDAPTestResult, OIDCTestResult, SAMLTestResult, SystemSettings } from "./types";
 
 export function getAdminSystemSettings(token: string) {
   return apiRequest<SystemSettings>("/api/admin/system/settings", { token });
@@ -218,38 +218,6 @@ export function getIPBanModes(token: string) {
 
 export function deleteIPBan(token: string, banId: number) {
   return apiRequest<{ banId: number; revokedAt: string }>(`/api/admin/system/firewall/bans/${banId}`, {
-    method: "DELETE",
-    token
-  });
-}
-
-// ── 地域封禁 ──────────────────────────
-
-export function getGeoBans(token: string) {
-  return apiRequest<GeoBanEntry[]>("/api/admin/system/firewall/geo-bans", { token });
-}
-
-export function upsertGeoBan(
-  token: string,
-  payload: { scopeType: GeoBanScope; scopeValue: string; mode?: IPBanMode | ""; reason?: string; enabled?: boolean; expiresAt?: string }
-) {
-  return apiRequest<GeoBanEntry>("/api/admin/system/firewall/geo-bans", {
-    method: "POST",
-    token,
-    body: JSON.stringify(payload)
-  });
-}
-
-export function toggleGeoBan(token: string, id: number, enabled: boolean) {
-  return apiRequest<{ id: number; enabled: boolean }>(`/api/admin/system/firewall/geo-bans/${id}`, {
-    method: "PATCH",
-    token,
-    body: JSON.stringify({ enabled })
-  });
-}
-
-export function deleteGeoBan(token: string, id: number) {
-  return apiRequest<{ id: number }>(`/api/admin/system/firewall/geo-bans/${id}`, {
     method: "DELETE",
     token
   });

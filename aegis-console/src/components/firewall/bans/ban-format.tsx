@@ -358,16 +358,3 @@ export function downloadBansCSV(rows: IPBanEntry[], modes: BanModes, name = "ip-
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/* ── 地域规则 ── */
-
-export const GEO_SCOPE_META: Record<string, { label: string; hint: string; placeholder: string }> = {
-  country: { label: "国家", hint: "两位 ISO 国家代码，如 CN、US", placeholder: "CN" },
-  region: { label: "省 / 州", hint: "与 IP 归属地里的省份名称一致；可加国家前缀限定，如 CN-广东", placeholder: "CN-广东" },
-  city: { label: "城市", hint: "与 IP 归属地里的城市名称完全一致（不区分大小写）", placeholder: "深圳" },
-  asn: { label: "ASN", hint: "自治系统号，写 AS15169 或 15169 均可", placeholder: "AS15169" },
-  isp: { label: "运营商", hint: "按名称包含匹配（不区分大小写），如 Amazon 命中 Amazon.com, Inc.", placeholder: "Amazon" }
-};
-
-export function geoScopeLabel(scope: string) {
-  return GEO_SCOPE_META[scope]?.label ?? scope;
-}

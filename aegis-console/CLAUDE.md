@@ -22,6 +22,7 @@
 | sigma + graphology | 4.0.6 / 0.26.0（风控关系图，WebGL；@sigma/node-image、@sigma/node-border、@sigma/export-image，布局用 graphology-layout-forceatlas2 / noverlap，见「关系图画布」） |
 | Recharts | ^3.11.3（图表） |
 | MapLibre GL | ^6.21.0（地图，无 default export） |
+| terra-draw + terra-draw-maplibre-gl-adapter | ^1.40.0 / ^1.5.0（地图上画与改多边形、圆形，风控平台 → 地理 → 区域用，见「地理风控页签」） |
 | three | ^0.187.0 |
 | moment-timezone | ^0.6.6（**只引 `data/meta/latest.json`**：IANA 时区代表城市坐标，登录进站时地球降落的目标；不引 moment 本体） |
 | countries-and-timezones | ^3.11.0（时区别名 → 规范名，如 Asia/Calcutta → Asia/Kolkata） |
@@ -151,7 +152,7 @@ src/
 │   │   ├── releases/           # 版本发布
 │   │   ├── organization/       # 组织中心（组织 / 部门 / 成员 / 角色 / 审批）
 │   │   ├── reviews/            # 角色申请审批
-│   │   ├── security/           # 安全运行态（日志 / 封禁 / 地理风控）
+│   │   ├── security/           # 账户安全
 │   │   └── profile/            # 管理员个人资料
 │   ├── developers/             # 公开开发者门户（免登录，不走 AuthGate）
 │   │   ├── layout.tsx          # PortalShell（独立外壳，无侧边栏）
@@ -782,7 +783,7 @@ Shell 挂载 1.5s 后预热一次，面板打开时再兜底触发一次
 被治理时 `/apps/{appKey}` 顶部会出现红色横幅（`components/apps/app-governance-notice.tsx`），
 告诉他被怎么了、为什么、以及申诉入口；没有它，应用管理员只会遇到一连串不明所以的 403。
 
-`/security` 是第三个相关页面，但它**不放配置**：只管运行态（拦截日志 / IP·地域封禁 / 地理风控 / 账户安全）。
+`/security` 只剩管理员自己的账户安全；拦截日志与 IP 封禁在 `/firewall`，地理风控在风控平台（`/risk-control?tab=geo`）。
 「防火墙规则在 /configuration、拦截日志在 /security」是刻意的分工 —— 前者是「改了什么」，后者是「发生了什么」。
 
 历史问题（已修复，勿回退）：
@@ -1962,6 +1963,31 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 共用一份的话，选了「仅失败」整张图就只剩失败点，看图的人会得出"这个人只在国外登录失败过"
 这种结论。会话那份则复用「活跃会话」面板的同一个 query key，不会多打一次请求。
 
+## 地理风控页签（/risk-control?tab=geo，components/risk/geo/）
+
+后端与判定见 [docs/risk-geo.md](../docs/risk-geo.md)。接口在 `lib/api/risk-geo.ts`（风控平台 `/geo/*`），hooks 在 `lib/risk-geo-hooks.ts`。
+
+| 文件 | 职责 |
+|---|---|
+| `geo-tab.tsx` | 页签外壳：运行条 + 四块（态势 / 访问规则 / 区域 / 异地判定），同步到 `?geo=` |
+| `geo-strip.tsx` | 运行条：生效版本、决策实例加载的版本、区域与规则数、近 24 小时命中与拦截；发布（列改动与编译问题）、历史版本与回滚、撤下 |
+| `geo-situation.tsx` | 落点热力（deck.gl HeatmapLayer，登录 / 异地登录 / 风控拦截 / 防火墙拦截）、来源聚集区、逐小时趋势；点一个地方跳决策流水（`?tab=decisions&country=&province=&city=`） |
+| `geo-rules.tsx` | 访问规则表（多选批量启停删、行内启用开关、24 小时命中）与编辑对话框（地区 / ASN / 运营商 / 区域、动作、响应方式、优先级、到期预设、30 天回测） |
+| `geo-zones.tsx` | 区域库：列表 + 编辑器（画法、最低精度、圆心半径数值、面积、回测） |
+| `geo-zone-map.tsx` | 多边形与圆形的地图编辑器（Terra Draw），其余区域虚线参照 |
+| `geo-anomaly.tsx` | 异地判定阈值滑块与提醒信号；各场景地理规则的分值（改场景规则，场景发布后生效），缺的场景一键装模板 |
+| `geo-trail.tsx` | 登录轨迹回放（用户详情 → 风控 → 登录轨迹）：时间轴播放、不可能旅行标红、常住范围画圆 |
+| `geo-point-picker.tsx` | 模拟器的「假设位置」地图选点 |
+| `geo-kit.tsx` | 说法、配色、地名写法、国家 → 省份 → 城市选择器 |
+
+几条约束：
+
+1. **编辑只进草稿，运行条是唯一的生效入口。** 区域、访问规则、阈值的保存提示都写「已保存到草稿」，发布对话框列出相对生效版本的改动；有编译问题时发布不可用，问题逐条列出。
+2. **地名以风控平台的离线数据为准**（`/geo/areas`）：国内省市写全称，境外是英文，选择器只给目录里有的写法，手输的「北京」匹配不上「北京市」。
+3. **圆形区域存圆心与半径。** Terra Draw 的圆是 64 个顶点的多边形，按球面画（`projection: "globe"`），取回时圆心是顶点形心、半径是最远顶点距离；数值输入框改了圆心半径，编辑器按新值重画。
+4. **编辑器自己发出的改动不回灌**：形状经 `onChange` 回到父组件再传回来时与上次发出的相同就跳过清空重填，否则拖动顶点会被打断。
+5. **分值不在阈值里**：信号由阈值判，分值是场景规则（维度 geo）的，改完要到场景工作台发布。
+
 ## 关系图画布（components/risk/graph/）
 
 用户详情「风控」与风控中心「关系网络」共用 `RiskGraph`，底层是 sigma 4（WebGL）+ graphology，布局用
@@ -2012,7 +2038,7 @@ graphology-layout-forceatlas2 与 graphology-layout-noverlap。
 
 ## 地图底图：多供应商 + 跟随浏览器语言
 
-五个面板（用户活动地图 / 攻击飞线图 / 地理热力 / 围栏编辑 / 轨迹回放）共用
+六个面板（用户活动地图 / 攻击飞线图 / 地理态势 / 区域编辑 / 登录轨迹回放 / 模拟器选点）共用
 `components/maps/maplibre-map.tsx` 这一个底座，它们只管往上挂自己的图层，
 **底图是哪一家、什么坐标系、注记什么语言，一律不需要知道**。
 

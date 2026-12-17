@@ -4,14 +4,15 @@
  * 用户详情 → 风控。
  *
  * 版面：顶部一行结论（风险等级、最高风险分、被拦次数、关联账号、名单，右边「处置」「解除」）；
- * 中间是关系网络（左画布、右边选中点与关联的人）；下面五个子页签同步到 `?sub=`：
- * 决策、设备与网络、规则与特征、告警与复核、业务事件。组件在 ./risk/ 下。
+ * 中间是关系网络（左画布、右边选中点与关联的人）；下面六个子页签同步到 `?sub=`：
+ * 决策、设备与网络、登录轨迹、规则与特征、告警与复核、业务事件。组件在 ./risk/ 下，登录轨迹在 components/risk/geo。
  */
 import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Fingerprint, History, ListChecks, ScrollText, ShieldAlert, Siren } from "lucide-react";
+import { Fingerprint, History, ListChecks, Route, ScrollText, ShieldAlert, Siren } from "lucide-react";
 
 import { DecisionDetailDialog, useSceneName } from "@/components/risk/decisions";
+import { GeoTrailReplay } from "@/components/risk/geo/geo-trail";
 import { analyze } from "@/components/risk/graph/graph-model";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ import { RiskSummary } from "./risk/risk-summary";
 const SUBS = [
   { value: "decisions", label: "决策", icon: ScrollText },
   { value: "network", label: "设备与网络", icon: Fingerprint },
+  { value: "geo", label: "登录轨迹", icon: Route },
   { value: "rules", label: "规则与特征", icon: ListChecks },
   { value: "alerts", label: "告警与复核", icon: Siren },
   { value: "events", label: "业务事件", icon: History },
@@ -128,6 +130,10 @@ export function UserRiskTab({ appKey, userId, user }: { appKey: string; userId: 
         />
       ) : sub === "network" ? (
         <RiskNetwork devices={data?.devices ?? []} ips={data?.ips ?? []} appKey={appKey} look={look} loading={loading} />
+      ) : sub === "geo" ? (
+        <Panel title="登录轨迹" icon={<Route className="size-4" />}>
+          <GeoTrailReplay appId={appId} userId={userId} />
+        </Panel>
       ) : sub === "rules" ? (
         <RiskRules
           scenes={data?.scenes ?? []}

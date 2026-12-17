@@ -1,69 +1,4 @@
-// 地理风控三个面板（热力图 / 围栏 / 轨迹）共用的纯函数与常量。
-
-import type { GeoFenceMode } from "@/lib/api/geo";
-
-// ──────────────────────────────────────
-// 围栏模式语义
-// ──────────────────────────────────────
-
-export const FENCE_MODE_META: Record<
-  GeoFenceMode,
-  { label: string; description: string; color: string; badgeVariant: "danger" | "success" | "warning" }
-> = {
-  deny: {
-    label: "拦截",
-    description: "区域内拦截",
-    color: "#ef4444",
-    badgeVariant: "danger"
-  },
-  allow: {
-    label: "白名单",
-    description: "区域外全部拦截",
-    color: "#10b981",
-    badgeVariant: "success"
-  },
-  review: {
-    label: "观察",
-    description: "只记录，不拦截",
-    color: "#f59e0b",
-    badgeVariant: "warning"
-  }
-};
-
-export const ALL_FENCE_MODES: GeoFenceMode[] = ["deny", "allow", "review"];
-
-// ──────────────────────────────────────
-// 时间 / 文案格式化
-// ──────────────────────────────────────
-
-export function fmtDateTime(iso?: string | null) {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleString("zh-CN", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
-  } catch {
-    return iso;
-  }
-}
-
-export function fmtTimeShort(iso?: string | null) {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
-  } catch {
-    return iso;
-  }
-}
+// 地图面板（攻击飞线图、用户活动地图）与国旗组件共用的纯函数。
 
 /** Twemoji 国旗 SVG 资源前缀（jdecked 维护版；国内 jsDelivr 可访问） */
 const TWEMOJI_SVG_BASE = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg";
@@ -100,12 +35,6 @@ export function fmtCount(value?: number | null) {
   return value.toLocaleString("zh-CN");
 }
 
-/** 半径展示：< 1000m 用米，否则保留 1 位小数的千米 */
-export function fmtRadius(radiusM: number) {
-  if (radiusM < 1000) return `${Math.round(radiusM)} m`;
-  return `${(radiusM / 1000).toFixed(1)} km`;
-}
-
 // ──────────────────────────────────────
 // 几何工具
 // ──────────────────────────────────────
@@ -119,22 +48,6 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
   const a =
     Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
-}
-
-/**
- * 圆形围栏 → 多边形外环（仅用于地图展示；后端持久化仍是 center+radius）。
- * 返回 GeoJSON 坐标环（[lng, lat]，首尾闭合）。
- */
-export function circleToRing(centerLng: number, centerLat: number, radiusM: number, steps = 72): number[][] {
-  const ring: number[][] = [];
-  const latRad = (centerLat * Math.PI) / 180;
-  const dLat = radiusM / 111_320; // 1° 纬度 ≈ 111.32km
-  const dLng = radiusM / (111_320 * Math.max(0.01, Math.cos(latRad)));
-  for (let i = 0; i <= steps; i++) {
-    const theta = (i / steps) * Math.PI * 2;
-    ring.push([centerLng + dLng * Math.cos(theta), centerLat + dLat * Math.sin(theta)]);
-  }
-  return ring;
 }
 
 /** 计算一组坐标的包围盒，返回 [[west, south], [east, north]]；空集合返回 null */

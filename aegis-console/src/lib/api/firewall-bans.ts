@@ -1,5 +1,5 @@
 import { apiRequest, buildQuery } from "./client";
-import type { GeoBanEntry, IPBanEntry, IPBanMode, IPBanPage } from "./types";
+import type { IPBanEntry, IPBanMode, IPBanPage } from "./types";
 
 /**
  * IP 封禁批量管理（docs/firewall.md「封禁」）。对齐后端：
@@ -92,8 +92,8 @@ export interface BanDecision {
 export interface IPInspection {
   ip: string;
   blocked: boolean;
-  /** ip_ban（精确封禁）/ geo_ban（地域规则）/ geo_fence（地理围栏） */
-  layer?: "ip_ban" | "geo_ban" | "geo_fence";
+  /** ip_ban（精确封禁）/ geo（地理访问规则，风控平台发布的地理策略） */
+  layer?: "ip_ban" | "geo";
   decision: BanDecision;
   activeBan?: IPBanEntry;
   history: IPBanEntry[];
@@ -105,7 +105,18 @@ export interface IPInspection {
   city: string;
   isp: string;
   asn: string;
-  geoRule?: GeoBanEntry;
+  /** 地理访问规则对这个地址的判定；风控平台没有生效的地理策略时为空 */
+  geo?: GeoInspection;
+}
+
+export interface GeoInspection {
+  version: string;
+  ruleId?: string;
+  ruleName?: string;
+  action?: "block" | "allow";
+  outside?: boolean;
+  monitors?: string[];
+  zones?: string[];
 }
 
 export interface BanBatchCreateInput {
@@ -148,7 +159,5 @@ export const firewallBansApi = {
     apiRequest<IPBanEntry>(`${BASE}/bans/${id}`, { method: "PATCH", token, body: JSON.stringify(input) }),
   batchUpdate: (token: string, ids: number[], input: BanUpdateInput) =>
     apiRequest<BanBatchResult>(`${BASE}/bans/update`, { method: "POST", token, body: JSON.stringify({ ids, ...input }) }),
-  unbanOne: (token: string, id: number) => apiRequest<{ banId: number; revokedAt: string }>(`${BASE}/bans/${id}`, { method: "DELETE", token }),
-  geoBatch: (token: string, ids: number[], action: "enable" | "disable" | "delete") =>
-    apiRequest<{ processed: number; total: number }>(`${BASE}/geo-bans/batch`, { method: "POST", token, body: JSON.stringify({ ids, action }) })
+  unbanOne: (token: string, id: number) => apiRequest<{ banId: number; revokedAt: string }>(`${BASE}/bans/${id}`, { method: "DELETE", token })
 };

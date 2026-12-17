@@ -26,6 +26,7 @@ import type { EvalResponse, Feature, ListHit, ListKind, ListType, RiskAction, Ri
 import { useSimulateScene } from "@/lib/risk-hooks";
 import { cn } from "@/lib/utils";
 
+import { GeoPointPicker, type GeoPoint } from "../geo/geo-point-picker";
 import type { VarOption } from "./condition-builder";
 import {
   ACTION_SWATCH, ACTION_VERDICT, bandOf, bandRange, Callout, EmptyBlock, errorText, ScoreBandBar, StudioSection,
@@ -58,6 +59,8 @@ interface Form {
   vpn: boolean;
   tor: boolean;
   datacenter: boolean;
+  /** 假设位置：地图上选的落点，风控按城市精度当作这次请求的位置 */
+  point: GeoPoint | null;
   captchaPassed: boolean;
   captchaUnavailable: boolean;
 }
@@ -65,7 +68,7 @@ interface Form {
 const EMPTY: Form = {
   userId: "", account: "", ip: "203.0.113.7", userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile", phone: "", email: "", amount: "",
   deviceId: "", platform: "", brand: "", model: "", osVersion: "", emulator: false, rooted: false,
-  country: "", ipScore: "", proxy: false, vpn: false, tor: false, datacenter: false,
+  country: "", ipScore: "", proxy: false, vpn: false, tor: false, datacenter: false, point: null,
   captchaPassed: false, captchaUnavailable: false,
 };
 
@@ -98,6 +101,7 @@ function toRequest(f: Form, extra: Record<string, unknown> | undefined): SimRequ
     },
     geo: {
       country: str(f.country), ipScore: num(f.ipScore), proxy: f.proxy || undefined, vpn: f.vpn || undefined, tor: f.tor || undefined, datacenter: f.datacenter || undefined,
+      lat: f.point?.lat, lng: f.point?.lng,
     },
     extra,
   };
@@ -533,6 +537,7 @@ export function SimulatePanel({ sceneKey, scene, meta, bundleFeatures, dirty, re
               <Field label="国家或地区代码"><Input className="uppercase" maxLength={2} placeholder="CN" value={form.country} onChange={(e) => set("country", e.target.value.toUpperCase())} /></Field>
               <Field label="IP 情报分"><Input inputMode="numeric" placeholder="0 至 100" value={form.ipScore} onChange={(e) => set("ipScore", e.target.value)} /></Field>
             </div>
+            <Field label="假设位置"><GeoPointPicker value={form.point} onChange={(p) => set("point", p)} /></Field>
             <div className="grid gap-2 sm:grid-cols-4">
               <Toggle label="代理" checked={form.proxy} onChange={(v) => set("proxy", v)} />
               <Toggle label="VPN" checked={form.vpn} onChange={(v) => set("vpn", v)} />

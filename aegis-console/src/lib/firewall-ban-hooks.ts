@@ -7,7 +7,7 @@ import { ApiError } from "@/lib/api/client";
 import { firewallBansApi, type BanBatchCreateInput, type BanFilter, type BanUpdateInput } from "@/lib/api/firewall-bans";
 
 /**
- * IP 封禁批量管理的数据层。缓存键沿用旧面板的 "ip-bans" / "geo-bans" 前缀，
+ * IP 封禁批量管理的数据层。缓存键沿用旧面板的 "ip-bans" 前缀，
  * 写操作后一并失效防火墙工作台（运行态、事件）与旧 hooks 的缓存。
  */
 
@@ -16,7 +16,6 @@ const BANS_KEY = ["ip-bans"] as const;
 async function invalidateBans(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: BANS_KEY }),
-    queryClient.invalidateQueries({ queryKey: ["geo-bans"] }),
     queryClient.invalidateQueries({ queryKey: ["admin-firewall"] })
   ]);
 }
@@ -107,12 +106,5 @@ export function useBatchUpdateBansMutation() {
   return useBanMutation(
     (token, vars: { ids: number[]; input: BanUpdateInput }) => firewallBansApi.batchUpdate(token, vars.ids, vars.input),
     (r) => `已修改 ${r.succeeded} 条${r.failed ? `，${r.failed} 条失败` : ""}`
-  );
-}
-
-export function useGeoBanBatchMutation() {
-  return useBanMutation(
-    (token, vars: { ids: number[]; action: "enable" | "disable" | "delete" }) => firewallBansApi.geoBatch(token, vars.ids, vars.action),
-    (r, vars) => `已${{ enable: "启用", disable: "停用", delete: "删除" }[vars.action]} ${r.processed} 条规则`
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Check, Copy, Globe2, History, Loader2, MapPinned, Pencil, Search, ShieldBan, ShieldCheck, ShieldX, Unlock } from "lucide-react";
+import { Check, Copy, Globe2, History, Loader2, Pencil, Search, ShieldBan, ShieldCheck, ShieldX, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CountryFlag } from "@/components/ui/country-flag";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,19 +14,18 @@ import type { IPBanEntry } from "@/lib/api/types";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
 import { banErrorMessage, useInspectIPQuery } from "@/lib/firewall-ban-hooks";
 import { cn } from "@/lib/utils";
-import { banPlace, banTimeState, durationLabel, geoScopeLabel, isActiveBan, normalizeIP, SourceBadge, STATUS_META, TIME_TONE, useBanModes, useNow } from "./ban-format";
+import { banPlace, banTimeState, durationLabel, isActiveBan, normalizeIP, SourceBadge, STATUS_META, TIME_TONE, useBanModes, useNow } from "./ban-format";
 
 /**
- * IP 查询：这个地址现在会不会被拦、被哪一层拦。顺序与入口段一致：IP 精确封禁 → 地域规则 → 地理围栏，
- * 先命中的生效，后面的层不再判定。查询本身不累加地域规则的命中计数。
+ * IP 查询：这个地址现在会不会被拦、被哪一层拦。顺序与入口段一致：IP 精确封禁 → 地理访问规则，
+ * 先命中的生效，后面的层不再判定。查询本身不计地理规则的命中。
  */
 
 export type InspectSeed = { key: number; ip: string };
 
 export const LAYERS = [
   { key: "ip_ban", label: "IP 精确封禁", hint: "手动、自动、风控或规则封禁的单个地址", icon: ShieldBan },
-  { key: "geo_ban", label: "地域规则", hint: "国家、省份、城市、ASN、运营商", icon: Globe2 },
-  { key: "geo_fence", label: "地理围栏", hint: "按坐标范围", icon: MapPinned }
+  { key: "geo", label: "地理访问规则", hint: "风控平台发布的地区、ASN、运营商与区域规则", icon: Globe2 }
 ] as const;
 
 export function InspectDialog({
@@ -219,12 +218,12 @@ function InspectionView({
             <dd className="min-w-0 break-words">{data.decision.reason || "—"}</dd>
           </dl>
         ) : (
-          <p className="text-xs text-muted-foreground">三层都没有命中。白名单、黑名单网段、限流与 WAF 仍会照常检查这个地址的请求。</p>
+          <p className="text-xs text-muted-foreground">两层都没有命中。白名单、黑名单网段、限流与 WAF 仍会照常检查这个地址的请求。</p>
         )}
       </section>
 
       {/* 判定路径 */}
-      <ol className="grid min-w-0 grid-cols-3 gap-1.5" aria-label="判定路径">
+      <ol className="grid min-w-0 grid-cols-2 gap-1.5" aria-label="判定路径">
         {LAYERS.map((item, index) => {
           const state = hitIndex === -1 ? "pass" : index < hitIndex ? "pass" : index === hitIndex ? "hit" : "skip";
           const Icon = item.icon;
@@ -318,19 +317,24 @@ function InspectionView({
         </section>
       ) : null}
 
-      {/* 命中的地域规则 */}
-      {data.layer === "geo_ban" && data.geoRule ? (
+      {/* 地理访问规则的判定 */}
+      {data.geo ? (
         <section className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-3">
           <div className="min-w-0 flex-1">
             <div className="text-sm font-medium">
-              命中地域规则 · {geoScopeLabel(data.geoRule.scopeType)} <span className="font-mono">{data.geoRule.scopeValue}</span>
+              地理访问规则 {data.geo.version} ·{" "}
+              {data.geo.outside ? "不在允许的地区" : data.geo.ruleName ? `${data.geo.action === "allow" ? "放行" : "拦截"}：${data.geo.ruleName}` : "没有命中"}
             </div>
-            <div className="truncate text-xs text-muted-foreground">
-              {data.geoRule.reason || "无原因"} · 累计命中 {data.geoRule.matchCount.toLocaleString("zh-CN")} 次
-            </div>
+            {data.geo.monitors?.length || data.geo.zones?.length ? (
+              <div className="truncate text-xs text-muted-foreground">
+                {data.geo.monitors?.length ? `观察：${data.geo.monitors.join("、")}` : ""}
+                {data.geo.monitors?.length && data.geo.zones?.length ? " · " : ""}
+                {data.geo.zones?.length ? `所在区域：${data.geo.zones.join("、")}` : ""}
+              </div>
+            ) : null}
           </div>
           <Button size="sm" variant="outline" onClick={onShowGeo}>
-            查看地域规则
+            查看地理访问规则
           </Button>
         </section>
       ) : null}

@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ChevronRight, Info, Search, ShieldBan } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { TabStack } from "@/components/traffic/traffic-kit";
 import type { IPBanEntry } from "@/lib/api/types";
 import { usePermissionChecker } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
@@ -14,25 +15,22 @@ import { InspectDialog, LAYERS, type InspectSeed } from "./ban-inspector";
 import { BanList } from "./ban-list";
 import { useBanListState, type BanListFilter } from "./ban-list-state";
 import { BanOverview } from "./ban-overview";
-import { GeoRules } from "./geo-rules";
 
 /**
  * 防火墙 → 封禁。
  *
  * IP 封禁：概况（指标、近 14 天、分布）→ 列表（筛选、多选、批量解封 / 修改 / 导出）。
- * 地域封禁：国家 / 省州 / 城市 / ASN / 运营商规则，可批量启停与删除。
- * 页头的 IP 查询回答「这个地址现在会不会被拦、被哪一层拦」，两个视图都能用。
+ * 页头的 IP 查询回答「这个地址现在会不会被拦、被哪一层拦」。
  *
- * 判定顺序：IP 精确封禁 → 地域规则 → 地理围栏，先命中的生效；封禁排在可信网段之前（可信网段也挡不住封禁）。
+ * 判定顺序：IP 精确封禁 → 地理访问规则（风控平台 → 地理里编辑与发布，docs/risk-geo.md），先命中的生效；
+ * 封禁排在可信网段之前（可信网段也挡不住封禁）。
  * 自动封禁只数 action = block 的事件，观察模式下的「本该拦截」不计数（docs/firewall.md §6）。
  * 写操作需要 system:firewall:ban，没有时整页只读。
  */
 
-type View = "ip" | "geo";
-
 export function FirewallBansTab() {
   const canBan = usePermissionChecker()("system:firewall:ban");
-  const [view, setView] = useState<View>("ip");
+  const router = useRouter();
   const list = useBanListState();
 
   const [inspect, setInspect] = useState<InspectSeed | null>(null);
@@ -67,27 +65,17 @@ export function FirewallBansTab() {
     },
     onShowGeo: () => {
       setInspect(null);
-      setView("geo");
+      router.push("/risk-control?tab=geo&geo=rules");
     }
   };
 
   return (
     <TabStack>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <Segmented
-          value={view}
-          onChange={setView}
-          size="default"
-          ariaLabel="封禁类型"
-          options={[
-            { value: "ip", label: "IP 封禁" },
-            { value: "geo", label: "地域封禁" }
-          ]}
-        />
-        <EvaluationOrder current={view === "ip" ? 0 : 1} />
+        <EvaluationOrder current={0} />
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2 basis-full @2xl:basis-auto">
           <InspectSearch onSubmit={openInspect} />
-          {canBan && view === "ip" ? (
+          {canBan ? (
             <Button variant="destructive" onClick={() => setBanSeed({ key: Date.now() })}>
               <ShieldBan />
               封禁 IP
@@ -96,16 +84,10 @@ export function FirewallBansTab() {
         </div>
       </div>
 
-      {view === "ip" ? (
-        <>
-          <BanOverview onApply={applyFromOverview} />
-          <div ref={listRef} className="min-w-0 scroll-mt-4">
-            <BanList state={list} canBan={canBan} onInspect={openInspect} onUnban={openUnban} onEdit={openEdit} />
-          </div>
-        </>
-      ) : (
-        <GeoRules canBan={canBan} />
-      )}
+      <BanOverview onApply={applyFromOverview} />
+      <div ref={listRef} className="min-w-0 scroll-mt-4">
+        <BanList state={list} canBan={canBan} onInspect={openInspect} onUnban={openUnban} onEdit={openEdit} />
+      </div>
 
       <InspectDialog seed={inspect} onClose={() => setInspect(null)} canBan={canBan} {...fromInspector} />
       <BatchBanDialog seed={banSeed} onClose={() => setBanSeed(null)} />

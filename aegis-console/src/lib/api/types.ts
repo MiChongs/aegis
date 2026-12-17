@@ -3489,23 +3489,6 @@ export type IPBanMode =
   | "reverse_slowloris"
   | "";
 
-export type GeoBanScope = "country" | "region" | "city" | "asn" | "isp";
-
-export type GeoBanEntry = {
-  id: number;
-  scopeType: GeoBanScope;
-  scopeValue: string;
-  mode: IPBanMode;
-  reason: string;
-  enabled: boolean;
-  createdBy?: number | null;
-  createdAt: string;
-  updatedAt: string;
-  expiresAt?: string | null;
-  matchCount: number;
-  lastMatchAt?: string | null;
-};
-
 export type IPBanEntry = {
   id: number;
   ip: string;

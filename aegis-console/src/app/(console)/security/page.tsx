@@ -2,24 +2,22 @@
 
 import { Suspense, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { LockKeyhole, MapPinned } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AccountSecurityPanel } from "@/components/security/account-security-panel";
-import { GeoIntelPanel } from "@/components/security/geo-intel-panel";
 import { usePermissionChecker } from "@/lib/permissions";
 
 /**
- * 账户安全与地理风控。
+ * 账户安全。
  *
  * 防火墙（事件、规则、例外、WAF 设置、封禁、测试台）有独立工作台 /firewall：
  * 以前它的配置在 /configuration、日志与封禁在这里，同一件事拆在两页，排查时要来回跳。
- * 旧链接 /security?tab=firewall 转到 /firewall?tab=events。
+ * 旧链接 /security?tab=firewall 转到 /firewall?tab=events；地理风控并入风控平台，旧链接 ?tab=geo-intel 转到 /risk-control?tab=geo。
  */
 // 账户安全是管理员自己的二步验证与通行密钥，不挂权限点
 const TABS = [
-  { value: "account", label: "账户安全", icon: LockKeyhole, permission: undefined },
-  { value: "geo-intel", label: "地理风控", icon: MapPinned, permission: "system:geo:read" }
+  { value: "account", label: "账户安全", icon: LockKeyhole, permission: undefined }
 ] as const;
 
 function SecurityPageInner() {
@@ -33,6 +31,7 @@ function SecurityPageInner() {
   const tab = rawTab && shown.has(rawTab) ? rawTab : visible[0].value;
   useEffect(() => {
     if (rawTab === "firewall") router.replace("/firewall?tab=events");
+    if (rawTab === "geo-intel") router.replace("/risk-control?tab=geo");
   }, [rawTab, router]);
 
   return (
@@ -57,11 +56,6 @@ function SecurityPageInner() {
           <AccountSecurityPanel />
         </TabsContent>
 
-        {shown.has("geo-intel") ? (
-          <TabsContent value="geo-intel">
-            <GeoIntelPanel />
-          </TabsContent>
-        ) : null}
       </Tabs>
     </div>
   );

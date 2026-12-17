@@ -185,10 +185,6 @@ import {
   createIPBan,
   getIPBanModes,
   deleteIPBan,
-  getGeoBans,
-  upsertGeoBan,
-  toggleGeoBan,
-  deleteGeoBan,
   getOIDCPublicConfig
 } from "@/lib/api/system";
 import type { FirewallLogListParams, IPBanListParams } from "@/lib/api/system";
@@ -2500,50 +2496,6 @@ export function useIPBanModesQuery() {
     queryFn: () => getIPBanModes(token as string),
     enabled: Boolean(token),
     staleTime: 5 * 60 * 1000 // 模式清单变化极少，缓存 5 分钟
-  });
-}
-
-// ── 地域封禁 ──────────────────────────
-
-export function useGeoBansQuery() {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["geo-bans", token],
-    queryFn: () => getGeoBans(token as string),
-    enabled: Boolean(token)
-  });
-}
-
-export function useUpsertGeoBanMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof upsertGeoBan>[1]) => upsertGeoBan(token as string, payload),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["geo-bans"] });
-    }
-  });
-}
-
-export function useToggleGeoBanMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => toggleGeoBan(token as string, id, enabled),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["geo-bans"] });
-    }
-  });
-}
-
-export function useDeleteGeoBanMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: number) => deleteGeoBan(token as string, id),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["geo-bans"] });
-    }
   });
 }
 

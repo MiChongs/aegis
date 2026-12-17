@@ -12,6 +12,7 @@ import {
   Fingerprint,
   Globe2,
   ListFilter,
+  MapPin,
   MonitorSmartphone,
   Puzzle,
   RefreshCw,
@@ -62,6 +63,7 @@ import {
 } from "./kit/humanize";
 import { ACTION_LABEL, ACTION_ORDER, DIM_LABEL, LIST_TYPE_LABEL, formatWindow } from "./kit/labels";
 import { TraceView, decidedByText } from "./kit/trace-view";
+import { placeText } from "./geo/geo-kit";
 
 /* ── 时间窗（总览与流水共用） ── */
 
@@ -303,6 +305,9 @@ export function RiskDecisions({ app }: { app?: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const urlUser = urlUserOf(params.get("user"));
+  // 属地筛选只从地址来（态势地图点一个地方跳过来），清除时从地址里去掉
+  const place = { country: params.get("country") ?? "", province: params.get("province") ?? "", city: params.get("city") ?? "" };
+  const placeFilter = place.country ? placeText(place, true) : "";
   const [filters, setFilters] = useState<Filters>(() => ({ ...EMPTY, user: urlUser }));
   const [page, setPage] = useState(1);
   // 地址里的用户变了（从另一位用户详情再跳过来）就跟着换：渲染期比较上一次的值，不用 effect
@@ -331,6 +336,12 @@ export function RiskDecisions({ app }: { app?: number }) {
     q.delete("user");
     router.replace(`${pathname}?${q.toString()}`, { scroll: false });
   };
+  const clearPlace = () => {
+    const q = new URLSearchParams(params.toString());
+    for (const k of ["country", "province", "city"]) q.delete(k);
+    router.replace(`${pathname}?${q.toString()}`, { scroll: false });
+    setPage(1);
+  };
   const clearUser = () => {
     set("user", "");
     dropUrlUser();
@@ -338,7 +349,8 @@ export function RiskDecisions({ app }: { app?: number }) {
   const resetFilters = () => {
     setFilters((f) => ({ ...EMPTY, range: f.range }));
     setPage(1);
-    dropUrlUser();
+    if (placeFilter) clearPlace();
+    else dropUrlUser();
   };
 
   // 四个文本框合成一个字符串防抖：传对象的话每次渲染都是新引用，计时器永远停不下来
@@ -357,6 +369,9 @@ export function RiskDecisions({ app }: { app?: number }) {
     account: dAccount.trim() || undefined,
     rule: filters.rule || undefined,
     shadow: filters.shadow || undefined,
+    country: place.country || undefined,
+    province: place.province || undefined,
+    city: place.city || undefined,
     from,
     page,
     limit: PAGE_SIZE,
@@ -374,8 +389,8 @@ export function RiskDecisions({ app }: { app?: number }) {
   const userFilter = Number.isFinite(userId) && userId > 0 ? String(userId) : "";
   const textCount = TEXT_KEYS.filter((k) => filters[k].trim()).length + (filters.rule ? 1 : 0);
   // 看板不支持的条件：登录名、IP、设备、规则、影子评估（看板只统计正式评估）。带了这些，分布条的次数与列表对不上
-  const unsupported = !!(dAccount.trim() || dIp.trim() || dDevice.trim() || filters.rule || filters.shadow);
-  const dirty = JSON.stringify({ ...filters, range: "" }) !== JSON.stringify({ ...EMPTY, range: "" });
+  const unsupported = !!(dAccount.trim() || dIp.trim() || dDevice.trim() || filters.rule || filters.shadow || placeFilter);
+  const dirty = !!placeFilter || JSON.stringify({ ...filters, range: "" }) !== JSON.stringify({ ...EMPTY, range: "" });
   const rangeLabel = RANGE_PRESETS.find((r) => r.value === filters.range)?.label ?? "24 小时";
 
   // 处置分布：时间窗内（已按场景、用户过滤）各处置的次数，兼作处置筛选
@@ -485,6 +500,20 @@ export function RiskDecisions({ app }: { app?: number }) {
                 aria-label="清除用户筛选"
                 onClick={clearUser}
                 className="grid size-6 place-items-center rounded-md transition-colors hover:bg-sky-500/15"
+              >
+                <X className="size-3.5" />
+              </button>
+            </span>
+          ) : null}
+          {placeFilter ? (
+            <span className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/8 pr-1 pl-2.5 text-xs text-amber-700 dark:text-amber-300">
+              <MapPin className="size-3.5" />
+              仅看 {placeFilter}
+              <button
+                type="button"
+                aria-label="清除地点筛选"
+                onClick={clearPlace}
+                className="grid size-6 place-items-center rounded-md transition-colors hover:bg-amber-500/15"
               >
                 <X className="size-3.5" />
               </button>

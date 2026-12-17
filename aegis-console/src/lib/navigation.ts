@@ -350,11 +350,8 @@ export const navigationGroups: NavigationGroup[] = [
         title: "安全",
         href: "/security",
         icon: ShieldCheck,
-        summary: "账户安全与地理风控",
-        children: [
-          { title: "账户安全", tab: "account" },
-          { title: "地理风控", tab: "geo-intel", permission: "system:geo:read" }
-        ]
+        summary: "账户安全",
+        children: [{ title: "账户安全", tab: "account" }]
       },
       {
         // 规则集 v2（docs/firewall.md）：入口防护 + 解密后的 Coraza WAF、自定义规则、例外、测试台
@@ -393,7 +390,7 @@ export const navigationGroups: NavigationGroup[] = [
         title: "风控平台",
         href: "/risk-control",
         icon: ShieldAlert,
-        summary: "多场景决策、特征、名单、行为模式、关系图、账号处置与封禁申诉",
+        summary: "多场景决策、特征、名单、地理风控、行为模式、关系图、账号处置与封禁申诉",
         permission: ["system:risk:read", "system:risk_ops:read", "system:platform_ban:read"],
         // 首项必须是该页默认 Tab，否则无 ?tab= 时高亮会错位
         children: [
@@ -401,6 +398,7 @@ export const navigationGroups: NavigationGroup[] = [
           { title: "场景", tab: "scenes" },
           { title: "特征", tab: "features" },
           { title: "名单", tab: "lists" },
+          { title: "地理", tab: "geo" },
           { title: "行为模式", tab: "patterns" },
           { title: "模型", tab: "models" },
           { title: "决策流水", tab: "decisions" },

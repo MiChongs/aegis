@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Activity, Boxes, Brain, ClipboardCheck, Globe2, Layers, ListChecks, Network, Scale, ScrollText, Server, UserCog, Workflow,
+  Activity, Boxes, Brain, ClipboardCheck, Globe2, Layers, ListChecks, MapPinned, Network, Scale, ScrollText, Server, UserCog, Workflow,
 } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -13,6 +13,7 @@ import { RiskOverview } from "@/components/risk/overview";
 import { RiskScenes } from "@/components/risk/scenes";
 import { RiskFeatures } from "@/components/risk/features";
 import { RiskLists } from "@/components/risk/lists";
+import { RiskGeo } from "@/components/risk/geo/geo-tab";
 import { RiskPatterns } from "@/components/risk/patterns";
 import { RiskModels } from "@/components/risk/models";
 import { RiskDecisions } from "@/components/risk/decisions";
@@ -36,6 +37,7 @@ const TABS = [
   { value: "scenes", label: "场景", icon: Workflow, scoped: false, permission: "system:risk:read" },
   { value: "features", label: "特征", icon: Layers, scoped: false, permission: "system:risk:read" },
   { value: "lists", label: "名单", icon: ListChecks, scoped: true, permission: "system:risk:read" },
+  { value: "geo", label: "地理", icon: MapPinned, scoped: true, permission: "system:risk:read" },
   { value: "patterns", label: "行为模式", icon: Boxes, scoped: false, permission: "system:risk:read" },
   { value: "models", label: "模型", icon: Brain, scoped: false, permission: "system:risk:read" },
   { value: "decisions", label: "决策流水", icon: ScrollText, scoped: true, permission: "system:risk:read" },
@@ -100,6 +102,7 @@ function RiskControlInner() {
         <TabsContent value="scenes">{tab === "scenes" && <RiskScenes />}</TabsContent>
         <TabsContent value="features">{tab === "features" && <RiskFeatures />}</TabsContent>
         <TabsContent value="lists">{tab === "lists" && <RiskLists app={app} />}</TabsContent>
+        <TabsContent value="geo">{tab === "geo" && <RiskGeo app={app} />}</TabsContent>
         <TabsContent value="patterns">{tab === "patterns" && <RiskPatterns />}</TabsContent>
         <TabsContent value="models">{tab === "models" && <RiskModels />}</TabsContent>
         <TabsContent value="decisions">{tab === "decisions" && <RiskDecisions app={app} />}</TabsContent>
