@@ -171,6 +171,7 @@ export const CLOUD_SYNC_DOMAINS: Array<{ key: string; name: string }> = [
   { key: "audiobook", name: "听书" },
   { key: "comic", name: "漫画" },
   { key: "notes", name: "便签" },
+  { key: "ledger", name: "记账本" },
   { key: "app", name: "应用" }
 ];
 
@@ -196,6 +197,17 @@ export const CLOUD_SYNC_COLLECTIONS: Array<{ key: string; name: string; domain: 
   { key: "notes.items", name: "便签", domain: "notes", kind: "library" },
   { key: "notes.folders", name: "便签文件夹", domain: "notes", kind: "library" },
   { key: "notes.chunks", name: "便签长文分段", domain: "notes", kind: "library" },
+  { key: "ledger.books", name: "账本", domain: "ledger", kind: "library" },
+  { key: "ledger.accounts", name: "记账账户", domain: "ledger", kind: "library" },
+  { key: "ledger.categories", name: "记账分类", domain: "ledger", kind: "library" },
+  { key: "ledger.tags", name: "记账标签", domain: "ledger", kind: "library" },
+  { key: "ledger.entries", name: "账单", domain: "ledger", kind: "library" },
+  { key: "ledger.budgets", name: "预算", domain: "ledger", kind: "library" },
+  { key: "ledger.loans", name: "借贷", domain: "ledger", kind: "library" },
+  { key: "ledger.installments", name: "分期", domain: "ledger", kind: "library" },
+  { key: "ledger.goals", name: "存钱计划", domain: "ledger", kind: "library" },
+  { key: "ledger.items", name: "物品", domain: "ledger", kind: "library" },
+  { key: "ledger.item_costs", name: "物品附加费用", domain: "ledger", kind: "library" },
   { key: "app.favorites", name: "收藏的工具", domain: "app", kind: "library" },
   { key: "app.settings", name: "偏好设置", domain: "app", kind: "state" }
 ];

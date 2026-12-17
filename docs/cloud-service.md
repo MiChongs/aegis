@@ -169,6 +169,17 @@ syncId(key) = key                       当 key 匹配 ^[\x21-\x7e]{1,120}$
 | `notes.items` | 便签 ID（客户端生成的 UUID） | `title`、`subtitle`（正文开头一行）、`folder`（文件夹 ID，空 = 未归档）、`color`、`pinned`、`archived`、`trashedAt`（毫秒，0 = 不在回收站）、`createdAt`、`modifiedAt`、`body`（正文；超过 12 KiB 时为空，见 `notes.chunks`）、`chunks`（分段数，0 = 正文就在 `body`）、`checklist`（`[{text,checked}]`，清单便签）、`images`（`[{fileId,name,width,height}]`：图片作为云存储条目上传，命名空间 `notes`、key = `fileId`（客户端生成），各端按这对取回） |
 | `notes.folders` | 文件夹 ID（UUID） | `title`、`order`、`color`、`createdAt` |
 | `notes.chunks` | `便签ID#序号`（序号从 0 起） | `note`（便签 ID）、`index`、`text`（≤ 12 KiB 的一段正文）；`title` 填便签标题。正文变短时多出来的分段发墓碑 |
+| `ledger.books` | 账本 uuid（32 位十六进制，客户端生成） | `title`（账本名）、`color`、`sortOrder`、`archived` |
+| `ledger.accounts` | 账户 uuid | `title`（账户名）、`kind`（`CASH` `DEBIT` `EWALLET` `CREDIT` `INVEST` `LOAN` `OTHER`）、`initialMinor`（期初余额，分）、`note`、`excluded`、`sortOrder`、`archived`、`dueDay`、`billDay`、`creditLimitMinor`、`cardColor`（ARGB） |
+| `ledger.categories` | 分类 uuid | `title`、`type`（`EXPENSE` `INCOME`）、`icon`、`color`、`sortOrder`、`archived`、`parent`（一级分类 uuid，二级分类才有） |
+| `ledger.tags` | 标签 uuid | `title`、`color`、`sortOrder` |
+| `ledger.entries` | 账单 uuid | `title`（备注或分类名）、`subtitle`（金额）、`type`（`EXPENSE` `INCOME` `TRANSFER`）、`amountMinor`、`day`（epoch day）、`minute`、`note`、`excluded`、`createdAt`；引用写对方 uuid：`book`、`category`、`subcategory`、`account`、`toAccount`、`parent`（转账手续费挂的转账）、`loan`、`installment`、`goal`；`installmentIndex`、`merchant`、`discountMinor`、`latitude`、`longitude`、`place`、`reimburse`（1 待报销、2 已报销）、`tags`（标签 uuid 数组）、`links`（`[{source,kind}]`：冲抵的原支出与 `REFUND` `REIMBURSE` `REPAYMENT`）、`images`（`[{fileId,width,height}]`：附图作为云存储条目上传，命名空间 `ledger`、key = `fileId`） |
+| `ledger.budgets` | 总预算 `total`，分类预算用分类 uuid | `title`、`category`（分类 uuid）、`amountMinor` |
+| `ledger.loans` | 借贷 uuid | `title`（对方）、`direction`（`BORROW` `LEND`）、`principalMinor`、`rateBp`（年利率，万分之一）、`startDay`、`dueDay`、`account`、`settled`、`note` |
+| `ledger.installments` | 分期计划 uuid | `source`（原支出 uuid）、`periods`、`feeMinor`（每期手续费）、`firstMonth`（年×12+月−1）、`payAccount`、`settled` |
+| `ledger.goals` | 存钱计划 uuid | `title`、`icon`、`targetMinor`、`deadlineDay`、`account`、`done`、`sortOrder` |
+| `ledger.items` | 物品 uuid | `title`、`category`、`categoryIcon`（物品分类按名字对上）、`image`（图片的 fileId，命名空间 `ledger`）、`priceMinor`、`purchaseDay`、`lifeDays`、`salvageMinor`、`warrantyDay`、`channel`、`status`（`ACTIVE` `IDLE` `SOLD` `BROKEN`）、`saleMinor`、`saleDay`、`group`、`isGroup`、`purchaseEntry`、`saleEntry`、`note` |
+| `ledger.item_costs` | 附加费用 uuid | `item`、`kind`（`ACCESSORY` `WARRANTY` `REPAIR` `OTHER`）、`amountMinor`、`day`、`entry`、`note` |
 
 影视与番剧共用一份本地库，按源规则的 `anime` 标记分到 `video.*` 或 `anime.*`。
 小说的跨设备身份是「书名 + 作者」（换源后 bookUrl 会变），与 Legado 的进度同步一致。

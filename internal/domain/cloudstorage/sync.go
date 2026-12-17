@@ -85,6 +85,7 @@ var SyncDomains = []SyncDomain{
 	{Key: "audiobook", Name: "听书"},
 	{Key: "comic", Name: "漫画"},
 	{Key: "notes", Name: "便签"},
+	{Key: "ledger", Name: "记账本"},
 	{Key: "app", Name: "应用"},
 }
 
@@ -111,6 +112,17 @@ var SyncCollections = []CollectionInfo{
 	{Key: "notes.items", Name: "便签", Domain: "notes", Kind: CollectionKindLibrary},
 	{Key: "notes.folders", Name: "便签文件夹", Domain: "notes", Kind: CollectionKindLibrary},
 	{Key: "notes.chunks", Name: "便签长文分段", Domain: "notes", Kind: CollectionKindLibrary},
+	{Key: "ledger.books", Name: "账本", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.accounts", Name: "记账账户", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.categories", Name: "记账分类", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.tags", Name: "记账标签", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.entries", Name: "账单", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.budgets", Name: "预算", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.loans", Name: "借贷", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.installments", Name: "分期", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.goals", Name: "存钱计划", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.items", Name: "物品", Domain: "ledger", Kind: CollectionKindLibrary},
+	{Key: "ledger.item_costs", Name: "物品附加费用", Domain: "ledger", Kind: CollectionKindLibrary},
 	{Key: "app.favorites", Name: "收藏的工具", Domain: "app", Kind: CollectionKindLibrary},
 	{Key: "app.settings", Name: "偏好设置", Domain: "app", Kind: CollectionKindState},
 }
