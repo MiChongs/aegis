@@ -83,8 +83,6 @@ DELETE	/api/admin/system/email/configs/:configId	AdminPlatformEmailConfigDelete
 DELETE	/api/admin/system/email/suppressions/:suppressionId	AdminPlatformEmailSuppressionDelete
 DELETE	/api/admin/system/firewall/bans/:banId	AdminUnbanIP
 DELETE	/api/admin/system/firewall/exclusions/:exclusionId	AdminDeleteFirewallExclusion
-DELETE	/api/admin/system/firewall/geo-bans/:id	AdminDeleteGeoBan
-DELETE	/api/admin/system/firewall/geo-fences/:id	AdminDeleteGeoFence
 DELETE	/api/admin/system/firewall/logs	AdminFirewallLogsCleanup
 DELETE	/api/admin/system/firewall/rules/:ruleId	AdminDeleteFirewallRule
 DELETE	/api/admin/system/legal/documents/:docType/:locale	AdminDeleteLegalDocument
@@ -594,17 +592,12 @@ GET	/api/admin/system/firewall/catalog	AdminFirewallCatalog
 GET	/api/admin/system/firewall/catalog/rules/:ruleId	AdminFirewallCatalogRule
 GET	/api/admin/system/firewall/directives	AdminFirewallDirectives
 GET	/api/admin/system/firewall/exclusions	AdminListFirewallExclusions
-GET	/api/admin/system/firewall/geo-bans	AdminListGeoBans
-GET	/api/admin/system/firewall/geo-fences	AdminListGeoFences
 GET	/api/admin/system/firewall/logs	AdminFirewallLogs
 GET	/api/admin/system/firewall/logs/:logId	AdminFirewallLogDetail
 GET	/api/admin/system/firewall/rules	AdminListFirewallRules
 GET	/api/admin/system/firewall/runtime	AdminFirewallRuntime
 GET	/api/admin/system/firewall/settings	AdminFirewallSettings
 GET	/api/admin/system/firewall/stats	AdminFirewallStats
-GET	/api/admin/system/geo/clusters	AdminGeoClusters
-GET	/api/admin/system/geo/heatmap	AdminGeoHeatmap
-GET	/api/admin/system/geo/trail	AdminUserGeoTrail
 GET	/api/admin/system/legal/documents	AdminListLegalDocuments
 GET	/api/admin/system/legal/documents/:docType/:locale	AdminGetLegalDocument
 GET	/api/admin/system/memory/cache	AdminMemoryCacheStats
@@ -977,8 +970,6 @@ HEAD	/readyz	Readyz
 PATCH	/api/admin/platform/governance/cases/:caseId/evidence/:evidenceId	AdminPlatformUpdateEvidence
 PATCH	/api/admin/system/firewall/bans/:banId	AdminUpdateIPBan
 PATCH	/api/admin/system/firewall/exclusions/:exclusionId	AdminToggleFirewallExclusion
-PATCH	/api/admin/system/firewall/geo-bans/:id	AdminToggleGeoBan
-PATCH	/api/admin/system/firewall/geo-fences/:id	AdminToggleGeoFence
 PATCH	/api/admin/system/firewall/rules/:ruleId	AdminToggleFirewallRule
 PATCH	/api/admin/system/risk/*path	AdminRiskProxy
 PATCH	/api/admin/tickets/:ticketId	AdminUpdateTicket
@@ -1412,10 +1403,6 @@ POST	/api/admin/system/firewall/bans/batch	AdminBatchBanIPs
 POST	/api/admin/system/firewall/bans/unban	AdminBatchUnbanIPs
 POST	/api/admin/system/firewall/bans/update	AdminBatchUpdateIPBans
 POST	/api/admin/system/firewall/exclusions	AdminCreateFirewallExclusion
-POST	/api/admin/system/firewall/geo-bans	AdminUpsertGeoBan
-POST	/api/admin/system/firewall/geo-bans/batch	AdminBatchGeoBans
-POST	/api/admin/system/firewall/geo-fences	AdminCreateGeoFence
-POST	/api/admin/system/firewall/geo-fences/preview	AdminPreviewGeoFence
 POST	/api/admin/system/firewall/rules	AdminCreateFirewallRule
 POST	/api/admin/system/firewall/rules/reorder	AdminReorderFirewallRules
 POST	/api/admin/system/firewall/rules/validate	AdminValidateFirewallRule
@@ -1900,7 +1887,6 @@ PUT	/api/admin/system/egress/graph	AdminSaveEgressGraph
 PUT	/api/admin/system/email/configs/:configId	AdminPlatformEmailConfigUpdate
 PUT	/api/admin/system/email/policy	AdminPlatformEmailPolicySave
 PUT	/api/admin/system/firewall/exclusions/:exclusionId	AdminUpdateFirewallExclusion
-PUT	/api/admin/system/firewall/geo-fences/:id	AdminUpdateGeoFence
 PUT	/api/admin/system/firewall/rules/:ruleId	AdminUpdateFirewallRule
 PUT	/api/admin/system/firewall/settings	AdminUpdateFirewallSettings
 PUT	/api/admin/system/legal/documents/:docType/:locale	AdminSaveLegalDocument

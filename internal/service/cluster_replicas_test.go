@@ -100,7 +100,7 @@ func TestClusterTaskWithoutElectorAlwaysOwned(t *testing.T) {
 	if link.attached() {
 		t.Fatal("零值 clusterLink 不应视为已接集群")
 	}
-	link.publish(zap.NewNop(), cluster.TopicGeoBan, map[string]any{"op": "noop"}) // 不应 panic
+	link.publish(zap.NewNop(), cluster.TopicPluginHooks, map[string]any{"op": "noop"}) // 不应 panic
 	if link.nodeID() != "" {
 		t.Fatal("没接集群时节点标识应为空")
 	}
@@ -168,14 +168,14 @@ func TestClusterBusSkipsOwnMessages(t *testing.T) {
 	other := newTestNode(t, url, "node-b")
 
 	got := make(chan string, 4)
-	node.Subscribe(cluster.TopicGeoFence, func(payload []byte) { got <- "self" })
-	other.Subscribe(cluster.TopicGeoFence, func(payload []byte) { got <- "other" })
+	node.Subscribe(cluster.TopicPluginHooks, func(payload []byte) { got <- "self" })
+	other.Subscribe(cluster.TopicPluginHooks, func(payload []byte) { got <- "other" })
 	node.flush(t)
 	other.flush(t)
 
 	var link clusterLink
 	link.set(node.Cluster)
-	link.publish(zap.NewNop(), cluster.TopicGeoFence, clusterReloadNotice{Op: "update", ID: 1})
+	link.publish(zap.NewNop(), cluster.TopicPluginHooks, clusterReloadNotice{Op: "update", ID: 1})
 	select {
 	case who := <-got:
 		if who != "other" {

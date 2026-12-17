@@ -82,7 +82,7 @@ type Runner struct {
 	proxies map[string]bool                // 遇到的代理 / CDN / 内网地址
 	badDevs map[string]bool                // 遇到的假设备码原值（占位值、UA 摘要），最后从图里删掉
 	v6Addrs map[string]map[string]struct{} // IPv6 线路（/64）→ 出现过的地址
-	// users 主库里现有的账号（用户 ID → 应用 ID）。流水表（登录地理、支付订单、业务流水……）在删号后可能还留着
+	// users 主库里现有的账号（用户 ID → 应用 ID）。流水表（登录记录、支付订单、业务流水……）在删号后可能还留着
 	// 这个账号的行，回灌只按现有账号写图，已删除的账号不会被写回来。
 	users map[int64]int64
 	// deadRows 因属于已删除账号而跳过的写入（行级判断处计数，写入层再挡下的算在 batch.Skipped）

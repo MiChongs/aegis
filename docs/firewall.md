@@ -161,7 +161,8 @@ CRS 把 944xxx Java / Log4Shell 也标成 `attack-rce`，v2 的富文本档按 `
 
 ## 8. 封禁
 
-判定顺序：IP 精确封禁（Redis，O(1)）→ 地域规则 → 地理围栏，先命中的生效；封禁排在可信网段之前。
+判定顺序：IP 精确封禁（Redis，O(1)）→ 地理访问规则（风控平台发布的地理策略，见 [risk-geo.md](risk-geo.md)），先命中的生效；封禁排在可信网段之前。
+IP 查询（`bans/inspect`）同时给出地理访问规则对这个地址的判定（`geo`：版本、定下结论的规则、命中的观察规则、所在区域），不计命中。
 
 批量管理（迁移 000175 加 `revoke_note`、`delay_ms`、`updated_by` 与筛选索引）：
 
@@ -189,7 +190,7 @@ CRS 把 944xxx Java / Log4Shell 也标成 `attack-rce`，v2 的富文本档按 `
 | `GET catalog`、`GET catalog/rules/:ruleId`、`GET directives` | 规则目录、规则详情与最近命中、完整指令 |
 | `POST sandbox` | 测试台（可带一条草稿例外，看它能不能消掉误报） |
 | `GET bans`（新增 country / mode / keyword / expiringWithin / permanent / sort）、`GET bans/stats`、`GET bans/count`、`GET bans/inspect` | 封禁列表、概况、计数、IP 查询 |
-| `POST bans/batch`、`POST bans/unban`、`POST bans/update`、`PATCH bans/:banId`、`POST geo-bans/batch` | 批量封禁、批量解封、批量 / 单条修改、地域规则批量启停删 |
+| `POST bans/batch`、`POST bans/unban`、`POST bans/update`、`PATCH bans/:banId` | 批量封禁、批量解封、批量 / 单条修改 |
 | `GET logs`（新增 action / stage / transport / appKey / ruleRef / keyword 筛选、score 排序）、`GET stats`（新增 minute 粒度与各维度聚合） | 事件 |
 
 ## 10. 测试

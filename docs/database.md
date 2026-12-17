@@ -66,7 +66,6 @@
 **业务连接不能是超级用户**：超级用户下一处 SQL 注入就能 `COPY ... TO PROGRAM` 在数据库主机上执行命令、读写任意文件。
 `deploy/docker/postgres/app-role.sql` 建最小权限角色 `aegis_app`：读写全部业务表与序列、调用函数、看全部会话（`pg_read_all_stats`）、
 结束非超级用户会话（`pg_signal_backend`）；不能建表、改表、删表、建角色、读写服务器文件。之后迁移新建的表靠默认权限自动授予。
-运行时要建表、删表的只有登录地理的月分区，交给以属主身份执行的 `ensure_login_geo_partition`、`drop_login_geo_partitions_before`（迁移 000190，search_path 固定、收回了 PUBLIC 的调用权）。
 `TestAppRoleLeastPrivilege` 在新库里按这个顺序准备，再以 `aegis_app` 逐项核对能做什么、不能做什么。
 
 切换步骤：

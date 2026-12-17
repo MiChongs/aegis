@@ -191,7 +191,7 @@ flowchart TB
         S2["2 上传与 AI 中转放宽读超时"]
         S3["3 RequestID、RequestOrigin、CrashRecovery"]
         S4["4 Tracing、CORS、AccessLog"]
-        S5["5 Firewall：Coraza WAF、限流、IP 与地域封禁"]
+        S5["5 Firewall：Coraza WAF、限流、IP 封禁、地理访问规则"]
         S6["6 Traffic：限速、并发、排队削峰、预热爬坡、过载保护"]
         S7["7 ReplayGuard：重放与幂等前置"]
         S8["8 AppGateway：按安全等级验签与解包"]
@@ -255,7 +255,7 @@ flowchart LR
 
 | 组件 | 承担 | 不承担 |
 | --- | --- | --- |
-| PostgreSQL 17 + PostGIS + pgvector | 全部事务数据、审计、地理围栏与分析 | 高频计数与在线状态 |
+| PostgreSQL 17 + PostGIS + pgvector | 全部事务数据、审计（PostGIS 只有历史迁移 000054 用到） | 高频计数与在线状态 |
 | Redis 8 | 会话索引、缓存、限流、在线状态、幂等与防重放、排行榜、流量管理的集群配额 | 事务的真实来源 |
 | NATS JetStream | 事件扇出、跨实例实时投递、Worker 解耦、风控事件总线 | 长事务编排 |
 | Temporal | 工作流编排与重试语义 | 毫秒级请求路径 |

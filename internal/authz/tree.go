@@ -862,15 +862,9 @@ func permissionTree() []PermissionNode {
 					rt(mWrite, pSystem+"/firewall/settings"),
 				), danger()),
 				act("system:firewall:log_clean", "清理日志", sys, routes(rt(mDelete, pSystem+"/firewall/logs")), danger()),
-				act("system:firewall:fence", "地理围栏", sys, routes(
-					under(mWrite, pSystem+"/firewall/geo-fences"),
-				)),
-				act("system:firewall:ban", "封禁 IP 与地域", sys, routes(
-					under(mWrite, pSystem+"/firewall/bans"), under(mWrite, pSystem+"/firewall/geo-bans"),
+				act("system:firewall:ban", "封禁 IP", sys, routes(
+					under(mWrite, pSystem+"/firewall/bans"),
 				), danger()),
-			),
-			menu("security.geo", "地理分析", "map", ScopePlatform,
-				act("system:geo:read", "查看", sys, routes(under(mRead, pSystem+"/geo"))),
 			),
 			menu("security.risk", "风控平台", "shield-alert", ScopePlatform,
 				act("system:risk:read", "查看", sys, routes(under(mRead, pSystem+"/risk"))),

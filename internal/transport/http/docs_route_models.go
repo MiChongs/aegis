@@ -558,13 +558,6 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/system/firewall/exclusions"):                                                          FirewallExclusionRequest{},               // AdminCreateFirewallExclusion
 		routeKey("PATCH", "/api/admin/system/firewall/exclusions/{exclusionId}"):                                           FirewallToggleRequest{},                  // AdminToggleFirewallExclusion
 		routeKey("PUT", "/api/admin/system/firewall/exclusions/{exclusionId}"):                                             FirewallExclusionRequest{},               // AdminUpdateFirewallExclusion
-		routeKey("POST", "/api/admin/system/firewall/geo-bans"):                                                            GeoBanUpsertRequest{},                    // AdminUpsertGeoBan
-		routeKey("POST", "/api/admin/system/firewall/geo-bans/batch"):                                                      GeoBanBatchRequest{},                     // AdminBatchGeoBans
-		routeKey("PATCH", "/api/admin/system/firewall/geo-bans/{id}"):                                                      GeoBanToggleRequest{},                    // AdminToggleGeoBan
-		routeKey("POST", "/api/admin/system/firewall/geo-fences"):                                                          GeoFenceUpsertRequest{},                  // AdminCreateGeoFence
-		routeKey("POST", "/api/admin/system/firewall/geo-fences/preview"):                                                  GeoFencePreviewRequest{},                 // AdminPreviewGeoFence
-		routeKey("PATCH", "/api/admin/system/firewall/geo-fences/{id}"):                                                    GeoFenceToggleRequest{},                  // AdminToggleGeoFence
-		routeKey("PUT", "/api/admin/system/firewall/geo-fences/{id}"):                                                      GeoFenceUpsertRequest{},                  // AdminUpdateGeoFence
 		routeKey("DELETE", "/api/admin/system/firewall/logs"):                                                              FirewallLogCleanupRequest{},              // AdminFirewallLogsCleanup
 		routeKey("GET", "/api/admin/system/firewall/logs"):                                                                 FirewallLogListRequest{},                 // AdminFirewallLogs
 		routeKey("POST", "/api/admin/system/firewall/rules"):                                                               FirewallRuleRequest{},                    // AdminCreateFirewallRule
@@ -695,9 +688,9 @@ func generatedRouteModels() map[string]any {
 		routeKey("PATCH", "/api/admin/tickets/{ticketId}"):                                                                 TicketUpdateRequest{},                    // AdminUpdateTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/assign"):                                                           TicketAssignRequest{},                    // AdminAssignTicket
 		routeKey("DELETE", "/api/admin/tickets/{ticketId}/messages/{messageId}"):                                           TicketMessageRetractRequest{},            // AdminRetractTicketMessage
-		routeKey("POST", "/api/admin/tickets/{ticketId}/proposal-phase"):                                                   AdminProposalPhaseRequest{},              // AdminSetProposalPhase
 		routeKey("GET", "/api/admin/tickets/{ticketId}/proposal-comments"):                                                 AdminProposalCommentListQuery{},          // AdminListProposalComments
 		routeKey("POST", "/api/admin/tickets/{ticketId}/proposal-comments"):                                                ProposalCommentRequest{},                 // AdminCreateProposalComment
+		routeKey("POST", "/api/admin/tickets/{ticketId}/proposal-phase"):                                                   AdminProposalPhaseRequest{},              // AdminSetProposalPhase
 		routeKey("POST", "/api/admin/tickets/{ticketId}/queue/pin"):                                                        TicketQueuePinRequest{},                  // AdminPinQueuedTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/replies"):                                                          TicketReplyRequest{},                     // AdminReplyTicket
 		routeKey("POST", "/api/admin/tickets/{ticketId}/reward"):                                                           FeedbackRewardGrantRequest{},             // AdminGrantFeedbackReward
@@ -896,11 +889,11 @@ func generatedRouteModels() map[string]any {
 		routeKey("GET", "/api/v1/apps/{appkey}/feedback"):                                                                  FeedbackListQuery{},                      // AppListFeedback
 		routeKey("POST", "/api/v1/apps/{appkey}/feedback"):                                                                 FeedbackCreateRequest{},                  // AppCreateFeedback
 		routeKey("GET", "/api/v1/apps/{appkey}/feedback/proposals"):                                                        ProposalListQuery{},                      // AppListProposals
-		routeKey("PUT", "/api/v1/apps/{appkey}/feedback/proposals/{proposalId}/vote"):                                      ProposalVoteRequest{},                    // AppVoteProposal
 		routeKey("GET", "/api/v1/apps/{appkey}/feedback/proposals/{proposalId}/comments"):                                  ProposalCommentListQuery{},               // AppListProposalComments
 		routeKey("POST", "/api/v1/apps/{appkey}/feedback/proposals/{proposalId}/comments"):                                 ProposalCommentRequest{},                 // AppCreateProposalComment
 		routeKey("PUT", "/api/v1/apps/{appkey}/feedback/proposals/{proposalId}/comments/{commentId}/like"):                 ProposalCommentLikeRequest{},             // AppLikeProposalComment
 		routeKey("POST", "/api/v1/apps/{appkey}/feedback/proposals/{proposalId}/comments/{commentId}/report"):              ProposalCommentReportRequest{},           // AppReportProposalComment
+		routeKey("PUT", "/api/v1/apps/{appkey}/feedback/proposals/{proposalId}/vote"):                                      ProposalVoteRequest{},                    // AppVoteProposal
 		routeKey("POST", "/api/v1/apps/{appkey}/feedback/{feedbackId}/cancel"):                                             TicketCancelRequest{},                    // AppCancelFeedback
 		routeKey("POST", "/api/v1/apps/{appkey}/feedback/{feedbackId}/rating"):                                             TicketRatingRequest{},                    // AppRateFeedback
 		routeKey("POST", "/api/v1/apps/{appkey}/feedback/{feedbackId}/replies"):                                            FeedbackReplyRequest{},                   // AppReplyFeedback

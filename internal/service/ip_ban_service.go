@@ -129,8 +129,7 @@ type ReadBanMode func() string
 // IPBanService IP 封禁业务逻辑
 type IPBanService struct {
 	readDefaultMode ReadBanMode
-	geo             *GeoBanService
-	fences          *GeoFenceService
+	geo             *GeoAccess
 	log             *zap.Logger
 	pg              *pgrepo.Repository
 	redis           *redisrepo.IPBanRepository
@@ -154,15 +153,9 @@ func (s *IPBanService) SetDefaultModeReader(r ReadBanMode) {
 	s.readDefaultMode = r
 }
 
-// SetGeoBanService 注入地域封禁服务；设置后 CheckBan 会在 IP 精确封禁
-// 未命中时回退到地域规则评估（IP 优先，Geo 其次）。
-func (s *IPBanService) SetGeoBanService(g *GeoBanService) {
+// SetGeoAccess 注入地理访问判定（风控平台发布的地理策略）；CheckBan 在 IP 精确封禁未命中时按它判定
+func (s *IPBanService) SetGeoAccess(g *GeoAccess) {
 	s.geo = g
-}
-
-// SetGeoFenceService 注入地理围栏服务；在地域封禁之后评估（粒度从细到粗）。
-func (s *IPBanService) SetGeoFenceService(f *GeoFenceService) {
-	s.fences = f
 }
 
 // SetAutoBanRules 覆盖默认自动封禁规则（FIREWALL_AUTO_BAN_RULES 配置驱动）。
@@ -201,8 +194,7 @@ func (s *IPBanService) IsBanned(ctx context.Context, ip string) (bool, error) {
 //
 // 顺序：
 //  1. 精确 IP 封禁（Redis，O(1)）
-//  2. 未命中 → 地域 / ASN / ISP 规则（内存匹配，若已注入 GeoBanService）
-//  3. 未命中 → 地理围栏（内存几何判定，若已注入 GeoFenceService）
+//  2. 未命中 → 地理访问规则（风控平台发布的地理策略：地区、ASN、运营商、区域，内存判定，见 GeoAccess）
 //
 // 实现 middleware.ExtendedBanChecker 接口。
 func (s *IPBanService) CheckBan(ctx context.Context, ip string) (firewalldomain.BanDecision, error) {
@@ -227,20 +219,9 @@ func (s *IPBanService) CheckBan(ctx context.Context, ip string) (firewalldomain.
 		}
 	}
 
-	// 2) 地域封禁（IP 未命中时回退）
-	if s.geo != nil {
-		dec, _ := s.geo.CheckIP(ctx, ip)
-		if dec.Banned {
-			return dec, nil
-		}
-	}
-
-	// 3) 地理围栏（坐标级判定，内存几何计算）
-	if s.fences != nil {
-		dec, _ := s.fences.CheckIP(ctx, ip)
-		if dec.Banned {
-			return dec, nil
-		}
+	// 2) 地理访问规则（IP 未命中时）
+	if dec := s.geo.Check(ip); dec.Banned {
+		return dec, nil
 	}
 
 	return firewalldomain.BanDecision{Banned: false}, err

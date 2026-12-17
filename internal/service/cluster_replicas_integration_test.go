@@ -10,7 +10,6 @@ import (
 
 	"aegis/internal/config"
 	authdomain "aegis/internal/domain/auth"
-	firewalldomain "aegis/internal/domain/firewall"
 	paymentdomain "aegis/internal/domain/payment"
 	plugindomain "aegis/internal/domain/plugin"
 	storagedomain "aegis/internal/domain/storage"
@@ -210,32 +209,6 @@ func TestClusterReplicasIntegration(t *testing.T) {
 		if fwA.count() != 1 {
 			t.Fatalf("A 只应在本地重载一次（不处理自己的广播），实得 %d", fwA.count())
 		}
-	})
-
-	// 地域封禁：A 增删规则，B 的内存规则跟着变。
-	t.Run("地域封禁广播重载", func(t *testing.T) {
-		a, b := NewGeoBanService(log, pg, nil), NewGeoBanService(log, pg, nil)
-		a.SetCluster(nodeA.Cluster)
-		b.SetCluster(nodeB.Cluster)
-		nodeA.flush(t)
-		nodeB.flush(t)
-		if err := b.Initialize(ctx); err != nil {
-			t.Fatal(err)
-		}
-		ruleCount := func() int {
-			b.mu.RLock()
-			defer b.mu.RUnlock()
-			return len(b.rules)
-		}
-		ban, err := a.Upsert(ctx, firewalldomain.GeoBanMutation{ScopeType: "country", ScopeValue: "AQ", Reason: "cluster-test", Enabled: true}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitUntil(t, "B 加载新规则", func() bool { return ruleCount() == 1 })
-		if err := a.Delete(ctx, ban.ID); err != nil {
-			t.Fatal(err)
-		}
-		waitUntil(t, "B 移除规则", func() bool { return ruleCount() == 0 })
 	})
 
 	// 插件：A 启用插件，B 的钩子缓存里出现它，停用后消失。

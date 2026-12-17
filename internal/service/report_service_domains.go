@@ -235,7 +235,7 @@ func classifyBrowser(ua string) string {
 	return "other"
 }
 
-// Region 地区（登录归属地，来自 GeoIP 三层解析的登录地理事件）
+// Region 地区：成功登录的地址按 netgeo 离线查属地（与风控平台同一份数据），按国家、省份、城市、运营商归并
 func (s *ReportService) Region(ctx context.Context, appID int64, p ReportParams) (*reportdomain.Region, error) {
 	w, err := s.window(p)
 	if err != nil {
@@ -244,10 +244,17 @@ func (s *ReportService) Region(ctx context.Context, appID int64, p ReportParams)
 	var countries, provinces, cities, isps, register []reportdomain.Slice
 	byUsers := reportengine.SliceOptions{By: "users"}
 	g, gctx := reportGroup(ctx)
-	g.Go(func() (err error) { countries, err = s.groups(gctx, "region.countries", appID, w, byUsers); return })
-	g.Go(func() (err error) { provinces, err = s.groups(gctx, "region.provinces", appID, w, byUsers); return })
-	g.Go(func() (err error) { cities, err = s.groups(gctx, "region.cities", appID, w, byUsers); return })
-	g.Go(func() (err error) { isps, err = s.groups(gctx, "region.isps", appID, w, byUsers); return })
+	g.Go(func() error {
+		groups, err := s.loginRegions(gctx, appID, w)
+		if err != nil {
+			return err
+		}
+		countries = reportengine.ToSlices(groups.countries, byUsers)
+		provinces = reportengine.ToSlices(groups.provinces, byUsers)
+		cities = reportengine.ToSlices(groups.cities, byUsers)
+		isps = reportengine.ToSlices(groups.isps, byUsers)
+		return nil
+	})
 	g.Go(func() (err error) {
 		register, err = s.groups(gctx, "users.provinces", appID, w, reportengine.SliceOptions{})
 		return

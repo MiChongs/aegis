@@ -74,7 +74,6 @@ type Config struct {
 	AccountBan       AccountBanConfig
 	Risk             RiskConfig
 	GeoIP            GeoIPConfig
-	GeoRisk          GeoRiskConfig
 	NATS             NATSConfig
 	Temporal         TemporalConfig
 	AutoSign         AutoSignConfig
@@ -892,19 +891,6 @@ type GeoIPConfig struct {
 	UAPIsQPS float64
 }
 
-// GeoRiskConfig 地理风控 / 地理分析配置。
-// 阈值为 0 时由服务层回退到内置默认值（见 internal/service/geo_risk_service.go）。
-type GeoRiskConfig struct {
-	Enabled              bool          // 登录地理风控总开关
-	MaxSpeedKMH          float64       // 不可能旅行速度阈值（km/h，默认 900）
-	MinTravelKM          float64       // 不可能旅行最小位移（km，默认 100，过滤定位抖动）
-	NewCountryMinLogins  int64         // 触发"异地新国家"所需的最小历史登录次数（默认 3）
-	ProfileCacheTTL      time.Duration // 画像 Redis 缓存 TTL（默认 72h）
-	RetentionMonths      int           // login_geo_events 分区保留月数（默认 6）
-	RollupInterval       time.Duration // 小时聚合任务执行间隔（默认 10m）
-	ProfileRecomputeDays int           // 画像基线重算的回看窗口天数（默认 90）
-}
-
 type NATSConfig struct {
 	URL        string
 	StreamName string
@@ -1267,16 +1253,6 @@ func loadWithViper(v *viper.Viper) (Config, error) {
 			UAPIsKey:    strings.TrimSpace(v.GetString("GEOIP_UAPIS_KEY")),
 			UAPIsSource: strings.ToLower(strings.TrimSpace(v.GetString("GEOIP_UAPIS_SOURCE"))),
 			UAPIsQPS:    v.GetFloat64("GEOIP_UAPIS_QPS"),
-		},
-		GeoRisk: GeoRiskConfig{
-			Enabled:              getBool(v, "GEORISK_ENABLED", true),
-			MaxSpeedKMH:          v.GetFloat64("GEORISK_MAX_SPEED_KMH"),
-			MinTravelKM:          v.GetFloat64("GEORISK_MIN_TRAVEL_KM"),
-			NewCountryMinLogins:  v.GetInt64("GEORISK_NEW_COUNTRY_MIN_LOGINS"),
-			ProfileCacheTTL:      v.GetDuration("GEORISK_PROFILE_CACHE_TTL"),
-			RetentionMonths:      v.GetInt("GEORISK_RETENTION_MONTHS"),
-			RollupInterval:       v.GetDuration("GEORISK_ROLLUP_INTERVAL"),
-			ProfileRecomputeDays: v.GetInt("GEORISK_PROFILE_RECOMPUTE_DAYS"),
 		},
 		NATS: NATSConfig{
 			URL:        v.GetString("NATS_URL"),

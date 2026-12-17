@@ -18,8 +18,6 @@ const originHeader = "Aegis-Origin"
 // 已知主题。新加缓存失效广播时在这里登记，免得各处手写字符串对不上。
 const (
 	TopicPlatformSettings = "platform-settings" // 防火墙 / 安全 / LDAP / OIDC / SAML 设置
-	TopicGeoBan           = "geo-ban"
-	TopicGeoFence         = "geo-fence"
 	TopicPluginHooks      = "plugin-hooks"
 	TopicAdminUserSearch  = "admin-user-search" // payload: {"op":"index"|"delete"|"sync-app", ...}
 	TopicStorageMigration = "storage-migration" // payload: {"op":"cancel","id":...}

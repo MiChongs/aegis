@@ -36,7 +36,7 @@
 |---|---|---|---|
 | 两步验证开启 / 关闭、Passkey 添加 / 移除（`security_service.go`） | `security` | security | route `security`「查看账号安全」 |
 | 密码已重置（`auth_password_recovery.go`） | `security` | security | route `security`「查看账号安全」 |
-| 异常登录提醒（`geo_risk_service.go`，Worker） | `security` | security | route `security`「查看账号安全」 |
+| 异常登录提醒（风控平台判出、主服务执行 `geo_anomaly_notify` 命令，`risk_commands.go`） | `security` | security | route `security`「查看账号安全」 |
 | 账号注销各状态（`account_deletion_service.go`） | `account_deletion` | membership | route `security`「查看注销进度」 |
 | 签到成功（`worker_event_service.go`，Worker） | `signin` | reward | route `signin`「查看签到」 |
 | 自动签到成功 / 失败 / 暂停（`auto_sign_service.go`） | `auto_sign` | reward | route `signin`「查看签到」 |

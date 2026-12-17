@@ -91,7 +91,6 @@ Server → Realtime → Location → Redis → NATS → Temporal → Postgres �
 | `user.signin.completed` | aegis-worker-user-signed-in | `HandleUserSignedIn` |
 | `user.autosign.sync.requested` | aegis-worker-auto-sign-sync | `AutoSign.SyncUserSchedule` |
 | `firewall.blocked` | aegis-worker-firewall-blocked | `FirewallLogs.HandleFirewallBlocked` |
-| `auth.login.audit.requested` | aegis-worker-geo-risk | `GeoRisk.HandleLoginEvent`（与登录审计独立 Queue Group） |
 
 订阅一律经 `jsQueueSubscribe`（`jetstream_queue.go`），不直接调 `js.QueueSubscribe`：
 
@@ -104,11 +103,8 @@ Server → Realtime → Location → Redis → NATS → Temporal → Postgres �
   以前是立刻 `Nak()`，外键失败这类永远不会成功的消息每秒重投上万次。
 - `jetstream_queue_test.go` 用内嵌 nats-server 验证 Drain 后消费者还在、重启不重放。
 
-## 地理分析循环（runGeoAnalyticsLoop）
-
-- 启动即跑一轮（确保分区存在 + 补齐聚合缺口）
-- `GEORISK_ROLLUP_INTERVAL`（默认 10m）：滚动重算最近 3 个小时桶到 `geo_stats_hourly`
-- 每 24h：分区滚动（建下月 / DROP 过期）+ 用户地理画像基线重算
+登录地理判定在风控平台（[docs/risk-geo.md](../../docs/risk-geo.md)）：Worker 启动时删掉以前的持久消费者 `aegis-worker-geo-risk`。
+API 进程的 `GeoAccess`（防火墙地理访问规则）随 `APIApp.Start` 开始 watch 风控平台的发布并按分钟上报命中。
 
 ## AutoSign 调度循环
 

@@ -23,7 +23,6 @@ var sources = []source{
 	{key: "register", label: "注册记录", detail: "注册时的 IP 与设备", run: srcRegister},
 	{key: "login_audit", label: "登录记录", detail: "每次登录的 IP 与设备", run: srcLoginAudit},
 	{key: "sessions", label: "会话活动", detail: "令牌签发、刷新与访问时的 IP", run: srcSessions},
-	{key: "login_geo", label: "登录地理", detail: "登录用过的 IP 与设备", run: srcLoginGeo},
 	{key: "login_devices", label: "登录设备", detail: "设备型号、系统版本、首次与最近登录", run: srcLoginDevices},
 	{key: "fingerprints", label: "浏览器与设备指纹", detail: "网页端设备、浏览器与指纹标签", run: srcFingerprints},
 	{key: "installs", label: "客户端安装", detail: "安装包所在设备与上报 IP", run: srcInstalls},
@@ -177,38 +176,6 @@ func srcSessions(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) 
 		var appID, uid, first, last, n int64
 		var dev string
 		if err := row.Scan(&appID, &uid, &dev, &first, &last, &n); err != nil {
-			return err
-		}
-		return r.useDevice(graph.EdgeUsesDevice, appID, uid, dev, first, last, n, nil)
-	})
-	return n1 + n2, err
-}
-
-func srcLoginGeo(ctx context.Context, conn *pgx.Conn, r *Runner) (int64, error) {
-	// 分区父表：各月份分区一起查
-	n1, err := query(ctx, conn, `SELECT host(ip), `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`
-		FROM login_geo_events WHERE ip IS NOT NULL GROUP BY 1`, func(row pgx.Rows) error {
-		var ip string
-		var first, last int64
-		if err := row.Scan(&ip, &first, &last); err != nil {
-			return err
-		}
-		if ip = r.clientIP(ip); ip != "" {
-			r.noteIP(ip, first, last)
-		}
-		return nil
-	})
-	if err != nil {
-		return n1, err
-	}
-	n2, err := query(ctx, conn, `SELECT app_id, user_id, host(ip), coalesce(device_id, ''), `+epoch("min(created_at)")+`, `+epoch("max(created_at)")+`, count(*)
-		FROM login_geo_events WHERE user_id > 0 AND ip IS NOT NULL GROUP BY 1, 2, 3, 4`, func(row pgx.Rows) error {
-		var appID, uid, first, last, n int64
-		var ip, dev string
-		if err := row.Scan(&appID, &uid, &ip, &dev, &first, &last, &n); err != nil {
-			return err
-		}
-		if err := r.useIP(graph.EdgeUsesIP, appID, uid, ip, first, last, n); err != nil {
 			return err
 		}
 		return r.useDevice(graph.EdgeUsesDevice, appID, uid, dev, first, last, n, nil)

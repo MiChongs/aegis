@@ -56,11 +56,8 @@
 | `email_webhook.go` | — | Zeabur 投递回执：HMAC 验签、防重放、状态推进 |
 | `email_webhook_providers.go` | — | 其余七家回执：SES(SNS 证书验签 + 订阅确认) / Resend(svix) / SendGrid(ECDSA) / Mailgun(HMAC + nonce 防重放) / Postmark / 阿里云 / 腾讯云（后三家靠回调令牌，报文按别名容忍解析） |
 | `egress_service.go` | `EgressService` | 出海代理网关管理面：配置持久化 / 密钥加解密 / 数据库覆盖 .env / 自测与路由解释 |
-| `geo_analytics_service.go` | `GeoAnalyticsService` | 地理分析：小时聚合 / DBSCAN 攻击聚类 / 用户轨迹 / 分区与画像维护 |
-| `geo_ban_service.go` | `GeoBanService` | 地域/ASN/ISP 封禁（DB 存储 + 内存匹配 + 热重载） |
-| `geo_fence_service.go` | `GeoFenceService` | 地理围栏（PostGIS 真实来源 + 内存几何判定 + 回测） |
-| `geo_math.go` | — | 纯内存几何计算（haversine / GeoJSON 解析 / 射线法） |
-| `geo_risk_service.go` | `GeoRiskService` | 登录地理风控（不可能旅行/新国家/远离常驻地，Redis 画像缓存） |
+| `geo_access.go` | `GeoAccess` | 防火墙的地理访问规则：watch 风控平台发布的地理策略（`geopolicy`），对每个请求判定，命中按分钟汇总成 `geo.access` 上报（[docs/risk-geo.md](../../docs/risk-geo.md)） |
+| `report_region.go` | — | 报表的登录地区：登录记录的地址按 netgeo 离线查属地后归并 |
 | `risk_service.go` | `RiskService` | **风控中心**：规则评估 / 处置策略 / 设备与 IP 档案 / 大盘 / 模拟与重放（详见下节） |
 | `risk_env.go` | — | `RiskEvalEnv` —— 引擎看到的全部事实，同时是 expr 的类型化环境（`expr` 标签即变量名） |
 | `risk_expr.go` | — | expr 编译缓存、领域函数（`in_cidr`/`any_cidr`/`contains_any`/`in_time_window`）、表达式校验 |

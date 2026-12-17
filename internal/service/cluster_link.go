@@ -39,6 +39,13 @@ func (t *clusterTask) owned() bool {
 	return fn == nil || (*fn)()
 }
 
+// clusterReloadNotice 「某张表变了，请从数据库重载」这一类集群广播的消息体。
+// 只带动作名供日志排查，不带数据：接收方一律全量重载，免得增量合并出错让各实例的规则悄悄分叉。
+type clusterReloadNotice struct {
+	Op string `json:"op"`
+	ID int64  `json:"id,omitempty"`
+}
+
 // clusterLink 持有集群句柄，用来发失效广播、取节点标识。
 type clusterLink struct {
 	c atomic.Pointer[cluster.Cluster]

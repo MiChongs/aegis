@@ -50,7 +50,7 @@ func TestReportIntegration(t *testing.T) {
 		t.Helper()
 		raw, _ := json.Marshal(metadata)
 		exec(`INSERT INTO login_audit_logs (user_id, appid, login_type, provider, status, user_agent, login_ip, metadata, created_at)
-VALUES ($1, $2, $3, NULLIF($4, ''), $5, 'okhttp/4.12', '1.2.3.4', $6, $7)`, userID, appID, loginType, provider, status, raw, when)
+VALUES ($1, $2, $3, NULLIF($4, ''), $5, 'okhttp/4.12', '223.104.196.131', $6, $7)`, userID, appID, loginType, provider, status, raw, when)
 	}
 
 	// 窗口：2026-10-01 ~ 10-07（上海），上期 09-24 ~ 09-30，「今天」是 10-20
@@ -81,8 +81,6 @@ VALUES ($1, $2, $3, NULLIF($4, ''), $5, 'okhttp/4.12', '1.2.3.4', $6, $7)`, user
 	login(u1, at(10, 8, 20, 0), "password", "password", "success", nil) // 窗口外，第 7 日留存
 	exec(`INSERT INTO session_audit_logs (user_id, appid, token_jti, event_type, created_at) VALUES ($1, $2, 'j', 'user_my_accessed', $3)`, u3, appID, at(10, 4, 9, 0))
 	exec(`INSERT INTO daily_signins (user_id, appid, signed_at, sign_date, consecutive_days, sign_in_source, integral_reward) VALUES ($1, $2, $3, '2026-10-02', 1, 'app', 5)`, u1, appID, at(10, 2, 8, 5))
-	exec(`INSERT INTO login_geo_events (user_id, app_id, ip, country_code, country, region, city, isp, created_at)
-VALUES ($1, $2, '1.2.3.4', 'CN', '中国', '广东', '深圳', '电信', $3)`, u1, appID, at(10, 2, 8, 0))
 
 	var configID int64
 	if err := pool.QueryRow(ctx, `INSERT INTO payment_configs (appid, payment_method, config_name) VALUES ($1, 'epay', 'test') RETURNING id`, appID).Scan(&configID); err != nil {
@@ -196,7 +194,7 @@ VALUES ('login', $1, $2, '1.2.3.4', 60, 'high', '[{"ruleId":1,"ruleName":"异地
 	}
 	expectKPI(t, lg.KPIs, "success", 7, 2)
 	expectKPI(t, lg.KPIs, "failure", 1, 0)
-	if len(lg.Failures) != 1 || lg.Failures[0].Key != "invalid_password" || lg.FailureIPs[0].Key != "1.2.3.4" {
+	if len(lg.Failures) != 1 || lg.Failures[0].Key != "invalid_password" || lg.FailureIPs[0].Key != "223.104.196.131" {
 		t.Fatalf("失败原因 %+v IP %+v", lg.Failures, lg.FailureIPs)
 	}
 
@@ -223,7 +221,8 @@ VALUES ('login', $1, $2, '1.2.3.4', 60, 'high', '[{"ruleId":1,"ruleName":"异地
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(region.Countries) != 1 || region.Countries[0].Key != "CN" || region.Cities[0].Key != "深圳" {
+	// 登录地址 223.104.196.131 按 netgeo 是山东威海的移动地址
+	if len(region.Countries) != 1 || region.Countries[0].Key != "CN" || region.Cities[0].Key != "威海市" || region.ISPs[0].Key != "移动" {
 		t.Fatalf("地区 = %+v", region)
 	}
 
@@ -265,7 +264,7 @@ func checkReportSQL(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	pg := pgrepo.New(pool)
 	from, to := time.Now().Add(-time.Hour), time.Now()
 	for _, name := range []string{"users.sources", "users.provinces", "login.types", "login.providers", "login.failures", "login.failure_ips",
-		"login.per_user", "region.countries", "region.provinces", "region.cities", "region.isps", "channel.invites", "channel.cardkeys",
+		"login.per_user", "channel.invites", "channel.cardkeys",
 		"payment.statuses", "payment.vip", "notification.types", "notification.levels", "risk.levels", "risk.actions", "risk.scenes",
 		"risk.rules", "risk.ips", "firewall.severity", "firewall.rules", "firewall.countries", "firewall.paths", "activity.prizes",
 		"activity.kinds", "activity.sources", "engagement.sign_sources", "engagement.streaks", "engagement.points_earned",

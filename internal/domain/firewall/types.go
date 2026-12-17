@@ -406,51 +406,6 @@ func NormalizeBanMode(mode, fallback string) string {
 	return BanModeForbidden
 }
 
-// ──────────────────────────────────────
-// 地域封禁
-// ──────────────────────────────────────
-
-// GeoBanScope 地域封禁的作用域类型。
-const (
-	GeoScopeCountry = "country" // ISO 3166-1 alpha-2 (CN/US/RU/...)
-	GeoScopeRegion  = "region"  // 省/州；格式建议 "国-省" 如 "CN-BJ"
-	GeoScopeCity    = "city"
-	GeoScopeASN     = "asn" // AS编号 "AS15169"
-	GeoScopeISP     = "isp"
-)
-
-// AllGeoScopes 返回所有作用域类型。
-func AllGeoScopes() []string {
-	return []string{GeoScopeCountry, GeoScopeRegion, GeoScopeCity, GeoScopeASN, GeoScopeISP}
-}
-
-// GeoBan 地域封禁规则（平台级）。
-// 注：检查顺序为 IP 精确封禁 → 地域规则；即 IP 优先。
-type GeoBan struct {
-	ID          int64      `json:"id"`
-	ScopeType   string     `json:"scopeType"` // country / region / city / asn / isp
-	ScopeValue  string     `json:"scopeValue"`
-	Mode        string     `json:"mode"`
-	Reason      string     `json:"reason"`
-	Enabled     bool       `json:"enabled"`
-	CreatedBy   *int64     `json:"createdBy,omitempty"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	UpdatedAt   time.Time  `json:"updatedAt"`
-	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
-	MatchCount  int64      `json:"matchCount"`
-	LastMatchAt *time.Time `json:"lastMatchAt,omitempty"`
-}
-
-// GeoBanMutation 创建/更新 payload。
-type GeoBanMutation struct {
-	ScopeType  string
-	ScopeValue string
-	Mode       string
-	Reason     string
-	Enabled    bool
-	ExpiresAt  *time.Time
-}
-
 // BanDecision 防火墙向中间件返回的封禁决策。
 type BanDecision struct {
 	Banned  bool   `json:"banned"`
@@ -526,11 +481,11 @@ type IPBanUpdate struct {
 	DelayMs  *int
 }
 
-// IPInspection 某个 IP 现在会不会被拦、被哪一层拦（IP 精确封禁 → 地域规则 → 地理围栏）
+// IPInspection 某个 IP 现在会不会被拦、被哪一层拦（IP 精确封禁 → 地理访问规则）
 type IPInspection struct {
 	IP          string      `json:"ip"`
 	Blocked     bool        `json:"blocked"`
-	Layer       string      `json:"layer,omitempty"` // ip_ban | geo_ban | geo_fence
+	Layer       string      `json:"layer,omitempty"` // ip_ban | geo
 	Decision    BanDecision `json:"decision"`
 	ActiveBan   *IPBan      `json:"activeBan,omitempty"`
 	History     []IPBan     `json:"history"`
@@ -542,7 +497,19 @@ type IPInspection struct {
 	City        string      `json:"city"`
 	ISP         string      `json:"isp"`
 	ASN         string      `json:"asn"`
-	GeoRule     *GeoBan     `json:"geoRule,omitempty"`
+	// Geo 地理访问规则对这个地址的判定（风控平台没有生效的地理策略时为空）
+	Geo *GeoInspection `json:"geo,omitempty"`
+}
+
+// GeoInspection 地理访问规则对一个地址的判定（见 service.GeoAccess）
+type GeoInspection struct {
+	Version  string   `json:"version"`          // 生效的地理策略版本
+	RuleID   string   `json:"ruleId,omitempty"` // 定下结论的规则
+	RuleName string   `json:"ruleName,omitempty"`
+	Action   string   `json:"action,omitempty"`   // block / allow
+	Outside  bool     `json:"outside,omitempty"`  // 不在仅允许名单里而被拦
+	Monitors []string `json:"monitors,omitempty"` // 命中的观察规则
+	Zones    []string `json:"zones,omitempty"`    // 所在的地理区域
 }
 
 // IPBanPage 分页结果

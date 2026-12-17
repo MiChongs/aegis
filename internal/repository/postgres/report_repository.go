@@ -84,23 +84,6 @@ SELECT n::text, '', COUNT(*), 0::bigint, 0::float8, 0::float8
 FROM (SELECT COUNT(*) AS n FROM login_audit_logs WHERE ` + loginWindow + ` AND status = 'success' AND user_id IS NOT NULL GROUP BY user_id) t
 GROUP BY n`},
 
-	"region.countries": {sql: `
-SELECT COALESCE(NULLIF(country_code, ''), ''), COALESCE(MAX(country), ''), COUNT(*), COUNT(DISTINCT user_id), 0::float8, 0::float8
-FROM login_geo_events WHERE app_id = $1 AND created_at >= $2 AND created_at < $3
-GROUP BY 1`},
-	"region.provinces": {sql: `
-SELECT COALESCE(NULLIF(region, ''), ''), COALESCE(MAX(country_code), ''), COUNT(*), COUNT(DISTINCT user_id), 0::float8, 0::float8
-FROM login_geo_events WHERE app_id = $1 AND created_at >= $2 AND created_at < $3
-GROUP BY 1`},
-	"region.cities": {sql: `
-SELECT COALESCE(NULLIF(city, ''), ''), COALESCE(MAX(region), ''), COUNT(*), COUNT(DISTINCT user_id), 0::float8, 0::float8
-FROM login_geo_events WHERE app_id = $1 AND created_at >= $2 AND created_at < $3
-GROUP BY 1 ORDER BY 4 DESC, 3 DESC LIMIT 50`},
-	"region.isps": {sql: `
-SELECT COALESCE(NULLIF(isp, ''), ''), '', COUNT(*), COUNT(DISTINCT user_id), 0::float8, 0::float8
-FROM login_geo_events WHERE app_id = $1 AND created_at >= $2 AND created_at < $3
-GROUP BY 1 ORDER BY 4 DESC, 3 DESC LIMIT 30`},
-
 	"channel.invites": {sql: `
 SELECT COALESCE(NULLIF(source, ''), ''), COALESCE(MAX(code_kind), ''), COUNT(*), COUNT(DISTINCT inviter_id), 0::float8,
        COUNT(*) FILTER (WHERE inviter_status = 'granted')::float8
@@ -373,6 +356,20 @@ WHERE appid = $1 AND signed_at >= $2 AND signed_at < $3 GROUP BY 2, 3`
 			return err
 		}
 		return fn(signal, userID, day)
+	})
+}
+
+// ReportLoginIPs 窗口内成功登录的（地址, 用户）组合与次数：地区报表按地址离线查属地（netgeo）后在服务层归并
+func (r *Repository) ReportLoginIPs(ctx context.Context, appID int64, from, to time.Time, fn func(ip string, userID, n int64) error) error {
+	const query = `SELECT host(login_ip), user_id, COUNT(*) FROM login_audit_logs
+WHERE ` + loginWindow + ` AND status = 'success' AND user_id IS NOT NULL AND login_ip IS NOT NULL GROUP BY 1, 2`
+	return r.reportStream(ctx, query, []any{appID, from, to}, func(rows pgx.Rows) error {
+		var ip string
+		var userID, n int64
+		if err := rows.Scan(&ip, &userID, &n); err != nil {
+			return err
+		}
+		return fn(ip, userID, n)
 	})
 }
 

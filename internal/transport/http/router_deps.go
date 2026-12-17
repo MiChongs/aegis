@@ -125,9 +125,6 @@ type RouterDeps struct {
 	FirewallLog     *service.FirewallLogService
 	FirewallPolicy  *service.FirewallPolicyService
 	IPBan           *service.IPBanService
-	GeoBan          *service.GeoBanService
-	GeoFence        *service.GeoFenceService
-	GeoAnalytics    *service.GeoAnalyticsService
 	Location        *service.LocationService
 	Audit           *service.AuditService
 	Monitor         *service.MonitorService
@@ -200,9 +197,6 @@ func (d RouterDeps) newHandler() *Handler {
 		firewallLog:        d.FirewallLog,
 		firewallPolicy:     d.FirewallPolicy,
 		ipBan:              d.IPBan,
-		geoBan:             d.GeoBan,
-		geoFence:           d.GeoFence,
-		geoAnalytics:       d.GeoAnalytics,
 		location:           d.Location,
 		lottery:            d.Lottery,
 		itemGrant:          d.ItemGrant,

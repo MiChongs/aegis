@@ -41,24 +41,6 @@ func init() {
 		View("GET /api/admin/system/firewall/directives", "查看 WAF 指令", ""),
 		View("POST /api/admin/system/firewall/sandbox", "防火墙测试台检测", "测试请求"),
 
-		// 地理封禁与地理围栏
-		View("GET /api/admin/system/firewall/geo-bans", "查看地区封禁规则", ""),
-		Write("POST /api/admin/system/firewall/geo-bans", "保存地区封禁规则", "地区封禁规则", SeverityHigh),
-		Write("POST /api/admin/system/firewall/geo-bans/batch", "批量操作地区封禁规则", "地区封禁规则", SeverityHigh),
-		Write("PATCH /api/admin/system/firewall/geo-bans/:id", "启停地区封禁规则", "地区封禁规则", SeverityHigh),
-		Write("DELETE /api/admin/system/firewall/geo-bans/:id", "删除地区封禁规则", "地区封禁规则", SeverityHigh),
-		View("GET /api/admin/system/firewall/geo-fences", "查看地理围栏", ""),
-		View("POST /api/admin/system/firewall/geo-fences/preview", "预览地理围栏", "地理围栏"),
-		Write("POST /api/admin/system/firewall/geo-fences", "新建地理围栏", "地理围栏", SeverityHigh),
-		Write("PUT /api/admin/system/firewall/geo-fences/:id", "编辑地理围栏", "地理围栏", SeverityHigh),
-		Write("PATCH /api/admin/system/firewall/geo-fences/:id", "启停地理围栏", "地理围栏", SeverityHigh),
-		Write("DELETE /api/admin/system/firewall/geo-fences/:id", "删除地理围栏", "地理围栏", SeverityHigh),
-
-		// 地理分析
-		View("GET /api/admin/system/geo/heatmap", "查看访问热力图", ""),
-		View("GET /api/admin/system/geo/clusters", "查看访问聚类", ""),
-		View("GET /api/admin/system/geo/trail", "查看用户地理轨迹", "用户"),
-
 		// 风控平台：整组转发到 risk-admin（操作明细另记在风控平台自己的审计里）
 		View("GET /api/admin/system/risk/*path", "查看风控平台", ""),
 		Write("POST /api/admin/system/risk/*path", "操作风控平台（发布、处置、复核、新建）", "风控平台", SeverityHigh),

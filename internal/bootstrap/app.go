@@ -70,6 +70,8 @@ type APIApp struct {
 	FirewallPolicy *service.FirewallPolicyService
 	Security       *service.SecurityService
 	Risk           *service.RiskService
+	// GeoAccess 防火墙的地理访问规则：后台 watch 风控平台的发布并按分钟上报命中
+	GeoAccess *service.GeoAccess
 	// Governance 平台治理：后台循环负责到期解冻与跨实例快照收敛，退出时必须 Stop
 	Governance *service.PlatformGovernanceService
 	// CloudStorage 用户云存储：后台循环清理过期回收站，退出时必须 Stop
@@ -384,17 +386,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	} else if len(rules) > 0 {
 		ipBanService.SetAutoBanRules(rules)
 	}
-	geoBanService := service.NewGeoBanService(log, pg, locationService)
-	if err := geoBanService.Initialize(ctx); err != nil {
-		log.Warn("geo_bans 初始化失败", zap.Error(err))
-	}
-	ipBanService.SetGeoBanService(geoBanService)
-	geoFenceService := service.NewGeoFenceService(log, pg, locationService)
-	if err := geoFenceService.Initialize(ctx); err != nil {
-		log.Warn("geo_fences 初始化失败（围栏判定将为空集）", zap.Error(err))
-	}
-	ipBanService.SetGeoFenceService(geoFenceService)
-	geoAnalyticsService := service.NewGeoAnalyticsService(log, cfg.GeoRisk, pg)
 	firewall, err := middleware.NewFirewall(cfg.Firewall, log, redisClient, cfg.Redis.KeyPrefix, publisher, ipBanService)
 	if err != nil {
 		locationService.Close()
@@ -696,6 +687,10 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 处置执行器：ban 与复核驳回真的落到账号封禁与防火墙上
 	riskService.SetAccountBanService(accountBanService)
 	riskService.SetFirewall(ipBanService)
+	riskService.SetNotificationService(notificationService)
+	// 地理访问规则：风控平台发布到 etcd 的地理策略，防火墙按它对每个请求判定（见 service.GeoAccess）
+	geoAccess := service.NewGeoAccess(log, riskService)
+	ipBanService.SetGeoAccess(geoAccess)
 	riskService.SetSessionRevoker(userService)
 	riskService.SetOps(pg, userService)
 	// 封禁对用户的那一面：被拒时带封禁详情与申诉凭证、全站封禁、申诉复审、多语言封禁通知（docs/account-suspension.md）
@@ -954,9 +949,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		FirewallLog:     firewallLogService,
 		FirewallPolicy:  firewallPolicyService,
 		IPBan:           ipBanService,
-		GeoBan:          geoBanService,
-		GeoFence:        geoFenceService,
-		GeoAnalytics:    geoAnalyticsService,
 		Location:        locationService,
 		Audit:           auditService,
 		Monitor:         monitorService,
@@ -996,8 +988,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	suspensionService.SetCluster(clusterHandle)
 	systemService.SetCluster(clusterHandle)
 	firewallPolicyService.SetCluster(clusterHandle)
-	geoBanService.SetCluster(clusterHandle)
-	geoFenceService.SetCluster(clusterHandle)
 	pluginService.SetCluster(clusterHandle)
 	adminUserSearch.SetCluster(clusterHandle)
 	monitorService.SetCluster(clusterHandle)
@@ -1045,6 +1035,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		FirewallPolicy:     firewallPolicyService,
 		Security:           securityService,
 		Risk:               riskService,
+		GeoAccess:          geoAccess,
 		Governance:         governanceService,
 		CloudStorage:       cloudStorageService,
 		Storage:            storageService,
@@ -1136,6 +1127,7 @@ func (a *APIApp) Start(ctx context.Context) error {
 	if a.Lottery != nil {
 		a.Lottery.Start(ctx)
 	}
+	a.GeoAccess.Start(ctx)
 	if a.Risk != nil {
 		if err := a.Risk.StartCommands(ctx); err != nil {
 			a.Logger.Error("风控命令消费启动失败：风控判出的封号 / 封 IP 不会执行", zap.Error(err))

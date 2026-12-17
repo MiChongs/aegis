@@ -283,24 +283,6 @@ func registerAdminSystemRoutes(router *gin.Engine, h *Handler, deps RouterDeps) 
 		adminSystem.POST("/firewall/bans/update", h.AdminBatchUpdateIPBans)
 		adminSystem.PATCH("/firewall/bans/:banId", h.AdminUpdateIPBan)
 		adminSystem.DELETE("/firewall/bans/:banId", h.AdminUnbanIP)
-		adminSystem.GET("/firewall/geo-bans", h.AdminListGeoBans)
-		adminSystem.POST("/firewall/geo-bans", h.AdminUpsertGeoBan)
-		adminSystem.POST("/firewall/geo-bans/batch", h.AdminBatchGeoBans)
-		adminSystem.PATCH("/firewall/geo-bans/:id", h.AdminToggleGeoBan)
-		adminSystem.DELETE("/firewall/geo-bans/:id", h.AdminDeleteGeoBan)
-
-		// 地理围栏管理
-		adminSystem.GET("/firewall/geo-fences", h.AdminListGeoFences)
-		adminSystem.POST("/firewall/geo-fences", h.AdminCreateGeoFence)
-		adminSystem.POST("/firewall/geo-fences/preview", h.AdminPreviewGeoFence)
-		adminSystem.PUT("/firewall/geo-fences/:id", h.AdminUpdateGeoFence)
-		adminSystem.PATCH("/firewall/geo-fences/:id", h.AdminToggleGeoFence)
-		adminSystem.DELETE("/firewall/geo-fences/:id", h.AdminDeleteGeoFence)
-
-		// 地理分析（热力图 / 攻击聚类 / 登录轨迹）
-		adminSystem.GET("/geo/heatmap", h.AdminGeoHeatmap)
-		adminSystem.GET("/geo/clusters", h.AdminGeoClusters)
-		adminSystem.GET("/geo/trail", h.AdminUserGeoTrail)
 
 		// 系统公告管理
 		adminSystem.GET("/announcements", h.AdminListAnnouncements)

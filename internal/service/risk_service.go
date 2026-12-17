@@ -61,9 +61,11 @@ type RiskService struct {
 	accountBans  riskAccountBanner
 	firewall     riskFirewall
 	sessions     riskSessionRevoker
-	opsStore     riskOpsStore
-	purger       riskUserPurger
-	counters     *AccountCounters
+	// notifications 异常登录提醒（geo_anomaly_notify 命令）
+	notifications notificationDeliverer
+	opsStore      riskOpsStore
+	purger        riskUserPurger
+	counters      *AccountCounters
 
 	stopCommands func()
 

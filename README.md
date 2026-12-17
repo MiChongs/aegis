@@ -475,7 +475,7 @@ See [docs/app-integration.md](docs/app-integration.md) for the full specificatio
 | WAF | Coraza v3 with OWASP CRS v4, with searchable block logs |
 | Traffic management | Built-in plugin: rate limiting, concurrency control, queue-based peak shaving, warm-up ramping, overload protection, with cluster quotas coordinated through Redis |
 | Risk control | A standalone risk platform; see [above](#risk-platform) |
-| Geo and bans | Impossible travel, new-country detection, PostGIS geofences; bans by IP, region, ASN, and carrier |
+| Geo and bans | Geo risk inside the risk platform: zones (polygon, circle, administrative regions), access rules by region, ASN, carrier, or zone enforced by the firewall on every request, login geo profiles with impossible travel and new-place signals; IP bans |
 | Platform governance | Six app states and seven restrictions, each with an enforcement point |
 | Authorization | One Casbin model and one policy table, with platform, app, and organization scopes |
 | Transport | Optional self-terminated TLS: HTTPS over TCP and HTTP/3 over UDP on the same port |

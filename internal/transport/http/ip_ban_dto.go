@@ -88,9 +88,3 @@ type IPBanUpdateRequest struct {
 func (r IPBanUpdateRequest) patch() firewalldomain.IPBanUpdate {
 	return firewalldomain.IPBanUpdate{Mode: r.Mode, Reason: r.Reason, Duration: r.Duration, DelayMs: r.DelayMs}
 }
-
-// GeoBanBatchRequest 地域规则批量启用 / 停用 / 删除
-type GeoBanBatchRequest struct {
-	IDs    []int64 `json:"ids" binding:"required"`
-	Action string  `json:"action" binding:"required"` // enable | disable | delete
-}

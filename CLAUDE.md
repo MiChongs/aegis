@@ -130,6 +130,7 @@ graph TD
 | **优惠券与优惠活动** | 券（模板 → 用户券：立减 / 折扣、门槛、范围、叠加、固定或领取后有效期、库存与每人限领、领券中心、退款返还）与活动（限时折扣 / 满减 / 支付返券返积分；人群、时段、每人与总次数、预算）。定价是 `coupon.PriceQuote` 一个纯函数：最多一个价格活动 + 一张券，按用户少付的钱选最优，试算与下单同一口径；下单时锁用户 → 预占名额与预算 → 占用券 → 写订单同一事务，付款后核销与返券（幂等），过期 15 分钟释放，全额退款按设置返还、收回返利。卡密、积分商城、抽奖、物品发放、邀请（含排行榜、推广）都能发券（`grantCouponTx`） | [docs](docs/coupons.md) |
 | **积分排行榜** | 总榜 / 日榜 / ISO 周榜 / 月榜（另可开经验榜、等级榜）：`RANK()` 并列名次、只展示前 topLimit 名、`me` 实时算；周期榜只算「获得」的积分（退回、排行榜奖励不计，管理员调整可配），分类目录与全部写入方双向钉死。接口永不返回原始账号（昵称或脱敏）、可匿名上榜、管理员可移出；周期到期由 API 进程后台循环结算成快照（ON CONFLICT 抢占）并按名次档位发奖（复用邀请的权益目录，SKIP LOCKED 一人一事务、可重试） | [docs](docs/leaderboard.md) |
 | **用户消息中心** | 应用用户站内信：六个分类（type 推分类，单一事实源 + 源码扫描钉死写入点）、跳转动作（路由键白名单 / https 链接）、配图与过期时间；列表 / 详情 / summary / 标已读未读 / 批量删除 / 按分类已读与清空，写操作都带回分类未读；按分类的提醒偏好（账号安全不可关）。一切写入只走 `NotificationService.Deliver`，新消息、已读、删除经 `/api/ws` 实时推到用户全部设备。管理员群发是**群发任务**：一键全站 / 指定用户 / 条件筛选（会员、注册、活跃与沉默、等级、平台、关键词、排除、上限），可定时、取消、撤回；任意实例 SKIP LOCKED 认领，每批 2000 人一条语句写入、同一事务推进游标，中断后接着发、唯一索引防重；缓存每人一个哈希键（失效是 DEL 不是 SCAN），事件只推在线的人 | [docs](docs/notification-center.md) |
+| **地理风控** | 风控平台的一部分：区域（多边形 / 圆形 / 行政区）、访问规则（地区 / ASN / 运营商 / 区域，主服务防火墙对每个请求判定）、异地登录判定（登录地理画像在 Redis Cluster，不可能旅行 / 新国家 / 新省份 / 远离常住地进 `geo.*`）整份发布到 etcd，三处共用 `services/risk/geopolicy`；位置来自离线的 netgeo（ip2region + GeoNames 代表坐标） | [docs](docs/risk-geo.md) |
 | **风控中心** | 名单（黑 / 白 / 观察，十种对象）→ 规则（按应用与场景生效、八个维度汇总得分、观察模式、强制处置）→ 分数策略分层（应用优先）→ 执行（账号封禁、设备与 IP 黑名单、防火墙）。十二个业务场景经 `Guard` 统一接入，验证码处置走 40015 加验；规则模板一键装；规则 / 策略 / 名单在内存快照里，评估不查库 | [docs](docs/risk-center.md) |
 | **音乐个性化** | 独立微服务 `services/music`（music-rec / music-ingest / music-trainer）：客户端行为事件经主服务校验后进 JetStream（`MUSIC` 流，全部确认才回 200、事件 ID 去重），落 ClickHouse 与 Redis 实时状态；隐式 ALS + ItemCF + 热度训练、离线评估胜过热度基线才自动发布；推荐（为你推荐 / 每日 / 电台 / 相似）、听歌画像、清除数据经 Connect，控制台 `/api/admin/apps/:appkey/music/*` 反代到 music-rec；第二期加实时折入、逻辑回归精排、续播 / 雷达 / 风格歌单 / 歌手场景、偏好与不喜欢撤销、听歌报告、热搜与重排、导出、运营干预规则、A/B 实验 | [docs](docs/music-personalization.md)、[第二期](docs/music-personalization-2.md) |
 | **登录设备数控制** | 总数 / 终端类别（手机·电脑·网页）/ 会员档位 / 单人例外 / 新设备频率 / 同设备顶替多维叠加；超限自动下线最早或最久未活动的、拒绝，或让用户选择（登录结果带 `deviceLimit`、凭证完成登录）。按刷新令牌族聚合再按设备 Key 合并，被挤下线的令牌报 40130；唯一执行点 `issueSession`，判定是 `devicelimit.Plan` 纯函数 | [docs](docs/device-limit.md) |
@@ -426,7 +427,7 @@ docker build -f deploy/docker/console.Dockerfile \
 | 层 | 技术 |
 |---|---|
 | HTTP 框架 | Gin v1.12 |
-| 主数据库 | PostgreSQL + PostGIS（pgx/v5 连接池；地理风控/分析依赖 PostGIS，镜像见 deploy/docker/postgres/Dockerfile） |
+| 主数据库 | PostgreSQL + PostGIS（pgx/v5 连接池；PostGIS 只有历史迁移 000054 用到，地理风控在风控平台，镜像见 deploy/docker/postgres/Dockerfile） |
 | 缓存/会话 | Redis v9 |
 | 消息队列 | NATS JetStream |
 | 工作流引擎 | Temporal |

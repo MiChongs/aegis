@@ -204,39 +204,6 @@ func (h *Handler) AdminBatchUpdateIPBans(c *gin.Context) {
 	response.Success(c, 200, "已修改", result)
 }
 
-// AdminBatchGeoBans 地域规则批量启用 / 停用 / 删除
-// POST /api/admin/system/firewall/geo-bans/batch
-func (h *Handler) AdminBatchGeoBans(c *gin.Context) {
-	if _, ok := h.requireBanAdmin(c); !ok {
-		return
-	}
-	if h.geoBan == nil {
-		response.Error(c, http.StatusServiceUnavailable, 50310, "地域封禁服务未就绪")
-		return
-	}
-	var req GeoBanBatchRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	if len(req.IDs) == 0 || len(req.IDs) > 500 {
-		response.Error(c, http.StatusBadRequest, 40000, "需要选中 1-500 条规则")
-		return
-	}
-	auditmiddleware.SetAuditResource(c, "firewall.geo_ban", "")
-	done, err := h.geoBan.BatchApply(c.Request.Context(), req.IDs, req.Action)
-	if err != nil {
-		auditmiddleware.SetAuditFailure(c, err)
-		h.writeError(c, err)
-		return
-	}
-	verb := map[string]string{"enable": "启用", "disable": "停用", "delete": "删除"}[req.Action]
-	auditmiddleware.SetAuditSummary(c, fmt.Sprintf("批量%s地域封禁规则 %d 条", verb, done))
-	auditmiddleware.SetAuditDetail(c, fmt.Sprintf("ids=%v", truncateIDs(req.IDs)))
-	auditmiddleware.SetAuditSeverity(c, systemdomain.AuditSeverityHigh)
-	response.Success(c, 200, "已完成", gin.H{"processed": done, "total": len(req.IDs)})
-}
-
 func summarizeIPs(ips []string) string {
 	if len(ips) <= 20 {
 		return strings.Join(ips, ",")

@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	firewalldomain "aegis/internal/domain/firewall"
+	notificationdomain "aegis/internal/domain/notification"
 	securitydomain "aegis/internal/domain/security"
 	userdomain "aegis/internal/domain/user"
 	riskevents "aegis/services/risk/events"
@@ -49,6 +52,13 @@ func (s *RiskService) SetAccountBanService(bans riskAccountBanner) {
 func (s *RiskService) SetFirewall(firewall riskFirewall) {
 	s.mu.Lock()
 	s.firewall = firewall
+	s.mu.Unlock()
+}
+
+// SetNotificationService 接站内信：风控平台判出异地登录、设置为要提醒本人时发「异常登录提醒」
+func (s *RiskService) SetNotificationService(n notificationDeliverer) {
+	s.mu.Lock()
+	s.notifications = n
 	s.mu.Unlock()
 }
 
@@ -107,7 +117,7 @@ func (s *RiskService) execute(ctx context.Context, cmd riskevents.Command) error
 		}
 	}
 	s.mu.RLock()
-	bans, firewall, sessions := s.accountBans, s.firewall, s.sessions
+	bans, firewall, sessions, notifications := s.accountBans, s.firewall, s.sessions, s.notifications
 	s.mu.RUnlock()
 	var until *time.Time
 	if cmd.DurationSeconds > 0 {
@@ -202,10 +212,50 @@ func (s *RiskService) execute(ctx context.Context, cmd riskevents.Command) error
 				return err
 			}
 		}
+	case riskevents.CmdGeoAnomalyNotify:
+		uid, err := strconv.ParseInt(cmd.Value, 10, 64)
+		if err != nil || uid <= 0 || cmd.AppID <= 0 {
+			return s.markDone(ctx, cmd)
+		}
+		if notifications == nil {
+			return errors.New("站内信未接入")
+		}
+		if _, err := notifications.Deliver(ctx, geoAnomalyNotice(cmd, uid)); err != nil {
+			return err
+		}
 	default:
 		return s.markDone(ctx, cmd)
 	}
 	return s.markDone(ctx, cmd)
+}
+
+// geoAnomalyNotice 异常登录提醒的站内信：何时、在哪里、从哪个 IP 登录（风控平台 risk-ingest 判出，见 geopolicy）
+func geoAnomalyNotice(cmd riskevents.Command, uid int64) notificationdomain.DeliverInput {
+	str := func(k string) string { v, _ := cmd.Detail[k].(string); return strings.TrimSpace(v) }
+	ip := str("ip")
+	var place []string
+	if c := str("country"); c != "" && c != "CN" {
+		place = append(place, c)
+	}
+	for _, k := range []string{"province", "city"} {
+		if v := str(k); v != "" && !slices.Contains(place, v) {
+			place = append(place, v)
+		}
+	}
+	where := strings.Join(place, " ")
+	if where == "" {
+		where = ip
+	}
+	at := time.UnixMilli(cmd.TS)
+	if v, ok := cmd.Detail["at"].(float64); ok && v > 0 {
+		at = time.UnixMilli(int64(v))
+	}
+	content := fmt.Sprintf("检测到您的账号于 %s 在 %s 登录（IP：%s）。如非本人操作，请立即修改密码。", at.Format("2006-01-02 15:04 MST"), where, ip)
+	return notificationdomain.DeliverInput{
+		AppID: cmd.AppID, UserID: uid, Type: "security", Title: "异常登录提醒", Content: content, Level: "warning",
+		Metadata: map[string]any{"scene": "geo_login", "ip": ip, "signals": cmd.Detail["signals"], "commandId": cmd.ID},
+		Action:   notificationdomain.RouteAction(notificationdomain.RouteSecurity, "查看账号安全"),
+	}
 }
 
 func (s *RiskService) markDone(ctx context.Context, cmd riskevents.Command) error {

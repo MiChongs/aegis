@@ -50,9 +50,6 @@ type Handler struct {
 	firewallLog     *service.FirewallLogService
 	firewallPolicy  *service.FirewallPolicyService
 	ipBan           *service.IPBanService
-	geoBan          *service.GeoBanService
-	geoFence        *service.GeoFenceService
-	geoAnalytics    *service.GeoAnalyticsService
 	location        *service.LocationService
 	lottery         *service.LotteryService
 	itemGrant       *service.ItemGrantService

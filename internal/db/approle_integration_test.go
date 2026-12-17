@@ -27,7 +27,7 @@ func repoFile(t *testing.T, rel string) string {
 	return string(raw)
 }
 
-// 在一个新库里按生产的顺序准备：属主建表 → 迁移 000190 → app-role.sql，然后以 aegis_app 连接，逐项核对权限边界
+// 在一个新库里按生产的顺序准备：属主建表 → app-role.sql，然后以 aegis_app 连接，逐项核对权限边界
 func TestAppRoleLeastPrivilege(t *testing.T) {
 	dsn := testDSN(t)
 	ctx := context.Background()
@@ -56,10 +56,8 @@ func TestAppRoleLeastPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer owner.Close(ctx)
-	setup := `
-CREATE TABLE items (id serial PRIMARY KEY, name text);
-CREATE TABLE login_geo_events (id bigint, created_at date NOT NULL) PARTITION BY RANGE (created_at);`
-	for _, sql := range []string{setup, repoFile(t, "migrations/postgres/000190_owner_partition_functions.up.sql"), repoFile(t, "deploy/docker/postgres/app-role.sql")} {
+	setup := `CREATE TABLE items (id serial PRIMARY KEY, name text);`
+	for _, sql := range []string{setup, repoFile(t, "deploy/docker/postgres/app-role.sql")} {
 		if _, err := owner.Exec(ctx, sql); err != nil {
 			t.Fatalf("准备失败：%v", err)
 		}
@@ -103,29 +101,6 @@ CREATE TABLE login_geo_events (id bigint, created_at date NOT NULL) PARTITION BY
 	mustDeny(`ALTER TABLE items ADD COLUMN x int`)
 	mustDeny(`COPY (SELECT 1) TO PROGRAM 'echo pwned'`)
 	mustDeny(`CREATE ROLE evil SUPERUSER`)
-
-	// 分区维护经属主身份的函数完成，新分区业务角色能直接读写
-	mustOK(`SELECT ensure_login_geo_partition('2020-01-15'::date)`)
-	mustOK(`INSERT INTO login_geo_events (id, created_at) VALUES (1, '2020-01-20')`)
-	var dropped []string
-	rows, err := h.Pool.Query(ctx, `SELECT drop_login_geo_partitions_before('202002')`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		dropped = append(dropped, name)
-	}
-	rows.Close()
-	if len(dropped) != 1 || dropped[0] != "login_geo_events_202001" {
-		t.Fatalf("删除的分区：%v", dropped)
-	}
-	if _, err := h.Pool.Exec(ctx, `SELECT drop_login_geo_partitions_before('2020; DROP TABLE items')`); err == nil {
-		t.Fatal("不合法的月份应被拒绝")
-	}
 
 	// 能结束普通会话，结束不了超级用户的会话
 	var adminPID uint32

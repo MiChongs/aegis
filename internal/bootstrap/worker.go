@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -47,9 +48,7 @@ type WorkerApp struct {
 	FirewallLogs   *service.FirewallLogService
 	Location       *service.LocationService
 	IPBan          *service.IPBanService
-	GeoRisk        *service.GeoRiskService
 	Risk           *service.RiskService
-	GeoAnalytics   *service.GeoAnalyticsService
 	// Tickets 只用于 SLA 巡检（预警 / 超时告警），工单读写走 API 侧
 	Tickets *service.TicketService
 	// RewardedAds 只用于激励广告的兜底结算（只等到平台回调的观看），回调与上报走 API 侧
@@ -83,7 +82,8 @@ const (
 	workerQueueUserSignedIn     = "aegis-worker-user-signed-in"
 	workerQueueAutoSignSync     = "aegis-worker-auto-sign-sync"
 	workerQueueFirewallBlocked  = "aegis-worker-firewall-blocked"
-	workerQueueGeoRisk          = "aegis-worker-geo-risk"
+	// workerQueueGeoRiskRetired 以前的登录地理判定消费者；地理风控并入风控平台后启动时删掉（见 Start）
+	workerQueueGeoRiskRetired = "aegis-worker-geo-risk"
 )
 
 func NewWorkerApp(ctx context.Context, cl *crashlog.Logger) (*WorkerApp, error) {
@@ -179,15 +179,10 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 	ipBanRepo := redisrepo.NewIPBanRepository(redisClient, cfg.Redis.KeyPrefix)
 	ipBanService := service.NewIPBanService(log, pg, ipBanRepo, locationService)
 	firewallLogService := service.NewFirewallLogService(log, pg, locationService, ipBanService)
-	geoProfiles := redisrepo.NewGeoProfileRepository(redisClient, cfg.Redis.KeyPrefix)
-	geoRiskService := service.NewGeoRiskService(log, cfg.GeoRisk, pg, geoProfiles, locationService)
-	// 地理异常报给风控平台（geo.anomaly）；Worker 只上报事件，不评估
 	workerRisk := service.NewRiskService(cfg.Risk, log, "aegis-worker", cfg.NATS.URL, redisClient, cfg.Redis.KeyPrefix)
-	geoRiskService.SetRiskService(workerRisk)
 	pg.SetRiskScorer(func(ctx context.Context, appID, userID int64) int {
 		return workerRisk.UserMaxScore(ctx, appID, userID, 30)
 	})
-	geoAnalyticsService := service.NewGeoAnalyticsService(log, cfg.GeoRisk, pg)
 	// 工单 SLA 巡检需要的最小依赖：统一通知出口 + 工单服务。
 	// AdminService / StorageService 在 Worker 侧用不到（巡检不做权限判定、不传附件），故传 nil。
 	//
@@ -199,7 +194,6 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 	workerNotificationService := service.NewNotificationService(log, pg, sessions, workerRealtimePublisher)
 	autoSignService.SetNotifier(workerNotificationService)
 	eventService.SetNotificationService(workerNotificationService)
-	geoRiskService.SetNotificationService(workerNotificationService)
 	workerEmailService := service.NewEmailService(log, pg, redisClient, cfg.Redis.KeyPrefix, cfg.Security.MasterKey)
 	workerAdminInboxService := service.NewAdminInboxService(log, pg, workerRealtimePublisher)
 	// 自动签到也算签到：被邀请人签满 N 天后结算邀请人奖励，与 API 实例同一条路径
@@ -248,9 +242,7 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 		FirewallLogs:    firewallLogService,
 		Location:        locationService,
 		IPBan:           ipBanService,
-		GeoRisk:         geoRiskService,
 		Risk:            workerRisk,
-		GeoAnalytics:    geoAnalyticsService,
 		Tickets:         ticketService,
 		RewardedAds:     service.NewRewardedAdService(log, pg, cfg),
 		Governance:      workerGovernance,
@@ -345,21 +337,9 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 		return err
 	}
 
-	// 地理风控：与登录审计共用同一事件，使用独立 Queue Group 互不影响
-	if w.GeoRisk != nil {
-		_, err = jsQueueSubscribe(w.JetStream, stream, event.SubjectAuthLoginAuditRequested, workerQueueGeoRisk, func(msg *nats.Msg) {
-			w.handleJSONMessage(msg, w.GeoRisk.HandleLoginEvent)
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	// 地理分析：小时聚合 + 每日维护（分区滚动 / 画像基线重算）
-	if w.GeoAnalytics != nil {
-		SafeGo(w.Logger, w.CrashLog, "worker.geo_analytics", true, func() {
-			w.runGeoAnalyticsLoop(ctx)
-		})
+	// 登录地理判定已经由风控平台在登录成功事件上完成（risk-ingest），以前的持久消费者删掉，免得它在流上一直挂着
+	if err := w.JetStream.DeleteConsumer(stream, workerQueueGeoRiskRetired); err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
+		w.Logger.Warn("删除已停用的地理风控消费者失败", zap.Error(err))
 	}
 
 	// 工单 SLA 巡检：预警 / 超时通过统一通知出口告警
@@ -546,42 +526,6 @@ func (w *WorkerApp) autoSignRebuildInterval() time.Duration {
 		}
 	}
 	return 15 * time.Minute
-}
-
-// runGeoAnalyticsLoop 周期执行地理聚合与维护任务。
-// 启动即跑一轮（确保分区存在 + 补齐停机期间的聚合缺口），随后按间隔滚动。
-func (w *WorkerApp) runGeoAnalyticsLoop(ctx context.Context) {
-	gate := w.workerGate(leaseGeoAnalytics)
-	runRollup := func() {
-		if !gate() {
-			return
-		}
-		if err := w.GeoAnalytics.RunHourlyRollup(ctx); err != nil {
-			w.Logger.Warn("geo stats rollup failed", zap.Error(err))
-		}
-	}
-	if gate() {
-		w.GeoAnalytics.RunDailyMaintenance(ctx)
-	}
-	runRollup()
-
-	rollupTick := time.NewTicker(w.GeoAnalytics.RollupInterval())
-	defer rollupTick.Stop()
-	dailyTick := time.NewTicker(24 * time.Hour)
-	defer dailyTick.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-rollupTick.C:
-			runRollup()
-		case <-dailyTick.C:
-			if gate() {
-				w.GeoAnalytics.RunDailyMaintenance(ctx)
-			}
-		}
-	}
 }
 
 // runTicketSLALoop 每分钟巡检一次工单 SLA。

@@ -265,7 +265,7 @@ func (s *IPBanService) CountBans(ctx context.Context, filter firewalldomain.IPBa
 }
 
 // Inspect 某个 IP 现在会不会被拦、被哪一层拦，以及它的封禁历史与近期拦截次数。
-// 地域规则用 MatchIP（不累加命中计数），查询本身不改变任何统计。
+// 地理访问规则用 GeoAccess.Inspect（不计命中），查询本身不改变任何统计。
 func (s *IPBanService) Inspect(ctx context.Context, raw string) (*firewalldomain.IPInspection, error) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
 	if err != nil {
@@ -288,19 +288,19 @@ func (s *IPBanService) Inspect(ctx context.Context, raw string) (*firewalldomain
 		out.Layer = "ip_ban"
 		out.Decision = firewalldomain.BanDecision{Banned: true, Mode: meta.Mode, Reason: meta.Reason + "（仅缓存中存在）", BanID: meta.BanID}
 	}
-	if !out.Blocked && s.geo != nil {
-		if rule := s.geo.MatchIP(ctx, ip); rule != nil {
-			out.Blocked = true
-			out.Layer = "geo_ban"
-			out.GeoRule = rule
-			out.Decision = firewalldomain.BanDecision{Banned: true, Mode: rule.Mode, Reason: rule.Reason, BanID: rule.ID}
+	if v, ok := s.geo.Inspect(ip); ok {
+		g := &firewalldomain.GeoInspection{Version: s.geo.Status().Version, Outside: v.Outside, Zones: s.geo.Current().ZonesOf(v.Place)}
+		if v.Rule != nil {
+			g.RuleID, g.RuleName, g.Action = v.Rule.ID, v.Rule.Name, v.Rule.Action
 		}
-	}
-	if !out.Blocked && s.fences != nil {
-		if dec, _ := s.fences.CheckIP(ctx, ip); dec.Banned {
+		for _, m := range v.Monitors {
+			g.Monitors = append(g.Monitors, m.Name)
+		}
+		out.Geo = g
+		if !out.Blocked && v.Blocked {
 			out.Blocked = true
-			out.Layer = "geo_fence"
-			out.Decision = dec
+			out.Layer = "geo"
+			out.Decision = firewalldomain.BanDecision{Banned: true, Mode: v.Mode, Reason: v.Reason}
 		}
 	}
 	if out.Blocked && out.Decision.Mode == "" {

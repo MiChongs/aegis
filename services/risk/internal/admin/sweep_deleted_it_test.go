@@ -48,7 +48,7 @@ func TestSweepDeletedIT(t *testing.T) {
 	}
 	defer g.Close()
 
-	// 假主库：apps、users（自增 ID）、user_profiles、login_geo_events
+	// 假主库：apps、users（自增 ID）、user_profiles、login_audit_logs
 	mainDSN := mainTestDB(t, ctx, cfg.PGDSN)
 	main, err := pgx.Connect(ctx, mainDSN)
 	if err != nil {
@@ -67,19 +67,19 @@ func TestSweepDeletedIT(t *testing.T) {
 	ipShared := fmt.Sprintf("61.135.%d.%d", n%250+1, (n/250)%250+1)
 	ipLone := fmt.Sprintf("61.136.%d.%d", n%250+1, (n/250)%250+1)
 	for _, stmt := range []string{
-		`DROP TABLE IF EXISTS login_geo_events, user_profiles, users, apps`,
+		`DROP TABLE IF EXISTS login_audit_logs, user_profiles, users, apps`,
 		`CREATE TABLE apps (id bigint PRIMARY KEY)`,
 		`CREATE TABLE users (id bigserial PRIMARY KEY, appid bigint NOT NULL, account text, enabled bool NOT NULL DEFAULT true,
 			disabled_end_time timestamptz, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz)`,
 		`CREATE TABLE user_profiles (user_id bigint, nickname text, email text, phone text, register_ip text, register_province text,
 			register_city text, register_isp text, register_time timestamptz)`,
-		`CREATE TABLE login_geo_events (app_id bigint, user_id bigint, ip inet, device_id text, country text, region text, city text,
-			isp text, asn text, created_at timestamptz NOT NULL DEFAULT now())`,
+		`CREATE TABLE login_audit_logs (appid bigint, user_id bigint, login_ip inet, device_id text, status text NOT NULL DEFAULT 'success',
+			created_at timestamptz NOT NULL DEFAULT now())`,
 		fmt.Sprintf(`INSERT INTO apps VALUES (%d)`, app),
 		// 1、2、3、4 号账号；2 号与 4 号随后删除（4 号是最后一个，只能靠序列发现）
 		fmt.Sprintf(`INSERT INTO users (appid, account) VALUES (%d, 'a1'), (%d, 'a2'), (%d, 'a3'), (%d, 'a4')`, app, app, app, app),
-		// 删号以后登录地理表里还留着 2 号与 4 号的行（主库线上就是这样）
-		fmt.Sprintf(`INSERT INTO login_geo_events (app_id, user_id, ip, device_id) VALUES
+		// 删号以后登录记录里还留着 2 号与 4 号的行（主库线上就是这样）
+		fmt.Sprintf(`INSERT INTO login_audit_logs (appid, user_id, login_ip, device_id) VALUES
 			(%[1]d, 1, '%[2]s', '%[3]s'), (%[1]d, 2, '%[2]s', '%[3]s'), (%[1]d, 4, '%[4]s', '%[5]s')`, app, ipShared, devShared, ipLone, devLone),
 		`DELETE FROM users WHERE id IN (2, 4)`,
 	} {
@@ -121,7 +121,7 @@ func TestSweepDeletedIT(t *testing.T) {
 		t.Fatalf("准备数据：1 号应当关联到 2 号，实际 %v", got)
 	}
 
-	// 回灌：登录地理表里 2 号、4 号的行不能写回图
+	// 回灌：登录记录里 2 号、4 号的行不能写回图
 	r := &backfill.Runner{MainDSN: mainDSN, Graph: g, Logf: t.Logf}
 	p, _ := r.Run(ctx) // 假主库缺很多表，来源会跳过；这里只看写入
 	if p.SkippedDeleted == 0 {

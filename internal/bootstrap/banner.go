@@ -566,20 +566,6 @@ func capabilitySection(rt BannerRuntime) banner.Section {
 		Note:  "宝塔 IP 归属地接口",
 	})
 
-	risk, riskState := banner.Toggle(cfg.GeoRisk.Enabled)
-	// GEORISK_MAX_SPEED_KMH 留空时由 GeoRiskService 回退到内置默认，
-	// 照抄配置里的 0 会显示成「不可能旅行 > 0 km/h」——那是句假话
-	speedNote := banner.Countf("不可能旅行 > %.0f km/h", cfg.GeoRisk.MaxSpeedKMH)
-	if cfg.GeoRisk.MaxSpeedKMH <= 0 {
-		speedNote = "不可能旅行阈值取服务内置默认"
-	}
-	fields = append(fields, banner.Field{
-		Key:   "地理风控",
-		Value: risk,
-		State: riskState,
-		Note:  speedNote,
-	})
-
 	autoSign, autoSignState := banner.Toggle(cfg.AutoSign.Enabled)
 	fields = append(fields, banner.Field{
 		Key:   "自动签到",

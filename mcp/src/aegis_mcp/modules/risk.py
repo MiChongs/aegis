@@ -1,4 +1,4 @@
-"""风控与防火墙：风控平台（场景、发布与灰度、特征、规则、模型、名单、行为序列、决策留痕、案件复核、处置、关系图与画像），以及 IP 封禁、地域封禁、地理围栏与防火墙（事件、设置、自定义规则、WAF 例外、规则目录、测试台）。
+"""风控与防火墙：风控平台（场景、发布与灰度、特征、规则、模型、名单、行为序列、决策留痕、案件复核、处置、关系图与画像、地理风控），以及 IP 封禁与防火墙（事件、设置、自定义规则、WAF 例外、规则目录、测试台）。
 
 风控平台是独立服务 risk-admin：/api/admin/system/risk/<X> 原样转发到它的 /v1/<X>，响应仍是 {code, message, data}，
 分页结果为 {list, total, page, pageSize}，应用作用域的查询参数是 app（数字应用 ID）。
@@ -115,17 +115,28 @@ IP_BAN_BATCH = POST(f"{FW}/bans/batch")
 IP_UNBAN_BATCH = POST(f"{FW}/bans/unban")
 IP_BAN_UPDATE = PATCH(f"{FW}/bans/:banId")
 IP_BAN_UPDATE_BATCH = POST(f"{FW}/bans/update")
-GEO_BAN_BATCH = POST(f"{FW}/geo-bans/batch")
-GEO_BANS = GET(f"{FW}/geo-bans")
-GEO_BAN_UPSERT = POST(f"{FW}/geo-bans")
-GEO_BAN_TOGGLE = PATCH(f"{FW}/geo-bans/:id")
-GEO_BAN_DELETE = DELETE(f"{FW}/geo-bans/:id")
-GEO_FENCES = GET(f"{FW}/geo-fences")
-GEO_FENCE_CREATE = POST(f"{FW}/geo-fences")
-GEO_FENCE_PREVIEW = POST(f"{FW}/geo-fences/preview")
-GEO_FENCE_UPDATE = PUT(f"{FW}/geo-fences/:id")
-GEO_FENCE_TOGGLE = PATCH(f"{FW}/geo-fences/:id")
-GEO_FENCE_DELETE = DELETE(f"{FW}/geo-fences/:id")
+# ── 地理风控（风控平台 /geo/*） ──
+GEO_OVERVIEW = GET(f"{BASE}/geo/overview")
+GEO_AREAS = GET(f"{BASE}/geo/areas")
+GEO_LOCATE = GET(f"{BASE}/geo/locate")
+GEO_ZONES = GET(f"{BASE}/geo/zones")
+GEO_ZONE_SAVE = PUT(f"{BASE}/geo/zones/:key")
+GEO_ZONE_DELETE = DELETE(f"{BASE}/geo/zones/:key")
+GEO_PREVIEW = POST(f"{BASE}/geo/preview")
+GEO_RULES = GET(f"{BASE}/geo/rules")
+GEO_RULE_CREATE = POST(f"{BASE}/geo/rules")
+GEO_RULE_UPDATE = PUT(f"{BASE}/geo/rules/:id")
+GEO_RULE_BATCH = POST(f"{BASE}/geo/rules/batch")
+GEO_ANOMALY = GET(f"{BASE}/geo/anomaly")
+GEO_ANOMALY_SAVE = PUT(f"{BASE}/geo/anomaly")
+GEO_DRAFT = GET(f"{BASE}/geo/draft")
+GEO_PUBLISH = POST(f"{BASE}/geo/publish")
+GEO_RELEASES = GET(f"{BASE}/geo/releases")
+GEO_ROLLBACK = POST(f"{BASE}/geo/rollback")
+GEO_WITHDRAW = POST(f"{BASE}/geo/withdraw")
+GEO_HEATMAP = GET(f"{BASE}/geo/heatmap")
+GEO_CLUSTERS = GET(f"{BASE}/geo/clusters")
+GEO_TRAIL = GET(f"{BASE}/geo/trail")
 
 OptionalApp = Annotated[str, Field(description="限定应用：appKey 或数字应用 ID；留空为全平台 / 不限")]
 PageSize = Annotated[int, Field(ge=1, le=200, description="每页条数（防火墙接口用 pageSize）")]
@@ -848,7 +859,7 @@ async def ip_bans(
 
 @server.tool(**READ("risk"))
 async def inspect_ip(ip: Annotated[str, Field(min_length=1, description="IP 地址")]) -> Any:
-    """查一个 IP 现在会不会被防火墙拦、被哪一层拦（IP 精确封禁 / 地域规则 / 地理围栏），以及它的封禁历史与 24 小时、7 天拦截次数。不改任何统计。仅超级管理员。"""
+    """查一个 IP 现在会不会被防火墙拦、被哪一层拦（IP 精确封禁 / 地理访问规则，geo 字段是地理规则的判定），以及它的封禁历史与 24 小时、7 天拦截次数。不改任何统计。仅超级管理员。"""
     return await IP_BAN_INSPECT(query={"ip": ip})
 
 
@@ -922,133 +933,206 @@ async def unban_ip(ban_id: Annotated[int, Field(gt=0, description="封禁记录 
     return await IP_UNBAN(banId=ban_id)
 
 
-# ═══════════════════════ 防火墙：地域封禁与地理围栏 ═══════════════════════
+# ═══════════════════════ 地理风控（风控平台） ═══════════════════════
+#
+# 区域、访问规则、异地判定设置三样是草稿，risk_publish_geo 整份发布才生效：主服务防火墙按访问规则判定全部请求，
+# 风控决策里有 geo.* 变量（落点、所在区域、不可能旅行、新国家……），登录成功后更新账号的地理画像。
+# 位置一律按 netgeo 离线数据：国家是 ISO 代码（港澳台为 HK / MO / TW），国内省市写全称（risk_geo_areas 可查）。
+
+Region = Annotated[dict[str, str], Field(description="行政区 {country, province?, city?}：只填国家 = 整个国家，填到省 = 整个省")]
 
 
 @server.tool(**READ("risk"))
-async def geo_bans() -> Any:
-    """地域封禁规则（按国家 / 地区 / 城市 / ASN / 运营商）。仅超级管理员。"""
-    return await GEO_BANS()
+async def geo_overview(app: OptionalApp = "") -> Any:
+    """地理风控运行概况：生效版本、草稿改动与问题数、区域与规则数、近 24 小时防火墙命中与拦截、异地登录次数、地理规则参与的决策数、趋势与拦截最多的地方。"""
+    return await GEO_OVERVIEW(query=q(app=await _app(app)))
+
+
+@server.tool(**READ("risk"))
+async def geo_areas(
+    country: Annotated[str, Field(description="国家代码；留空列出全部国家")] = "",
+    keyword: Annotated[str, Field(description="按名称筛选")] = "",
+) -> Any:
+    """属地目录：不带国家时列国家，带国家时列它的省份与城市（含代表坐标）。写行政区条件前先查准写法。"""
+    return await GEO_AREAS(query=q(country=country, q=keyword))
+
+
+@server.tool(**READ("risk"))
+async def geo_locate(ip: Annotated[str, Field(min_length=1, description="IP 地址")]) -> Any:
+    """一个地址的属地与坐标、落在哪些区域，以及草稿与生效版本的访问规则各会怎么判。"""
+    return await GEO_LOCATE(query={"ip": ip})
+
+
+@server.tool(**READ("risk"))
+async def geo_zones() -> Any:
+    """地理区域草稿（多边形、圆形、行政区三种画法），带引用它的访问规则名。"""
+    return await GEO_ZONES()
+
+
+@server.tool(**WRITE("risk", idempotent=True))
+async def save_geo_zone(
+    key: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$", description="区域键（表达式里写 \"key\" in geo.zones）")],
+    name: Annotated[str, Field(min_length=1, description="名称")],
+    kind: Annotated[Literal["polygon", "circle", "regions"], Field(description="画法")],
+    geometry: Annotated[dict[str, Any] | None, Field(description="polygon：GeoJSON Polygon / MultiPolygon，坐标 [经度, 纬度]")] = None,
+    center_lat: Annotated[float | None, Field(ge=-90, le=90, description="circle：圆心纬度")] = None,
+    center_lng: Annotated[float | None, Field(ge=-180, le=180, description="circle：圆心经度")] = None,
+    radius_km: Annotated[float | None, Field(gt=0, le=5000, description="circle：半径（公里）")] = None,
+    regions: Annotated[list[Region] | None, Field(description="regions：行政区列表")] = None,
+    min_precision: Annotated[Literal["city", "province", "country"], Field(description="多边形与圆形只对精度不低于它的落点判定")] = "city",
+    note: Annotated[str, Field(description="备注")] = "",
+) -> Any:
+    """新建或覆盖一个区域草稿（发布前不影响线上）。保存前可用 risk_preview_geo 回测覆盖面。仅超级管理员。"""
+    return await GEO_ZONE_SAVE(key=key, body=body(
+        name=name, kind=kind, geometry=geometry, centerLat=center_lat, centerLng=center_lng, radiusKm=radius_km,
+        regions=regions, minPrecision=min_precision, note=note,
+    ))
 
 
 @server.tool(**DESTRUCTIVE("risk"))
-async def save_geo_ban(
-    scope_type: Annotated[Literal["country", "region", "city", "asn", "isp"], Field(description="作用域类型")],
-    scope_value: Annotated[str, Field(min_length=1, description="作用域取值（国家代码、地区名、城市名、ASN 号、运营商名）")],
-    mode: Annotated[str, Field(description="封禁响应模式；留空用平台默认")] = "",
+async def delete_geo_zone(key: Annotated[str, Field(min_length=1, description="区域键")]) -> Any:
+    """删除一个区域草稿（还被访问规则引用时拒绝）。仅超级管理员。"""
+    return await GEO_ZONE_DELETE(key=key)
+
+
+@server.tool(**READ("risk"))
+async def geo_rules() -> Any:
+    """地理访问规则草稿（优先级从高到低），带近 24 小时命中次数与是否已过期。"""
+    return await GEO_RULES()
+
+
+@server.tool(**WRITE("risk"))
+async def save_geo_rule(
+    name: Annotated[str, Field(min_length=1, description="规则名称")],
+    target: Annotated[Literal["region", "asn", "isp", "zone"], Field(description="按地区、ASN、运营商关键词或区域匹配")],
+    action: Annotated[Literal["block", "allow", "monitor"], Field(description="拦截 / 放行（有任一启用的放行规则时，没命中放行规则的地址一律拦截）/ 只记录")],
+    rule_id: Annotated[str, Field(description="给了就覆盖这条规则；留空为新建")] = "",
+    regions: Annotated[list[Region] | None, Field(description="target=region 时的地区")] = None,
+    asns: Annotated[list[int] | None, Field(description="target=asn 时的 ASN 号")] = None,
+    isps: Annotated[list[str] | None, Field(description="target=isp 时的运营商或机构名关键词")] = None,
+    zones: Annotated[list[str] | None, Field(description="target=zone 时的区域键")] = None,
+    mode: Annotated[str, Field(description="拦截时的响应方式（防火墙封禁模式，见 risk_ip_bans modes=true）；留空用平台默认")] = "",
     reason: Annotated[str, Field(description="原因")] = "",
+    priority: Annotated[int, Field(ge=-1000, le=1000, description="优先级，大的先判；第一条命中的拦截或放行规则定结论")] = 0,
     enabled: Annotated[bool, Field(description="是否启用")] = True,
     expires_at: Annotated[IsoTime, Field(description="到期时间（RFC 3339），留空为永久")] = "",
 ) -> Any:
-    """新建或更新一条地域封禁（同一作用域已存在则覆盖）。会拦掉整片地区的全部请求，执行前先向用户确认。仅超级管理员。"""
-    return await GEO_BAN_UPSERT(body=body(
-        scopeType=scope_type, scopeValue=scope_value, mode=mode, reason=reason, enabled=enabled, expiresAt=expires_at,
+    """新建或覆盖一条访问规则草稿（发布前不影响线上）。保存前可用 risk_preview_geo 回测。仅超级管理员。"""
+    payload = body(
+        name=name, target=target, action=action, regions=regions, asns=asns, isps=isps, zones=zones, mode=mode,
+        reason=reason, priority=priority, enabled=enabled, expiresAt=expires_at or None,
+    )
+    if rule_id:
+        return await GEO_RULE_UPDATE(id=rule_id, body=payload)
+    return await GEO_RULE_CREATE(body=payload)
+
+
+@server.tool(**DESTRUCTIVE("risk"))
+async def batch_geo_rules(
+    rule_ids: Annotated[list[str], Field(min_length=1, max_length=500, description="访问规则 ID")],
+    action: Annotated[Literal["enable", "disable", "delete"], Field(description="启用 / 停用 / 删除")],
+) -> Any:
+    """批量启用、停用或删除访问规则草稿（删除不可恢复，发布后才影响线上）。仅超级管理员。"""
+    return await GEO_RULE_BATCH(body={"ids": rule_ids, "action": action})
+
+
+@server.tool(**READ("risk"))
+async def geo_anomaly() -> Any:
+    """异地登录判定阈值（不可能旅行速度、最小移动距离、常住地范围、要提醒本人的信号）。分值在规则里（risk_rules 的 geo 维度）。"""
+    return await GEO_ANOMALY()
+
+
+@server.tool(**WRITE("risk", idempotent=True))
+async def save_geo_anomaly(
+    max_speed_kmh: Annotated[float, Field(ge=100, le=5000, description="不可能旅行速度阈值（km/h）")] = 900,
+    min_travel_km: Annotated[float, Field(ge=0, le=5000, description="扣除定位不确定半径后至少移动多远才判速度")] = 100,
+    max_gap_hours: Annotated[float, Field(ge=0, le=168, description="两次登录间隔超过它不判速度")] = 24,
+    min_logins: Annotated[int, Field(ge=0, le=100, description="画像里至少多少次登录才判新地点与远离常住地")] = 3,
+    home_min_km: Annotated[float, Field(ge=0, le=20000, description="远离常住地的最小距离")] = 500,
+    home_radius_factor: Annotated[float, Field(ge=0, le=50, description="远离常住地：超过常住范围半径的几倍")] = 3,
+    home_half_life_days: Annotated[float, Field(ge=0, le=365, description="常住地权重减半的天数")] = 30,
+    notify: Annotated[list[Literal["impossible_travel", "new_country", "new_province", "new_city", "far_from_home"]] | None,
+                      Field(description="登录成功后发现这些信号时给本人发异常登录提醒")] = None,
+) -> Any:
+    """保存异地登录判定阈值草稿（发布后生效）。仅超级管理员。"""
+    return await GEO_ANOMALY_SAVE(body=body(
+        maxSpeedKmh=max_speed_kmh, minTravelKm=min_travel_km, maxGapHours=max_gap_hours, minLogins=min_logins, homeMinKm=home_min_km,
+        homeRadiusFactor=home_radius_factor, homeHalfLifeDays=home_half_life_days,
+        notify=notify if notify is not None else ["impossible_travel", "new_country"],
     ))
 
 
 @server.tool(**WRITE("risk", idempotent=True))
-async def toggle_geo_ban(
-    geo_ban_id: Annotated[int, Field(gt=0, description="地域封禁规则 ID")],
-    enabled: Annotated[bool, Field(description="启用（true）或停用（false）")],
+async def preview_geo(
+    zone: Annotated[dict[str, Any] | None, Field(description="区域草稿（与 risk_save_geo_zone 同形，camelCase 字段）")] = None,
+    rule: Annotated[dict[str, Any] | None, Field(description="访问规则草稿（与 risk_save_geo_rule 同形，camelCase 字段）")] = None,
+    days: Annotated[int, Field(ge=1, le=90, description="用最近 N 天的风控决策回测")] = 30,
+    app: OptionalApp = "",
 ) -> Any:
-    """启用或停用一条地域封禁。仅超级管理员。"""
-    return await GEO_BAN_TOGGLE(id=geo_ban_id, body={"enabled": enabled})
-
-
-@server.tool(**DESTRUCTIVE("risk"))
-async def batch_geo_bans(
-    geo_ban_ids: Annotated[list[int], Field(min_length=1, max_length=500, description="地域封禁规则 ID")],
-    action: Annotated[Literal["enable", "disable", "delete"], Field(description="启用 / 停用 / 删除")],
-) -> Any:
-    """批量启用、停用或删除地域封禁规则。删除不可恢复，执行前先向用户确认。仅超级管理员。"""
-    return await GEO_BAN_BATCH(body={"ids": geo_ban_ids, "action": action})
-
-
-@server.tool(**DESTRUCTIVE("risk"))
-async def delete_geo_ban(geo_ban_id: Annotated[int, Field(gt=0, description="地域封禁规则 ID")]) -> Any:
-    """删除一条地域封禁（不可恢复；只想暂停用 risk_toggle_geo_ban）。仅超级管理员。"""
-    return await GEO_BAN_DELETE(id=geo_ban_id)
+    """回测一个区域或一条访问规则草稿：最近 N 天的风控决策里会覆盖多少决策、账号、地址与登录（不保存）。"""
+    if (zone is None) == (rule is None):
+        raise ToolError("zone 与 rule 二选一")
+    return await GEO_PREVIEW(body=body(zone=zone, rule=rule, days=days, appId=await _app(app)))
 
 
 @server.tool(**READ("risk"))
-async def geo_fences() -> Any:
-    """地理围栏（多边形或圆形区域：deny 区内拦截 / allow 区外拦截 / review 只记录）。仅超级管理员。"""
-    return await GEO_FENCES()
-
-
-def _fence_body(
-    name: str, mode: str, app_id: int | None, fence: dict[str, Any] | None, center_lat: float | None,
-    center_lng: float | None, radius_m: float | None, ban_mode: str, reason: str, enabled: bool, expires_at: str,
-) -> dict[str, Any]:
-    circle = (center_lat, center_lng, radius_m)
-    if fence is None and any(v is None for v in circle):
-        raise ToolError("需要 fence（GeoJSON Polygon / MultiPolygon），或 center_lat + center_lng + radius_m 画圆")
-    return body(
-        appId=app_id, name=name, mode=mode, fence=fence, centerLat=center_lat, centerLng=center_lng, radiusM=radius_m,
-        banMode=ban_mode, reason=reason, enabled=enabled, expiresAt=expires_at,
-    )
-
-
-FenceName = Annotated[str, Field(min_length=1, description="围栏名称")]
-FenceMode = Annotated[Literal["deny", "allow", "review"], Field(description="deny 区域内拦截、allow 存在 allow 围栏时区域外拦截、review 区域内只记录")]
-FenceShape = Annotated[dict[str, Any] | None, Field(description="GeoJSON Polygon / MultiPolygon（与圆形三参数二选一）")]
-CenterLat = Annotated[float | None, Field(ge=-90, le=90, description="圆心纬度")]
-CenterLng = Annotated[float | None, Field(ge=-180, le=180, description="圆心经度")]
-RadiusM = Annotated[float | None, Field(gt=0, description="半径（米）")]
-
-
-@server.tool(**WRITE("risk", idempotent=True))
-async def preview_geo_fence(
-    name: FenceName,
-    mode: FenceMode,
-    fence: FenceShape = None,
-    center_lat: CenterLat = None,
-    center_lng: CenterLng = None,
-    radius_m: RadiusM = None,
-    window_days: Annotated[int, Field(ge=1, le=90, description="用最近 N 天的请求估算影响")] = 7,
-    app: OptionalApp = "",
-) -> Any:
-    """预览一个地理围栏草稿：按最近 N 天的流量估算会命中多少请求（不保存）。保存前先预览。"""
-    payload = _fence_body(name, mode, await _app(app), fence, center_lat, center_lng, radius_m, "", "", True, "")
-    payload["windowDays"] = window_days
-    return await GEO_FENCE_PREVIEW(body=payload)
+async def geo_draft() -> Any:
+    """草稿全貌：编出来的地理策略、编译问题、相对生效版本新增 / 修改 / 删除了哪些区域与规则。发布前先看。"""
+    return await GEO_DRAFT()
 
 
 @server.tool(**DESTRUCTIVE("risk"))
-async def save_geo_fence(
-    name: FenceName,
-    mode: FenceMode,
-    fence_id: Annotated[int | None, Field(gt=0, description="给了就整体覆盖这条围栏；留空为新建")] = None,
-    fence: FenceShape = None,
-    center_lat: CenterLat = None,
-    center_lng: CenterLng = None,
-    radius_m: RadiusM = None,
-    ban_mode: Annotated[str, Field(description="拦截时的响应模式；留空用平台默认")] = "",
-    reason: Annotated[str, Field(description="原因")] = "",
-    enabled: Annotated[bool, Field(description="是否启用")] = True,
-    expires_at: Annotated[IsoTime, Field(description="到期时间（RFC 3339），留空为永久")] = "",
-    app: OptionalApp = "",
-) -> Any:
-    """新建或整体覆盖一个地理围栏（立即生效，可能拦掉整片区域）。先用 risk_preview_geo_fence 估算影响并向用户确认。仅超级管理员。"""
-    payload = _fence_body(name, mode, await _app(app), fence, center_lat, center_lng, radius_m, ban_mode, reason, enabled, expires_at)
-    if fence_id:
-        return await GEO_FENCE_UPDATE(id=fence_id, body=payload)
-    return await GEO_FENCE_CREATE(body=payload)
+async def publish_geo(note: Annotated[str, Field(description="发布说明")] = "") -> Any:
+    """把地理草稿整份发布（防火墙立刻按新的访问规则判定全部请求）。先 risk_geo_draft 核对改动并向用户确认。仅超级管理员。"""
+    return await GEO_PUBLISH(body={"note": note})
 
 
-@server.tool(**WRITE("risk", idempotent=True))
-async def toggle_geo_fence(
-    fence_id: Annotated[int, Field(gt=0, description="围栏 ID")],
-    enabled: Annotated[bool, Field(description="启用（true）或停用（false）")],
-) -> Any:
-    """启用或停用一个地理围栏。仅超级管理员。"""
-    return await GEO_FENCE_TOGGLE(id=fence_id, body={"enabled": enabled})
+@server.tool(**READ("risk"))
+async def geo_releases() -> Any:
+    """地理策略的历史版本（带区域数、规则数），liveId 是当前生效的版本。"""
+    return await GEO_RELEASES()
 
 
 @server.tool(**DESTRUCTIVE("risk"))
-async def delete_geo_fence(fence_id: Annotated[int, Field(gt=0, description="围栏 ID")]) -> Any:
-    """删除一个地理围栏（不可恢复；只想暂停用 risk_toggle_geo_fence）。仅超级管理员。"""
-    return await GEO_FENCE_DELETE(id=fence_id)
+async def rollback_geo(release_id: Annotated[int, Field(gt=0, description="历史版本 ID（risk_geo_releases）")]) -> Any:
+    """让一个历史版本重新生效（草稿不动）。执行前向用户确认。仅超级管理员。"""
+    return await GEO_ROLLBACK(body={"id": release_id})
+
+
+@server.tool(**DESTRUCTIVE("risk"))
+async def withdraw_geo() -> Any:
+    """撤下地理策略：防火墙不再按地理规则拦截，决策里没有区域、异地阈值回到默认。执行前向用户确认。仅超级管理员。"""
+    return await GEO_WITHDRAW(body={})
+
+
+@server.tool(**READ("risk"))
+async def geo_heatmap(
+    kind: Annotated[Literal["login", "anomaly", "risk", "block"], Field(description="登录成功 / 异地登录 / 风控拦截与封禁 / 防火墙地理拦截")] = "login",
+    hours: Annotated[int, Field(ge=1, le=2160, description="最近多少小时")] = 24,
+    app: OptionalApp = "",
+) -> Any:
+    """落点热力（按属地聚合，带代表坐标与次数，另给按国家的合计）。防火墙地理拦截是全平台的，不按应用筛。"""
+    return await GEO_HEATMAP(query=q(kind=kind, hours=hours, app=await _app(app)))
+
+
+@server.tool(**READ("risk"))
+async def geo_clusters(
+    kind: Annotated[Literal["risk", "anomaly", "block"], Field(description="风控拦截与封禁 / 异地登录 / 防火墙地理拦截")] = "risk",
+    hours: Annotated[int, Field(ge=1, le=720, description="最近多少小时")] = 24,
+    app: OptionalApp = "",
+) -> Any:
+    """来源聚集区：落点按约 156 公里见方的格子归并，排前 50，带地址数、账号数与最常见的规则。"""
+    return await GEO_CLUSTERS(query=q(kind=kind, hours=hours, app=await _app(app)))
+
+
+@server.tool(**READ("risk"))
+async def geo_trail(
+    app: Annotated[str, Field(min_length=1, description="appKey 或数字应用 ID")],
+    user_id: Annotated[int, Field(gt=0, description="用户 ID")],
+    days: Annotated[int, Field(ge=1, le=365, description="最近多少天")] = 30,
+) -> Any:
+    """一个账号的登录轨迹（每段移动的距离、速度、是否不可能旅行、登录后判出的异常）与当前地理画像（常住地、去过的地方）。"""
+    return await GEO_TRAIL(query=q(app=await app_id_of(app), user=user_id, days=days))
 
 
 # ═══════════════════════ 防火墙日志 ═══════════════════════
