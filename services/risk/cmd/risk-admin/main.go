@@ -244,6 +244,16 @@ func migrate(logf func(string, ...any)) error {
 	}); err != nil {
 		return err
 	}
+	// 主服务以前的地域封禁与地理围栏导成草稿（停用、不发布），见 store/geo_legacy.go
+	if err := retry("旧地理规则导入", func() error {
+		res, err := st.ImportLegacyGeo(ctx, cfg.PGAdminDSN)
+		if err == nil && res != nil {
+			logf("migrate: 旧地理规则导入：访问规则 %d 条、区域 %d 个、跳过 %d 条 %v", res.Rules, res.Zones, len(res.Skipped), res.Skipped)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
 	return retry("名单索引", func() error {
 		rdb := redisx.New(cfg)
 		defer rdb.Close()

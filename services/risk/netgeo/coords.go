@@ -45,6 +45,7 @@ type coord struct {
 }
 
 type coordTable struct {
+	areas    []Area
 	exact    map[string]coord // 国家|省份|城市
 	province map[string]coord // 国家|省份（省级或更粗的那一行）
 	country  map[string]coord
@@ -83,6 +84,7 @@ func parseCoords(data []byte) (*coordTable, error) {
 			return nil, fmt.Errorf("第 %d 行精度 %q 无效", line, f[5])
 		}
 		t.exact[f[0]+"|"+f[1]+"|"+f[2]] = c
+		t.areas = append(t.areas, Area{Country: f[0], Province: f[1], City: f[2], Lat: lat, Lng: lng, Precision: c.precision})
 		if c.precision != PrecisionCity && f[1] != "" {
 			t.province[f[0]+"|"+f[1]] = c
 		}
@@ -92,6 +94,19 @@ func parseCoords(data []byte) (*coordTable, error) {
 	}
 	return t, sc.Err()
 }
+
+// Area 属地目录里的一项：netgeo 可能给出的一个（国家、省份、城市）组合与它的代表坐标
+type Area struct {
+	Country   string  `json:"country"`
+	Province  string  `json:"province,omitempty"`
+	City      string  `json:"city,omitempty"`
+	Lat       float64 `json:"lat"`
+	Lng       float64 `json:"lng"`
+	Precision string  `json:"precision"`
+}
+
+// Areas 属地目录（按国家、省份、城市排序，只读，调用方不要改）：控制台选地区、旧规则换算地名用
+func Areas() []Area { return coordsTable().areas }
 
 // PointOf 属地的代表坐标；查不到时 precision 为空。
 // 精确属地没有时依次退到同省份、同国家已有的代表点

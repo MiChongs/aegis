@@ -230,6 +230,13 @@ func Templates() []Template {
 			rule("refund_abuse", "频繁退款", bundle.DimAccount, "F.user_refund_30d >= 3", 60, "", "30 天退款 {{F.user_refund_30d}} 次"),
 			rule("pay_risky_network", "机房或 Tor 支付", bundle.DimNetwork, "(F.net_idc_cn == 1 || F.net_tor == 1) && amount >= 500", 40, "", "境内机房或 Tor 下单 {{amount}}"),
 		}},
+		// 地理异常：信号由账号的登录地理画像算出（geo.*，见 geopolicy），判定阈值在地理风控的「异地判定」里设置
+		{Key: "geo", Name: "地理异常", Description: "不可能旅行、新国家、新省份、远离常住地", Scenes: []string{"login", "oauth_login", "passkey_login", "qr_login", "password_change", "contact_change", "account_delete", "payment", "points_gift"}, Rules: []store.Rule{
+			rule("geo_impossible_travel", "不可能旅行", bundle.DimGeo, "geo.impossible_travel", 60, "", "{{int(geo.gap_minutes)}} 分钟内移动约 {{int(geo.travel_km)}} 公里"),
+			rule("geo_new_country", "首次出现的国家", bundle.DimGeo, "geo.new_country", 25, "", "首次从 {{net.country}} 登录"),
+			rule("geo_new_province", "首次出现的省份", bundle.DimGeo, "geo.new_province", 10, "", "首次从 {{net.province}} 登录"),
+			rule("geo_far_from_home", "远离常住地", bundle.DimGeo, "geo.far_from_home", 15, "", "距常住地约 {{int(geo.home_km)}} 公里"),
+		}},
 		{Key: "verify_code", Name: "短信轰炸", Description: "验证码接口刷量", Scenes: []string{"verify_code"}, Rules: []store.Rule{
 			rule("ip_sms_burst", "IP 刷验证码", bundle.DimBehavior, "F.ip_scene_1m >= 5 || F.ip_scene_1h >= 30", 80, "", "IP 请求验证码过于频繁"),
 			rule("phone_sms_burst", "号码被轰炸", bundle.DimAccount, "F.phone_scene_1h >= 8", 80, "block", "号码 1 小时请求 {{F.phone_scene_1h}} 次"),

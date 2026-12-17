@@ -205,6 +205,49 @@ DELETE FROM releases WHERE scene = 'remote_connect';
 DELETE FROM rules WHERE scene = 'remote_connect';
 DELETE FROM scenes WHERE key = 'remote_connect';
 `,
+	// 4：地理策略（区域、访问规则、异地判定设置）的草稿与发布，见 store/geo.go
+	`
+CREATE TABLE IF NOT EXISTS geo_zones (
+	key text PRIMARY KEY,
+	zone jsonb NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	updated_by text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS geo_rules (
+	id text PRIMARY KEY,
+	rule jsonb NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	updated_by text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS geo_settings (
+	id int PRIMARY KEY CHECK (id = 1),
+	anomaly jsonb NOT NULL,
+	legacy_imported boolean NOT NULL DEFAULT false,
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	updated_by text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS geo_releases (
+	id bigserial PRIMARY KEY,
+	version text NOT NULL UNIQUE,
+	policy jsonb NOT NULL,
+	checksum text NOT NULL,
+	note text NOT NULL DEFAULT '',
+	published_by text NOT NULL DEFAULT '',
+	published_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS geo_release_state (
+	id int PRIMARY KEY CHECK (id = 1),
+	release_id bigint REFERENCES geo_releases(id),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	updated_by text NOT NULL DEFAULT ''
+);
+`,
 }
 
 // EnsureDatabase 连主库建 aegis_risk 库（已存在则跳过）

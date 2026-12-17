@@ -97,6 +97,8 @@ func (s *Server) routes(g *route.RouterGroup) {
 	g.GET("/subjects/candidates", s.wrap(s.subjectCandidates))
 	g.POST("/subjects/release", s.wrap(s.releaseSubjects))
 	g.POST("/subjects/forget", s.wrap(s.forgetSubjects))
+
+	s.geoRoutes(g)
 }
 
 // ── 元数据 ──
