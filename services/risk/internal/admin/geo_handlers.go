@@ -441,6 +441,26 @@ func (s *Server) withdrawGeo(ctx context.Context, c *app.RequestContext) (any, e
 	return map[string]any{"withdrawn": true}, nil
 }
 
+// geoProgramFor 草稿或生效版本编译好的地理策略（模拟用）；生效版本不存在时为 nil
+func (s *Server) geoProgramFor(ctx context.Context, draft bool) (*geopolicy.Program, error) {
+	if draft {
+		p, err := s.Store.BuildGeoPolicy(ctx)
+		if err != nil {
+			return nil, err
+		}
+		prog, err := geopolicy.Compile(p)
+		if err != nil {
+			return nil, compileIssues(err)
+		}
+		return prog, nil
+	}
+	live, _, err := s.liveGeo(ctx)
+	if err != nil || live == nil {
+		return nil, err
+	}
+	return geopolicy.Compile(live.Policy)
+}
+
 // ── 属地目录与地址查询 ──
 
 // geoAreas 属地目录：不带 country 时列国家（带省份数），带 country 时列这个国家的省份与城市（带代表坐标）

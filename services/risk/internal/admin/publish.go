@@ -344,7 +344,12 @@ func (s *Server) simulate(ctx context.Context, c *app.RequestContext) (any, erro
 		return nil, bad(err.Error())
 	}
 	defer p.Dispose()
-	res, err := p.Evaluate(ctx, in.Request, engine.FixedSources{Features: in.Features, Lists: in.Lists}, engine.Options{DecisionID: "sim", Explain: true, Overrides: in.Features})
+	// 地理策略跟着「用草稿」走：勾了用草稿就用地理草稿，否则用生效版本（没有发布时没有区域、阈值取默认）
+	geo, err := s.geoProgramFor(ctx, in.Draft)
+	if err != nil {
+		return nil, err
+	}
+	res, err := p.Evaluate(ctx, in.Request, engine.FixedSources{Features: in.Features, Lists: in.Lists}, engine.Options{DecisionID: "sim", Explain: true, Overrides: in.Features, Geo: geo})
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +366,7 @@ func toRPC(r engine.Request) *riskv1.EvaluateRequest {
 			AppVersion: r.Device.AppVersion, Screen: r.Device.Screen, Locale: r.Device.Locale, Timezone: r.Device.Timezone, Emulator: r.Device.Emulator,
 			Rooted: r.Device.Rooted, Attrs: r.Device.Attrs},
 		Geo: &riskv1.Geo{Country: r.Geo.Country, Province: r.Geo.Province, City: r.Geo.City, Isp: r.Geo.ISP, Asn: r.Geo.ASN, Proxy: r.Geo.Proxy,
-			Vpn: r.Geo.VPN, Tor: r.Geo.Tor, Datacenter: r.Geo.Datacenter, IpScore: int32(r.Geo.IPScore)},
+			Vpn: r.Geo.VPN, Tor: r.Geo.Tor, Datacenter: r.Geo.Datacenter, IpScore: int32(r.Geo.IPScore), Lat: r.Geo.Lat, Lng: r.Geo.Lng},
 		Explain: true,
 	}
 }

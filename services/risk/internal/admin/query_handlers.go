@@ -74,7 +74,8 @@ func decisionFilter(c *app.RequestContext) *chWhere {
 	if a := qapp(c); a != nil {
 		w.add("app_id = ?", *a)
 	}
-	for _, k := range []string{"scene", "action", "ip", "account", "release"} {
+	// country / province / city：态势地图点一个地方查那里的决策
+	for _, k := range []string{"scene", "action", "ip", "account", "release", "country", "province", "city"} {
 		if v := string(c.Query(k)); v != "" {
 			w.add(k+" = ?", v)
 		}
