@@ -491,20 +491,6 @@
   },
   {
     "method": "DELETE",
-    "path": "/api/admin/system/firewall/geo-bans/:id",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/admin/system/firewall/geo-fences/:id",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "DELETE",
     "path": "/api/admin/system/firewall/logs",
     "permission": "system:admin:manage",
     "appScoped": false,
@@ -3256,20 +3242,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/admin/system/firewall/geo-bans",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "GET",
-    "path": "/api/admin/system/firewall/geo-fences",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "GET",
     "path": "/api/admin/system/firewall/logs",
     "permission": "system:admin:manage",
     "appScoped": false,
@@ -3285,27 +3257,6 @@
   {
     "method": "GET",
     "path": "/api/admin/system/firewall/stats",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "GET",
-    "path": "/api/admin/system/geo/clusters",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "GET",
-    "path": "/api/admin/system/geo/heatmap",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "GET",
-    "path": "/api/admin/system/geo/trail",
     "permission": "system:admin:manage",
     "appScoped": false,
     "unmapped": false
@@ -4058,20 +4009,6 @@
     "permission": "",
     "appScoped": false,
     "unmapped": true
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/admin/system/firewall/geo-bans/:id",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/admin/system/firewall/geo-fences/:id",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
   },
   {
     "method": "PATCH",
@@ -6497,27 +6434,6 @@
   },
   {
     "method": "POST",
-    "path": "/api/admin/system/firewall/geo-bans",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/admin/system/firewall/geo-fences",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/admin/system/firewall/geo-fences/preview",
-    "permission": "system:admin:manage",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
     "path": "/api/admin/system/ldap/test",
     "permission": "system:admin:manage",
     "appScoped": false,
@@ -7976,13 +7892,6 @@
     "method": "PUT",
     "path": "/api/admin/system/email/policy",
     "permission": "email:write",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "PUT",
-    "path": "/api/admin/system/firewall/geo-fences/:id",
-    "permission": "system:admin:manage",
     "appScoped": false,
     "unmapped": false
   },
