@@ -116,16 +116,18 @@ func (x *Device) GetAttrs() map[string]string {
 
 // 网络情报：主服务按 IP 归属地与情报源补齐后带过来
 type Geo struct {
-	Country    string `protobuf:"bytes,1,opt,name=country" json:"country,omitempty"` // ISO 3166-1 alpha-2
-	Province   string `protobuf:"bytes,2,opt,name=province" json:"province,omitempty"`
-	City       string `protobuf:"bytes,3,opt,name=city" json:"city,omitempty"`
-	Isp        string `protobuf:"bytes,4,opt,name=isp" json:"isp,omitempty"`
-	Asn        int64  `protobuf:"varint,5,opt,name=asn" json:"asn,omitempty"`
-	Proxy      bool   `protobuf:"varint,6,opt,name=proxy" json:"proxy,omitempty"`
-	Vpn        bool   `protobuf:"varint,7,opt,name=vpn" json:"vpn,omitempty"`
-	Tor        bool   `protobuf:"varint,8,opt,name=tor" json:"tor,omitempty"`
-	Datacenter bool   `protobuf:"varint,9,opt,name=datacenter" json:"datacenter,omitempty"`
-	IpScore    int32  `protobuf:"varint,10,opt,name=ip_score" json:"ip_score,omitempty"` // 情报源给的 0-100 风险分
+	Country    string  `protobuf:"bytes,1,opt,name=country" json:"country,omitempty"` // ISO 3166-1 alpha-2
+	Province   string  `protobuf:"bytes,2,opt,name=province" json:"province,omitempty"`
+	City       string  `protobuf:"bytes,3,opt,name=city" json:"city,omitempty"`
+	Isp        string  `protobuf:"bytes,4,opt,name=isp" json:"isp,omitempty"`
+	Asn        int64   `protobuf:"varint,5,opt,name=asn" json:"asn,omitempty"`
+	Proxy      bool    `protobuf:"varint,6,opt,name=proxy" json:"proxy,omitempty"`
+	Vpn        bool    `protobuf:"varint,7,opt,name=vpn" json:"vpn,omitempty"`
+	Tor        bool    `protobuf:"varint,8,opt,name=tor" json:"tor,omitempty"`
+	Datacenter bool    `protobuf:"varint,9,opt,name=datacenter" json:"datacenter,omitempty"`
+	IpScore    int32   `protobuf:"varint,10,opt,name=ip_score" json:"ip_score,omitempty"` // 情报源给的 0-100 风险分
+	Lat        float64 `protobuf:"fixed64,11,opt,name=lat" json:"lat,omitempty"`          // 假设的坐标（WGS-84），只有控制台模拟器会填
+	Lng        float64 `protobuf:"fixed64,12,opt,name=lng" json:"lng,omitempty"`
 }
 
 func (x *Geo) Reset() { *x = Geo{} }
@@ -200,6 +202,20 @@ func (x *Geo) GetDatacenter() bool {
 func (x *Geo) GetIpScore() int32 {
 	if x != nil {
 		return x.IpScore
+	}
+	return 0
+}
+
+func (x *Geo) GetLat() float64 {
+	if x != nil {
+		return x.Lat
+	}
+	return 0
+}
+
+func (x *Geo) GetLng() float64 {
+	if x != nil {
+		return x.Lng
 	}
 	return 0
 }

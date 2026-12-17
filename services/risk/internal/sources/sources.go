@@ -19,6 +19,7 @@ type Live struct {
 	Redis  *Redis
 	Nebula *graph.Client
 	Milvus *vector.Client
+	Geo    *GeoProfiles
 }
 
 var _ engine.Sources = (*Live)(nil)

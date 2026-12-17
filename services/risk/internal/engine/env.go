@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/netclass"
 	"aegis/services/risk/netgeo"
@@ -44,7 +45,13 @@ type Geo struct {
 	Tor        bool   `json:"tor,omitempty"`
 	Datacenter bool   `json:"datacenter,omitempty"`
 	IPScore    int    `json:"ipScore,omitempty"`
+	// Lat、Lng 控制台模拟器在地图上选的落点：给了就按城市精度当作这次请求的位置（见 HasPoint）
+	Lat float64 `json:"lat,omitempty"`
+	Lng float64 `json:"lng,omitempty"`
 }
+
+// HasPoint 调用方给了坐标
+func (g Geo) HasPoint() bool { return g.Lat != 0 || g.Lng != 0 }
 
 // HasLocation 调用方给了属地（见 Geo）
 func (g Geo) HasLocation() bool {
@@ -53,13 +60,13 @@ func (g Geo) HasLocation() bool {
 
 // Request 一次评估的输入（与 RPC 契约解耦，测试与模拟直接构造）
 type Request struct {
-	Scene         string `json:"scene"`
-	AppID         int64  `json:"appId"`
-	UserID        int64  `json:"userId,omitempty"`
-	IdentityID    int64  `json:"identityId,omitempty"`
-	Account       string `json:"account,omitempty"`
+	Scene      string `json:"scene"`
+	AppID      int64  `json:"appId"`
+	UserID     int64  `json:"userId,omitempty"`
+	IdentityID int64  `json:"identityId,omitempty"`
+	Account    string `json:"account,omitempty"`
 	// AccountUserID 登录名对应的已有账号（校验前查到的，不代表是本人；0 = 不存在或没查）
-	AccountUserID int64 `json:"accountUserId,omitempty"`
+	AccountUserID int64  `json:"accountUserId,omitempty"`
 	IP            string `json:"ip,omitempty"`
 	UserAgent     string `json:"userAgent,omitempty"`
 	Device        Device `json:"device"`
@@ -126,6 +133,30 @@ type NetEnv struct {
 	Shared bool `expr:"shared" json:"shared"`
 }
 
+// GeoEnv 表达式里的 geo.*：落点、所在区域，以及与这个账号登录地理画像的比较（见 geopolicy）。
+// 画像只在账号确认存在时读取（已登录，或登录前认出了账号），其余请求 profiled 为 false、距离与信号为零值
+type GeoEnv struct {
+	Located   bool     `expr:"located" json:"located"`
+	Lat       float64  `expr:"lat" json:"lat"`
+	Lng       float64  `expr:"lng" json:"lng"`
+	Precision string   `expr:"precision" json:"precision"`
+	Zones     []string `expr:"zones" json:"zones"`
+
+	Profiled         bool    `expr:"profiled" json:"profiled"`
+	Logins           int     `expr:"logins" json:"logins"`
+	KnownCountries   int     `expr:"known_countries" json:"known_countries"`
+	TravelKM         float64 `expr:"travel_km" json:"travel_km"`
+	GapMinutes       float64 `expr:"gap_minutes" json:"gap_minutes"`
+	SpeedKMH         float64 `expr:"speed_kmh" json:"speed_kmh"`
+	HomeKM           float64 `expr:"home_km" json:"home_km"`
+	HomeRadiusKM     float64 `expr:"home_radius_km" json:"home_radius_km"`
+	ImpossibleTravel bool    `expr:"impossible_travel" json:"impossible_travel"`
+	NewCountry       bool    `expr:"new_country" json:"new_country"`
+	NewProvince      bool    `expr:"new_province" json:"new_province"`
+	NewCity          bool    `expr:"new_city" json:"new_city"`
+	FarFromHome      bool    `expr:"far_from_home" json:"far_from_home"`
+}
+
 // ListEnv 表达式里的 list.*
 type ListEnv struct {
 	Block bool     `expr:"block" json:"block"`
@@ -159,6 +190,7 @@ type Env struct {
 	Device        DeviceEnv          `expr:"device" json:"device"`
 	Client        ClientEnv          `expr:"client" json:"client"`
 	Net           NetEnv             `expr:"net" json:"net"`
+	Geo           GeoEnv             `expr:"geo" json:"geo"`
 	List          ListEnv            `expr:"list" json:"list"`
 	Extra         map[string]any     `expr:"extra" json:"extra"`
 	F             map[string]float64 `expr:"F" json:"F"` // 特征
@@ -196,6 +228,14 @@ func Variables() []Variable {
 		{"net.operator", "string", "国内运营商（chinanet 电信 / cmcc 移动 / unicom 联通 / cernet 教育网 / cstnet 科技网 / drpeng 鹏博士，其余为空）"},
 		{"net.mainland", "bool", "中国大陆地址"},
 		{"net.shared", "bool", "共享出口（大陆家宽、手机、校园网的 IPv4，多人共用一个地址；以 IP 为主体的计数改按地址 + 设备）"},
+		{"geo.located", "bool", "有落点坐标"}, {"geo.lat", "float", "落点纬度（属地的代表点）"}, {"geo.lng", "float", "落点经度"},
+		{"geo.precision", "string", "落点精度（city / province / country）"}, {"geo.zones", "[]string", "落点所在的地理区域（键，如 \"cn_core\" in geo.zones）"},
+		{"geo.profiled", "bool", "账号有登录地理画像"}, {"geo.logins", "int", "画像里的登录次数"}, {"geo.known_countries", "int", "画像里登录过的国家数"},
+		{"geo.travel_km", "float", "与上次登录的距离（公里，已扣除定位不确定半径）"}, {"geo.gap_minutes", "float", "距上次登录的分钟数"},
+		{"geo.speed_kmh", "float", "与上次登录之间的移动速度（km/h）"}, {"geo.home_km", "float", "与常住地的距离（公里）"},
+		{"geo.home_radius_km", "float", "常住范围半径（公里）"}, {"geo.impossible_travel", "bool", "不可能旅行"},
+		{"geo.new_country", "bool", "首次从这个国家登录"}, {"geo.new_province", "bool", "首次从这个省份登录"}, {"geo.new_city", "bool", "首次从这个城市登录"},
+		{"geo.far_from_home", "bool", "远离常住地"},
 		{"list.block", "bool", "命中黑名单"}, {"list.allow", "bool", "命中白名单"}, {"list.watch", "bool", "命中观察名单"},
 		{"list.types", "[]string", "命中的名单类型"},
 		{"extra", "map", "场景入参（extra.<字段>）"}, {"F", "map", "特征（F.<键>）"}, {"M", "map", "模型分（M.<键>）"},
@@ -307,7 +347,27 @@ func BuildEnv(r Request) Env {
 	if env.Extra == nil {
 		env.Extra = map[string]any{}
 	}
+	env.Geo = BuildGeo(env.Net, r.Geo)
 	return env
+}
+
+// BuildGeo 落点：调用方给了坐标（模拟器）按城市精度用它，否则取属地的代表点（netgeo）。区域与画像信号稍后填入
+func BuildGeo(n NetEnv, g Geo) GeoEnv {
+	out := GeoEnv{Zones: []string{}}
+	if g.HasPoint() {
+		out.Located, out.Lat, out.Lng, out.Precision = true, g.Lat, g.Lng, netgeo.PrecisionCity
+		return out
+	}
+	if lat, lng, precision := netgeo.PointOf(n.Country, n.Province, n.City); precision != "" {
+		out.Located, out.Lat, out.Lng, out.Precision = true, lat, lng, precision
+	}
+	return out
+}
+
+// GeoPlace 环境里的落点（地理策略判定用）
+func GeoPlace(env *Env) geopolicy.Place {
+	return geopolicy.Place{Country: env.Net.Country, Province: env.Net.Province, City: env.Net.City, ISP: env.Net.ISP, ASN: env.Net.ASN,
+		ASName: env.Net.ASName, Lat: env.Geo.Lat, Lng: env.Geo.Lng, Precision: env.Geo.Precision}
 }
 
 // BuildNet 地址的网络事实：属地与 ASN 按地址离线查（调用方给了属地时用调用方的，见 Geo），
@@ -368,6 +428,10 @@ func (env *Env) asMap() map[string]any {
 	for i, t := range env.List.Types {
 		types[i] = t
 	}
+	zones := make([]any, len(env.Geo.Zones))
+	for i, z := range env.Geo.Zones {
+		zones[i] = z
+	}
 	return map[string]any{
 		"scene": env.Scene, "app_id": env.AppID, "user_id": env.UserID, "account": env.Account, "ip": env.IP,
 		"device_id": env.DeviceID, "ua": env.UA, "phone": env.Phone, "phone_prefix": env.PhonePrefix, "email": env.Email,
@@ -387,6 +451,13 @@ func (env *Env) asMap() map[string]any {
 			"as_name": env.Net.ASName, "proxy": env.Net.Proxy, "vpn": env.Net.VPN, "tor": env.Net.Tor, "datacenter": env.Net.Datacenter,
 			"score": env.Net.Score, "ipv6": env.Net.IPv6, "private": env.Net.Private, "subnet": env.Net.Subnet,
 			"operator": env.Net.Operator, "mainland": env.Net.Mainland, "shared": env.Net.Shared,
+		},
+		"geo": map[string]any{
+			"located": env.Geo.Located, "lat": env.Geo.Lat, "lng": env.Geo.Lng, "precision": env.Geo.Precision, "zones": zones,
+			"profiled": env.Geo.Profiled, "logins": env.Geo.Logins, "known_countries": env.Geo.KnownCountries, "travel_km": env.Geo.TravelKM,
+			"gap_minutes": env.Geo.GapMinutes, "speed_kmh": env.Geo.SpeedKMH, "home_km": env.Geo.HomeKM, "home_radius_km": env.Geo.HomeRadiusKM,
+			"impossible_travel": env.Geo.ImpossibleTravel, "new_country": env.Geo.NewCountry, "new_province": env.Geo.NewProvince,
+			"new_city": env.Geo.NewCity, "far_from_home": env.Geo.FarFromHome,
 		},
 		"list":  map[string]any{"block": env.List.Block, "allow": env.List.Allow, "watch": env.List.Watch, "types": types},
 		"extra": plainValue(env.Extra),

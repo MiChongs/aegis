@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"aegis/services/risk/events"
+	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/config"
 	"aegis/services/risk/internal/decision"
 	"aegis/services/risk/internal/graph"
@@ -66,7 +67,7 @@ func run(log *slog.Logger, logf func(string, ...any)) error {
 	}
 	go idx.Watch(ctx, 2*time.Second, func(err error) { log.Warn("名单快照刷新失败", "err", err) })
 
-	live := &sources.Live{Lists: idx, Redis: sources.NewRedis(rdb)}
+	live := &sources.Live{Lists: idx, Redis: sources.NewRedis(rdb), Geo: sources.NewGeoProfiles(rdb)}
 	var depMu sync.RWMutex
 	deps := map[string]string{"redis": "ok", "nebula": "connecting", "milvus": "connecting"}
 	setDep := func(k, v string) { depMu.Lock(); deps[k] = v; depMu.Unlock() }
@@ -106,9 +107,11 @@ func run(log *slog.Logger, logf func(string, ...any)) error {
 	store := models.New(cfg)
 	reg := release.NewRegistry(etcd, store, logf)
 	go func() { _ = reg.Run(ctx) }()
+	geo := geopolicy.NewWatcher(etcd, logf)
+	go func() { _ = geo.Run(ctx) }()
 
 	h := &decision.Handler{
-		Registry: reg, Sources: live, Lists: idx, Bus: bus, Redis: rdb, Models: store, Instance: cfg.Instance,
+		Registry: reg, Sources: live, Lists: idx, Bus: bus, Redis: rdb, Models: store, Geo: geo, Instance: cfg.Instance,
 		Logf: logf,
 		Deps: func(context.Context) map[string]string {
 			depMu.RLock()

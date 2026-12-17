@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/netclass"
 )
@@ -188,6 +189,8 @@ type Sources interface {
 	Stream(ctx context.Context, q []LookupQuery) (map[string]float64, error)
 	Graph(ctx context.Context, q []GraphQuery) (map[string]float64, error)
 	Vector(ctx context.Context, q []VectorQuery, device Device) (map[string]float64, error)
+	// GeoProfile 账号的登录地理画像；没有画像返回 nil, nil
+	GeoProfile(ctx context.Context, appID, userID int64) (*geopolicy.Profile, error)
 }
 
 // NopSources 什么都不查（单元测试、离线校验）
@@ -202,11 +205,19 @@ func (NopSources) Graph(context.Context, []GraphQuery) (map[string]float64, erro
 func (NopSources) Vector(context.Context, []VectorQuery, Device) (map[string]float64, error) {
 	return nil, nil
 }
+func (NopSources) GeoProfile(context.Context, int64, int64) (*geopolicy.Profile, error) {
+	return nil, nil
+}
 
 // FixedSources 模拟器用：特征值与名单命中由调用方给定
 type FixedSources struct {
 	Features map[string]float64
 	Lists    []ListHit
+	Profile  *geopolicy.Profile
+}
+
+func (f FixedSources) GeoProfile(context.Context, int64, int64) (*geopolicy.Profile, error) {
+	return f.Profile, nil
 }
 
 func (f FixedSources) CheckLists(context.Context, ListQuery) ([]ListHit, error) { return f.Lists, nil }

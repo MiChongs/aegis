@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/netclass"
 
@@ -107,6 +108,8 @@ type Options struct {
 	Explain    bool
 	// Overrides 模拟器手动给的特征值：取完数据源之后直接覆盖（主体缺失、本该取不到的特征也照样生效）
 	Overrides map[string]float64
+	// Geo 当前生效的地理策略（区域与异地判定阈值）；为空时没有区域、阈值用默认值
+	Geo *geopolicy.Program
 }
 
 // stage 计时器
@@ -149,8 +152,8 @@ func (p *Program) Evaluate(ctx context.Context, req Request, src Sources, opts O
 	fetchCtx, cancel := context.WithTimeout(ctx, budget*7/10)
 	defer cancel()
 
-	// 1. 名单 + 2. 特征：并行
-	p.fetch(fetchCtx, &env, req, src, res, clock)
+	// 1. 名单 + 2. 特征 + 地理画像：并行
+	p.fetch(fetchCtx, &env, req, src, res, clock, opts.Geo)
 	for k, v := range opts.Overrides {
 		if _, ok := p.features[k]; ok {
 			env.F[k] = v
@@ -311,7 +314,7 @@ func (p *Program) Evaluate(ctx context.Context, req Request, src Sources, opts O
 }
 
 // fetch 名单与特征并行取
-func (p *Program) fetch(ctx context.Context, env *Env, req Request, src Sources, res *Result, clock *stageClock) {
+func (p *Program) fetch(ctx context.Context, env *Env, req Request, src Sources, res *Result, clock *stageClock, geo *geopolicy.Program) {
 	var (
 		mu     sync.Mutex
 		wg     sync.WaitGroup
@@ -435,7 +438,27 @@ func (p *Program) fetch(ctx context.Context, env *Env, req Request, src Sources,
 	if len(vector) > 0 {
 		run("vector", func() error { v, err := src.Vector(ctx, vector, req.Device); merge(v); return err })
 	}
+	// 地理：区域是本地计算；画像只在账号确认存在、落点有坐标时读
+	place := GeoPlace(env)
+	env.Geo.Zones = append(env.Geo.Zones, geo.ZonesOf(place)...)
+	var profile *geopolicy.Profile
+	if uid := ConfirmedAccount(env); uid > 0 && env.Geo.Located {
+		run("geo", func() error {
+			pf, err := src.GeoProfile(ctx, env.AppID, uid)
+			mu.Lock()
+			profile = pf
+			mu.Unlock()
+			return err
+		})
+	}
 	wg.Wait()
+	if profile != nil {
+		anomaly := geopolicy.DefaultAnomaly()
+		if geo != nil {
+			anomaly = geo.Policy.Anomaly
+		}
+		applySignals(&env.Geo, geopolicy.Assess(profile, geopolicy.VisitOf(place, env.IP, req.Now), anomaly, req.Now))
+	}
 
 	// 名单结论进环境
 	for _, h := range res.ListHits {
@@ -456,6 +479,13 @@ func (p *Program) fetch(ctx context.Context, env *Env, req Request, src Sources,
 		st.Sources = stamps
 		st.Degraded = len(res.Degraded) > 0
 	}
+}
+
+// applySignals 画像比较结果进 geo.*
+func applySignals(g *GeoEnv, s geopolicy.Signals) {
+	g.Profiled, g.Logins, g.KnownCountries = s.Profiled, s.Logins, s.KnownCountries
+	g.TravelKM, g.GapMinutes, g.SpeedKMH, g.HomeKM, g.HomeRadiusKM = s.TravelKM, s.GapMinutes, s.SpeedKMH, s.HomeKM, s.HomeRadiusKM
+	g.ImpossibleTravel, g.NewCountry, g.NewProvince, g.NewCity, g.FarFromHome = s.ImpossibleTravel, s.NewCountry, s.NewProvince, s.NewCity, s.FarFromHome
 }
 
 // counterKey 滑窗计数键：特征 + 作用域 + 主体
@@ -727,6 +757,28 @@ func requestValue(env *Env, name string) float64 {
 		return b(env.Net.IPv6)
 	case "net.asn":
 		return float64(env.Net.ASN)
+	case "geo.travel_km":
+		return env.Geo.TravelKM
+	case "geo.speed_kmh":
+		return env.Geo.SpeedKMH
+	case "geo.gap_minutes":
+		return env.Geo.GapMinutes
+	case "geo.home_km":
+		return env.Geo.HomeKM
+	case "geo.logins":
+		return float64(env.Geo.Logins)
+	case "geo.known_countries":
+		return float64(env.Geo.KnownCountries)
+	case "geo.impossible_travel":
+		return b(env.Geo.ImpossibleTravel)
+	case "geo.new_country":
+		return b(env.Geo.NewCountry)
+	case "geo.new_province":
+		return b(env.Geo.NewProvince)
+	case "geo.new_city":
+		return b(env.Geo.NewCity)
+	case "geo.far_from_home":
+		return b(env.Geo.FarFromHome)
 	case "list.block":
 		return b(env.List.Block)
 	case "list.allow":

@@ -87,24 +87,28 @@ type TypeInfo struct {
 
 // Event 扁平事件
 type Event struct {
-	ID           string             `json:"id"`
-	Type         string             `json:"type"`
-	Scene        string             `json:"scene,omitempty"`
-	TS           int64              `json:"ts"` // 毫秒
-	AppID        int64              `json:"app_id"`
-	UserID       int64              `json:"user_id,omitempty"`
-	Account      string             `json:"account,omitempty"`
-	IP           string             `json:"ip,omitempty"`
-	IPSubnet     string             `json:"ip_subnet,omitempty"` // 以网段为主体的计数主体，见 FillNetwork
-	IPKey        string             `json:"ip_key,omitempty"`    // 以 IP 为主体的计数主体，见 FillNetwork
-	IPShared     bool               `json:"ip_shared,omitempty"` // 大陆接入网的 IPv4 共享出口，见 FillNetwork
-	DeviceID     string             `json:"device_id,omitempty"`
-	UA           string             `json:"ua,omitempty"`
-	Country      string             `json:"country,omitempty"`
-	Province     string             `json:"province,omitempty"`
-	City         string             `json:"city,omitempty"`
-	ISP          string             `json:"isp,omitempty"`
-	ASN          int64              `json:"asn,omitempty"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Scene    string `json:"scene,omitempty"`
+	TS       int64  `json:"ts"` // 毫秒
+	AppID    int64  `json:"app_id"`
+	UserID   int64  `json:"user_id,omitempty"`
+	Account  string `json:"account,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	IPSubnet string `json:"ip_subnet,omitempty"` // 以网段为主体的计数主体，见 FillNetwork
+	IPKey    string `json:"ip_key,omitempty"`    // 以 IP 为主体的计数主体，见 FillNetwork
+	IPShared bool   `json:"ip_shared,omitempty"` // 大陆接入网的 IPv4 共享出口，见 FillNetwork
+	DeviceID string `json:"device_id,omitempty"`
+	UA       string `json:"ua,omitempty"`
+	Country  string `json:"country,omitempty"`
+	Province string `json:"province,omitempty"`
+	City     string `json:"city,omitempty"`
+	ISP      string `json:"isp,omitempty"`
+	ASN      int64  `json:"asn,omitempty"`
+	// Lat、Lng、GeoPrecision 属地的代表坐标与精度（netgeo）；主服务发来的事件由 risk-ingest 补齐
+	Lat          float64            `json:"lat,omitempty"`
+	Lng          float64            `json:"lng,omitempty"`
+	GeoPrecision string             `json:"geo_precision,omitempty"`
 	Phone        string             `json:"phone,omitempty"`
 	PhonePrefix  string             `json:"phone_prefix,omitempty"`
 	Email        string             `json:"email,omitempty"`

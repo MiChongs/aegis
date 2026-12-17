@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aegis/services/risk/events"
+	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/internal/engine"
 	"aegis/services/risk/internal/lists"
@@ -27,6 +28,8 @@ type Handler struct {
 	Bus      *events.Bus
 	Redis    redis.UniversalClient
 	Models   engine.ModelLoader
+	// Geo 地理策略（区域与异地判定阈值），见 geopolicy
+	Geo      *geopolicy.Watcher
 	Instance string
 	Deps     func(context.Context) map[string]string
 	Logf     func(string, ...any)
@@ -50,7 +53,8 @@ func ToRequest(in *riskv1.EvaluateRequest) (engine.Request, error) {
 	}
 	if g := in.GetGeo(); g != nil {
 		req.Geo = engine.Geo{Country: g.GetCountry(), Province: g.GetProvince(), City: g.GetCity(), ISP: g.GetIsp(), ASN: g.GetAsn(),
-			Proxy: g.GetProxy(), VPN: g.GetVpn(), Tor: g.GetTor(), Datacenter: g.GetDatacenter(), IPScore: int(g.GetIpScore())}
+			Proxy: g.GetProxy(), VPN: g.GetVpn(), Tor: g.GetTor(), Datacenter: g.GetDatacenter(), IPScore: int(g.GetIpScore()),
+			Lat: g.GetLat(), Lng: g.GetLng()}
 	}
 	if raw := in.GetExtraJson(); len(raw) > 0 {
 		if err := json.Unmarshal(raw, &req.Extra); err != nil {
@@ -134,7 +138,7 @@ func (h *Handler) Evaluate(ctx context.Context, in *riskv1.EvaluateRequest) (*ri
 		return &riskv1.EvaluateResponse{DecisionId: id, Action: bundle.ActionPass, RiskLevel: bundle.LevelNone, DecidedBy: "scope", Release: prog.Bundle.Version, LatencyUs: time.Since(start).Microseconds()}, nil
 	}
 	id := events.NewID()
-	res, err := prog.Evaluate(ctx, req, h.Sources, engine.Options{DecisionID: id, Explain: true})
+	res, err := prog.Evaluate(ctx, req, h.Sources, engine.Options{DecisionID: id, Explain: true, Geo: h.Geo.Current()})
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +154,7 @@ func (h *Handler) Evaluate(ctx context.Context, in *riskv1.EvaluateRequest) (*ri
 			defer cancel()
 			sid := events.NewID()
 			sstart := time.Now()
-			sres, err := shadow.Evaluate(sctx, req, readOnly{h.Sources}, engine.Options{DecisionID: sid, Explain: true})
+			sres, err := shadow.Evaluate(sctx, req, readOnly{h.Sources}, engine.Options{DecisionID: sid, Explain: true, Geo: h.Geo.Current()})
 			if err == nil {
 				h.publish(sctx, req, sres, sid, shadow.Bundle.Version, time.Since(sstart), true)
 			}
@@ -243,6 +247,9 @@ func (h *Handler) publish(ctx context.Context, req engine.Request, res *engine.R
 	if env != nil {
 		// 属地与 ASN 取引擎查到的那份（netgeo），流水、关系图、看板与规则看到的是同一个结果
 		e.Country, e.Province, e.City, e.ISP, e.ASN = env.Net.Country, env.Net.Province, env.Net.City, env.Net.ISP, env.Net.ASN
+		if env.Geo.Located {
+			e.Lat, e.Lng, e.GeoPrecision = env.Geo.Lat, env.Geo.Lng, env.Geo.Precision
+		}
 		e.PhonePrefix, e.EmailDomain = env.PhonePrefix, env.EmailDomain
 	}
 	for _, hit := range res.Hits {
@@ -292,7 +299,7 @@ func (h *Handler) Simulate(ctx context.Context, in *riskv1.SimulateRequest) (*ri
 		src = h.Sources
 	}
 	id := "sim-" + events.NewID()
-	res, err := prog.Evaluate(ctx, req, src, engine.Options{DecisionID: id, Explain: true})
+	res, err := prog.Evaluate(ctx, req, src, engine.Options{DecisionID: id, Explain: true, Geo: h.Geo.Current()})
 	if err != nil {
 		return nil, err
 	}
@@ -343,6 +350,17 @@ func (h *Handler) Status(ctx context.Context, _ *riskv1.StatusRequest) (*riskv1.
 	}
 	if h.Bus != nil {
 		out.Dependencies["spool_pending"] = strconv.Itoa(h.Bus.Pending())
+	}
+	if h.Geo != nil {
+		st := h.Geo.Status()
+		switch {
+		case st.Error != "":
+			out.Dependencies["geo_policy"] = "error: " + st.Error
+		case st.Version != "":
+			out.Dependencies["geo_policy"] = st.Version
+		default:
+			out.Dependencies["geo_policy"] = "unpublished"
+		}
 	}
 	return out, nil
 }
