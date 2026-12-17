@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"aegis/services/risk/events"
+	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/analytics"
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/internal/graph"
 	"aegis/services/risk/internal/lists"
+	"aegis/services/risk/internal/sources"
 	"aegis/services/risk/internal/store"
 	"aegis/services/risk/internal/vector"
 	"aegis/services/risk/netclass"
@@ -40,6 +42,9 @@ type Worker struct {
 	Lists  *lists.Index
 	Etcd   *clientv3.Client
 	Logf   func(string, ...any)
+	// Geo 地理策略（异地判定阈值与提醒设置）；GeoProfiles 登录地理画像
+	Geo         *geopolicy.Watcher
+	GeoProfiles *sources.GeoProfiles
 
 	BatchSize int
 	MaxWait   time.Duration
@@ -154,6 +159,7 @@ func decode(msgs []jetstream.Msg) []events.Event {
 			continue // 坏消息确认掉，不阻塞后面的
 		}
 		e.DeviceID = events.NormalizeDeviceID(e.DeviceID)
+		fillGeo(&e)
 		// 时间戳缺失或离谱（早于 2020 年）时用入流时间，否则 ClickHouse 的 TTL 会当场把它删掉
 		if e.TS < 1577836800000 {
 			if md, err := m.Metadata(); err == nil {
@@ -236,7 +242,7 @@ func (w *Worker) handleEvents(ctx context.Context, msgs []jetstream.Msg) error {
 	if err := w.Graph.Apply(evs); err != nil {
 		return fmt.Errorf("nebula：%w", err)
 	}
-	return nil
+	return w.observeLogins(ctx, evs)
 }
 
 // pattern 模式定义缓存（30 秒）

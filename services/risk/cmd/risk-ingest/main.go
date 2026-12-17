@@ -16,12 +16,14 @@ import (
 	"time"
 
 	"aegis/services/risk/events"
+	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/analytics"
 	"aegis/services/risk/internal/config"
 	"aegis/services/risk/internal/graph"
 	"aegis/services/risk/internal/ingest"
 	"aegis/services/risk/internal/lists"
 	"aegis/services/risk/internal/redisx"
+	"aegis/services/risk/internal/sources"
 	"aegis/services/risk/internal/store"
 	"aegis/services/risk/internal/vector"
 
@@ -77,7 +79,10 @@ func run(logf func(string, ...any)) error {
 	}
 	defer bus.Close()
 
+	geo := geopolicy.NewWatcher(etcd, logf)
+	go func() { _ = geo.Run(ctx) }()
 	w := &ingest.Worker{Bus: bus, CH: ch, Graph: g, Vector: v, Store: st, Lists: lists.NewIndex(rdb), Etcd: etcd, Logf: logf,
+		Geo: geo, GeoProfiles: sources.NewGeoProfiles(rdb),
 		BatchSize: config.Int("RISK_INGEST_BATCH", 500), MaxWait: config.Duration("RISK_INGEST_WAIT", time.Second)}
 	logf("risk-ingest 启动")
 	return w.Run(ctx)

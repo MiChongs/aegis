@@ -50,7 +50,10 @@ const (
 	TypeVerifyCodeSent = "verify_code.sent"
 	TypeCEPAlert       = "cep.alert"
 	TypeLoginLocked    = "login.locked" // 登录防爆破锁定
-	TypeGeoAnomaly     = "geo.anomaly"  // 登录地理异常（不可能旅行、新国家……）
+	TypeGeoAnomaly     = "geo.anomaly"  // 登录地理异常（不可能旅行、新国家……），risk-ingest 在登录成功后判定
+	// TypeGeoAccess 主服务防火墙的地理访问规则命中，按分钟汇总：Action 是 block / allow / monitor，
+	// Amount 是这一分钟的次数，Props 带 rule_id / rule_name（仅允许名单之外的拦截 rule_id 为空、outside 为真）
+	TypeGeoAccess = "geo.access"
 
 	// 身份与账号安全
 	TypeOAuthLogin      = "oauth.login"      // 第三方账号登录（Props 带 identity_provider / identity_key / identity_nickname）
@@ -75,7 +78,7 @@ func Types() []TypeInfo {
 		{TypeSignin, "签到"}, {TypeLotteryDraw, "抽奖"}, {TypeCardkeyRedeem, "卡密兑换"}, {TypePointsRedeem, "积分兑换"},
 		{TypeAdReward, "激励广告发奖"}, {TypeProfileUpdate, "资料变更"}, {TypeAccountBan, "账号封禁"}, {TypeAccountUnban, "账号解封"},
 		{TypeVerifyCodeSent, "验证码发送"}, {TypeCEPAlert, "行为模式告警"}, {TypeLoginLocked, "登录防爆破锁定"},
-		{TypeGeoAnomaly, "登录地理异常"},
+		{TypeGeoAnomaly, "登录地理异常"}, {TypeGeoAccess, "地理访问规则命中"},
 	}
 }
 
@@ -206,12 +209,17 @@ type Command struct {
 	Level        string `json:"level,omitempty"`
 	PublicReason string `json:"public_reason,omitempty"`
 	ReasonCode   string `json:"reason_code,omitempty"`
+	// Detail 附加信息（geo_anomaly_notify：地点、IP、时间与信号）
+	Detail map[string]any `json:"detail,omitempty"`
 }
+
+// CmdGeoAnomalyNotify 给本人发「异常登录提醒」站内信（risk-ingest 判出地理异常、地理策略设置为要提醒时）
+const CmdGeoAnomalyNotify = "geo_anomaly_notify"
 
 // CommandSubject 命令主题：主服务执行的（account_* / firewall_* / revoke_sessions）与风控自己执行的（list_*）分开
 func CommandSubject(kind string) string { return SubjectCommandPrefix + token(kind) }
 
 // MainServerCommands 由主服务执行的命令
 func MainServerCommands() []string {
-	return []string{"account_ban", "account_unban", "firewall_ban", "firewall_unban", "revoke_sessions"}
+	return []string{"account_ban", "account_unban", "firewall_ban", "firewall_unban", "revoke_sessions", CmdGeoAnomalyNotify}
 }

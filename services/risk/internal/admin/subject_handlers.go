@@ -14,6 +14,7 @@ import (
 	"aegis/services/risk/internal/bundle"
 	"aegis/services/risk/internal/graph"
 	"aegis/services/risk/internal/lists"
+	"aegis/services/risk/internal/sources"
 	"aegis/services/risk/internal/store"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -497,7 +498,14 @@ func (s *Server) finishDeleted(ctx context.Context, nb *neighborhood, by, reason
 		}
 	}
 	removed, ps := s.refreshAfterDelete(ctx, nb)
-	return closed, removed, append(problems, ps...)
+	problems = append(problems, ps...)
+	// 登录地理画像随账号一起删
+	if s.Redis != nil && len(nb.users) > 0 {
+		if err := sources.NewGeoProfiles(s.Redis).Delete(ctx, nb.appID, nb.users...); err != nil {
+			problems = append(problems, "登录地理画像没有删除："+err.Error())
+		}
+	}
+	return closed, removed, problems
 }
 
 var errNoGraph = errors.New("关系图未就绪")

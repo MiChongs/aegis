@@ -164,6 +164,36 @@ func Schema() []string {
 		`CREATE MATERIALIZED VIEW IF NOT EXISTS rule_hits_hour_mv TO rule_hits_hour AS
 		SELECT toStartOfHour(ts) AS hour, app_id, scene, arrayJoin(hits) AS rule, count() AS n
 		FROM decisions WHERE shadow = 0 GROUP BY hour, app_id, scene, rule`,
+
+		// 地理：属地的代表坐标与精度（netgeo），热力、聚集区、轨迹与区域回测用
+		`ALTER TABLE decisions ADD COLUMN IF NOT EXISTS lat Float32 AFTER asn`,
+		`ALTER TABLE decisions ADD COLUMN IF NOT EXISTS lng Float32 AFTER lat`,
+		`ALTER TABLE decisions ADD COLUMN IF NOT EXISTS geo_precision LowCardinality(String) AFTER lng`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS lat Float32 AFTER city`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS lng Float32 AFTER lat`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS geo_precision LowCardinality(String) AFTER lng`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS action LowCardinality(String) AFTER geo_precision`,
+
+		// 防火墙地理访问规则的命中（geo.access 事件本身已按分钟汇总，Amount 是次数）
+		`CREATE TABLE IF NOT EXISTS geo_access_minute (
+			minute DateTime('UTC'),
+			rule_id LowCardinality(String),
+			action LowCardinality(String),
+			country LowCardinality(String),
+			province LowCardinality(String),
+			city LowCardinality(String),
+			lat Float32,
+			lng Float32,
+			n UInt64
+		) ENGINE = SummingMergeTree
+		PARTITION BY toYYYYMM(minute)
+		ORDER BY (action, rule_id, minute, country, province, city, lat, lng)
+		TTL minute + INTERVAL 400 DAY`,
+
+		`CREATE MATERIALIZED VIEW IF NOT EXISTS geo_access_minute_mv TO geo_access_minute AS
+		SELECT toStartOfMinute(ts) AS minute, JSONExtractString(props, 'rule_id') AS rule_id, action, country, province, city, lat, lng,
+		       sum(toUInt64(amount)) AS n
+		FROM events WHERE type = 'geo.access' GROUP BY minute, rule_id, action, country, province, city, lat, lng`,
 	}
 }
 
@@ -250,7 +280,7 @@ func (c *Client) WriteDecisions(ctx context.Context, evs []events.Event) error {
 	if len(evs) == 0 {
 		return nil
 	}
-	b, err := c.conn.PrepareBatch(ctx, `INSERT INTO decisions (id, ts, app_id, scene, user_id, account, ip, ip_subnet, device_id, ua, country, province, city, isp, asn, action, level, score, release, hits, reasons, latency_us, features, models, shadow, props, trace, device)`)
+	b, err := c.conn.PrepareBatch(ctx, `INSERT INTO decisions (id, ts, app_id, scene, user_id, account, ip, ip_subnet, device_id, ua, country, province, city, isp, asn, lat, lng, geo_precision, action, level, score, release, hits, reasons, latency_us, features, models, shadow, props, trace, device)`)
 	if err != nil {
 		return err
 	}
@@ -260,7 +290,7 @@ func (c *Client) WriteDecisions(ctx context.Context, evs []events.Event) error {
 			shadow = 1
 		}
 		if err := b.Append(e.ID, ms(e.TS), e.AppID, e.Scene, e.UserID, e.Account, e.IP, e.IPSubnet, e.DeviceID, e.UA,
-			e.Country, e.Province, e.City, e.ISP, uint32(e.ASN), e.Action, e.Level, int32(e.Score), e.Release,
+			e.Country, e.Province, e.City, e.ISP, uint32(e.ASN), float32(e.Lat), float32(e.Lng), e.GeoPrecision, e.Action, e.Level, int32(e.Score), e.Release,
 			strs(e.Hits), strs(e.Reasons), e.Latency, floats(e.Features), floats(e.Models), shadow, propsJSON(e.Props), e.Trace, deviceJSON(e.Device)); err != nil {
 			_ = b.Abort()
 			return err
@@ -274,13 +304,13 @@ func (c *Client) WriteEvents(ctx context.Context, evs []events.Event) error {
 	if len(evs) == 0 {
 		return nil
 	}
-	b, err := c.conn.PrepareBatch(ctx, `INSERT INTO events (id, ts, type, scene, app_id, user_id, account, ip, ip_subnet, device_id, country, province, city, amount, target_user_id, props)`)
+	b, err := c.conn.PrepareBatch(ctx, `INSERT INTO events (id, ts, type, scene, app_id, user_id, account, ip, ip_subnet, device_id, country, province, city, lat, lng, geo_precision, action, amount, target_user_id, props)`)
 	if err != nil {
 		return err
 	}
 	for _, e := range evs {
 		if err := b.Append(e.ID, ms(e.TS), e.Type, e.Scene, e.AppID, e.UserID, e.Account, e.IP, e.IPSubnet, e.DeviceID,
-			e.Country, e.Province, e.City, e.Amount, e.TargetUserID, propsJSON(e.Props)); err != nil {
+			e.Country, e.Province, e.City, float32(e.Lat), float32(e.Lng), e.GeoPrecision, e.Action, e.Amount, e.TargetUserID, propsJSON(e.Props)); err != nil {
 			_ = b.Abort()
 			return err
 		}
