@@ -367,6 +367,12 @@ func (s *UserService) UpdateProfile(ctx context.Context, session *authdomain.Ses
 	}
 	profileChanged := false
 	if v := strings.TrimSpace(input.Nickname); v != "" {
+		// 名称敏感词只管新取的昵称：客户端整份写回资料时原样带回的旧昵称不拦
+		if v != profile.Nickname {
+			if err := s.app.CheckName(ctx, user.AppID, nameKindNickname, v); err != nil {
+				return nil, err
+			}
+		}
 		profile.Nickname = v
 		profileChanged = true
 	}

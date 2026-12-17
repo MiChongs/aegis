@@ -144,6 +144,9 @@ func (s *AuthService) createPhoneUser(ctx context.Context, input SMSLoginInput, 
 	if s.accountReserved(ctx, input.AppID, phone, 0) {
 		return nil, accountReservedError()
 	}
+	if err := s.app.CheckName(ctx, input.AppID, nameKindNickname, strings.TrimSpace(input.Nickname)); err != nil {
+		return nil, err
+	}
 	if err := s.checkReregister(ctx, input.AppID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: phone},
 		RegisterIdentifier{Kind: accountdeletion.TombstonePhone, Value: phone},

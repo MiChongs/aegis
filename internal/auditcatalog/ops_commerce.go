@@ -286,6 +286,8 @@ func init() {
 		Write("PUT /api/admin/apps/:appkey/auto-sign", "修改自动签到策略", "", SeverityMedium),
 		View("GET /api/admin/apps/:appkey/account-setup", "查看账号初始化策略", ""),
 		Write("PUT /api/admin/apps/:appkey/account-setup", "修改账号初始化策略", "", SeverityMedium),
+		View("GET /api/admin/apps/:appkey/account-setup/name-filter", "查看名称敏感词", ""),
+		Write("PUT /api/admin/apps/:appkey/account-setup/name-filter", "修改名称敏感词", "", SeverityMedium),
 
 		// 抽奖
 		View("GET /api/admin/apps/:appkey/lottery/catalog", "查看抽奖奖品目录", ""),

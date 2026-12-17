@@ -117,6 +117,9 @@ func (s *AuthService) RenameOwnAccount(ctx context.Context, session *authdomain.
 	if account == user.Account {
 		return nil, apperrors.New(40005, http.StatusBadRequest, "新用户名与当前用户名相同")
 	}
+	if err := s.app.CheckName(ctx, user.AppID, nameKindAccount, account); err != nil {
+		return nil, err
+	}
 	if !verifyPassword(user.PasswordHash, currentPassword) {
 		return nil, currentPasswordIncorrectError()
 	}

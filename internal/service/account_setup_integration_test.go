@@ -280,4 +280,54 @@ func TestAccountSetupIntegration(t *testing.T) {
 	if status, _ = auth.DismissAccountSetup(ctx, secondSession); status.Prompt != userdomain.AccountSetupPromptBanner {
 		t.Fatalf("不许关闭时关横幅应无效：%+v", status)
 	}
+
+	// ── 名称敏感词：注册、实时检查、改用户名、改昵称拦下；第三方昵称不采用；管理员改名不受限 ──
+	_, err = app.SaveNameFilter(ctx, appID, appdomain.NameFilter{Words: []string{"_-."}})
+	expectCode("不含字母数字的敏感词", err, errCodeNameFilterInvalid)
+	filterView, err := app.SaveNameFilter(ctx, appID, appdomain.NameFilter{Words: []string{"Voyage", "voyage", " 官方 "}})
+	if err != nil || strings.Join(filterView.Filter.Words, ",") != "Voyage,官方" {
+		t.Fatalf("保存名称敏感词失败：%v / %+v", err, filterView)
+	}
+	if again, _ := app.NameFilterView(ctx, appID); strings.Join(again.Filter.Words, ",") != "Voyage,官方" {
+		t.Fatalf("读回的敏感词不对：%+v", again)
+	}
+	_, err = auth.RegisterWithPassword(ctx, PasswordRegisterInput{AppID: appID, Account: "傻逼Voyage趁早倒闭", Password: "Pw-12345678x", SuppressSession: true})
+	expectCode("用户名含敏感词注册", err, errCodeNameBlocked)
+	_, err = auth.RegisterWithPassword(ctx, PasswordRegisterInput{AppID: appID, Account: "clean_user", Nickname: "Ｖｏｙａｇｅ粉丝", Password: "Pw-12345678x", SuppressSession: true})
+	expectCode("昵称含敏感词注册", err, errCodeNameBlocked)
+	if _, err := auth.RegisterWithPassword(ctx, PasswordRegisterInput{AppID: appID, Account: "clean_user", Nickname: "旅行者", Password: "Pw-12345678x", SuppressSession: true}); err != nil {
+		t.Fatalf("干净的名字应能注册：%v", err)
+	}
+	filterUser := passwordUser("filter_user", "Pw-12345678x", "")
+	filterLogin, err := login("filter_user", "Pw-12345678x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filterSession := sessionOf(filterLogin)
+	if check, err := auth.CheckUsername(ctx, filterSession, "voy_age_fan"); err != nil || check.Available || check.Message == "" {
+		t.Fatalf("实时检查应提示含敏感词：%+v %v", check, err)
+	}
+	_, err = auth.RenameOwnAccount(ctx, filterSession, "my.voyage", "Pw-12345678x")
+	expectCode("改用户名含敏感词", err, errCodeNameBlocked)
+	users := NewUserService(log, pg, sessions, event.NewPublisher(&captureJetStream{published: map[string][][]byte{}}), nil)
+	users.SetAppService(app)
+	_, err = users.UpdateProfile(ctx, filterSession, userdomain.ProfileUpdate{Nickname: "V o y a g e 官方号"})
+	expectCode("改昵称含敏感词", err, errCodeNameBlocked)
+	if _, err := users.UpdateProfile(ctx, filterSession, userdomain.ProfileUpdate{Nickname: "filter_user"}); err != nil {
+		t.Fatalf("原样写回旧昵称不应被拦：%v", err)
+	}
+	if renamed, err := auth.AdminRenameUser(ctx, appID, filterUser, "voyage_staff"); err != nil || renamed.Account != "voyage_staff" {
+		t.Fatalf("管理员改名不受名称敏感词限制：%+v %v", renamed, err)
+	}
+	qq.issue("tok-c", testQQAppID, "OPENID_C", "Voyage官方")
+	third, err := auth.NativeOAuthLogin(ctx, NativeOAuthLoginInput{
+		AppID: appID, Provider: "qq", AccessToken: "tok-c",
+		DeviceID: "dev-4", Device: "Pixel", IP: "10.0.0.4", UserAgent: "ua", AllowRegister: true,
+	})
+	if err != nil {
+		t.Fatalf("第三方昵称含敏感词不应挡住登录：%v", err)
+	}
+	if profile, err := pg.GetUserProfileByUserID(ctx, sessionOf(third).UserID); err != nil || profile == nil || profile.Nickname != "" {
+		t.Fatalf("含敏感词的第三方昵称不应采用：%+v %v", profile, err)
+	}
 }

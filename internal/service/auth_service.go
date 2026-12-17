@@ -576,6 +576,12 @@ func (s *AuthService) registerWithPasswordOnce(ctx context.Context, app *appdoma
 	if s.accountReserved(ctx, input.AppID, input.Account, 0) {
 		return nil, apperrors.New(40901, http.StatusConflict, "账号已存在")
 	}
+	if err := s.app.CheckName(ctx, input.AppID, nameKindAccount, input.Account); err != nil {
+		return nil, err
+	}
+	if err := s.app.CheckName(ctx, input.AppID, nameKindNickname, strings.TrimSpace(input.Nickname)); err != nil {
+		return nil, err
+	}
 	registerEmail, _ := input.Profile["email"].(string)
 	if err := s.checkReregister(ctx, input.AppID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: input.Account},
@@ -1256,7 +1262,7 @@ func (s *AuthService) loginWithOAuthProfile(ctx context.Context, app *appdomain.
 		if err != nil {
 			return nil, err
 		}
-	} else if err := s.fillOAuthProfileBlanks(ctx, user.ID, profile); err != nil {
+	} else if err := s.fillOAuthProfileBlanks(ctx, appID, user.ID, profile); err != nil {
 		return nil, err
 	}
 	if err := s.pg.UpsertOAuthBinding(ctx, appID, user.ID, profile); err != nil {

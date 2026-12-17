@@ -74,6 +74,23 @@
 - 没有密码的账号（快速登录建的、没设过密码）返回 42249，先设置密码再改名。
 - 改名后同样同步会话里的账号名、清资料缓存、更新搜索索引，并记一条登录审计 `account_rename`（`from`、`to`）。
 
+## 名称敏感词
+
+每个应用可以设一张敏感词表（`apps.settings.nameFilter`，`internal/domain/app/namefilter.go`），用户自己取的用户名
+与昵称里含有其中任何一个词就拒绝，返回 42269（HTTP 422），提示「用户名 / 昵称包含不允许使用的词语，请换一个」，
+不说出命中的是哪个词。
+
+- **匹配**：名称与敏感词都经 `FoldName`：NFKC 规范化（全角、兼容字符变成普通字符）→ Unicode 大小写折叠 →
+  只留字母与数字，再看名称是否包含敏感词。所以「Ｖｏｙａｇｅ」「v o y a g e」「Voy_age」都命中「Voyage」。
+- **执行点**（都经 `AppService.CheckName`）：密码注册的账号与昵称、短信建号的昵称、账号初始化设用户名、
+  用户名实时检查（`/me/account-setup/check` 返回不可用与提示）、推荐的用户名（命中的不推荐）、自助修改用户名、
+  改资料的昵称（与当前昵称相同时不检查，客户端整份写回资料时不会因旧昵称被拒）。
+- 第三方建号与第三方登录补空昵称时，第三方资料里的昵称命中敏感词就不采用（留空），不拦登录。
+- 卡密建号的账号名与昵称由卡面派生，不检查。管理员改名、管理端改资料不受限制。
+- 只管之后的取名与改名，已有的名字不变。读不到应用设置时放行，与注销保留期一致。
+- 词表最多 500 个词，每个最多 32 个字符；保存时去掉首尾空白，按折叠后的形式去重，不含字母或数字的词
+  （无法匹配）返回 42250。
+
 ## 多标识登录
 
 `POST /auth/login`（password）的 `account` 可以是以下任意一种，按顺序认：
@@ -96,9 +113,11 @@
 | 接口 | 权限 | 说明 |
 |---|---|---|
 | `GET / PUT /api/admin/apps/:appkey/account-setup` | app:read / app:write | 策略与统计 |
+| `GET / PUT /api/admin/apps/:appkey/account-setup/name-filter` | app:account_setup:read / app:account_setup:write | 名称敏感词。`PUT` 体为 `{"filter": {"words": ["Voyage"]}}`，返回 `filter`、`maxWords`、`maxWordLength` |
 | `PUT /api/admin/apps/:appkey/users/:userId/account` | app:user:write | 改用户名。沿用注册账号规则（3–64 字节、不含空白），不限次数，改完算用户名已设置；旧用户名保留一个月 |
 | `GET /api/admin/apps/:appkey/users/:userId/account-setup` | app:user:read | 某个用户的初始化情况 |
 | `POST /api/admin/apps/:appkey/users/:userId/account-setup/reset` | app:user:write | `{resetAccount}` 要求重新设置：提醒从首次弹窗重新开始，`resetAccount` 时用户名也重新算作待设置 |
 
-测试：`TestAccountSetupIntegration`（真实 Postgres + miniredis + 假 graph.qq.com）；修改用户名
+测试：`TestAccountSetupIntegration`（真实 Postgres + miniredis + 假 graph.qq.com，含名称敏感词）；
+名称敏感词的匹配与清洗 `TestNameFilterMatch`、`TestNormalizeNameFilter`、`TestNameFilterSettingsRoundTrip`；修改用户名
 `TestBuildAccountRenameStatus`、`TestAccountRenameIntegration`。

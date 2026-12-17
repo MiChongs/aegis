@@ -239,6 +239,9 @@ func (s *AuthService) CheckUsername(ctx context.Context, session *authdomain.Ses
 	if err := userdomain.ValidateUsername(username); err != nil {
 		return &UsernameCheck{Message: err.Error()}, nil
 	}
+	if err := s.app.CheckName(ctx, user.AppID, nameKindAccount, username); err != nil {
+		return &UsernameCheck{Message: err.Error()}, nil
+	}
 	if strings.EqualFold(username, user.Account) {
 		return &UsernameCheck{Available: true}, nil
 	}
@@ -294,6 +297,9 @@ func (s *AuthService) CompleteAccountSetup(ctx context.Context, session *authdom
 	if account != "" {
 		if err := userdomain.ValidateUsername(account); err != nil {
 			return nil, apperrors.New(40005, http.StatusBadRequest, err.Error())
+		}
+		if err := s.app.CheckName(ctx, user.AppID, nameKindAccount, account); err != nil {
+			return nil, err
 		}
 		if accountChanging {
 			if err := s.ensureUsernameAvailable(ctx, user, account); err != nil {
@@ -414,7 +420,8 @@ func (s *AuthService) usernameSuggestions(ctx context.Context, user *userdomain.
 		if !fromNickname || attempt > 0 || userdomain.ValidateUsername(candidate) != nil {
 			candidate = fmt.Sprintf("%s_%d", base, randomSuffix(1000, 9999))
 		}
-		if userdomain.ValidateUsername(candidate) != nil || containsFold(out, candidate) {
+		if userdomain.ValidateUsername(candidate) != nil || containsFold(out, candidate) ||
+			s.app.CheckName(ctx, user.AppID, nameKindAccount, candidate) != nil {
 			continue
 		}
 		taken, err := s.pg.UsernameTaken(ctx, user.AppID, candidate, user.ID)

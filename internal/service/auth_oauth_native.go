@@ -280,7 +280,7 @@ func (s *AuthService) createOAuthUser(ctx context.Context, appID int64, profile 
 	}
 	now := timeutil.NowUTC()
 	userProfile := userdomain.Profile{
-		Nickname: strings.TrimSpace(profile.Nickname),
+		Nickname: s.app.filterProviderNickname(ctx, appID, strings.TrimSpace(profile.Nickname)),
 		// 头像来自第三方资料，过一道闸门：只收外部 http(s) 地址
 		Avatar: SanitizeExternalAvatar(profile.Avatar),
 		Email:  strings.TrimSpace(profile.Email),
@@ -359,8 +359,8 @@ func (s *AuthService) createOAuthUser(ctx context.Context, appID int64, profile 
 //
 // 用户自己改过的资料、绑定的邮箱手机号都不能被第三方资料覆盖 ——
 // 档案写入是整行 upsert，这里必须以现有档案为底。
-func (s *AuthService) fillOAuthProfileBlanks(ctx context.Context, userID int64, profile authdomain.ProviderProfile) error {
-	nickname := strings.TrimSpace(profile.Nickname)
+func (s *AuthService) fillOAuthProfileBlanks(ctx context.Context, appID, userID int64, profile authdomain.ProviderProfile) error {
+	nickname := s.app.filterProviderNickname(ctx, appID, strings.TrimSpace(profile.Nickname))
 	avatar := SanitizeExternalAvatar(profile.Avatar)
 	existing, err := s.pg.GetUserProfileByUserID(ctx, userID)
 	if err != nil {

@@ -162,6 +162,8 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		// 账号初始化策略：快速登录建的号怎么引导补设用户名与密码
 		admin.GET("/apps/:appkey/account-setup", h.AdminAppAccountSetup)
 		admin.PUT("/apps/:appkey/account-setup", h.UpdateAdminAppAccountSetup)
+		admin.GET("/apps/:appkey/account-setup/name-filter", h.AdminAppNameFilter)
+		admin.PUT("/apps/:appkey/account-setup/name-filter", h.UpdateAdminAppNameFilter)
 		// 应用级 Passkey 依赖方（RP ID、网页来源、安卓包与证书），见 domain/app/passkey.go
 		admin.GET("/apps/:appkey/passkey", h.AdminAppPasskeyPolicy)
 		admin.PUT("/apps/:appkey/passkey", h.UpdateAdminAppPasskeyPolicy)

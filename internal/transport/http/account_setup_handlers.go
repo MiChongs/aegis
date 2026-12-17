@@ -38,6 +38,11 @@ type AdminAccountSetupPolicyRequest struct {
 	Policy appdomain.AccountSetupPolicy `json:"policy" binding:"required"`
 }
 
+// AdminNameFilterRequest 管理端保存名称敏感词。
+type AdminNameFilterRequest struct {
+	Filter appdomain.NameFilter `json:"filter"`
+}
+
 // AdminRenameUserRequest 管理员改用户名。
 type AdminRenameUserRequest struct {
 	Account string `json:"account" binding:"required"`
@@ -201,6 +206,39 @@ func (h *Handler) UpdateAdminAppAccountSetup(c *gin.Context) {
 		return
 	}
 	response.Success(c, 200, "账号初始化策略已保存", view)
+}
+
+// AdminAppNameFilter GET /api/admin/apps/:appkey/account-setup/name-filter：名称敏感词。
+func (h *Handler) AdminAppNameFilter(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok {
+		return
+	}
+	view, err := h.app.NameFilterView(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "获取成功", view)
+}
+
+// UpdateAdminAppNameFilter PUT /api/admin/apps/:appkey/account-setup/name-filter：保存名称敏感词。
+func (h *Handler) UpdateAdminAppNameFilter(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok {
+		return
+	}
+	var req AdminNameFilterRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	view, err := h.app.SaveNameFilter(c.Request.Context(), appID, req.Filter)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "名称敏感词已保存", view)
 }
 
 // AdminAppUserAccountSetup GET /api/admin/apps/:appkey/users/:userId/account-setup：某个用户的初始化情况。

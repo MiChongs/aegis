@@ -159,6 +159,7 @@ GET	/api/admin/apps/:appkey/account-deletion/settings	AdminAccountDeletionSettin
 GET	/api/admin/apps/:appkey/account-deletion/stats	AdminAccountDeletionStats
 GET	/api/admin/apps/:appkey/account-deletion/tombstones	AdminListAccountDeletionTombstones
 GET	/api/admin/apps/:appkey/account-setup	AdminAppAccountSetup
+GET	/api/admin/apps/:appkey/account-setup/name-filter	AdminAppNameFilter
 GET	/api/admin/apps/:appkey/ad-metrics/breakdown	AdminAdMetricsBreakdown
 GET	/api/admin/apps/:appkey/ad-metrics/events	AdminListAdEvents
 GET	/api/admin/apps/:appkey/ad-metrics/overview	AdminAdMetrics
@@ -1782,6 +1783,7 @@ POST	/oauth2/logout	OAuth2LogoutSubmit
 PUT	/api/admin/apps/:appkey	UpdateAdminApp
 PUT	/api/admin/apps/:appkey/account-deletion/settings	AdminSaveAccountDeletionSettings
 PUT	/api/admin/apps/:appkey/account-setup	UpdateAdminAppAccountSetup
+PUT	/api/admin/apps/:appkey/account-setup/name-filter	UpdateAdminAppNameFilter
 PUT	/api/admin/apps/:appkey/ad-policy/config	AdminSaveAdPolicy
 PUT	/api/admin/apps/:appkey/ai-gateway/keys/:keyId/status	AdminSetAIGatewayKeyStatus
 PUT	/api/admin/apps/:appkey/ai-gateway/models/:modelId	AdminUpdateAIGatewayModel

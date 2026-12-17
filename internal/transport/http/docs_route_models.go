@@ -120,6 +120,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/apps/{appkey}/account-deletion/requests/{requestId}/reschedule"):                      AccountDeletionRescheduleRequest{},       // AdminRescheduleAccountDeletion
 		routeKey("PUT", "/api/admin/apps/{appkey}/account-deletion/settings"):                                              AccountDeletionSettingsRequest{},         // AdminSaveAccountDeletionSettings
 		routeKey("PUT", "/api/admin/apps/{appkey}/account-setup"):                                                          AdminAccountSetupPolicyRequest{},         // UpdateAdminAppAccountSetup
+		routeKey("PUT", "/api/admin/apps/{appkey}/account-setup/name-filter"):                                              AdminNameFilterRequest{},                 // UpdateAdminAppNameFilter
 		routeKey("PUT", "/api/admin/apps/{appkey}/ad-policy/config"):                                                       SaveAdPolicyRequest{},                    // AdminSaveAdPolicy
 		routeKey("PUT", "/api/admin/apps/{appkey}/ai-gateway/keys/{keyId}/status"):                                         AIGatewayKeyStatusRequest{},              // AdminSetAIGatewayKeyStatus
 		routeKey("POST", "/api/admin/apps/{appkey}/ai-gateway/lots/{lotId}/revoke"):                                        AIGatewayReasonRequest{},                 // AdminRevokeAIGatewayLot
