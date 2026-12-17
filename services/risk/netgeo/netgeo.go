@@ -46,7 +46,14 @@ type Info struct {
 	ISP      string `json:"isp,omitempty"` // 国内是中文简称（移动、联通、电信、阿里……）
 	ASN      int64  `json:"asn,omitempty"`
 	ASName   string `json:"asName,omitempty"` // 机构名（IPtoASN 的描述）
+	// Lat、Lng 属地的代表坐标（WGS-84，见 coords.go）；Precision 为空表示没有坐标
+	Lat       float64 `json:"lat,omitempty"`
+	Lng       float64 `json:"lng,omitempty"`
+	Precision string  `json:"precision,omitempty"`
 }
+
+// HasPoint 有代表坐标
+func (i Info) HasPoint() bool { return i.Precision != "" }
 
 // Lookup 地址的属地与 ASN；无效地址返回零值
 func Lookup(addr netip.Addr) Info {
@@ -56,6 +63,7 @@ func Lookup(addr netip.Addr) Info {
 	}
 	info := region(addr)
 	info.ASN, info.ASName = asnOf(addr)
+	info.Lat, info.Lng, info.Precision = PointOf(info.Country, info.Province, info.City)
 	return info
 }
 
@@ -118,11 +126,11 @@ func region(addr netip.Addr) Info {
 	if raw == "" {
 		return Info{}
 	}
-	return parseRegion(raw)
+	return ParseRegion(raw)
 }
 
-// parseRegion 「国家|省份|城市|运营商|国家代码」，0 表示未知
-func parseRegion(raw string) Info {
+// ParseRegion ip2region 的区域串「国家|省份|城市|运营商|国家代码」，0 表示未知
+func ParseRegion(raw string) Info {
 	f := strings.Split(raw, "|")
 	if len(f) != 5 {
 		panic(fmt.Sprintf("netgeo: ip2region 区域格式变了：%q", raw))
@@ -163,8 +171,8 @@ type asInfo struct {
 }
 
 type asnTables struct {
-	v4  []rangeV4
-	v6  []rangeV6
+	v4   []rangeV4
+	v6   []rangeV6
 	ases []asInfo
 }
 

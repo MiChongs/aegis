@@ -7,6 +7,7 @@
 #   - lionsoul2014/ip2region（Apache-2.0 / MIT）：属地 xdb 与生成机房地址段用的原始数据。IP2REGION_BASE 可改成镜像
 #   - IPtoASN（PDDL）：地址段到 ASN 与机构名。IPTOASN_URL 可改
 #   - Tor Project：出口节点列表。TOR_EXIT_URL 可改
+#   - GeoNames（CC BY 4.0）：城市与行政区坐标，生成 netgeo/db/coords.tsv.gz（属地的代表坐标）。GEONAMES_BASE 可改成镜像
 #
 # 全部下载到临时目录、校验通过、机房地址段生成成功以后才替换仓库里的文件；任何一步失败就终止，不改动已有数据。
 # 最后跑 netclass、netgeo、gen 的单测自检。
@@ -16,6 +17,7 @@ operator_base="${CHINA_OPERATOR_IP_BASE:-https://china-operator-ip.yfgao.com}"
 ip2region_base="${IP2REGION_BASE:-https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data}"
 iptoasn_url="${IPTOASN_URL:-https://iptoasn.com/data/ip2asn-combined.tsv.gz}"
 tor_url="${TOR_EXIT_URL:-https://check.torproject.org/torbulkexitlist}"
+geonames_base="${GEONAMES_BASE:-https://download.geonames.org/export/dump}"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cidr="$root/services/risk/netclass/cidr"
@@ -62,10 +64,16 @@ for v in 4 6; do
   fetch "$ip2region_base/ip2region_v$v.xdb" "$tmp/db/ip2region_v$v.xdb"
   fetch "$ip2region_base/ipv${v}_source.txt" "$tmp/ipv${v}_source.txt"
 done
+for f in cities1000.zip CN.zip admin1CodesASCII.txt countryInfo.txt; do
+  fetch "$geonames_base/$f" "$tmp/$f"
+done
 
 cd "$root"
 go run ./services/risk/netclass/gen -asn "$tmp/db/ip2asn-combined.tsv.gz" \
   -region4 "$tmp/ipv4_source.txt" -region6 "$tmp/ipv6_source.txt" -out "$tmp/cidr/hosting.txt"
+go run ./services/risk/netgeo/gen -region4 "$tmp/ipv4_source.txt" -region6 "$tmp/ipv6_source.txt" \
+  -cities "$tmp/cities1000.zip" -divisions "$tmp/CN.zip" -admin1 "$tmp/admin1CodesASCII.txt" \
+  -countries "$tmp/countryInfo.txt" -out "$tmp/db/coords.tsv.gz"
 
 for f in "$tmp"/cidr/*.txt; do
   mv "$f" "$cidr/$(basename "$f")"
