@@ -299,6 +299,7 @@ func (s *AuthService) createOAuthUser(ctx context.Context, appID int64, profile 
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: base},
 		RegisterIdentifier{Kind: accountdeletion.TombstoneEmail, Value: profile.Email},
 		RegisterIdentifier{Kind: RegisterIdentifierIdentity, Value: strings.ToLower(profile.Provider) + ":" + profile.ProviderUserID},
+		RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: deviceID},
 	); err != nil {
 		return nil, err
 	}

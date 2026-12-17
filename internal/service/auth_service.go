@@ -150,7 +150,7 @@ func (s *AuthService) SetAccountDeletion(deletion *AccountDeletionService) {
 
 // checkReregister 注册前核对：刚注销、还在限制期内的标识不能再注册。
 func (s *AuthService) checkReregister(ctx context.Context, appID int64, identifiers ...RegisterIdentifier) error {
-	// 全站封禁：邮箱、手机号、第三方身份撞上了就不让注册
+	// 全站封禁：邮箱、手机号、第三方身份、设备撞上了就不让注册
 	if sus := suspensionHooks.Load(); sus != nil {
 		if err := sus.CheckRegistration(ctx, identifiers...); err != nil {
 			return err
@@ -580,6 +580,7 @@ func (s *AuthService) registerWithPasswordOnce(ctx context.Context, app *appdoma
 	if err := s.checkReregister(ctx, input.AppID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: input.Account},
 		RegisterIdentifier{Kind: accountdeletion.TombstoneEmail, Value: registerEmail},
+		RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: input.DeviceID},
 	); err != nil {
 		return nil, err
 	}

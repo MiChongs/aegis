@@ -139,7 +139,10 @@ func TestSuspensionIntegration(t *testing.T) {
 		t.Fatalf("统计不对：%+v", stats)
 	}
 
-	// ── 全站封禁：同一邮箱在另一个应用的账号一起封；同邮箱注册被拒；之后登录的同邮箱新账号被连带 ──
+	// ── 全站封禁：同一邮箱在另一个应用的账号一起封；同邮箱、同设备注册被拒；之后登录的同邮箱新账号被连带 ──
+	if _, err := pool.Exec(ctx, `INSERT INTO user_login_devices (appid, user_id, device_key) VALUES ($1, $2, 'alice-phone-41bf')`, app, alice); err != nil {
+		t.Fatal(err)
+	}
 	pbBan, err := bans.BanUser(ctx, app, alice, userdomain.AccountBanCreateInput{Reason: "批量注册", ReasonCode: "spam", Level: "platform", Operator: op})
 	if err != nil {
 		t.Fatal(err)
@@ -160,14 +163,33 @@ func TestSuspensionIntegration(t *testing.T) {
 	if err := sus.CheckRegistration(ctx, RegisterIdentifier{Kind: accountdeletion.TombstoneEmail, Value: "new@example.com"}); err != nil {
 		t.Fatalf("干净的邮箱应能注册：%v", err)
 	}
+	if err := sus.CheckRegistration(ctx, RegisterIdentifier{Kind: accountdeletion.TombstoneEmail, Value: "new@example.com"},
+		RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: " alice-phone-41bf "}); errCode(err) != 45100 {
+		t.Fatalf("用被全站封禁的设备注册应被拒，得到 %v", err)
+	}
+	for _, device := range []string{"other-phone-0001", "00000000-0000-0000-0000-000000000000", ""} {
+		if err := sus.CheckRegistration(ctx, RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: device}); err != nil {
+			t.Fatalf("设备 %q 不在全站封禁里，应能注册：%v", device, err)
+		}
+	}
+	if err := env.deletion.CheckReregister(ctx, app, RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: "alice-phone-41bf"}); err != nil {
+		t.Fatalf("注销墓碑不核对设备：%v", err)
+	}
 	carol := env.recovery.user(t, "carol", "Pw-123456", "alice@example.com", "")
 	err = enforceAccountBan(ctx, env.pg, log, loadUser(carol), userdomain.AccountBanCheckpointSignIn)
 	if appErr, ok := err.(*apperrors.AppError); !ok || appErr.Code != 40301 {
 		t.Fatalf("同邮箱的新账号登录时应被连带封禁，得到 %v", err)
 	}
 	detail, err := sus.PlatformBanDetail(ctx, *pbBan.PlatformBanID)
-	if err != nil || detail.AccountCount != 3 || detail.SubjectCount < 1 || !strings.Contains(detail.Subjects[0].Masked, "***@example.com") {
+	if err != nil || detail.AccountCount != 3 || detail.SubjectCount < 2 {
 		t.Fatalf("全站封禁详情不对：%+v %v", detail, err)
+	}
+	maskedByKind := map[string]string{}
+	for _, subject := range detail.Subjects {
+		maskedByKind[subject.Kind] = subject.Masked
+	}
+	if !strings.Contains(maskedByKind["email"], "***@example.com") || maskedByKind["device"] != "alic…41bf" {
+		t.Fatalf("全站封禁主体应含打码的邮箱与设备：%+v", detail.Subjects)
 	}
 
 	// ── 解除连带的任意一条 = 解除整条全站封禁 ──
@@ -181,6 +203,9 @@ func TestSuspensionIntegration(t *testing.T) {
 	}
 	if err := sus.CheckRegistration(ctx, RegisterIdentifier{Kind: accountdeletion.TombstoneEmail, Value: "alice@example.com"}); err != nil {
 		t.Fatalf("全站封禁解除后应能注册：%v", err)
+	}
+	if err := sus.CheckRegistration(ctx, RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: "alice-phone-41bf"}); err != nil {
+		t.Fatalf("全站封禁解除后该设备应能注册：%v", err)
 	}
 
 	// ── 次数用完与冷却 ──

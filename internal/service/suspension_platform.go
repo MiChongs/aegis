@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"aegis/internal/domain/accountdeletion"
+	devicedomain "aegis/internal/domain/device"
 	"aegis/internal/domain/suspension"
 	userdomain "aegis/internal/domain/user"
 	pgrepo "aegis/internal/repository/postgres"
@@ -145,7 +146,8 @@ func (s *SuspensionService) checkPlatformAtSignIn(ctx context.Context, user *use
 	return ban, nil
 }
 
-// CheckRegistration 注册前核对：邮箱、手机号、第三方身份撞上全站封禁就拒绝（45100）。查询出错时放行。
+// CheckRegistration 注册前核对：邮箱、手机号、第三方身份、设备撞上全站封禁就拒绝（45100）。查询出错时放行。
+// 设备按登录设备台账的 Key 规范化（devicedomain.NormalizeID），与 subjectDigests 记下的设备主体同一口径；占位标识不参与。
 func (s *SuspensionService) CheckRegistration(ctx context.Context, identifiers ...RegisterIdentifier) error {
 	var digests []pgrepo.SubjectDigest
 	for _, id := range identifiers {
@@ -160,6 +162,10 @@ func (s *SuspensionService) CheckRegistration(ctx context.Context, identifiers .
 			digests = append(digests, pgrepo.SubjectDigest{Kind: "phone", Digest: s.digest("phone", v)})
 		case RegisterIdentifierIdentity:
 			digests = append(digests, pgrepo.SubjectDigest{Kind: "identity", Digest: s.digest("identity", strings.ToLower(v))})
+		case RegisterIdentifierDevice:
+			if d := devicedomain.NormalizeID(v); d != "" {
+				digests = append(digests, pgrepo.SubjectDigest{Kind: "device", Digest: s.digest("device", d)})
+			}
 		}
 	}
 	pb, err := s.pg.MatchPlatformBan(ctx, digests)
@@ -177,6 +183,9 @@ func (s *SuspensionService) CheckRegistration(ctx context.Context, identifiers .
 
 // RegisterIdentifierIdentity 注册前核对用的第三方身份（provider:provider_user_id）
 const RegisterIdentifierIdentity = "identity"
+
+// RegisterIdentifierDevice 注册前核对用的设备标识（客户端上报的 X-Device-Id）；只参与全站封禁核对，注销墓碑不记设备
+const RegisterIdentifierDevice = "device"
 
 // RevokePlatform 解除全站封禁与它连带的全部账号封禁
 func (s *SuspensionService) RevokePlatform(ctx context.Context, platformBanID int64, by userdomain.BanOperator, reason string, notify bool) (int, error) {

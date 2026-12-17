@@ -783,7 +783,8 @@ type RegisterIdentifier struct {
 func (s *AccountDeletionService) CheckReregister(ctx context.Context, appID int64, identifiers ...RegisterIdentifier) error {
 	digests := make([]string, 0, len(identifiers))
 	for _, item := range identifiers {
-		if strings.TrimSpace(item.Value) == "" {
+		// 墓碑不记设备：设备标识只给全站封禁核对用
+		if strings.TrimSpace(item.Value) == "" || item.Kind == RegisterIdentifierDevice {
 			continue
 		}
 		digests = append(digests, s.identifierDigest(appID, item.Kind, item.Value))

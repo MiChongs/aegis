@@ -7,10 +7,21 @@
 | 名称 | 说明 |
 | --- | --- |
 | 应用级封禁 `level=app` | 只封当前应用里的这一个账号（`user_account_bans` 一条记录）。 |
-| 全站封禁 `level=platform` | 封「这个人」：记在一条 `platform_bans` 上，主体是这个账号绑定的邮箱、手机号、第三方身份、用过的设备（只存 HMAC 摘要与打码值）。所有应用里与这些主体相连的现有账号都会被封（各自一条 `user_account_bans`，`level=platform`、`platformBanId` 指向同一条全站封禁）；之后用这些主体注册、登录也会被拦。解除全站封禁会一并解除所有连带的账号封禁。 |
+| 全站封禁 `level=platform` | 封「这个人」：记在一条 `platform_bans` 上，主体是这个账号绑定的邮箱、手机号、第三方身份、用过的设备（只存 HMAC 摘要与打码值）。所有应用里与这些主体相连的现有账号都会被封（各自一条 `user_account_bans`，`level=platform`、`platformBanId` 指向同一条全站封禁）；之后用这些主体注册、登录也会被拦（执行点见下方「全站封禁的执行点」）。解除全站封禁会一并解除所有连带的账号封禁。 |
 | 封禁来源 `source` | `manual`（管理员）/ `risk`（风控平台）/ `platform`（全站封禁连带）。 |
 | 原因类别 `reasonCode` | `policy` 违反使用条款、`fraud` 欺诈或作弊、`spam` 垃圾信息或批量注册、`abuse` 滥用服务、`security` 账号安全风险、`payment` 支付风险、`other` 其他。给用户看的原因优先用 `publicReason`（管理员写的对外说明），为空时用类别的标准文案（多语言）。内部原因 `reason` 只在控制台显示。 |
 | 申诉 | 被封禁的用户提交一次复审请求。先由决策模型（风控复评 + 大模型）审，置信度不够时转人工。每条封禁同时只能有一条进行中的申诉。 |
+
+### 全站封禁的执行点
+
+| 时机 | 入口 | 核对的主体 |
+| --- | --- | --- |
+| 注册前 | `SuspensionService.CheckRegistration`，由 `AuthService.checkReregister`（密码注册、短信建号、第三方建号）与 `createCardKeyUser`（卡密首登建号）调用 | 邮箱、手机号、第三方身份、设备（`RegisterIdentifierDevice`） |
+| 登录时 | `enforceAccountBan` → `checkPlatformAtSignIn` | 账号已绑定的邮箱、手机号、第三方身份与登录设备台账里的设备 |
+
+设备主体的摘要按登录设备台账的 Key 计算：注册前核对先用 `devicedomain.NormalizeID` 规范化客户端上报的设备标识，与 `user_login_devices.device_key` 同一口径；全零等占位标识不参与核对。注册时只上报了设备、没有邮箱手机号的账号（密码注册、卡密）就靠这一项拦下。设备标识只给全站封禁用，注销墓碑（`CheckReregister`）跳过它。
+
+新增建号路径时必须调用 `CheckRegistration` 并带上设备标识：注册接口会直接签发会话，建号后不再经过登录时的核对，漏掉这一步，被封的人就能在同一台设备上注册新号并一直用下去。
 
 ## 2. 语言
 
@@ -85,7 +96,7 @@
 
 请求 `{ "token"?: "…", "content": "…", "contactEmail"?: "…" }`。`content` 长度按应用申诉设置（默认 10–2000 字），`contactEmail` 可选（账号没绑邮箱时用于接收结果）。返回 `{ "appeal": AppealView, "suspension": {…} }`。
 
-错误码：`42220` 申诉内容字数不在范围内（message 写明范围，`data.minLength` / `data.maxLength`）、`42221` 联系邮箱格式不对、`40422` 没有可申诉的封禁（已解封或凭证对应的封禁不存在）、`40150` 申诉凭证无效或过期、`40933` 已有进行中的申诉、`40935` 这条封禁不允许申诉、`42920` 申诉次数已用完、`42921` 冷却中（`data.nextAllowedAt`，ISO 时间）、`42222` 应用未开放申诉。撤回：`40423` 申诉不存在、`40949` 申诉已结案不能撤回。用被全站封禁的邮箱、手机号、第三方身份注册：`45100`（`data.platformSuspended=true`）。
+错误码：`42220` 申诉内容字数不在范围内（message 写明范围，`data.minLength` / `data.maxLength`）、`42221` 联系邮箱格式不对、`40422` 没有可申诉的封禁（已解封或凭证对应的封禁不存在）、`40150` 申诉凭证无效或过期、`40933` 已有进行中的申诉、`40935` 这条封禁不允许申诉、`42920` 申诉次数已用完、`42921` 冷却中（`data.nextAllowedAt`，ISO 时间）、`42222` 应用未开放申诉。撤回：`40423` 申诉不存在、`40949` 申诉已结案不能撤回。用被全站封禁的邮箱、手机号、第三方身份或设备注册：`45100`（`data.platformSuspended=true`）。
 
 ### 4.3 撤回申诉 `POST /suspension/appeal/withdraw`
 

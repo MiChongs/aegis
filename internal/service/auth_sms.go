@@ -147,6 +147,7 @@ func (s *AuthService) createPhoneUser(ctx context.Context, input SMSLoginInput, 
 	if err := s.checkReregister(ctx, input.AppID,
 		RegisterIdentifier{Kind: accountdeletion.TombstoneAccount, Value: phone},
 		RegisterIdentifier{Kind: accountdeletion.TombstonePhone, Value: phone},
+		RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: input.DeviceID},
 	); err != nil {
 		return nil, err
 	}

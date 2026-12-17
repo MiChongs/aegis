@@ -178,6 +178,12 @@ func (s *AuthService) createCardKeyUser(ctx context.Context, input CardKeyLoginI
 	if s.accountReserved(ctx, input.AppID, account, 0) {
 		return nil, accountReservedError()
 	}
+	// 全站封禁：被封的设备不能靠卡密首登建新号。账号名由卡面派生，不走注销墓碑核对
+	if sus := suspensionHooks.Load(); sus != nil {
+		if err := sus.CheckRegistration(ctx, RegisterIdentifier{Kind: RegisterIdentifierDevice, Value: input.DeviceID}); err != nil {
+			return nil, err
+		}
+	}
 	profile := userdomain.Profile{
 		Nickname: cardKeyNickname(account),
 		Extra: map[string]any{
