@@ -45,7 +45,7 @@ type Geo struct {
 	Tor        bool   `json:"tor,omitempty"`
 	Datacenter bool   `json:"datacenter,omitempty"`
 	IPScore    int    `json:"ipScore,omitempty"`
-	// Lat、Lng 控制台模拟器在地图上选的落点：给了就按城市精度当作这次请求的位置（见 HasPoint）
+	// Lat、Lng 控制台模拟器在地图上选的位置：给了就按城市精度当作这次请求的位置（见 HasPoint）
 	Lat float64 `json:"lat,omitempty"`
 	Lng float64 `json:"lng,omitempty"`
 }
@@ -133,7 +133,7 @@ type NetEnv struct {
 	Shared bool `expr:"shared" json:"shared"`
 }
 
-// GeoEnv 表达式里的 geo.*：落点、所在区域，以及与这个账号登录地理画像的比较（见 geopolicy）。
+// GeoEnv 表达式里的 geo.*：位置、所在区域，以及与这个账号登录地理画像的比较（见 geopolicy）。
 // 画像只在账号确认存在时读取（已登录，或登录前认出了账号），其余请求 profiled 为 false、距离与信号为零值
 type GeoEnv struct {
 	Located   bool     `expr:"located" json:"located"`
@@ -228,8 +228,8 @@ func Variables() []Variable {
 		{"net.operator", "string", "国内运营商（chinanet 电信 / cmcc 移动 / unicom 联通 / cernet 教育网 / cstnet 科技网 / drpeng 鹏博士，其余为空）"},
 		{"net.mainland", "bool", "中国大陆地址"},
 		{"net.shared", "bool", "共享出口（大陆家宽、手机、校园网的 IPv4，多人共用一个地址；以 IP 为主体的计数改按地址 + 设备）"},
-		{"geo.located", "bool", "有落点坐标"}, {"geo.lat", "float", "落点纬度（属地的代表点）"}, {"geo.lng", "float", "落点经度"},
-		{"geo.precision", "string", "落点精度（city / province / country）"}, {"geo.zones", "[]string", "落点所在的地理区域（键，如 \"cn_core\" in geo.zones）"},
+		{"geo.located", "bool", "有位置坐标"}, {"geo.lat", "float", "位置纬度（属地的代表点）"}, {"geo.lng", "float", "位置经度"},
+		{"geo.precision", "string", "位置精度（city / province / country）"}, {"geo.zones", "[]string", "位置所在的地理区域（键，如 \"cn_core\" in geo.zones）"},
 		{"geo.profiled", "bool", "账号有登录地理画像"}, {"geo.logins", "int", "画像里的登录次数"}, {"geo.known_countries", "int", "画像里登录过的国家数"},
 		{"geo.travel_km", "float", "与上次登录的距离（公里，已扣除定位不确定半径）"}, {"geo.gap_minutes", "float", "距上次登录的分钟数"},
 		{"geo.speed_kmh", "float", "与上次登录之间的移动速度（km/h）"}, {"geo.home_km", "float", "与常住地的距离（公里）"},
@@ -351,7 +351,7 @@ func BuildEnv(r Request) Env {
 	return env
 }
 
-// BuildGeo 落点：调用方给了坐标（模拟器）按城市精度用它，否则取属地的代表点（netgeo）。区域与画像信号稍后填入
+// BuildGeo 位置：调用方给了坐标（模拟器）按城市精度用它，否则取属地的代表点（netgeo）。区域与画像信号稍后填入
 func BuildGeo(n NetEnv, g Geo) GeoEnv {
 	out := GeoEnv{Zones: []string{}}
 	if g.HasPoint() {
@@ -364,7 +364,7 @@ func BuildGeo(n NetEnv, g Geo) GeoEnv {
 	return out
 }
 
-// GeoPlace 环境里的落点（地理策略判定用）
+// GeoPlace 环境里的位置（地理策略判定用）
 func GeoPlace(env *Env) geopolicy.Place {
 	return geopolicy.Place{Country: env.Net.Country, Province: env.Net.Province, City: env.Net.City, ISP: env.Net.ISP, ASN: env.Net.ASN,
 		ASName: env.Net.ASName, Lat: env.Geo.Lat, Lng: env.Geo.Lng, Precision: env.Geo.Precision}

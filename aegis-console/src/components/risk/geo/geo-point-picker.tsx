@@ -14,7 +14,7 @@ export type GeoPoint = { lat: number; lng: number };
 const round = (v: number) => Math.round(v * 10000) / 10000;
 
 /**
- * ⑦ 模拟器的「假设位置」：在地图上点一下定落点。
+ * ⑦ 模拟器的「假设位置」：在地图上点一下定位置。
  * 风控按城市精度把它当作这次请求的位置（区域判定、与登录画像的距离都用它），属地名称仍按 IP 或模拟器里填的写法。
  */
 export function GeoPointPicker({ value, onChange }: { value: GeoPoint | null; onChange: (next: GeoPoint | null) => void }) {
@@ -45,7 +45,7 @@ export function GeoPointPicker({ value, onChange }: { value: GeoPoint | null; on
       });
       place(draft);
     },
-    // 地图只挂一次；之后的落点由点击与 place 更新
+    // 地图只挂一次；之后的位置由点击与 place 更新
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [place]
   );

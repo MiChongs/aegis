@@ -936,7 +936,7 @@ async def unban_ip(ban_id: Annotated[int, Field(gt=0, description="封禁记录 
 # ═══════════════════════ 地理风控（风控平台） ═══════════════════════
 #
 # 区域、访问规则、异地判定设置三样是草稿，risk_publish_geo 整份发布才生效：主服务防火墙按访问规则判定全部请求，
-# 风控决策里有 geo.* 变量（落点、所在区域、不可能旅行、新国家……），登录成功后更新账号的地理画像。
+# 风控决策里有 geo.* 变量（位置、所在区域、不可能旅行、新国家……），登录成功后更新账号的地理画像。
 # 位置一律按 netgeo 离线数据：国家是 ISO 代码（港澳台为 HK / MO / TW），国内省市写全称（risk_geo_areas 可查）。
 
 Region = Annotated[dict[str, str], Field(description="行政区 {country, province?, city?}：只填国家 = 整个国家，填到省 = 整个省")]
@@ -959,7 +959,7 @@ async def geo_areas(
 
 @server.tool(**READ("risk"))
 async def geo_locate(ip: Annotated[str, Field(min_length=1, description="IP 地址")]) -> Any:
-    """一个地址的属地与坐标、落在哪些区域，以及草稿与生效版本的访问规则各会怎么判。"""
+    """一个地址的属地与坐标、位于哪些区域，以及草稿与生效版本的访问规则各会怎么判。"""
     return await GEO_LOCATE(query={"ip": ip})
 
 
@@ -979,7 +979,7 @@ async def save_geo_zone(
     center_lng: Annotated[float | None, Field(ge=-180, le=180, description="circle：圆心经度")] = None,
     radius_km: Annotated[float | None, Field(gt=0, le=5000, description="circle：半径（公里）")] = None,
     regions: Annotated[list[Region] | None, Field(description="regions：行政区列表")] = None,
-    min_precision: Annotated[Literal["city", "province", "country"], Field(description="多边形与圆形只对精度不低于它的落点判定")] = "city",
+    min_precision: Annotated[Literal["city", "province", "country"], Field(description="多边形与圆形只对精度不低于它的位置判定")] = "city",
     note: Annotated[str, Field(description="备注")] = "",
 ) -> Any:
     """新建或覆盖一个区域草稿（发布前不影响线上）。保存前可用 risk_preview_geo 回测覆盖面。仅超级管理员。"""
@@ -1111,7 +1111,7 @@ async def geo_heatmap(
     hours: Annotated[int, Field(ge=1, le=2160, description="最近多少小时")] = 24,
     app: OptionalApp = "",
 ) -> Any:
-    """落点热力（按属地聚合，带代表坐标与次数，另给按国家的合计）。防火墙地理拦截是全平台的，不按应用筛。"""
+    """位置热力（按属地聚合，带代表坐标与次数，另给按国家的合计）。防火墙地理拦截是全平台的，不按应用筛。"""
     return await GEO_HEATMAP(query=q(kind=kind, hours=hours, app=await _app(app)))
 
 
@@ -1121,7 +1121,7 @@ async def geo_clusters(
     hours: Annotated[int, Field(ge=1, le=720, description="最近多少小时")] = 24,
     app: OptionalApp = "",
 ) -> Any:
-    """来源聚集区：落点按约 156 公里见方的格子归并，排前 50，带地址数、账号数与最常见的规则。"""
+    """来源聚集区：位置按约 156 公里见方的格子归并，排前 50，带地址数、账号数与最常见的规则。"""
     return await GEO_CLUSTERS(query=q(kind=kind, hours=hours, app=await _app(app)))
 
 

@@ -21,10 +21,10 @@ import (
 
 // 地理态势与查询，数据都在 ClickHouse：
 //   - geo_access_minute：主服务防火墙按地理访问规则的命中（按分钟汇总，见 events.TypeGeoAccess）
-//   - events：login.success（登录落点）、geo.anomaly（登录后判出的异常）
-//   - decisions：风控决策的落点与结论
+//   - events：login.success（登录位置）、geo.anomaly（登录后判出的异常）
+//   - decisions：风控决策的位置与结论
 //
-// 落点是属地的代表坐标（netgeo），同一城市的请求落在同一个点上，所以热力按属地聚合，不再按经纬度网格切分。
+// 位置是属地的代表坐标（netgeo），同一城市的请求都在同一个点上，所以热力按属地聚合，不再按经纬度网格切分。
 
 var errNoCH = errors.New("ClickHouse 未接入")
 
@@ -366,7 +366,7 @@ func (s *Server) geoPreview(ctx context.Context, c *app.RequestContext) (any, er
 	return out, nil
 }
 
-// geoHeatmap 落点热力：kind = login（登录成功）/ anomaly（异地登录）/ risk（风控拦截与封禁）/ block（防火墙地理拦截，全平台）
+// geoHeatmap 位置热力：kind = login（登录成功）/ anomaly（异地登录）/ risk（风控拦截与封禁）/ block（防火墙地理拦截，全平台）
 func (s *Server) geoHeatmap(ctx context.Context, c *app.RequestContext) (any, error) {
 	if s.CH == nil {
 		return nil, errNoCH
@@ -426,7 +426,7 @@ func (s *Server) geoHeatmap(ctx context.Context, c *app.RequestContext) (any, er
 	return map[string]any{"kind": kind, "hours": hours, "total": total, "cells": cells, "countries": byCountry}, nil
 }
 
-// geoClusters 来源聚集区：落点按 geohash 3 位（约 156 公里见方）归并，按次数排前 50
+// geoClusters 来源聚集区：位置按 geohash 3 位（约 156 公里见方）归并，按次数排前 50
 func (s *Server) geoClusters(ctx context.Context, c *app.RequestContext) (any, error) {
 	if s.CH == nil {
 		return nil, errNoCH

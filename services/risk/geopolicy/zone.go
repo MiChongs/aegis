@@ -4,7 +4,7 @@
 // 三处读同一份发布、用同一段代码判定：
 //
 //   - 主服务防火墙：每个请求按访问策略放行或拦截（Program.Access），覆盖全部接口
-//   - risk-decision：表达式变量 geo.*（落点、所在区域、与上次登录和常住地的距离、异常信号）
+//   - risk-decision：表达式变量 geo.*（位置、所在区域、与上次登录和常住地的距离、异常信号）
 //   - risk-ingest：登录成功后更新画像（Profile.Observe），发现异常发 geo.anomaly 并提醒本人
 //
 // 位置一律来自 netgeo 的离线数据：属地与代表坐标，坐标带精度（城市 / 省份 / 国家），
@@ -77,7 +77,7 @@ type Zone struct {
 	RadiusKM  float64 `json:"radiusKm,omitempty"`
 	// Regions regions 的行政区
 	Regions []Region `json:"regions,omitempty"`
-	// MinPrecision polygon 与 circle 只对精度不低于它的落点判定（默认 city）：
+	// MinPrecision polygon 与 circle 只对精度不低于它的位置判定（默认 city）：
 	// 只认到省份的地址，代表点是省会，拿它判断在不在一个城市级的多边形里没有意义
 	MinPrecision string `json:"minPrecision,omitempty"`
 	Note         string `json:"note,omitempty"`

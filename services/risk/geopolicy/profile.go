@@ -108,7 +108,7 @@ func (a Anomaly) Validate() error {
 	return nil
 }
 
-// Visit 一次登录的落点
+// Visit 一次登录的位置
 type Visit struct {
 	Country   string  `json:"c"`
 	Province  string  `json:"p,omitempty"`

@@ -1971,7 +1971,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 |---|---|
 | `geo-tab.tsx` | 页签外壳：运行条 + 四块（态势 / 访问规则 / 区域 / 异地判定），同步到 `?geo=` |
 | `geo-strip.tsx` | 运行条：生效版本、决策实例加载的版本、区域与规则数、近 24 小时命中与拦截；发布（列改动与编译问题）、历史版本与回滚、撤下 |
-| `geo-situation.tsx` | 落点热力（deck.gl HeatmapLayer，登录 / 异地登录 / 风控拦截 / 防火墙拦截）、来源聚集区、逐小时趋势；点一个地方跳决策流水（`?tab=decisions&country=&province=&city=`） |
+| `geo-situation.tsx` | 位置热力（deck.gl HeatmapLayer，登录 / 异地登录 / 风控拦截 / 防火墙拦截）、来源聚集区、逐小时趋势；点一个地方跳决策流水（`?tab=decisions&country=&province=&city=`） |
 | `geo-rules.tsx` | 访问规则表（多选批量启停删、行内启用开关、24 小时命中）与编辑对话框（地区 / ASN / 运营商 / 区域、动作、响应方式、优先级、到期预设、30 天回测） |
 | `geo-zones.tsx` | 区域库：列表 + 编辑器（画法、最低精度、圆心半径数值、面积、回测） |
 | `geo-zone-map.tsx` | 多边形与圆形的地图编辑器（Terra Draw），其余区域虚线参照 |

@@ -3,7 +3,7 @@ import type { Rule } from "./risk";
 
 /**
  * 地理风控管理端 API（docs/risk-geo.md）：风控平台 risk-admin 的 /v1/geo/*，经主服务 /api/admin/system/risk/geo/* 转发。
- * 类型逐字段对齐 services/risk/geopolicy 与 internal/admin/geo_*.go 的 JSON 标签。
+ * 类型与 services/risk/geopolicy、internal/admin/geo_*.go 的 JSON 标签逐字段一致。
  */
 
 const P = "/api/admin/system/risk/geo";

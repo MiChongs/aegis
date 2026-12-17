@@ -22,7 +22,7 @@ func geoBundle() bundle.Bundle {
 	}
 }
 
-// 模拟器给了坐标：落点按城市精度用它，区域按它判定；画像只在账号确认存在时读，信号进 geo.*
+// 模拟器给了坐标：位置按城市精度用它，区域按它判定；画像只在账号确认存在时读，信号进 geo.*
 func TestGeoSignalsInEnv(t *testing.T) {
 	p := compileTest(t, geoBundle())
 	geo, err := geopolicy.Compile(geopolicy.Policy{Zones: []geopolicy.Zone{
@@ -42,7 +42,7 @@ func TestGeoSignalsInEnv(t *testing.T) {
 	}
 	g := res.Env.Geo
 	if !g.Located || g.Precision != netgeo.PrecisionCity || len(g.Zones) != 1 || g.Zones[0] != "bj" {
-		t.Fatalf("落点与区域：%+v", g)
+		t.Fatalf("位置与区域：%+v", g)
 	}
 	if !g.Profiled || !g.ImpossibleTravel || g.SpeedKMH < 1500 {
 		t.Fatalf("上海 30 分钟后在北京应是不可能旅行：%+v", g)

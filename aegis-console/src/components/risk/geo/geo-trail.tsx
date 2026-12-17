@@ -30,9 +30,9 @@ const DAYS = [
 type Segment = { from: [number, number]; to: [number, number]; impossible: boolean };
 
 /**
- * ⑥ 登录轨迹回放：账号近 N 天每次登录的落点按时间连成线，不可能旅行的一段标红；
+ * ⑥ 登录轨迹回放：账号近 N 天每次登录的位置按时间连成线，不可能旅行的一段标红；
  * 时间轴拖动或播放逐次回放，列表里同步高亮这一次，常住地画成圆（半径是常住范围）。
- * 落点是属地的代表坐标，同城的几次登录在同一个点上。
+ * 位置是属地的代表坐标，同城的几次登录在同一个点上。
  */
 export function GeoTrailReplay({ appId, userId }: { appId: number; userId: number }) {
   const [days, setDays] = useState<(typeof DAYS)[number]["value"]>("30");
@@ -139,7 +139,7 @@ export function GeoTrailReplay({ appId, userId }: { appId: number; userId: numbe
     if (ready) overlayRef.current?.setProps({ layers });
   }, [ready, layers]);
 
-  // 数据换了：视野框住全部落点
+  // 数据换了：视野框住全部位置
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map || !points.length) return;

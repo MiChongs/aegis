@@ -59,7 +59,7 @@ interface Form {
   vpn: boolean;
   tor: boolean;
   datacenter: boolean;
-  /** 假设位置：地图上选的落点，风控按城市精度当作这次请求的位置 */
+  /** 假设位置：地图上选的位置，风控按城市精度当作这次请求的位置 */
   point: GeoPoint | null;
   captchaPassed: boolean;
   captchaUnavailable: boolean;

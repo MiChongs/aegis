@@ -255,7 +255,7 @@ func (s *Store) BuildGeoPolicy(ctx context.Context) (geopolicy.Policy, error) {
 	return p, nil
 }
 
-// CreateGeoRelease 落一个新版本（v1、v2……）并设为生效
+// CreateGeoRelease 写入一个新版本（v1、v2……）并设为生效
 func (s *Store) CreateGeoRelease(ctx context.Context, p geopolicy.Policy, note, by string) (*GeoRelease, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

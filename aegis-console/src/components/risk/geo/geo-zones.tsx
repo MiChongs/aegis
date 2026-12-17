@@ -284,7 +284,7 @@ function ZoneEditor({
             />
           </Field>
           {zone.kind !== "regions" ? (
-            <Field label="最低落点精度">
+            <Field label="最低位置精度">
               <Select value={zone.minPrecision ?? "city"} onValueChange={(v) => set("minPrecision", v as GeoPrecision)}>
                 <SelectTrigger size="sm" className="h-8 w-28">
                   <SelectValue />
@@ -411,7 +411,7 @@ export function PreviewResult({ preview }: { preview: GeoPreview }) {
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-muted-foreground">近 {preview.days} 天没有落在这里的决策</p>
+        <p className="text-xs text-muted-foreground">近 {preview.days} 天没有位于这里的决策</p>
       )}
     </div>
   );

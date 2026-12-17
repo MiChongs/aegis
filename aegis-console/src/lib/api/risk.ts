@@ -275,7 +275,7 @@ export interface SimRequest {
   captchaPassed?: boolean;
   captchaUnavailable?: boolean;
   device?: { id?: string; platform?: string; brand?: string; model?: string; osVersion?: string; emulator?: boolean; rooted?: boolean; screen?: string };
-  /** lat / lng：假设位置（模拟器在地图上选的点），按城市精度当作这次请求的落点 */
+  /** lat / lng：假设位置（模拟器在地图上选的点），按城市精度当作这次请求的位置 */
   geo?: { country?: string; province?: string; city?: string; isp?: string; asn?: number; proxy?: boolean; vpn?: boolean; tor?: boolean; datacenter?: boolean; ipScore?: number; lat?: number; lng?: number };
   extra?: Record<string, unknown>;
 }

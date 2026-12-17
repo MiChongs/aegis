@@ -18,7 +18,7 @@ graph LR
   ingest -->|"geo.anomaly"| nats
   ingest -->|"geo_anomaly_notify"| cmd[("RISK_CMD")]
   cmd -->|"异常登录提醒站内信"| main
-  nats --> ch[("ClickHouse<br/>落点 · 命中 · 轨迹")]
+  nats --> ch[("ClickHouse<br/>位置 · 命中 · 轨迹")]
   admin --> ch
 ```
 
@@ -30,7 +30,7 @@ graph LR
 | ASN 与机构名 | IPtoASN | |
 | 代表坐标与精度 | `netgeo/db/coords.tsv.gz`，由 `netgeo/gen` 按 GeoNames 生成 | 城市认不出时取省会（省级精度），省份也认不出时取首都（国家级精度） |
 
-一个城市的全部地址落在同一个代表点上。距离判断按精度扣除不确定半径：城市 50 公里、省份 300 公里、国家 1000 公里（`netgeo.PrecisionRadiusKM`）。
+一个城市的全部地址都在同一个代表点上。距离判断按精度扣除不确定半径：城市 50 公里、省份 300 公里、国家 1000 公里（`netgeo.PrecisionRadiusKM`）。
 北京到天津约 110 公里，扣掉两端各 50 公里后只剩约 10 公里，不算移动；北京到上海约 1070 公里，30 分钟内出现是不可能旅行。
 
 数据用 `scripts/update-network-data.sh` 刷新，许可与署名见 `services/risk/netgeo/db/NOTICE.md`。
@@ -44,11 +44,11 @@ graph LR
 
 | 画法 | 判定 | 精度要求 |
 | --- | --- | --- |
-| 多边形（GeoJSON Polygon / MultiPolygon） | 代表点在多边形里（`orb/planar`），不支持跨 180° 经线 | 落点精度不低于区域的最低精度（默认城市级） |
+| 多边形（GeoJSON Polygon / MultiPolygon） | 代表点在多边形里（`orb/planar`），不支持跨 180° 经线 | 位置精度不低于区域的最低精度（默认城市级） |
 | 圆形（圆心 + 半径，≤ 5000 公里） | 代表点到圆心的球面距离不超过半径 | 同上 |
 | 行政区（国家、省份、城市的集合） | 属地名称一致 | 不要求坐标 |
 
-只认到省份的地址代表点是省会，拿它判断在不在一个城市级的多边形里没有意义，所以多边形与圆形默认只对城市级落点判定；
+只认到省份的地址代表点是省会，拿它判断在不在一个城市级的多边形里没有意义，所以多边形与圆形默认只对城市级位置判定；
 覆盖整省、整国的大区域可以把最低精度降到省级或国家级。区域键在表达式里当字符串用：`"cn_core" in geo.zones`。
 
 ### 访问规则
@@ -78,21 +78,21 @@ graph LR
 
 ## 登录地理画像
 
-每个账号一个键 `rgeo:{应用:用户}`（Redis Cluster，JSON，一年没有登录自然过期），内容：登录次数、上一次登录的落点与时刻、
+每个账号一个键 `rgeo:{应用:用户}`（Redis Cluster，JSON，一年没有登录自然过期），内容：登录次数、上一次登录的位置与时刻、
 最近 32 个地点（按城市归并，带次数与首末次时刻）、出现过的国家与省份。
 
 - **更新**：risk-ingest 收到 `login.success`（全部登录方式在签发会话时都发这一条）后，先拿登录之前的画像判一次信号，再把这次登录记进去。
   画像记着最后处理的事件 ID 与时刻，重投的、比最后一次更早的登录都跳过。判出异常时发 `geo.anomaly`（ID 由登录事件派生），
   设置为要提醒的信号再发 `geo_anomaly_notify` 命令，主服务按命令 ID 去重后投递站内信（`RiskService.SetNotificationService`）。
-- **读取**：决策评估时，账号确认存在（已登录，或登录前认出了账号）且落点有坐标才读，信号进 `geo.*`。登录前的决策与登录后 risk-ingest 的判定是同一个口径。
+- **读取**：决策评估时，账号确认存在（已登录，或登录前认出了账号）且位置有坐标才读，信号进 `geo.*`。登录前的决策与登录后 risk-ingest 的判定是同一个口径。
 - **删除**：删号收尾（`subjects/forget` 与清扫）随账号一起删。
 
 ## 决策里的 `geo.*`
 
 | 变量 | 类型 | 说明 |
 | --- | --- | --- |
-| `geo.located`、`geo.lat`、`geo.lng`、`geo.precision` | | 落点（模拟器在地图上选点时按城市精度用选的坐标） |
-| `geo.zones` | []string | 落点所在的区域键 |
+| `geo.located`、`geo.lat`、`geo.lng`、`geo.precision` | | 位置（模拟器在地图上选点时按城市精度用选的坐标） |
+| `geo.zones` | []string | 位置所在的区域键 |
 | `geo.profiled`、`geo.logins`、`geo.known_countries` | | 画像概况 |
 | `geo.travel_km`、`geo.gap_minutes`、`geo.speed_kmh` | float | 与上一次登录相比 |
 | `geo.home_km`、`geo.home_radius_km` | float | 与常住地相比 |
@@ -120,7 +120,7 @@ graph LR
 | `GET/POST/PUT/DELETE rules`、`POST rules/batch` | 访问规则草稿（带近 24 小时命中），批量启用、停用、删除 |
 | `GET/PUT anomaly`、`GET scene-rules` | 异地判定阈值；各场景里地理维度的规则 |
 | `GET draft`、`POST publish`、`GET releases`、`POST rollback`、`POST withdraw` | 草稿全貌、发布、历史、回滚、撤下 |
-| `GET heatmap`、`GET clusters`、`GET trail` | 落点热力（登录、异地、风控拦截、防火墙拦截）；来源聚集区（geohash 3 位，约 156 公里见方）；账号登录轨迹与画像 |
+| `GET heatmap`、`GET clusters`、`GET trail` | 位置热力（登录、异地、风控拦截、防火墙拦截）；来源聚集区（geohash 3 位，约 156 公里见方）；账号登录轨迹与画像 |
 
 读接口对能进风控平台的管理员开放，写接口限超级管理员（与风控平台其余接口一致）。MCP 工具是 `risk_geo_*` 一组。
 

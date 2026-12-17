@@ -438,7 +438,7 @@ func (p *Program) fetch(ctx context.Context, env *Env, req Request, src Sources,
 	if len(vector) > 0 {
 		run("vector", func() error { v, err := src.Vector(ctx, vector, req.Device); merge(v); return err })
 	}
-	// 地理：区域是本地计算；画像只在账号确认存在、落点有坐标时读
+	// 地理：区域是本地计算；画像只在账号确认存在、位置有坐标时读
 	place := GeoPlace(env)
 	env.Geo.Zones = append(env.Geo.Zones, geo.ZonesOf(place)...)
 	var profile *geopolicy.Profile

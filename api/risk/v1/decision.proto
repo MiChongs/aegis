@@ -36,7 +36,7 @@ message Geo {
   bool tor = 8;
   bool datacenter = 9;
   int32 ip_score = 10;  // 情报源给的 0-100 风险分
-  double lat = 11;      // 假设的坐标（WGS-84），只有控制台模拟器会填：填了就按城市精度当作这次请求的落点
+  double lat = 11;      // 假设的坐标（WGS-84），只有控制台模拟器会填：填了就按城市精度当作这次请求的位置
   double lng = 12;
 }
 

@@ -240,7 +240,7 @@ func (c *compiledRule) matches(p Place) bool {
 	return false
 }
 
-// ZonesOf 地点落在哪些区域里（键，按发布里的顺序）
+// ZonesOf 地点位于哪些区域里（键，按发布里的顺序）
 func (prog *Program) ZonesOf(p Place) []string {
 	if prog == nil || !p.Known() {
 		return nil

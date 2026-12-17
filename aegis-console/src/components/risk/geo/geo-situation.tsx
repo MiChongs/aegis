@@ -62,7 +62,7 @@ const TOOLTIP_STYLE = {
 };
 
 /**
- * ⑤ 态势地图：落点热力（登录、异地登录、风控拦截、防火墙地理拦截），来源聚集区，近 24 小时的逐小时趋势。
+ * ⑤ 态势地图：位置热力（登录、异地登录、风控拦截、防火墙地理拦截），来源聚集区，近 24 小时的逐小时趋势。
  * 点地图上的一个地方或右边的一个聚集区，跳到决策流水并按那里的属地筛。
  */
 export function GeoSituation({ app }: { app?: number }) {
@@ -171,7 +171,7 @@ export function GeoSituation({ app }: { app?: number }) {
         <Panel
           icon={MapPinned}
           tone="sky"
-          title="落点热力"
+          title="位置热力"
           aside={
             <>
               <Segmented value={kind} options={KINDS} onChange={setKind} />
