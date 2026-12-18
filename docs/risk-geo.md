@@ -124,6 +124,10 @@ graph LR
 
 读接口对能进风控平台的管理员开放，写接口限超级管理员（与风控平台其余接口一致）。MCP 工具是 `risk_geo_*` 一组。
 
+写态势查询时，聚合结果的别名不要和源表列名相同（例如用 `center_lat`、`total`，不用 `lat`、`hits`）。ClickHouse 会把别名代入同一条查询里的其他表达式：
+聚类查询的分组键 `geohashEncode(lng, lat, 3)` 遇到 `avg(lat) AS lat` 会变成对聚合值分组，`hits[1]` 遇到 `count() AS hits` 会报
+`arrayElement` 的第一个参数不是数组。`any(lat) AS lat` 这类别名只引用自身同名列、没被别的表达式用到时可以照常使用。
+
 ## 从主服务迁过来
 
 以前主服务自己存地域封禁（`geo_bans`）与地理围栏（`geo_fences`），Worker 消费登录审计事件做异地判定并写 `login_geo_events`、`user_geo_profiles`、`geo_stats_hourly`。

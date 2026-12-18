@@ -427,6 +427,8 @@ func (s *Server) geoHeatmap(ctx context.Context, c *app.RequestContext) (any, er
 }
 
 // geoClusters 来源聚集区：位置按 geohash 3 位（约 156 公里见方）归并，按次数排前 50
+// 输出列的别名都与源表列名不同：ClickHouse 会把别名代入同一条查询的其他表达式，
+// 别名叫 lat 时分组键 geohashEncode(lng, lat, 3) 会变成 avg(lat)，叫 hits 时 hits[1] 会变成 count()[1]
 func (s *Server) geoClusters(ctx context.Context, c *app.RequestContext) (any, error) {
 	if s.CH == nil {
 		return nil, errNoCH
@@ -442,38 +444,38 @@ func (s *Server) geoClusters(ctx context.Context, c *app.RequestContext) (any, e
 	}
 	type cluster struct {
 		Cell     string  `ch:"cell" json:"cell"`
-		Hits     uint64  `ch:"hits" json:"hits"`
+		Hits     uint64  `ch:"total" json:"hits"`
 		Places   uint64  `ch:"places" json:"places"`
 		IPs      uint64  `ch:"ips" json:"ips"`
 		Users    uint64  `ch:"users" json:"users"`
-		Lat      float64 `ch:"lat" json:"lat"`
-		Lng      float64 `ch:"lng" json:"lng"`
-		Country  string  `ch:"country" json:"country"`
-		Province string  `ch:"province" json:"province"`
+		Lat      float64 `ch:"center_lat" json:"lat"`
+		Lng      float64 `ch:"center_lng" json:"lng"`
+		Country  string  `ch:"top_country" json:"country"`
+		Province string  `ch:"top_province" json:"province"`
 		Top      string  `ch:"top" json:"top"` // 最常见的规则或原因
 	}
 	var q string
 	switch kind {
 	case "", "risk":
-		kind, q = "risk", `SELECT geohashEncode(lng, lat, 3) AS cell, count() AS hits, uniqExact(city) AS places, uniqExact(ip) AS ips,
-			uniqExactIf(user_id, user_id > 0) AS users, avg(lat) AS lat, avg(lng) AS lng, topK(1)(country)[1] AS country,
-			topK(1)(province)[1] AS province, topKIf(1)(hits[1], length(hits) > 0)[1] AS top
+		kind, q = "risk", `SELECT geohashEncode(lng, lat, 3) AS cell, count() AS total, uniqExact(city) AS places, uniqExact(ip) AS ips,
+			uniqExactIf(user_id, user_id > 0) AS users, avg(lat) AS center_lat, avg(lng) AS center_lng, topK(1)(country)[1] AS top_country,
+			topK(1)(province)[1] AS top_province, topKIf(1)(hits[1], length(hits) > 0)[1] AS top
 			FROM decisions WHERE ts >= ? AND shadow = 0 AND action IN ('block', 'ban') AND geo_precision != ''`+appCond+` GROUP BY cell`
 	case "anomaly":
-		q = `SELECT geohashEncode(lng, lat, 3) AS cell, count() AS hits, uniqExact(city) AS places, uniqExact(ip) AS ips,
-			uniqExactIf(user_id, user_id > 0) AS users, avg(lat) AS lat, avg(lng) AS lng, topK(1)(country)[1] AS country,
-			topK(1)(province)[1] AS province, '' AS top
+		q = `SELECT geohashEncode(lng, lat, 3) AS cell, count() AS total, uniqExact(city) AS places, uniqExact(ip) AS ips,
+			uniqExactIf(user_id, user_id > 0) AS users, avg(lat) AS center_lat, avg(lng) AS center_lng, topK(1)(country)[1] AS top_country,
+			topK(1)(province)[1] AS top_province, '' AS top
 			FROM events WHERE type = 'geo.anomaly' AND ts >= ? AND geo_precision != ''` + appCond + ` GROUP BY cell`
 	case "block":
-		q = `SELECT geohashEncode(lng, lat, 3) AS cell, sum(n) AS hits, uniqExact(city) AS places, toUInt64(0) AS ips, toUInt64(0) AS users,
-			sum(lat * n) / sum(n) AS lat, sum(lng * n) / sum(n) AS lng, topK(1)(country)[1] AS country, topK(1)(province)[1] AS province,
+		q = `SELECT geohashEncode(lng, lat, 3) AS cell, sum(n) AS total, uniqExact(city) AS places, toUInt64(0) AS ips, toUInt64(0) AS users,
+			sum(lat * n) / sum(n) AS center_lat, sum(lng * n) / sum(n) AS center_lng, topK(1)(country)[1] AS top_country, topK(1)(province)[1] AS top_province,
 			topKWeighted(1)(rule_id, n)[1] AS top
 			FROM geo_access_minute WHERE minute >= ? AND action = 'block' AND (lat != 0 OR lng != 0) GROUP BY cell`
 	default:
 		return nil, bad("kind 只能是 risk / anomaly / block")
 	}
 	var rows []cluster
-	if err := s.CH.Conn().Select(ctx, &rows, q+" ORDER BY hits DESC LIMIT 50", args...); err != nil {
+	if err := s.CH.Conn().Select(ctx, &rows, q+" ORDER BY total DESC LIMIT 50", args...); err != nil {
 		return nil, err
 	}
 	return map[string]any{"kind": kind, "hours": hours, "clusters": nonNilSlice(rows)}, nil
