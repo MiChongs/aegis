@@ -5,18 +5,11 @@ import { Check, FilePlus2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/components/users/detail/kit";
@@ -168,15 +161,15 @@ export function CosmeticItemDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !save.isPending && onOpenChange(next)}>
-      <DialogContent className="flex max-h-[92dvh] flex-col gap-0 p-0 sm:max-w-3xl">
-        <DialogHeader className="border-b px-6 pt-5 pb-4">
-          <DialogTitle>{create ? "新建装扮" : `编辑「${item?.name}」`}</DialogTitle>
-          <DialogDescription>{create ? "基本信息与获取方式，外观在设计器里制作" : "基本信息与获取方式"}</DialogDescription>
-        </DialogHeader>
+    <Sheet open={open} onOpenChange={(next) => !save.isPending && onOpenChange(next)}>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-4xl" onOpenAutoFocus={(event) => event.preventDefault()}>
+        <SheetHeader className="shrink-0 border-b px-5 py-4 sm:px-6">
+          <SheetTitle>{create ? "新建装扮" : `编辑「${item?.name}」`}</SheetTitle>
+          <SheetDescription>{create ? "基本信息与获取方式，外观在设计器里制作" : "基本信息与获取方式"}</SheetDescription>
+        </SheetHeader>
 
         <ScrollArea className="min-h-0 flex-1">
-          <div className="flex flex-col gap-6 px-6 py-5">
+          <div className="flex flex-col gap-6 p-5 sm:p-6">
             {create ? (
               <div className="flex flex-col gap-2">
                 <Label className="text-xs text-muted-foreground">槽位</Label>
@@ -368,7 +361,7 @@ export function CosmeticItemDialog({
           </div>
         </ScrollArea>
 
-        <DialogFooter className="flex-row items-center justify-between gap-2 border-t px-6 py-3 sm:justify-between">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t px-5 py-3 sm:px-6">
           {create ? (
             <label className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
               <Checkbox checked={openDesigner} onCheckedChange={(value) => setOpenDesigner(Boolean(value))} />
@@ -386,9 +379,9 @@ export function CosmeticItemDialog({
               {create ? "创建" : "保存"}
             </Button>
           </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 
