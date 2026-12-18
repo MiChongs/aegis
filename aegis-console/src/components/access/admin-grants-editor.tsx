@@ -6,7 +6,11 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useSetAdminGrantsMutation } from "@/lib/access-hooks";
 import { ApiError } from "@/lib/api/client";
-import { tierOf, type AdminDetail, type AdminGrant } from "@/lib/api/access";
+import {
+  isUnrestricted,
+  type AdminDetail,
+  type AdminGrant,
+} from "@/lib/api/access";
 import { cn } from "@/lib/utils";
 import { Pane } from "./access-kit";
 import {
@@ -34,7 +38,7 @@ export function AdminGrantsEditor({
   const mutation = useSetAdminGrantsMutation();
   const apps = useAppOptions();
   const caps = detail.capabilities;
-  const superTier = tierOf(detail.account) !== "admin";
+  const superTier = isUnrestricted(detail.account);
 
   const initial = useMemo(() => {
     const map = new Map<string, GrantState>();

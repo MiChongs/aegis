@@ -55,6 +55,8 @@ type AdminCreateRequest struct {
 	Assignments  []admindomain.AssignmentMutation `json:"assignments"`
 	// Tier 身份档位 system / super / admin；留空时按 isSuperAdmin 推导。
 	Tier string `json:"tier"`
+	// AppScope 超级管理员的应用范围，空为不限应用。
+	AppScope []int64 `json:"appScope"`
 }
 
 type AdminStatusUpdateRequest struct {
@@ -65,6 +67,8 @@ type AdminAccessUpdateRequest struct {
 	IsSuperAdmin bool                             `json:"isSuperAdmin"`
 	Assignments  []admindomain.AssignmentMutation `json:"assignments"`
 	Tier         string                           `json:"tier"`
+	// AppScope 超级管理员的应用范围：不传保持现状，空数组为不限应用。
+	AppScope *[]int64 `json:"appScope"`
 }
 
 type AdminRegisterRequest struct {

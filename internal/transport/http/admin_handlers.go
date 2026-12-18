@@ -394,6 +394,7 @@ func (h *Handler) AdminCreateAccount(c *gin.Context) {
 		IsSuperAdmin: req.IsSuperAdmin,
 		Tier:         req.Tier,
 		Assignments:  req.Assignments,
+		AppScope:     req.AppScope,
 	})
 	if err != nil {
 		h.writeError(c, err)
@@ -445,6 +446,7 @@ func (h *Handler) AdminUpdateAccountAccess(c *gin.Context) {
 		IsSuperAdmin: req.IsSuperAdmin,
 		Tier:         req.Tier,
 		Assignments:  req.Assignments,
+		AppScope:     req.AppScope,
 	}); err != nil {
 		h.writeError(c, err)
 		return
@@ -454,8 +456,15 @@ func (h *Handler) AdminUpdateAccountAccess(c *gin.Context) {
 	if tier == "" && req.IsSuperAdmin {
 		tier = admindomain.TierSuper
 	}
-	h.recordAudit(c, "admin.update_access", "admin", strconv.FormatInt(adminID, 10),
-		fmt.Sprintf("修改管理员 #%d 授权：身份 %s，角色 %d 项", adminID, admindomain.TierName(tier), len(req.Assignments)))
+	summary := fmt.Sprintf("修改管理员 #%d 授权：身份 %s，角色 %d 项", adminID, admindomain.TierName(tier), len(req.Assignments))
+	if req.AppScope != nil {
+		if len(*req.AppScope) == 0 {
+			summary += "，应用范围 不限"
+		} else {
+			summary += fmt.Sprintf("，应用范围 %v", *req.AppScope)
+		}
+	}
+	h.recordAudit(c, "admin.update_access", "admin", strconv.FormatInt(adminID, 10), summary)
 }
 
 func (h *Handler) AdminRoleCatalog(c *gin.Context) {

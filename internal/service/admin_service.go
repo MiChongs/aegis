@@ -588,6 +588,9 @@ func (s *AdminService) CreateAdmin(ctx context.Context, actor *admindomain.Acces
 	}
 	input.IsSuperAdmin = tier != admindomain.TierAdmin
 	input.IsSystemAdmin = tier == admindomain.TierSystem
+	if input.AppScope, err = s.normalizeAppScope(ctx, tier, input.AppScope); err != nil {
+		return nil, err
+	}
 	hash, err := adminHashPassword(input.Password)
 	if err != nil {
 		return nil, err
@@ -736,6 +739,12 @@ func (s *AdminService) UpdateAdminAccess(ctx context.Context, actor *admindomain
 	}
 	input.IsSuperAdmin = tier != admindomain.TierAdmin
 	input.IsSystemAdmin = tier == admindomain.TierSystem
+	scope, err := s.resolveAppScope(ctx, target.Account, tier, input.AppScope)
+	if err != nil {
+		return err
+	}
+	// 仓储整列写入：这里必须给出最终值，nil 会被写成「不限应用」
+	input.AppScope = &scope
 	assignments, err := s.normalizeAssignments(input.Assignments, input.IsSuperAdmin, true)
 	if err != nil {
 		return err

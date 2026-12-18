@@ -68,6 +68,9 @@ func (s *AdminService) customRoleAppName(appID int64) string {
 
 // accessFromProfile 由账号资料组装一次判定用的访问上下文（分配按数据权限展开）。
 func (s *AdminService) accessFromProfile(ctx context.Context, profile *admindomain.Profile) *admindomain.AccessContext {
+	if profile.Account.AppScoped() {
+		return appScopedSuperAccess(profile.Account)
+	}
 	return &admindomain.AccessContext{
 		Session: admindomain.Session{
 			AdminID:       profile.Account.ID,
@@ -78,6 +81,41 @@ func (s *AdminService) accessFromProfile(ctx context.Context, profile *admindoma
 			Tier:          admindomain.TierOf(profile.Account.IsSuperAdmin, profile.Account.IsSystemAdmin),
 		},
 		Assignments: s.resolveAssignments(ctx, profile.Account.ID, profile.Assignments),
+	}
+}
+
+// appScopedSuperAccess 限定了应用范围的超级管理员的会话。
+//
+// 超管的放行散落在各处（Authorize、应用列表、工单与组织可见范围、仪表盘……），全部是
+// `if IsSuperAdmin` 短路。在这些地方逐个补「再看一眼应用范围」会漏，于是在会话组装这一处
+// 把他换成一个普通主体：IsSuperAdmin 置假，范围内的每个应用各绑一条 super_admin 角色
+// （策略是 `*`，作用域由分配决定），下游走的就是与普通管理员完全相同的判定。
+//
+//   - 范围内的应用：全部权限点放行；个人授权里的禁止照常压过它。
+//   - 平台级请求：应用绑定的分配不匹配平台域，只剩个人授权（admin:N）能放行。
+//   - 范围外的应用：没有任何分配，应用列表也看不到。
+//
+// Tier 仍是 super：「谁能管谁」不因应用范围改变，他依旧只能由系统管理员管理。
+func appScopedSuperAccess(account admindomain.Account) *admindomain.AccessContext {
+	scope := append([]int64(nil), account.AppScope...)
+	assignments := make([]admindomain.Assignment, 0, len(scope))
+	for i := range scope {
+		appID := scope[i]
+		assignments = append(assignments, admindomain.Assignment{
+			RoleKey:   authz.RoleSuperAdmin,
+			AppID:     &appID,
+			DataScope: admindomain.DataScopeAssigned,
+		})
+	}
+	return &admindomain.AccessContext{
+		Session: admindomain.Session{
+			AdminID:     account.ID,
+			Account:     account.Account,
+			DisplayName: account.DisplayName,
+			Tier:        admindomain.TierSuper,
+			AppScope:    scope,
+		},
+		Assignments: assignments,
 	}
 }
 

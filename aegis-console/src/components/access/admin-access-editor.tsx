@@ -1,7 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, KeyRound, Lock, Plus, Save, Trash2 } from "lucide-react";
+import {
+  AppWindow,
+  Check,
+  KeyRound,
+  Lock,
+  Plus,
+  Save,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,11 +42,14 @@ type Row = { id: number; roleKey: string; appid: number | null };
 let rowSeq = 0;
 const nextId = () => ++rowSeq;
 
+type ScopeMode = "all" | "apps";
+
 /**
- * 角色授权：身份档位 + 角色分配。
+ * 角色授权：身份档位 + 角色分配 + 超级管理员的应用范围。
  *
  * 档位只有系统管理员能调（后端同样校验）；超管与系统管理员不走权限点判定，选了它们角色列表就收起。
  * 「按授权绑定」的应用级角色每行要选应用；其余数据权限的角色由角色自己决定范围，这里不选应用。
+ * 超级管理员可以限定应用范围：范围内应用拥有全部权限，平台级功能改由个人授权逐项放开。
  */
 export function AdminAccessEditor({ detail }: { detail: AdminDetail }) {
   const rolesQuery = useAccessRolesQuery();
@@ -55,6 +66,18 @@ export function AdminAccessEditor({ detail }: { detail: AdminDetail }) {
   const currentTier = tierOf(detail.account);
 
   const [tier, setTier] = useState<AdminTier>(currentTier);
+  const currentScope = useMemo(
+    () => [...(detail.account.appScope ?? [])].sort((a, b) => a - b),
+    [detail.account.appScope],
+  );
+  const [scopeMode, setScopeMode] = useState<ScopeMode>(
+    currentScope.length > 0 ? "apps" : "all",
+  );
+  const [scopeApps, setScopeApps] = useState<number[]>(currentScope);
+  const appScope =
+    tier === "super" && scopeMode === "apps"
+      ? [...scopeApps].sort((a, b) => a - b)
+      : [];
   const [rows, setRows] = useState<Row[]>(() =>
     (detail.assignments ?? []).map((a) => ({
       id: nextId(),
@@ -71,11 +94,15 @@ export function AdminAccessEditor({ detail }: { detail: AdminDetail }) {
     );
   };
   const invalid =
-    tier === "admin" &&
-    rows.some((row) => !row.roleKey || (needsApp(row.roleKey) && !row.appid));
+    (tier === "admin" &&
+      rows.some(
+        (row) => !row.roleKey || (needsApp(row.roleKey) && !row.appid),
+      )) ||
+    (tier === "super" && scopeMode === "apps" && scopeApps.length === 0);
 
   const original = JSON.stringify({
     tier: currentTier,
+    scope: currentTier === "super" ? currentScope : [],
     rows: (detail.assignments ?? [])
       .map((a) => `${a.roleKey}:${a.appid ?? 0}`)
       .sort(),
@@ -83,6 +110,7 @@ export function AdminAccessEditor({ detail }: { detail: AdminDetail }) {
   const dirty =
     JSON.stringify({
       tier,
+      scope: appScope,
       rows: rows
         .map((r) => `${r.roleKey}:${needsApp(r.roleKey) ? (r.appid ?? 0) : 0}`)
         .sort(),
@@ -93,6 +121,7 @@ export function AdminAccessEditor({ detail }: { detail: AdminDetail }) {
       await mutation.mutateAsync({
         adminId: detail.account.id,
         tier,
+        appScope,
         assignments:
           tier === "admin"
             ? rows
@@ -161,6 +190,60 @@ export function AdminAccessEditor({ detail }: { detail: AdminDetail }) {
           })}
         </div>
       </Pane>
+
+      {tier === "super" && (
+        <Pane
+          title="应用范围"
+          icon={AppWindow}
+          aside={
+            <span className="text-[11px] text-muted-foreground">
+              限定后平台级功能需在「个人授权」中逐项放开
+            </span>
+          }
+        >
+          <div className="flex flex-col gap-3 p-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  ["all", "全部应用"],
+                  ["apps", "指定应用"],
+                ] as const
+              ).map(([value, label]) => {
+                const active = scopeMode === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    disabled={!caps.canAccess}
+                    onClick={() => setScopeMode(value)}
+                    className={cn(
+                      "relative flex items-center rounded-xl border px-3.5 py-2.5 text-left text-sm font-medium transition-colors",
+                      active
+                        ? "border-primary/50 bg-primary/5 ring-1 ring-primary/30"
+                        : "hover:bg-accent/50",
+                      !caps.canAccess && "cursor-not-allowed opacity-45",
+                    )}
+                  >
+                    {label}
+                    {active && (
+                      <Check className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-primary" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {scopeMode === "apps" && (
+              <AppPicker
+                multiple
+                value={scopeApps}
+                disabled={!caps.canAccess}
+                placeholder="选择应用"
+                onChange={setScopeApps}
+              />
+            )}
+          </div>
+        </Pane>
+      )}
 
       {tier === "admin" && (
         <Pane

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"aegis/internal/authz"
@@ -59,6 +60,10 @@ func adminActionName(action AdminAction) string {
 func tierOfAccess(access *admindomain.AccessContext) string {
 	if access == nil {
 		return admindomain.TierAdmin
+	}
+	// 限定了应用范围的超管 IsSuperAdmin 为假，档位以会话里记下的 Tier 为准
+	if access.Tier != "" {
+		return access.Tier
 	}
 	return admindomain.TierOf(access.IsSuperAdmin, access.IsSystemAdmin)
 }
@@ -316,4 +321,52 @@ func (s *AdminService) PromoteSystemAdminByAccount(ctx context.Context, account 
 		return nil, err
 	}
 	return s.pg.GetAdminAccessByID(ctx, record.Account.ID)
+}
+
+// ── 超级管理员的应用范围 ──
+
+// normalizeAppScope 校验并规范化应用范围：只有超级管理员档位可以限定应用，应用必须存在，有序去重。
+// 返回空切片表示不限应用。
+func (s *AdminService) normalizeAppScope(ctx context.Context, tier string, ids []int64) ([]int64, error) {
+	out := make([]int64, 0, len(ids))
+	seen := map[int64]bool{}
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return []int64{}, nil
+	}
+	if tier != admindomain.TierSuper {
+		return nil, apperrors.New(40076, http.StatusBadRequest,
+			fmt.Sprintf("只有超级管理员可以限定应用范围，%s不支持", admindomain.TierName(tier)))
+	}
+	for _, id := range out {
+		app, err := s.pg.GetAppByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if app == nil {
+			return nil, apperrors.New(40077, http.StatusBadRequest, fmt.Sprintf("应用范围里的应用 #%d 不存在", id))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out, nil
+}
+
+// resolveAppScope 授权更新后的应用范围：未传时沿用现有范围，但档位离开超级管理员时一律清空。
+func (s *AdminService) resolveAppScope(ctx context.Context, target admindomain.Account, tier string, requested *[]int64) ([]int64, error) {
+	if tier != admindomain.TierSuper {
+		if requested != nil && len(*requested) > 0 {
+			return s.normalizeAppScope(ctx, tier, *requested)
+		}
+		return []int64{}, nil
+	}
+	if requested == nil {
+		return append([]int64{}, target.AppScope...), nil
+	}
+	return s.normalizeAppScope(ctx, tier, *requested)
 }

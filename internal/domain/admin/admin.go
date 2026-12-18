@@ -35,6 +35,9 @@ type Account struct {
 	AccountChangedAt *time.Time `json:"accountChangedAt,omitempty"`
 	// PasswordChangedAt 最近一次自助修改密码的时间。
 	PasswordChangedAt *time.Time `json:"passwordChangedAt,omitempty"`
+	// AppScope 超级管理员的应用范围：非空时只在这些应用里拥有全部权限，平台级功能按个人授权判定。
+	// 空表示不限应用。只对超级管理员档位有意义，系统管理员与普通管理员恒为空。
+	AppScope []int64 `json:"appScope"`
 	// CanChangeAccount 当前是否还能改名：本地密码账号且从未改过名。
 	// 由服务端算好下发，控制台不必自己复刻这条规则。
 	CanChangeAccount bool `json:"canChangeAccount"`
@@ -75,6 +78,11 @@ func TierOf(isSuper, isSystem bool) string {
 	default:
 		return TierAdmin
 	}
+}
+
+// AppScoped 是否为限定了应用范围的超级管理员。
+func (a Account) AppScoped() bool {
+	return a.IsSuperAdmin && !a.IsSystemAdmin && len(a.AppScope) > 0
 }
 
 // TierName 档位中文名。
@@ -146,6 +154,8 @@ type Session struct {
 	// IsSystemAdmin 与 IsSuperAdmin 一样每次请求随账号现查。
 	IsSystemAdmin bool   `json:"isSystemAdmin"`
 	Tier          string `json:"tier"`
+	// AppScope 限定了应用范围的超级管理员：会话按这些应用收窄，IsSuperAdmin 置假、Tier 仍为 super。
+	AppScope []int64 `json:"appScope,omitempty"`
 }
 
 type AccessContext struct {
@@ -233,6 +243,8 @@ type CreateInput struct {
 	// Tier 身份档位；留空时按 IsSuperAdmin 推导（兼容旧调用方）。
 	Tier          string `json:"tier,omitempty"`
 	IsSystemAdmin bool   `json:"-"`
+	// AppScope 超级管理员的应用范围，空为不限应用。
+	AppScope []int64 `json:"appScope,omitempty"`
 }
 
 type UpdateAccessInput struct {
@@ -240,6 +252,8 @@ type UpdateAccessInput struct {
 	Assignments   []AssignmentMutation `json:"assignments"`
 	Tier          string               `json:"tier,omitempty"`
 	IsSystemAdmin bool                 `json:"-"`
+	// AppScope 超级管理员的应用范围：nil 表示保持现状，空数组表示不限应用。
+	AppScope *[]int64 `json:"appScope,omitempty"`
 }
 
 type ProfileUpdate struct {

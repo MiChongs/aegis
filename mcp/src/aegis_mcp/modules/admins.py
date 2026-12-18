@@ -82,9 +82,16 @@ async def set_access(
     admin_id: AdminID,
     assignments: Assignments,
     tier: Annotated[Literal["admin", "super", "system"], Field(description="身份档位；只有系统管理员能授予或收回 super / system")] = "admin",
+    app_scope: Annotated[
+        list[Annotated[int, Field(gt=0)]] | None,
+        Field(description="超级管理员的应用范围（应用 ID 列表）：限定后只在这些应用里有全部权限，平台级功能按个人授权（admins_set_policy target=admin）逐项放开；不填保持现状，传空列表为不限应用。只对 tier=super 有效"),
+    ] = None,
 ) -> Any:
-    """整体替换一个管理员的身份档位与角色分配（立即生效）。只能管理档位低于自己的人，不能改自己。先用 admins_list 看清现状并向用户确认。"""
-    return await ADMIN_ACCESS(adminId=admin_id, body={"assignments": assignments, "tier": tier, "isSuperAdmin": tier != "admin"})
+    """整体替换一个管理员的身份档位与角色分配（立即生效），超级管理员还可限定应用范围。只能管理档位低于自己的人，不能改自己。先用 admins_list 看清现状并向用户确认。"""
+    body: dict[str, Any] = {"assignments": assignments, "tier": tier, "isSuperAdmin": tier != "admin"}
+    if app_scope is not None:
+        body["appScope"] = app_scope
+    return await ADMIN_ACCESS(adminId=admin_id, body=body)
 
 
 @server.tool(**DESTRUCTIVE("admins"))

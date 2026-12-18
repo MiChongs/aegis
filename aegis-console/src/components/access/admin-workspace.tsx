@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
+  AppWindow,
   CircleOff,
   Crown,
   KeyRound,
@@ -60,6 +61,7 @@ import {
 import { ApiError } from "@/lib/api/client";
 import {
   TIER_LABEL,
+  isAppScoped,
   tierOf,
   type AccessRole,
   type AdminListEntry,
@@ -71,6 +73,7 @@ import { cn } from "@/lib/utils";
 import { AdminIdentity, SegmentBar, TIER_TONE, TierBadge } from "./access-kit";
 import { AdminCreateDialog } from "./admin-create-dialog";
 import { AdminDetailSheet, type AdminSheetTab } from "./admin-detail-sheet";
+import { useAppOptions } from "./pickers";
 
 type Scope = "all" | AdminTier | "disabled" | "unassigned" | "online";
 
@@ -568,6 +571,10 @@ function AdminRow({
   const assignments = entry.assignments ?? [];
   const sourceKey = (account.authSource || "password").toLowerCase();
   const broken = entry.loginAvailability && !entry.loginAvailability.available;
+  const apps = useAppOptions();
+  const scopedApps = (account.appScope ?? []).map(
+    (id) => apps.find((app) => app.id === id)?.name ?? `应用 #${id}`,
+  );
 
   return (
     <div
@@ -600,7 +607,24 @@ function AdminRow({
         <TierBadge tier={tier} size="sm" />
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1 max-lg:col-span-2">
-        {tier !== "admin" ? (
+        {isAppScoped(account) ? (
+          <>
+            {scopedApps.slice(0, 3).map((name, i) => (
+              <span
+                key={`${name}-${i}`}
+                className="inline-flex h-6 max-w-full items-center gap-1 rounded-md border bg-muted/40 px-1.5 text-[11px]"
+              >
+                <AppWindow className="size-3 shrink-0 text-muted-foreground" />
+                <span className="truncate">仅限 {name}</span>
+              </span>
+            ))}
+            {scopedApps.length > 3 && (
+              <span className="text-[11px] text-muted-foreground">
+                +{scopedApps.length - 3}
+              </span>
+            )}
+          </>
+        ) : tier !== "admin" ? (
           <span className="text-xs text-muted-foreground">不受权限点约束</span>
         ) : assignments.length === 0 ? (
           <span className="text-xs text-muted-foreground">未授权</span>

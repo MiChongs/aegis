@@ -13,6 +13,10 @@ async def test_admins_and_access(backend, call):
                                    "assignments": [{"roleKey": "app_operator", "appid": 3}]}
     await call("admins_set_access", {"admin_id": 4, "assignments": []})
     assert (backend.last().method, backend.last().path, backend.last().json) == ("PUT", f"{S}/admins/4/access", {"assignments": [], "tier": "admin", "isSuperAdmin": False})
+    await call("admins_set_access", {"admin_id": 27, "assignments": [], "tier": "super", "app_scope": [10000]})
+    assert backend.last().json == {"assignments": [], "tier": "super", "isSuperAdmin": True, "appScope": [10000]}
+    await call("admins_set_access", {"admin_id": 27, "assignments": [], "tier": "super", "app_scope": []})
+    assert backend.last().json["appScope"] == []
     await call("admins_set_status", {"admin_id": 4, "status": "disabled"})
     assert backend.last().json == {"status": "disabled"}
 

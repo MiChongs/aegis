@@ -38,6 +38,25 @@ export function tierOf(
   return "admin";
 }
 
+/** 限定了应用范围的超级管理员：只在所列应用里拥有全部权限，平台级功能按个人授权判定 */
+export function isAppScoped(
+  account?: {
+    tier?: string;
+    isSuperAdmin?: boolean;
+    isSystemAdmin?: boolean;
+    appScope?: number[] | null;
+  } | null,
+): boolean {
+  return tierOf(account) === "super" && (account?.appScope?.length ?? 0) > 0;
+}
+
+/** 不受权限点约束：系统管理员与未限定应用范围的超级管理员 */
+export function isUnrestricted(
+  account?: Parameters<typeof isAppScoped>[0],
+): boolean {
+  return tierOf(account) !== "admin" && !isAppScoped(account);
+}
+
 export const TIER_RANK: Record<AdminTier, number> = {
   system: 3,
   super: 2,
@@ -195,6 +214,8 @@ export type AdminGrant = {
 export type AccessAccount = AdminAccount & {
   isSystemAdmin?: boolean;
   tier?: AdminTier;
+  /** 超级管理员的应用范围，空为不限应用 */
+  appScope?: number[] | null;
 };
 
 export type AdminListEntry = {
@@ -222,6 +243,8 @@ export type AdminDetail = {
 export type AccessUpdateInput = {
   tier: AdminTier;
   assignments: Array<{ roleKey: string; appid?: number | null }>;
+  /** 超级管理员的应用范围：不传保持现状，空数组为不限应用 */
+  appScope?: number[];
 };
 
 export type AdminCreateInput = AccessUpdateInput & {

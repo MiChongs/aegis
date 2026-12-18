@@ -39,7 +39,12 @@ import {
   useRevokeTempPermissionMutation,
 } from "@/lib/access-hooks";
 import { ApiError } from "@/lib/api/client";
-import { DATA_SCOPE_LABEL, tierOf, type AdminDetail } from "@/lib/api/access";
+import {
+  DATA_SCOPE_LABEL,
+  isUnrestricted,
+  tierOf,
+  type AdminDetail,
+} from "@/lib/api/access";
 import { formatDateTime, formatDateTimeMinute } from "@/lib/datetime";
 import { usePermissionChecker } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
@@ -229,6 +234,7 @@ function OverviewTab({
 }) {
   const account = detail.account;
   const tier = tierOf(account);
+  const unrestricted = isUnrestricted(account);
   const rolesQuery = useAccessRolesQuery();
   const roleName = (key?: string) =>
     rolesQuery.data?.find((r) => r.key === key)?.name ?? key;
@@ -246,10 +252,9 @@ function OverviewTab({
     () =>
       index.roots.map((dir) => {
         const entry = index.entries.get(dir.key)!;
-        const held =
-          tier !== "admin"
-            ? entry.leaves.length
-            : entry.leaves.filter((code) => union.has(code)).length;
+        const held = unrestricted
+          ? entry.leaves.length
+          : entry.leaves.filter((code) => union.has(code)).length;
         return {
           key: dir.key,
           name: dir.name,
@@ -258,7 +263,7 @@ function OverviewTab({
           total: entry.leaves.length,
         };
       }),
-    [index, union, tier],
+    [index, union, unrestricted],
   );
 
   return (
@@ -283,7 +288,7 @@ function OverviewTab({
         title="权限覆盖"
         aside={
           <span className="text-xs text-muted-foreground tabular-nums">
-            {tier !== "admin" ? "全部" : `${union.size} 项`}
+            {unrestricted ? "全部" : `${union.size} 项`}
           </span>
         }
       >
@@ -320,7 +325,7 @@ function OverviewTab({
         </div>
       </Pane>
 
-      {tier === "admin" && (
+      {!unrestricted && (
         <Pane
           title="生效的角色"
           aside={
@@ -394,15 +399,15 @@ function EffectiveTab({
   index: TreeIndex;
 }) {
   const apps = useAppOptions();
-  const tier = tierOf(detail.account);
+  const unrestricted = isUnrestricted(detail.account);
   const appIds = Object.keys(detail.permissions.apps);
   const [scope, setScope] = useState<string>("platform");
   const codes = useMemo(() => {
-    if (tier !== "admin" || detail.permissions.all) return new Set(index.codes);
+    if (unrestricted || detail.permissions.all) return new Set(index.codes);
     if (scope === "platform") return new Set(detail.permissions.global);
     if (scope === "any") return new Set(detail.permissions.anyApp);
     return new Set(detail.permissions.apps[scope] ?? detail.permissions.anyApp);
-  }, [scope, detail.permissions, index.codes, tier]);
+  }, [scope, detail.permissions, index.codes, unrestricted]);
   const value = useMemo<GrantState>(
     () => new Map([...codes].map((code) => [code, "allow" as const])),
     [codes],
@@ -414,7 +419,7 @@ function EffectiveTab({
     <Pane
       title="生效权限"
       aside={
-        tier === "admin" && (
+        !unrestricted && (
           <Select value={scope} onValueChange={setScope}>
             <SelectTrigger size="sm" className="h-8 w-44 text-xs">
               <SelectValue />
@@ -454,7 +459,7 @@ function TempTab({ detail, index }: { detail: AdminDetail; index: TreeIndex }) {
     can("system:temp_perm:grant") &&
     detail.capabilities.canAccess !== false &&
     !detail.capabilities.isSelf &&
-    tierOf(detail.account) === "admin";
+    !isUnrestricted(detail.account);
   const items = detail.tempPermissions.filter((item) => !item.isRevoked);
 
   const doRevoke = async (id: number) => {

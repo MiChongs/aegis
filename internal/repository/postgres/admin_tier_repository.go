@@ -39,7 +39,7 @@ func (r *Repository) PromoteSystemAdmin(ctx context.Context, adminID int64) erro
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx,
-		`UPDATE admin_accounts SET is_super_admin = TRUE, is_system_admin = TRUE, status = 'active', updated_at = NOW() WHERE id = $1`,
+		`UPDATE admin_accounts SET is_super_admin = TRUE, is_system_admin = TRUE, app_scope = '{}', status = 'active', updated_at = NOW() WHERE id = $1`,
 		adminID)
 	if err != nil {
 		return err
