@@ -18,8 +18,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { appConfig } from "@/lib/env";
 import type { CreatedMcpKey } from "@/lib/api/mcp-keys";
 
-/** MCP 服务端的安装来源：仓库里的 mcp/ 子目录（Python，uvx 直接拉起） */
-const MCP_PACKAGE = "git+https://github.com/MiChongs/aegis#subdirectory=mcp";
+/** MCP 服务端的安装命令：仓库里的 mcp/ 子目录是 Rust crate，cargo 按包名找到它并装好 aegis-mcp 可执行文件 */
+const MCP_INSTALL = "cargo install --locked --git https://github.com/MiChongs/aegis aegis-mcp";
 
 /**
  * MCP 服务端要连的地址。控制台把 /api 与 /openapi.json 反代到后端，
@@ -36,8 +36,7 @@ function snippets(secret: string) {
     {
       mcpServers: {
         aegis: {
-          command: "uvx",
-          args: ["--from", MCP_PACKAGE, "aegis-mcp"],
+          command: "aegis-mcp",
           env: { AEGIS_BASE_URL: baseUrl, AEGIS_MCP_KEY: secret }
         }
       }
@@ -49,7 +48,7 @@ function snippets(secret: string) {
     "claude mcp add aegis",
     `  -e AEGIS_BASE_URL=${baseUrl}`,
     `  -e AEGIS_MCP_KEY=${secret}`,
-    `  -- uvx --from "${MCP_PACKAGE}" aegis-mcp`
+    "  -- aegis-mcp"
   ].join(" \\\n");
   const env = [`AEGIS_BASE_URL=${baseUrl}`, `AEGIS_MCP_KEY=${secret}`].join("\n");
   return { json, claudeCode, env };
@@ -122,17 +121,20 @@ export function McpKeySecretDialog({
               </TabsList>
               <TabsContent value="json" className="space-y-2">
                 <p className="text-xs text-muted-foreground">
-                  适用于 Claude Desktop、Cursor、Cherry Studio 等读取 mcpServers 配置的客户端。需要本机已安装 uv。
+                  适用于 Claude Desktop、Cursor、Cherry Studio 等读取 mcpServers 配置的客户端。先用 Rust 工具链安装 aegis-mcp：
                 </p>
+                <CopyBlock value={MCP_INSTALL} label="安装命令" />
                 <CopyBlock value={configs.json} label="JSON 配置" />
               </TabsContent>
               <TabsContent value="claude-code" className="space-y-2">
-                <p className="text-xs text-muted-foreground">在终端执行，添加到当前项目；加 --scope user 则对所有项目生效。</p>
+                <p className="text-xs text-muted-foreground">
+                  安装 aegis-mcp 后在终端执行，添加到当前项目；加 --scope user 则对所有项目生效。
+                </p>
                 <CopyBlock value={configs.claudeCode} label="命令" />
               </TabsContent>
               <TabsContent value="env" className="space-y-2">
                 <p className="text-xs text-muted-foreground">
-                  自行部署 aegis-mcp（pip install，或 HTTP 模式 aegis-mcp --transport http）时使用。
+                  自行部署 aegis-mcp（HTTP 模式 aegis-mcp --transport http）时使用。
                 </p>
                 <CopyBlock value={configs.env} label="环境变量" />
               </TabsContent>
