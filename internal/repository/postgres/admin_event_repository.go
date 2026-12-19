@@ -309,13 +309,14 @@ SELECT COUNT(*) FROM emitted`, intentKeys, intentTypes, intervalText(olderThan),
 }
 
 // ListenAdminEvents 独占一条连接 LISTEN 事件通道，每收到一次通知调用 notify；ctx 结束或连接出错时返回。
-// 连接从池里摘出来（Hijack），不占池的名额，用完直接关掉。
+// 监听连接按池的连接参数单独建立，不占池的名额；连接常驻，所以不挂查询追踪，连接监视不会把它当作借出未还。
 func (r *Repository) ListenAdminEvents(ctx context.Context, notify func()) error {
-	pooled, err := r.pool.Acquire(ctx)
+	cfg := r.pool.Config().ConnConfig.Copy()
+	cfg.Tracer = nil
+	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	conn := pooled.Hijack()
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

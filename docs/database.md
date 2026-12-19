@@ -44,6 +44,8 @@
 `Monitor` 在每条语句开始时判断（`session.go`），留下会话状态的连接**归还时销毁**，由池补一条新连接；
 事务内的 `SET LOCAL`、`pg_advisory_xact_lock` 随事务结束失效，不算。管理端「数据库」页的「会话污染销毁」与泄漏检测里能看到次数和最近的原因。
 `cluster.WithAdvisoryLock` 用会话锁给迁移排队，用完那条连接就会被销毁，解锁语句失败也不会把锁留在池里。
+常驻的 `LISTEN` 连接用 `pgx.ConnectConfig` 按 `pool.Config().ConnConfig.Copy()` 单独建立并去掉 `Tracer`；从池里借出再 `Hijack` 的连接
+不会触发归还与销毁钩子，`Monitor` 会一直把它记成借出未还、报连接泄漏，连接表里的记录也不会删除。
 
 ### 监测的开销
 
