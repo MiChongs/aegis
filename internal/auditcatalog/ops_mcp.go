@@ -14,5 +14,7 @@ func init() {
 		Write("DELETE /api/admin/profile/mcp-keys/:keyId", "撤销 MCP 密钥", "MCP 密钥", SeverityHigh),
 		View("GET /api/admin/mcp/whoami", "MCP 查看凭证身份", ""),
 		View("GET /api/admin/mcp/endpoints", "MCP 查看接口目录", ""),
+		View("GET /api/admin/mcp/events/catalog", "MCP 查看事件目录", ""),
+		View("GET /api/admin/mcp/events", "MCP 读取事件", ""),
 	)
 }

@@ -84,6 +84,7 @@ type Handler struct {
 	cloudStorage    *service.CloudStorageService
 	authProtocol    *service.AuthProtocolService
 	dashboard       *service.DashboardService
+	adminEvents     *service.AdminEventService
 	orgApproval     *service.OrgApprovalService
 	sessionMgmt     *service.SessionMgmtService
 	storageResource *service.StorageResourceService

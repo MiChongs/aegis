@@ -2591,6 +2591,20 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/mcp/events",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/mcp/events/catalog",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/mcp/whoami",
     "permission": "",
     "appScoped": false,

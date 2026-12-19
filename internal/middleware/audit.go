@@ -49,6 +49,8 @@ var auditExcludePaths = []string{
 	"/api/admin/system/banners/active",
 	"/api/admin/system/crashlogs",
 	"/api/admin/app/workflow/engine/status",
+	// MCP 事件出口：订阅方按游标长轮询
+	"/api/admin/mcp/events",
 	"/api/system/monitor",
 	"/api/system/announcements/active",
 	"/api/public/branding",

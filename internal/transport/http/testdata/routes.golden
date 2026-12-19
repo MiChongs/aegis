@@ -475,6 +475,8 @@ GET	/api/admin/captcha/config	AdminCaptchaPublicConfig
 GET	/api/admin/dashboard	AdminDashboard
 GET	/api/admin/dashboard/attention	AdminDashboardAttention
 GET	/api/admin/mcp/endpoints	AdminMCPEndpoints
+GET	/api/admin/mcp/events	AdminMCPEvents
+GET	/api/admin/mcp/events/catalog	AdminMCPEventCatalog
 GET	/api/admin/mcp/whoami	AdminMCPWhoAmI
 GET	/api/admin/notifications	ListAdminInbox
 GET	/api/admin/notifications/unread-count	AdminInboxUnreadCount

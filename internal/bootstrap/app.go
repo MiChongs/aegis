@@ -80,6 +80,8 @@ type APIApp struct {
 	Storage *service.StorageService
 	// AccountDeletion 账号注销：后台循环执行到期的冷静期申请并发到期提醒，退出时必须 Stop
 	AccountDeletion *service.AccountDeletionService
+	// AdminEvents 管理端事件出口：后台监听新事件通知、补记未履约订单、清理过期事件，退出时必须 Stop
+	AdminEvents *service.AdminEventService
 	// UserNumbers 用户号码：后台巡检按号码规则取得、已失去资格的号码（docs/user-number.md「保留策略」），退出时必须 Stop
 	UserNumbers *service.UserNumberService
 	// EmailSync 邮件服务：后台对账不推送回执的服务商（Cloud Mail）的投递状态
@@ -802,6 +804,8 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	ticketService := service.NewTicketService(log, pg, adminService, notifyHub, storageService)
 	// 工作台「待处理」：按生效权限算可见应用，工单与反馈沿用工单的可见范围，风控复核单问风控服务
 	dashboardService.SetAttentionDeps(adminService, ticketService, riskService)
+	// 管理端事件出口：放行口径与「待处理」一致（docs/mcp-events.md）
+	adminEventService := service.NewAdminEventService(log, pg, adminService, ticketService)
 	// 撤回回复时一并删掉它生成的站内信与管理员收件箱条目
 	ticketService.SetInboxes(notificationService, adminInboxService)
 	// 反馈奖励到账 / 撤回时给用户发站内信
@@ -953,6 +957,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Audit:           auditService,
 		Monitor:         monitorService,
 		Dashboard:       dashboardService,
+		AdminEvents:     adminEventService,
 		Report:          reportService,
 		DeviceMarketing: deviceMarketingService,
 		MemoryManager:   memoryManager,
@@ -1040,6 +1045,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		CloudStorage:       cloudStorageService,
 		Storage:            storageService,
 		AccountDeletion:    accountDeletionService,
+		AdminEvents:        adminEventService,
 		UserNumbers:        userNumberService,
 		EmailSync:          emailService,
 		Suspension:         suspensionService,
@@ -1105,6 +1111,9 @@ func (a *APIApp) Start(ctx context.Context) error {
 	}
 	if a.AccountDeletion != nil {
 		a.AccountDeletion.Start(ctx)
+	}
+	if a.AdminEvents != nil {
+		a.AdminEvents.Start(ctx)
 	}
 	if a.UserNumbers != nil {
 		a.UserNumbers.Start(ctx)
@@ -1219,6 +1228,9 @@ func (a *APIApp) close(ctx context.Context) {
 	}
 	if a.AccountDeletion != nil {
 		a.AccountDeletion.Stop()
+	}
+	if a.AdminEvents != nil {
+		a.AdminEvents.Stop()
 	}
 	if a.UserNumbers != nil {
 		a.UserNumbers.Stop()

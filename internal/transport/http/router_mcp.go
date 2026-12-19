@@ -20,6 +20,9 @@ func registerMCPRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 	mcp.Use(middleware.AuditMiddleware(auditService))
 	{
 		mcp.GET("/whoami", h.AdminMCPWhoAmI)
+		// 事件出口：目录与按游标取事件（长轮询），见 docs/mcp-events.md
+		mcp.GET("/events/catalog", h.AdminMCPEventCatalog)
+		mcp.GET("/events", h.AdminMCPEvents)
 		// 目录要读路由表，路由表在 NewRouter 返回前才完整 —— 闭包在请求时才读，此时早已注册完毕
 		mcp.GET("/endpoints", h.mcpEndpointsHandler(router))
 	}

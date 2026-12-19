@@ -129,6 +129,7 @@ type RouterDeps struct {
 	Audit           *service.AuditService
 	Monitor         *service.MonitorService
 	Dashboard       *service.DashboardService
+	AdminEvents     *service.AdminEventService
 	Report          *service.ReportService
 	DeviceMarketing *service.DeviceMarketingService
 	MemoryManager   *service.MemoryManager
@@ -231,6 +232,7 @@ func (d RouterDeps) newHandler() *Handler {
 		cloudStorage:       d.CloudStorage,
 		authProtocol:       d.AuthProtocol,
 		dashboard:          d.Dashboard,
+		adminEvents:        d.AdminEvents,
 		orgApproval:        d.OrgApproval,
 		sessionMgmt:        d.SessionMgmt,
 		storageResource:    d.StorageResource,
