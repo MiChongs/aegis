@@ -1,6 +1,6 @@
 # MCP 密钥与 MCP 服务
 
-管理员给 AI 助手签发长期凭证（MCP 密钥），助手经 [aegis-mcp](../mcp/README.md)（Python MCP 服务）
+管理员给 AI 助手签发长期凭证（MCP 密钥），助手经 [aegis-mcp](../mcp/README.md)（Rust MCP 服务，基于官方 SDK [rmcp](https://github.com/modelcontextprotocol/rust-sdk)）
 以该管理员的身份调用管理端接口。
 
 ## 判定：两层交集，每次请求现查
@@ -68,6 +68,8 @@ MCP 服务自述（AdminAuth，密钥与会话都能调）：
 |---|---|---|
 | GET | `/api/admin/mcp/whoami` | 管理员、密钥范围、收窄后的生效权限、可访问的应用 |
 | GET | `/api/admin/mcp/endpoints` | 管理端接口目录（`q` / `group` / `method` / `allowed=1` / `limit`），逐条给出 `allowed` 与 `reason` |
+| GET | `/api/admin/mcp/events/catalog` | 当前凭证能订阅的事件类型（MCP Events，见 [mcp-events.md](mcp-events.md)） |
+| GET | `/api/admin/mcp/events` | 按游标取事件，可长轮询（`types` / `app` / `cursor` / `since` / `limit` / `wait`） |
 
 目录的 `allowed` 是按同一套规则的**预判**，超管专属与 service 层细粒度判定看不到，以实际调用为准。
 
@@ -97,11 +99,14 @@ MCP 服务自述（AdminAuth，密钥与会话都能调）：
 | `internal/middleware/admin_mcp_key.go` | 分流、AdminAuth 白名单、路由级约束 |
 | `internal/transport/http/admin_mcp_key_handlers.go`、`router_mcp.go` | 管理接口与自述接口 |
 | `aegis-console/src/components/profile/*mcp-key*` | 控制台「个人资料 → MCP 密钥」 |
-| `mcp/` | Python MCP 服务：FastMCP 4（mcp SDK 2.3），`core/` 内核 + `modules/` 26 个领域模块、448 个工具，清单见 `mcp/TOOLS.md` |
+| `internal/authz/testdata/route_permissions.json` | 当前规则表对全部管理端路由的判定快照，MCP 约定测试据此核对只读工具 |
+| `migrations/postgres/000210_admin_events.*`、`internal/service/admin_event_*.go` | 事件出口（[mcp-events.md](mcp-events.md)） |
+| `mcp/` | Rust MCP 服务：rmcp（官方 SDK），`src/` 内核（客户端、调用范围、Route 接口声明、参数类型与读写类别、检索模式）+ `src/modules/` 31 个领域模块 + `src/events/` MCP Events 扩展，工具清单见 `mcp/TOOLS.md` |
 
 ## 测法
 
-- 单元：`go test ./internal/middleware/ -run MCP`、`go test ./internal/service/ -run MCP`；`cd mcp && .venv/bin/python -m pytest`（267 个，含对 routes.golden 与 route_permissions.json 的约束检查）。
+- 单元：`go test ./internal/middleware/ -run MCP`、`go test ./internal/service/ -run MCP`；`cd mcp && cargo test`（各模块按模拟后端断言发出的请求，约定测试核对 routes.golden 与 route_permissions.json，TOOLS.md 与代码一致）。
+- 事件出口：见 [mcp-events.md](mcp-events.md#测法)。
 - 端到端（2026-10-28 跑通）：本地 compose 起 postgres / redis / nats，`aegis-server migrate` 后以 `HTTP_PORT=8099` 启动；
   用 `ADMIN_BOOTSTRAP_*` 登录拿会话令牌，签发一把只读限定应用的密钥与一把 `*` 可写密钥，
   逐项验证 40160–40167 的触发；再用 `mcp.Client(StdioServerParameters(command="aegis-mcp", env=...))`

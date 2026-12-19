@@ -1,6 +1,6 @@
 # aegis-mcp 工具清单
 
-> 由 `scripts/gen_tools_doc.py` 生成，勿手改。
+> 由 `tests/tools_doc.rs` 生成，勿手改：`AEGIS_UPDATE_TOOLS_DOC=1 cargo test --test tools_doc`。
 
 共 656 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
 

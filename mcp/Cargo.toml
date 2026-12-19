@@ -1,0 +1,58 @@
+[package]
+name = "aegis-mcp"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Aegis 管理端 MCP 服务：让 AI 助手凭 MCP 密钥查询与管理 Aegis，并订阅待处理事件"
+license = "MIT"
+publish = false
+
+[lib]
+name = "aegis_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aegis-mcp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+base64 = "0.23.1"
+bm25 = "2.3.2"
+chrono = { version = "0.4.46", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+futures = "0.3.34"
+hex = "0.4.3"
+hmac = "0.13.0"
+http = "1.6.0"
+inventory = "0.3.27"
+ipnet = "2.12.3"
+jsonschema = "0.66.1"
+percent-encoding = "2.3.2"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "http2", "query"] }
+rmcp = { version = "3.16.0", features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server"] }
+rust_decimal = { version = "1.43.0", features = ["serde-str"] }
+schemars = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-util = "0.7.20"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+url = "2.5.9"
+uuid = { version = "1.26.1", features = ["v4"] }
+
+[dev-dependencies]
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+rmcp = { version = "3.16.0", features = ["client", "transport-streamable-http-client-reqwest"] }
+syn = { version = "3.0.10", features = ["full", "visit"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

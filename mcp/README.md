@@ -1,20 +1,30 @@
 # aegis-mcp
 
-Aegis 管理端的 MCP 服务（Python，基于 [FastMCP](https://gofastmcp.com) 4）。AI 助手（Claude Desktop、Claude Code、Cursor 等）凭 **MCP 密钥**
-以签发它的管理员身份查询与管理 Aegis：应用、用户、会员、积分、工单、内容、审计……
+Aegis 管理端的 MCP 服务（Rust，基于官方 SDK [rmcp](https://github.com/modelcontextprotocol/rust-sdk)）。AI 助手（Claude Desktop、Claude Code、Cursor 等）凭 **MCP 密钥**
+以签发它的管理员身份查询与管理 Aegis：应用、用户、会员、积分、工单、内容、审计……并通过 [MCP Events](https://github.com/modelcontextprotocol/ext-events)
+订阅「新出现的待办」（新工单、退款失败、兑换待发放……）。
 
-后端的密钥模型与判定规则见 [docs/mcp.md](../docs/mcp.md)。
+后端的密钥模型与判定规则见 [docs/mcp.md](../docs/mcp.md)，事件出口见 [docs/mcp-events.md](../docs/mcp-events.md)。
 
 ## 1. 签发密钥
 
 控制台 → 个人资料 → **MCP 密钥** → 签发密钥。默认只读、全部查看权限、90 天有效。
-明文只显示一次，签发弹窗里同时给出照抄即可用的客户端配置。
+明文只显示一次，签发弹窗里同时给出安装命令与照抄即可用的客户端配置。
 
 密钥能做的 = 你此刻的权限 ∩ 密钥范围（权限点、应用、只读、来源 IP、每分钟次数）。
 
-## 2. 接入客户端
+## 2. 安装
 
-需要 [uv](https://docs.astral.sh/uv/)。
+需要 Rust 工具链（[rustup](https://rustup.rs)，1.95 及以上）：
+
+```bash
+cargo install --locked --git https://github.com/MiChongs/aegis aegis-mcp
+```
+
+可执行文件装在 `~/.cargo/bin/aegis-mcp`。仓库是私有的时，先让 git 能拉取（`CARGO_NET_GIT_FETCH_WITH_CLI=true` 走本机 git 凭证）；
+用本地代码时改为 `cargo install --locked --path /path/to/aegis/mcp`。
+
+## 3. 接入客户端
 
 **JSON 配置**（Claude Desktop、Cursor、Cherry Studio 等）：
 
@@ -22,8 +32,7 @@ Aegis 管理端的 MCP 服务（Python，基于 [FastMCP](https://gofastmcp.com)
 {
   "mcpServers": {
     "aegis": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/MiChongs/aegis#subdirectory=mcp", "aegis-mcp"],
+      "command": "aegis-mcp",
       "env": {
         "AEGIS_BASE_URL": "https://aegis.example.com",
         "AEGIS_MCP_KEY": "aegis_mcp_..."
@@ -33,34 +42,35 @@ Aegis 管理端的 MCP 服务（Python，基于 [FastMCP](https://gofastmcp.com)
 }
 ```
 
-仓库是私有的、或想用本地代码时，把 `--from` 换成本地路径：`"args": ["--from", "/path/to/aegis/mcp", "aegis-mcp"]`。
+`aegis-mcp` 不在 PATH 里时，`command` 写完整路径。
 
 **Claude Code**：
 
 ```bash
-claude mcp add aegis -e AEGIS_BASE_URL=https://aegis.example.com -e AEGIS_MCP_KEY=aegis_mcp_... -- uvx --from "git+https://github.com/MiChongs/aegis#subdirectory=mcp" aegis-mcp
+claude mcp add aegis -e AEGIS_BASE_URL=https://aegis.example.com -e AEGIS_MCP_KEY=aegis_mcp_... -- aegis-mcp
 ```
 
 `AEGIS_BASE_URL` 填后端地址或控制台地址都可以（控制台会把 `/api` 与 `/openapi.json` 反代到后端）。
 
-## 3. HTTP 模式（团队共用一个服务）
+## 4. HTTP 模式（团队共用一个服务）
 
 ```bash
-AEGIS_BASE_URL=https://aegis.example.com aegis-mcp --transport http --host 0.0.0.0 --port 8765
+AEGIS_BASE_URL=https://aegis.example.com aegis-mcp --transport http --host 0.0.0.0 --port 8765 --allowed-hosts mcp.example.com
 ```
 
-每个客户端在请求头里带自己的密钥：`Authorization: Bearer aegis_mcp_...`（也认 `X-Aegis-MCP-Key`）。
+Streamable HTTP，路径默认 `/mcp`（`--path` 改）。每个客户端在请求头里带自己的密钥：`Authorization: Bearer aegis_mcp_...`（也认 `X-Aegis-MCP-Key`）。
 设置了 `AEGIS_MCP_KEY` 时它是没带请求头的客户端的缺省密钥，对外暴露时不要设。
-服务本身不做 TLS，放在反向代理后面。也支持 `--transport sse`。
+服务只认 `--allowed-hosts` 里的 Host 请求头（默认只认本机名与监听地址，防 DNS 重绑定）；服务本身不做 TLS，放在反向代理后面。
 
-## 4. 命令行开关
+## 5. 命令行开关
 
 | 开关 | 作用 |
 |---|---|
 | `--read-only` | 只暴露只读工具（与密钥是否只读无关，双保险） |
 | `--modules users,vip,lottery` | 只挂载这些模块（通用层恒挂载）；`--exclude-modules` 反之 |
-| `--tool-search` | 只下发 `search_tools` / `run_tool` 与通用层，其余五百多个工具按需检索（BM25）后调用。客户端有工具数量上限或上下文紧张时用 |
+| `--tool-search` | 只下发 `search_tools` / `run_tool` 与通用层，其余六百多个工具按需检索（BM25）后调用。客户端有工具数量上限或上下文紧张时用 |
 | `--list-modules` | 列出可用模块 |
+| `--base-url` | 覆盖 `AEGIS_BASE_URL` |
 
 ## 环境变量
 
@@ -71,10 +81,15 @@ AEGIS_BASE_URL=https://aegis.example.com aegis-mcp --transport http --host 0.0.0
 | `AEGIS_TIMEOUT` | 单次请求超时秒数，默认 30 |
 | `AEGIS_MAX_RESULT_CHARS` | 单个工具结果的最大字符数，超出截断，默认 60000 |
 | `AEGIS_VERIFY_TLS` | 设为 `0` 跳过证书校验（仅自签名测试环境） |
+| `AEGIS_EVENTS_POLL_SECONDS` | 推荐给轮询客户端的间隔，默认 15 |
+| `AEGIS_EVENTS_WEBHOOK_TTL_MAX_SECONDS` | Webhook 订阅最长有效期，默认 86400 |
+| `AEGIS_EVENTS_WEBHOOK_ALLOW_PRIVATE` | 设为 `1` 允许投递到内网地址与 http 地址（仅自建测试环境） |
+| `AEGIS_EVENTS_WEBHOOK_ALLOWLIST` | 逗号分隔的回调地址前缀，免握手校验（运维预先登记过的接收端） |
+| `AEGIS_MCP_LOG` | 日志级别（写到 stderr），默认 `warn`，如 `info`、`aegis_mcp=debug` |
 
 ## 工具
 
-共 615 个，按领域分 30 个模块，工具名前缀即模块：完整清单见 [TOOLS.md](TOOLS.md)（脚本生成）。
+共 656 个，按领域分 30 个模块加通用层，工具名前缀即模块：完整清单见 [TOOLS.md](TOOLS.md)（测试生成）。
 
 | 模块 | 覆盖 |
 |---|---|
@@ -95,28 +110,51 @@ AEGIS_BASE_URL=https://aegis.example.com aegis-mcp --transport http --host 0.0.0
 | `egress_` | 出海网关（限超管）：总览、运行态（线路 TCP / UDP 健康）、画布按名字编辑（规则链增改移删、命中去向、网关设置、线路、mihomo 节点 / 策略组 / 订阅 / 分流 / 核心、连线）、校验、路由解释、TCP / UDP 自测、探测、导入 Clash / mihomo 配置与分享链接、导出 YAML、应用、版本与回滚；mihomo 核心状态、策略组测速与切换、订阅与规则集更新、连接、日志、DNS、安装与启停。编辑只改草稿，`egress_apply` 才生效 |
 | `content_` / `tickets_` / `releases_` / `reports_` / `admins_` | 公告、Banner、站内信（发送、按已读 / 用户 / 任务筛选、清理）、站内信群发任务（全站或按会员 / 注册 / 活跃 / 等级 / 平台筛选、人数预览、定时、取消、撤回）、平台公告；工单与配置；发布中心（灰度、定向、命中模拟）；报表中心；管理员、角色、授权策略与判定解释、临时权限、委托、会话、在线 |
 
-工具都带 MCP 注解：只读工具 `read_only_hint`，不可逆或影响面大的写工具 `destructive_hint`，客户端据此要求确认。
+工具都带 MCP 注解：只读工具 `readOnlyHint`，不可逆或影响面大的写工具 `destructiveHint`，客户端据此要求确认。
 后端「整体覆盖」的保存接口（设备数策略、折算策略、抽奖活动、发放规则、签到策略……）在工具里一律先读后合并，只传要改的字段即可。
+参数在调用前按工具的 input schema 校验，不合法时直接返回说明。
 所有调用记入 Aegis 审计日志，会话列为 `mcp:<密钥前缀>`，可用 `audit_logs(session_id=...)` 回查。
+
+## 事件（MCP Events）
+
+服务声明 `io.modelcontextprotocol/events` 扩展，事件类型来自后端 `/api/admin/mcp/events/catalog`，只列出这把密钥有处理权限的类型。
+每个订阅可用 `app`（appKey 或数字应用 ID）限定到一个应用。
+
+| 方式 | 方法 | 说明 |
+|---|---|---|
+| 轮询 | `events/poll` | 带上次的 `cursor` 取新事件；`cursor` 为 null 时返回当前位置，`maxAgeMs` 限定续读时回放的最早时间 |
+| 推送流 | `events/stream` | 在请求的响应流里持续推送 `notifications/events/event`，空闲时发心跳；断开即结束 |
+| Webhook | `events/subscribe` / `events/unsubscribe` | 服务端代为轮询并投递到 `https` 回调地址：Standard Webhooks 签名（`whsec_` 秘钥）、首次订阅握手校验、只投递公网地址、退避重试、持续失败挂起，订阅按 TTL 续期 |
+
+游标来自后端的事件位置，续读不漏不重；位置已被清理（事件保留 7 天）时结果标记 `truncated`。
+推送流与 Webhook 的投递都按订阅时的密钥判定权限，密钥失效或权限被收回时订阅以 `notifications/events/terminated` 结束。
 
 ## 开发
 
 ```
-src/aegis_mcp/
-  core/        配置、HTTP 客户端、运行时（按请求解析密钥）、Route 接口声明、参数类型与 READ/WRITE/DESTRUCTIVE
-  modules/     每个领域一个文件：NAMESPACE + server（FastMCP 子服务），自动发现挂载
-  server.py    组装：中间件（错误、耗时、调用日志、结果截断）、挂载、只读过滤、检索模式
+src/
+  config.rs    环境变量与校验
+  client.rs    HTTP 客户端：带密钥请求、拆信封、错误码说明、按密钥缓存
+  scope.rs     按调用解析密钥（请求头优先，其次环境变量）
+  route.rs     routes! 宏：接口声明（模板与后端路由表一字不差）与调用
+  toolkit.rs   结果类型、读写类别 kind::read() / write() / write_idempotent() / destructive()、常用参数类型与辅助宏
+  server.rs    组装：模块挂载、注解、只读过滤、参数校验、结果截断、检索模式
+  search.rs    search_tools / run_tool
+  events/      MCP Events 扩展：目录、轮询、推送流、Webhook
+  modules/     每个领域一个文件：#[tool_router] 工具集，在 modules/mod.rs 登记
+tests/
+  common/      模拟后端（记录请求）与客户端夹具
+  <模块>.rs    按模拟后端断言发出的请求
 ```
 
-新增工具：在对应模块顶部用 `GET("/api/admin/...")` 等声明接口（模板与后端路由表一字不差），
-`@server.tool(**READ("模块名"))` 写工具函数，再在 `tests/test_<模块>.py` 里用 `backend` / `call` 夹具断言发出的请求。
+新增工具：在模块里用 `routes! { NAME = GET "/api/admin/..."; }` 声明接口，
+写 `#[tool(meta = kind::read())]` 的方法（文档注释即工具说明），再在 `tests/<模块>.rs` 里断言发出的请求。
 
 ```bash
-uv venv && uv pip install -e ".[dev]"
-.venv/bin/python -m pytest
-.venv/bin/python scripts/gen_tools_doc.py > TOOLS.md   # 增删工具后
+cargo test
+AEGIS_UPDATE_TOOLS_DOC=1 cargo test --test tools_doc   # 增删或改名工具后重新生成 TOOLS.md
 ```
 
-约束测试（`tests/test_conventions.py`）检查：每个声明的接口都存在于后端 `routes.golden`；读写标签与注解一致；
-只读工具引用的接口必须是 GET 或权限点为 `*:read` 的 POST 查询；中文说明；参数 snake_case；只读模式与检索模式。
-对真实后端的端到端测法见 [docs/mcp.md](../docs/mcp.md#测法)。
+约定测试（`tests/conventions.rs`）检查：每个声明的接口都存在于后端 `routes.golden`；读写类别与注解一致；
+只读工具引用的接口必须是 GET 或权限点为 `*:read` 的 POST 查询（依据 `internal/authz/testdata/route_permissions.json`）；中文说明；参数 snake_case；只读模式与检索模式。
+不在 Aegis 仓库里运行时，用 `AEGIS_REPO_ROOT` 指向仓库根目录。对真实后端的端到端测法见 [docs/mcp.md](../docs/mcp.md#测法)。
