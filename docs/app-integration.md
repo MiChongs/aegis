@@ -68,7 +68,7 @@ val profile = client.me.profile()
 | `POST` | `/auth/oauth/link/bind` | 登录已有账号后凭 `oauthLink` 凭证绑定（Bearer） |
 | `POST` | `/auth/oauth/bind/url` | 取第三方账号绑定授权地址（Bearer） |
 | `POST` | `/auth/oauth/bind/token` | 用原生 SDK 拿到的 `accessToken` 绑定（Bearer） |
-| `GET` `DELETE` | `/auth/oauth/bindings[/{provider}]` | 查询 / 解绑第三方账号（Bearer） |
+| `GET` `DELETE` | `/auth/oauth/bindings[/{provider}]` | 查询 / 解绑第三方账号（Bearer；开了两步验证时解绑带 `code` 或 `recoveryCode`） |
 | `POST` | `/auth/email/code`、`/auth/email/verify` | 邮箱验证码。位数、有效期、重发冷却（42961）、按邮箱 / IP 的频次上限（42962 / 42963）、错误次数（42964）由应用的邮件策略决定；`expireMinutes` 只能比策略里的短 |
 | `POST` | `/auth/password/recovery/start`、`/status`、`/send`、`/verify`、`/complete` | 找回密码（见 1.10） |
 | `POST` | `/me/password/recovery` | 已登录时找回密码，后续步骤同上（Bearer，见 1.10） |
@@ -89,9 +89,9 @@ val profile = client.me.profile()
 | `GET` `POST` | `/me/avatar/history`、`/me/avatar/restore` | 头像历史与恢复上一张 |
 | `GET` `PUT` | `/me/settings` | 用户设置 |
 | `GET` | `/me/security` | 账户安全概览 |
-| `POST` | `/me/2fa/totp/{enroll,enable,disable}` | TOTP 绑定 / 启用 / 关闭 |
+| `POST` | `/me/2fa/totp/{enroll,enable,disable,reset}` | TOTP 绑定 / 启用 / 关闭 / 重新绑定（见 [security-factors.md](security-factors.md)） |
 | `GET` `POST` | `/me/2fa/recovery-codes[/regenerate]` | 恢复码 |
-| `GET` `POST` `DELETE` | `/me/passkeys[/options\|/{credentialId}]` | Passkey 管理 |
+| `GET` `POST` `DELETE` | `/me/passkeys[/options\|/{credentialId}]` | Passkey 管理（开了两步验证时删除带 `code` 或 `recoveryCode`） |
 | `GET` `DELETE` `POST` | `/me/sessions[/{tokenHash}\|/revoke-all]` | 会话管理 |
 | `GET` | `/me/audits/login`、`/me/audits/sessions` | 我的登录 / 会话记录 |
 
@@ -614,7 +614,8 @@ POST /api/v1/apps/{appKey}/auth/login
 - 浏览器跳转：`POST /auth/oauth/bind/url` 取授权地址。
 - 同一渠道一个账号只能绑一个第三方账号（`40953`），一个第三方账号只能绑一个账号（`40950`）。
 - `GET /auth/oauth/bindings` 列出已绑定的账号，`DELETE /auth/oauth/bindings/{provider}` 解绑；
-  没有密码的账号解绑最后一个第三方账号会被拒（`40094`）。
+  没有密码的账号解绑最后一个第三方账号会被拒（`40094`）；账号开启了两步验证时请求体带 `code` 或 `recoveryCode`
+  （缺了 `40059`），规则见 [security-factors.md](security-factors.md)。
 
 可用渠道读 `/config` 的 `auth.oauthProviders`；应用没启用 `oauth` 登录方式时
 该数组为空。**不要在客户端硬编码渠道列表**，否则管理员改配置就得发版。

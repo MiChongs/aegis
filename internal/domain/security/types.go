@@ -48,6 +48,8 @@ type TOTPEnrollment struct {
 	Issuer          string    `json:"issuer"`
 	AccountName     string    `json:"accountName"`
 	ExpiresAt       time.Time `json:"expiresAt"`
+	// Replace 为 true 表示这是重新绑定：完成后替换现有密钥并重新签发恢复码
+	Replace bool `json:"replace,omitempty"`
 }
 
 type RecoveryCodeRecord struct {
@@ -145,6 +147,7 @@ type TOTPEnrollmentState struct {
 	Issuer       string    `json:"issuer"`
 	AccountName  string    `json:"accountName"`
 	ExpiresAt    time.Time `json:"expiresAt"`
+	Replace      bool      `json:"replace,omitempty"`
 }
 
 type PasskeyRegistrationState struct {

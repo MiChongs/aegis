@@ -172,6 +172,8 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayAuthed.POST("/me/2fa/totp/enroll", h.BeginTOTPEnrollment)
 		appGatewayAuthed.POST("/me/2fa/totp/enable", h.EnableTOTP)
 		appGatewayAuthed.POST("/me/2fa/totp/disable", h.DisableTOTP)
+		// 重新绑定：凭当前动态码或恢复码发起替换用的绑定，随后照常 /me/2fa/totp/enable
+		appGatewayAuthed.POST("/me/2fa/totp/reset", h.ResetTOTP)
 		appGatewayAuthed.GET("/me/2fa/recovery-codes", h.ListRecoveryCodes)
 		appGatewayAuthed.POST("/me/2fa/recovery-codes", h.GenerateRecoveryCodes)
 		appGatewayAuthed.POST("/me/2fa/recovery-codes/regenerate", h.RegenerateRecoveryCodes)

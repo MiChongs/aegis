@@ -1,4 +1,4 @@
-//! 应用用户：检索与详情、资料与启停、删除、密码与头像、会话、封禁、OAuth2 授权、登录绑定、账号注销、登录设备数、用户云存储。
+//! 应用用户：检索与详情、资料与启停、删除、密码与头像、会话、封禁、OAuth2 授权、登录绑定、安全要素、账号注销、登录设备数、用户云存储。
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
@@ -42,6 +42,14 @@ routes! {
     OAUTH2_GRANTS_REVOKE = DELETE "/api/admin/apps/:appkey/users/:userId/oauth2-grants";
     LOGIN_BASELINE = GET "/api/admin/apps/:appkey/login-baseline/:userid";
     LOGIN_BASELINE_RESET = DELETE "/api/admin/apps/:appkey/login-baseline/:userid";
+
+    // ── 安全要素 ──
+    SECURITY = GET "/api/admin/apps/:appkey/users/:userId/security";
+    SECURITY_TOTP_DISABLE = POST "/api/admin/apps/:appkey/users/:userId/security/totp/disable";
+    SECURITY_RECOVERY_REVOKE = POST "/api/admin/apps/:appkey/users/:userId/security/recovery-codes/revoke";
+    SECURITY_PASSKEY_REVOKE = POST "/api/admin/apps/:appkey/users/:userId/security/passkeys/:passkeyId/revoke";
+    SECURITY_OAUTH_REVOKE = POST "/api/admin/apps/:appkey/users/:userId/security/oauth-bindings/:provider/revoke";
+    SECURITY_RESET = POST "/api/admin/apps/:appkey/users/:userId/security/reset";
 
     // ── 账号注销 ──
     DELETION_CATALOG = GET "/api/admin/apps/:appkey/account-deletion/catalog";
@@ -208,6 +216,7 @@ pub type DeleteParams = UserParams;
 pub type RemoveAvatarParams = UserParams;
 pub type SessionsParams = UserParams;
 pub type Oauth2GrantsParams = UserParams;
+pub type SecurityParams = UserParams;
 pub type LoginBaselineParams = UserParams;
 pub type ResetLoginBaselineParams = UserParams;
 pub type UserDeletionParams = UserParams;
@@ -442,6 +451,56 @@ pub struct RevokeOauth2GrantsParams {
     /// 只撤销对这个客户端的授权；留空撤销全部
     #[serde(default)]
     pub client_id: String,
+}
+
+// ═══════════════════════ 安全要素 ═══════════════════════
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RevokeSecurityFactorParams {
+    pub app: AppRef,
+    pub user_id: UserId,
+    /// 要解除的要素：totp 关闭两步验证（恢复码一并作废）、recovery_codes 作废恢复码、passkey 删除一个 Passkey（需 passkey_id）、oauth_binding 解绑一个第三方登录（需 provider）
+    #[schemars(extend("enum" = ["totp", "recovery_codes", "passkey", "oauth_binding"]))]
+    pub factor: String,
+    /// Passkey 记录 id（users_security 返回的 passkeys.items[].id），factor=passkey 时必填
+    #[serde(default)]
+    pub passkey_id: Option<i64>,
+    /// 第三方登录渠道（users_security 返回的 oauthBindings[].provider），factor=oauth_binding 时必填
+    #[serde(default)]
+    pub provider: String,
+    /// 仅 oauth_binding：允许解除没有密码的账号的最后一个登录方式
+    #[serde(default)]
+    pub force: bool,
+    /// 原因，写进给用户的站内信（最多 200 字）
+    #[serde(default)]
+    pub reason: String,
+    /// 同时下线该用户的全部会话
+    #[serde(default)]
+    pub revoke_sessions: bool,
+    /// 是否给用户发站内信，默认发
+    #[serde(default)]
+    pub notify: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ResetSecurityParams {
+    pub app: AppRef,
+    pub user_id: UserId,
+    /// 要清除的要素（可多选）：totp 两步验证（含恢复码）、recovery_codes 恢复码、passkeys 全部 Passkey、oauth_bindings 全部第三方登录
+    #[schemars(length(min = 1), extend("items" = {"type": "string", "enum": ["totp", "recovery_codes", "passkeys", "oauth_bindings"]}))]
+    pub factors: Vec<String>,
+    /// 包含 oauth_bindings 且账号没有密码时必须为 true（否则用户将无法登录，服务端拒绝且不改动任何一项）
+    #[serde(default)]
+    pub force: bool,
+    /// 原因，写进给用户的站内信（最多 200 字）
+    #[serde(default)]
+    pub reason: String,
+    /// 同时下线该用户的全部会话
+    #[serde(default)]
+    pub revoke_sessions: bool,
+    /// 是否给用户发站内信，默认发
+    #[serde(default)]
+    pub notify: Option<bool>,
 }
 
 // ═══════════════════════ 账号注销 ═══════════════════════
@@ -1158,6 +1217,66 @@ impl AegisServer {
     #[tool(meta = kind::destructive())]
     async fn users_reset_login_baseline(&self, Parameters(p): Parameters<ResetLoginBaselineParams>) -> ToolResult {
         Ok(Reply(LOGIN_BASELINE_RESET.at(path! {"appkey" => p.app, "userid" => p.user_id}).await?))
+    }
+
+    // ═══════════════════════ 安全要素 ═══════════════════════
+
+    /// 用户的全部安全要素：密码、两步验证、恢复码（数量与提示位）、Passkey 列表、第三方登录绑定与认证模块运行态。
+    #[tool(meta = kind::read())]
+    async fn users_security(&self, Parameters(p): Parameters<SecurityParams>) -> ToolResult {
+        Ok(Reply(SECURITY.at(path! {"appkey" => p.app, "userId" => p.user_id}).await?))
+    }
+
+    /// 解除用户的一项安全要素（例如用户丢失手机时关闭两步验证、删除某个 Passkey）。默认给用户发站内信；不可恢复，用户需自行重新绑定。
+    #[tool(meta = kind::destructive())]
+    async fn users_revoke_security_factor(&self, Parameters(p): Parameters<RevokeSecurityFactorParams>) -> ToolResult {
+        let factor = p.factor.trim();
+        let payload = body! {
+            "reason" => non_empty(&p.reason),
+            "revokeSessions" => p.revoke_sessions.then_some(true),
+            "notify" => p.notify,
+            "force" => (factor == "oauth_binding" && p.force).then_some(true),
+        };
+        let request = match factor {
+            "totp" => SECURITY_TOTP_DISABLE.at(path! {"appkey" => p.app, "userId" => p.user_id}),
+            "recovery_codes" => SECURITY_RECOVERY_REVOKE.at(path! {"appkey" => p.app, "userId" => p.user_id}),
+            "passkey" => {
+                let Some(passkey_id) = p.passkey_id.filter(|id| *id > 0) else {
+                    fail!("factor=passkey 时需要 passkey_id");
+                };
+                SECURITY_PASSKEY_REVOKE.at(path! {"appkey" => p.app, "userId" => p.user_id, "passkeyId" => passkey_id})
+            }
+            "oauth_binding" => {
+                let Some(provider) = non_empty(&p.provider) else {
+                    fail!("factor=oauth_binding 时需要 provider");
+                };
+                SECURITY_OAUTH_REVOKE.at(path! {"appkey" => p.app, "userId" => p.user_id, "provider" => provider})
+            }
+            other => fail!("不支持的 factor：{other}"),
+        };
+        Ok(Reply(request.body(payload).await?))
+    }
+
+    /// 一次重置用户的多项安全要素（用户丢失全部设备时用）。先校验再改动：没有密码的账号解除全部第三方登录需 force=true。默认给用户发站内信。
+    #[tool(meta = kind::destructive())]
+    async fn users_reset_security(&self, Parameters(p): Parameters<ResetSecurityParams>) -> ToolResult {
+        let factors: Vec<String> =
+            p.factors.iter().map(|item| item.trim().to_owned()).filter(|item| !item.is_empty()).collect();
+        if factors.is_empty() {
+            fail!("factors 至少选一项");
+        }
+        Ok(Reply(
+            SECURITY_RESET
+                .at(path! {"appkey" => p.app, "userId" => p.user_id})
+                .body(body! {
+                    "factors" => factors,
+                    "force" => p.force.then_some(true),
+                    "reason" => non_empty(&p.reason),
+                    "revokeSessions" => p.revoke_sessions.then_some(true),
+                    "notify" => p.notify,
+                })
+                .await?,
+        ))
     }
 
     // ═══════════════════════ 账号注销 ═══════════════════════

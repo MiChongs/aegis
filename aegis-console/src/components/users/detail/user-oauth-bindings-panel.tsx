@@ -3,35 +3,19 @@
 /**
  * 用户详情 › 安全 › 第三方绑定（QQ、微信等登录渠道）。
  *
- * 解绑先按普通方式提交；账号没有密码、这是最后一个登录方式时后端拒绝（40094），
- * 弹窗原地换成强制解绑的确认，管理员再确认一次才带 force 提交。
+ * 解绑走安全要素接口，使用统一确认弹窗（原因、下线会话、通知用户）。账号没有密码、这是最后一个
+ * 登录方式时后端拒绝（40094），弹窗原地出现「强制解除」，管理员勾选后才带 force 提交。
  */
 
 import { useState } from "react";
-import { Link2, Loader2, Unlink } from "lucide-react";
-import { toast } from "sonner";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from "@/components/ui/alert-dialog";
+import { Link2, Unlink } from "lucide-react";
 import { BrandIcon } from "@/components/ui/brand-icon";
 import { Button } from "@/components/ui/button";
-import { ApiError } from "@/lib/api-client";
 import type { OAuthBinding } from "@/lib/api/app-oauth";
-import { useAppOAuthBindingsQuery, useDeleteAppOAuthBindingMutation } from "@/lib/admin-hooks";
+import { useAppOAuthBindingsQuery } from "@/lib/admin-hooks";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
 import { Pager, RecordSheet, RecordTable, Section, StateBlock, type Column } from "./kit";
-
-/** 后端「解绑后该账号将无法登录」的保护码。 */
-const LAST_LOGIN_METHOD = 40094;
-
-type PendingUnbind = { binding: OAuthBinding; force: boolean };
+import { UserSecurityFactorDialog, type SecurityFactorTarget } from "./user-security-factor-dialog";
 
 function providerName(binding: OAuthBinding) {
   return binding.displayName || binding.provider;
@@ -55,27 +39,13 @@ export function UserOAuthBindingsPanel({ appKey, userId }: { appKey: string; use
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const bindingsQuery = useAppOAuthBindingsQuery(appKey, { userId, page, pageSize });
-  const unbind = useDeleteAppOAuthBindingMutation(appKey);
-  const [pending, setPending] = useState<PendingUnbind | null>(null);
+  const [pending, setPending] = useState<SecurityFactorTarget | null>(null);
   const [detail, setDetail] = useState<OAuthBinding | null>(null);
   const items = bindingsQuery.data?.items ?? [];
   const total = bindingsQuery.data?.total ?? 0;
 
-  async function handleUnbind() {
-    if (!pending) return;
-    const { binding, force } = pending;
-    try {
-      await unbind.mutateAsync({ userId, provider: binding.provider, force });
-      toast.success(`已解绑${providerName(binding)}`);
-      setPending(null);
-      if (detail?.id === binding.id) setDetail(null);
-    } catch (err) {
-      if (!force && err instanceof ApiError && err.code === LAST_LOGIN_METHOD) {
-        setPending({ binding, force: true });
-        return;
-      }
-      toast.error(err instanceof ApiError ? err.message : "解绑失败");
-    }
+  function unbindTarget(binding: OAuthBinding): SecurityFactorTarget {
+    return { kind: "oauth_binding", provider: binding.provider, name: providerName(binding) };
   }
 
   const columns: Array<Column<OAuthBinding>> = [
@@ -136,7 +106,7 @@ export function UserOAuthBindingsPanel({ appKey, userId }: { appKey: string; use
           className="text-destructive hover:text-destructive"
           onClick={(event) => {
             event.stopPropagation();
-            setPending({ binding: b, force: false });
+            setPending(unbindTarget(b));
           }}
         >
           <Unlink />
@@ -145,8 +115,6 @@ export function UserOAuthBindingsPanel({ appKey, userId }: { appKey: string; use
       )
     }
   ];
-
-  const pendingName = pending ? providerName(pending.binding) : "";
 
   return (
     <>
@@ -220,7 +188,7 @@ export function UserOAuthBindingsPanel({ appKey, userId }: { appKey: string; use
         raw={detail}
         actions={
           detail ? (
-            <Button size="sm" variant="destructive" onClick={() => setPending({ binding: detail, force: false })}>
+            <Button size="sm" variant="destructive" onClick={() => setPending(unbindTarget(detail))}>
               <Unlink />
               解绑
             </Button>
@@ -228,33 +196,15 @@ export function UserOAuthBindingsPanel({ appKey, userId }: { appKey: string; use
         }
       />
 
-      <AlertDialog open={Boolean(pending)} onOpenChange={(open) => !open && !unbind.isPending && setPending(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{pending?.force ? `强制解绑${pendingName}？` : `解绑${pendingName}？`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {pending?.force
-                ? "该账号没有密码，这是最后一个可用的登录方式，解绑后将无法登录。"
-                : `该用户将不能再用这个${pendingName}账号登录。`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={unbind.isPending}>取消</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={unbind.isPending}
-              onClick={(event) => {
-                // 保持弹窗：40094 时要原地换成强制确认
-                event.preventDefault();
-                void handleUnbind();
-              }}
-            >
-              {unbind.isPending ? <Loader2 className="animate-spin" /> : null}
-              {pending?.force ? "强制解绑" : "确认解绑"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <UserSecurityFactorDialog
+        appKey={appKey}
+        userId={userId}
+        target={pending}
+        onOpenChange={(open) => !open && setPending(null)}
+        onDone={(done) => {
+          if (done.kind === "oauth_binding" && detail?.provider === done.provider) setDetail(null);
+        }}
+      />
     </>
   );
 }

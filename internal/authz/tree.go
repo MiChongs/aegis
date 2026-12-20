@@ -542,6 +542,8 @@ func permissionTree() []PermissionNode {
 					under(mPost, pApp+"/users/:userId/bans"), rt(mPost, pApp+"/users/bans/batch"),
 				), danger()),
 				act("app:user:password", "重置密码", LegacyAppUserWrite, routes(rt(mPost, pApp+"/users/:userId/reset-password")), danger()),
+				// 查看安全要素走下面的 app:user:info:read（under mRead /users）
+				act("app:user:security", "解除与重置安全要素", LegacyAppUserWrite, routes(under(mPost, pApp+"/users/:userId/security")), danger()),
 				act("app:user:session", "下线会话", LegacyAppUserWrite, routes(
 					rt(mPost, pApp+"/users/:userId/revoke-sessions"), under(mWrite, pApp+"/users/:userId/sessions"),
 				)),

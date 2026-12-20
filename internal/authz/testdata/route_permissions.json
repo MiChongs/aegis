@@ -2892,6 +2892,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/users/:userId/security",
+    "permission": "app:user:info:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/users/:userId/sessions",
     "permission": "app:user:info:read",
     "appScoped": true,
@@ -6849,6 +6856,41 @@
     "method": "POST",
     "path": "/api/admin/apps/:appkey/users/:userId/revoke-sessions",
     "permission": "app:user:session",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/users/:userId/security/oauth-bindings/:provider/revoke",
+    "permission": "app:user:security",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/users/:userId/security/passkeys/:passkeyId/revoke",
+    "permission": "app:user:security",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/users/:userId/security/recovery-codes/revoke",
+    "permission": "app:user:security",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/users/:userId/security/reset",
+    "permission": "app:user:security",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/users/:userId/security/totp/disable",
+    "permission": "app:user:security",
     "appScoped": true,
     "unmapped": false
   },

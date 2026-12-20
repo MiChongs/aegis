@@ -163,6 +163,49 @@ fn cases() -> Vec<Case> {
             query(&[]),
             None,
         ),
+        ("users_security", json!({"app": "demo", "user_id": 7}), "GET", format!("{U}/security"), query(&[]), None),
+        (
+            "users_revoke_security_factor",
+            json!({"app": "demo", "user_id": 7, "factor": "totp", "reason": "用户丢失手机", "revoke_sessions": true, "force": true}),
+            "POST",
+            format!("{U}/security/totp/disable"),
+            query(&[]),
+            Some(json!({"reason": "用户丢失手机", "revokeSessions": true})),
+        ),
+        (
+            "users_revoke_security_factor",
+            json!({"app": "demo", "user_id": 7, "factor": "recovery_codes", "notify": false}),
+            "POST",
+            format!("{U}/security/recovery-codes/revoke"),
+            query(&[]),
+            Some(json!({"notify": false})),
+        ),
+        (
+            "users_revoke_security_factor",
+            json!({"app": "demo", "user_id": 7, "factor": "passkey", "passkey_id": 12}),
+            "POST",
+            format!("{U}/security/passkeys/12/revoke"),
+            query(&[]),
+            Some(json!({})),
+        ),
+        (
+            "users_revoke_security_factor",
+            json!({"app": "demo", "user_id": 7, "factor": "oauth_binding", "provider": "wechat", "force": true}),
+            "POST",
+            format!("{U}/security/oauth-bindings/wechat/revoke"),
+            query(&[]),
+            Some(json!({"force": true})),
+        ),
+        (
+            "users_reset_security",
+            json!({"app": "demo", "user_id": 7, "factors": ["totp", "passkeys", "oauth_bindings"], "force": true, "reason": "设备全部丢失", "revoke_sessions": true}),
+            "POST",
+            format!("{U}/security/reset"),
+            query(&[]),
+            Some(
+                json!({"factors": ["totp", "passkeys", "oauth_bindings"], "force": true, "reason": "设备全部丢失", "revokeSessions": true}),
+            ),
+        ),
         (
             "users_deletion_settings",
             json!({"app": "demo"}),
@@ -639,6 +682,10 @@ async fn precondition_errors_send_nothing() {
         ("users_update_profile", json!({"app": "demo", "user_id": 7}), "没有要修改"),
         ("users_set_status", json!({"app": "demo", "user_id": 7}), "enabled"),
         ("users_cloud_items", json!({"app": "demo", "user_id": 7, "revisions": true}), "item_id"),
+        ("users_revoke_security_factor", json!({"app": "demo", "user_id": 7, "factor": "passkey"}), "passkey_id"),
+        ("users_revoke_security_factor", json!({"app": "demo", "user_id": 7, "factor": "oauth_binding"}), "provider"),
+        ("users_revoke_security_factor", json!({"app": "demo", "user_id": 7, "factor": "sms"}), "factor"),
+        ("users_reset_security", json!({"app": "demo", "user_id": 7, "factors": [" "]}), "factors"),
     ];
     for (tool, args, expected) in checks {
         let text = h.call_error(tool, args).await;

@@ -169,6 +169,32 @@ func (r *Repository) DeleteUserPasskey(ctx context.Context, appID int64, userID 
 	return result.RowsAffected(), nil
 }
 
+// DeleteUserPasskeyByID 按记录主键删除一个 Passkey，返回被删记录；不存在时返回 nil。
+func (r *Repository) DeleteUserPasskeyByID(ctx context.Context, appID int64, userID int64, id int64) (*securitydomain.PasskeyRecord, error) {
+	query := `DELETE FROM user_passkeys WHERE appid = $1 AND user_id = $2 AND id = $3
+RETURNING id, user_id, appid, credential_id, COALESCE(credential_name, ''), credential_json, aaguid, sign_count, last_used_at, created_at, updated_at`
+	return scanPasskey(r.pool.QueryRow(ctx, query, appID, userID, id))
+}
+
+// DeleteAllUserPasskeys 删除用户在该应用下的全部 Passkey，返回删除条数。
+func (r *Repository) DeleteAllUserPasskeys(ctx context.Context, appID int64, userID int64) (int64, error) {
+	result, err := r.pool.Exec(ctx, `DELETE FROM user_passkeys WHERE appid = $1 AND user_id = $2`, appID, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+// RevokeUserRecoveryCodes 作废用户的全部恢复码，返回作废前仍可用的条数。
+func (r *Repository) RevokeUserRecoveryCodes(ctx context.Context, appID int64, userID int64) (int64, error) {
+	var remaining int64
+	err := r.pool.QueryRow(ctx, `WITH removed AS (
+	DELETE FROM user_recovery_codes WHERE appid = $1 AND user_id = $2 RETURNING used_at
+)
+SELECT COUNT(*) FILTER (WHERE used_at IS NULL) FROM removed`, appID, userID).Scan(&remaining)
+	return remaining, err
+}
+
 func scanTOTPSecret(row interface{ Scan(dest ...any) error }) (*securitydomain.TOTPSecretRecord, error) {
 	var item securitydomain.TOTPSecretRecord
 	if err := row.Scan(&item.UserID, &item.AppID, &item.SecretCipher, &item.Issuer, &item.AccountName, &item.Enabled, &item.EnabledAt, &item.LastVerifiedAt, &item.CreatedAt, &item.UpdatedAt); err != nil {

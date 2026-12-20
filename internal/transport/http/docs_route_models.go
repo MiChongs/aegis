@@ -405,6 +405,11 @@ func generatedRouteModels() map[string]any {
 		routeKey("GET", "/api/admin/apps/{appkey}/users/{userId}/points/{kind}/transactions"):                              AdminPointLedgerQuery{},                  // AdminAppUserPointLedger
 		routeKey("PUT", "/api/admin/apps/{appkey}/users/{userId}/profile"):                                                 AdminUpdateUserProfileRequest{},          // AdminUpdateUserProfile
 		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/reset-password"):                                         AdminResetUserPasswordRequest{},          // AdminResetUserPassword
+		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/security/oauth-bindings/{provider}/revoke"):              AdminSecurityFactorRequest{},             // AdminRevokeAppUserOAuthBinding
+		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/security/passkeys/{passkeyId}/revoke"):                   AdminSecurityFactorRequest{},             // AdminRevokeAppUserPasskey
+		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/security/recovery-codes/revoke"):                         AdminSecurityFactorRequest{},             // AdminRevokeAppUserRecoveryCodes
+		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/security/reset"):                                         AdminSecurityResetRequest{},              // AdminResetAppUserSecurity
+		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/security/totp/disable"):                                  AdminSecurityFactorRequest{},             // AdminDisableAppUserTOTP
 		routeKey("POST", "/api/admin/apps/{appkey}/users/{userId}/sessions/revoke-batch"):                                  AdminSessionRevokeBatchRequest{},         // AdminRevokeUserSessionsBatch
 		routeKey("PUT", "/api/admin/apps/{appkey}/users/{userId}/status"):                                                  AdminUserStatusRequest{},                 // UpdateAdminAppUserStatus
 		routeKey("GET", "/api/admin/apps/{appkey}/users/{userId}/wallet/transactions"):                                     WalletTransactionsQuery{},                // AdminAppUserWalletTransactions
@@ -436,8 +441,8 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/captcha/generate"):                                                                    CaptchaGenerateRequest{},                 // AdminGenerateCaptcha
 		routeKey("POST", "/api/admin/captcha/verify"):                                                                      CaptchaVerifyRequest{},                   // AdminVerifyCaptcha
 		routeKey("POST", "/api/admin/captcha/verify-click"):                                                                CaptchaVerifyClickRequest{},              // VerifyCaptchaClick
-		routeKey("GET", "/api/admin/mcp/events"):                                                                           mcpEventQuery{},                          // AdminMCPEvents
 		routeKey("GET", "/api/admin/mcp/endpoints"):                                                                        mcpEndpointQuery{},                       // AdminMCPEndpoints
+		routeKey("GET", "/api/admin/mcp/events"):                                                                           mcpEventQuery{},                          // AdminMCPEvents
 		routeKey("POST", "/api/admin/notifications/delete"):                                                                AdminInboxIDsRequest{},                   // DeleteAdminInbox
 		routeKey("POST", "/api/admin/notifications/read"):                                                                  AdminInboxIDsRequest{},                   // MarkAdminInboxRead
 		routeKey("POST", "/api/admin/notify/channels"):                                                                     NotifyChannelRequest{},                   // AdminSaveNotifyChannel
@@ -749,6 +754,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/auth/login/password"):                                                                       PasswordLoginRequest{},                   // PasswordLogin
 		routeKey("POST", "/api/auth/oauth2/auth-url"):                                                                      OAuthAuthURLRequest{},                    // OAuthAuthURL
 		routeKey("POST", "/api/auth/oauth2/bind-url"):                                                                      OAuthBindURLRequest{},                    // OAuthBindURL
+		routeKey("DELETE", "/api/auth/oauth2/bindings/{provider}"):                                                         FactorProofRequest{},                     // UnbindMyOAuthProvider
 		routeKey("POST", "/api/auth/oauth2/mobile-login"):                                                                  OAuthMobileLoginRequest{},                // OAuthMobileLogin
 		routeKey("GET", "/api/auth/oauth2/providers"):                                                                      OAuthProvidersQuery{},                    // AppOAuthPublicProviders
 		routeKey("POST", "/api/auth/passkey/auth-options"):                                                                 PasskeyLoginBeginRequest{},               // PasskeyAuthOptions
@@ -810,6 +816,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/user/my-site"):                                                                              SiteListQuery{},                          // MySites
 		routeKey("GET", "/api/user/notice"):                                                                                AppIDQuery{},                             // UserNotice
 		routeKey("POST", "/api/user/passkey/register"):                                                                     PasskeyRegistrationFinishRequest{},       // FinishPasskeyRegistration
+		routeKey("DELETE", "/api/user/passkey/{credentialId}"):                                                             FactorProofRequest{},                     // DeletePasskey
 		routeKey("PUT", "/api/user/profile"):                                                                               UpdateProfileRequest{},                   // UpdateProfile
 		routeKey("POST", "/api/user/profile/avatar/restore"):                                                               AvatarRestoreRequest{},                   // RestoreUserAvatar
 		routeKey("POST", "/api/user/profile/changes/confirm"):                                                              ConfirmProfileChangeRequest{},            // ConfirmProfileChange
@@ -847,6 +854,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/v1/apps/{appkey}/auth/login"):                                                               authprotocol.LoginInput{},                // AppLogin
 		routeKey("POST", "/api/v1/apps/{appkey}/auth/oauth/bind/token"):                                                    OAuthBindTokenRequest{},                  // OAuthBindToken
 		routeKey("POST", "/api/v1/apps/{appkey}/auth/oauth/bind/url"):                                                      OAuthBindURLRequest{},                    // OAuthBindURL
+		routeKey("DELETE", "/api/v1/apps/{appkey}/auth/oauth/bindings/{provider}"):                                         FactorProofRequest{},                     // UnbindMyOAuthProvider
 		routeKey("POST", "/api/v1/apps/{appkey}/auth/oauth/exchange"):                                                      AppOAuthExchangeRequest{},                // AppOAuthExchange
 		routeKey("POST", "/api/v1/apps/{appkey}/auth/oauth/link/bind"):                                                     OAuthLinkBindRequest{},                   // OAuthLinkBind
 		routeKey("POST", "/api/v1/apps/{appkey}/auth/oauth/link/register"):                                                 OAuthLinkRegisterRequest{},               // AppOAuthLinkRegister
@@ -915,6 +923,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/v1/apps/{appkey}/me/2fa/recovery-codes/regenerate"):                                         RecoveryCodesRegenerateRequest{},         // RegenerateRecoveryCodes
 		routeKey("POST", "/api/v1/apps/{appkey}/me/2fa/totp/disable"):                                                      TOTPDisableRequest{},                     // DisableTOTP
 		routeKey("POST", "/api/v1/apps/{appkey}/me/2fa/totp/enable"):                                                       TOTPEnableRequest{},                      // EnableTOTP
+		routeKey("POST", "/api/v1/apps/{appkey}/me/2fa/totp/reset"):                                                        TOTPResetRequest{},                       // ResetTOTP
 		routeKey("POST", "/api/v1/apps/{appkey}/me/account-setup"):                                                         AccountSetupRequest{},                    // AppCompleteAccountSetup
 		routeKey("POST", "/api/v1/apps/{appkey}/me/account-setup/check"):                                                   AccountSetupCheckRequest{},               // AppAccountSetupCheck
 		routeKey("POST", "/api/v1/apps/{appkey}/me/account/rename"):                                                        AccountRenameRequest{},                   // AppAccountRename
@@ -926,6 +935,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/v1/apps/{appkey}/me/deletion/code"):                                                         AccountDeletionCodeRequest{},             // AppAccountDeletionCode
 		routeKey("POST", "/api/v1/apps/{appkey}/me/devices/remove"):                                                        DeviceKeysRequest{},                      // AppRemoveMyDevices
 		routeKey("POST", "/api/v1/apps/{appkey}/me/passkeys"):                                                              PasskeyRegistrationFinishRequest{},       // FinishPasskeyRegistration
+		routeKey("DELETE", "/api/v1/apps/{appkey}/me/passkeys/{credentialId}"):                                             FactorProofRequest{},                     // DeletePasskey
 		routeKey("POST", "/api/v1/apps/{appkey}/me/password/recovery"):                                                     AppPasswordRecoveryDeviceRequest{},       // AppMyPasswordRecoveryStart
 		routeKey("PUT", "/api/v1/apps/{appkey}/me/profile"):                                                                UpdateProfileRequest{},                   // UpdateProfile
 		routeKey("POST", "/api/v1/apps/{appkey}/me/profile/changes/confirm"):                                               ConfirmProfileChangeRequest{},            // ConfirmProfileChange

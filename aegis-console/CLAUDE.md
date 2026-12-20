@@ -1914,7 +1914,8 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `components/users/detail/user-detail-shared.tsx` | 格式化、`Facts`/`Fact`/`StatTile`/`Panel` 原语、**信号推导** |
 | `components/users/detail/user-overview-tab.tsx` | 概览：关键指标 + 账户档案 + 注册来源 + 登录方式 |
 | `components/users/detail/user-profile-tab.tsx` | 资料编辑（仅昵称/邮箱）+ 只读明细 + 用户端设置 |
-| `components/users/detail/user-security-tab.tsx` | 凭据矩阵 / 密码生命周期 / 2FA / Passkey / 登录绑定基线 |
+| `components/users/detail/user-security-tab.tsx` | 凭据矩阵 / 密码生命周期 / 2FA / Passkey / 登录绑定基线；关闭两步验证、作废恢复码、删除 Passkey、重置安全要素 |
+| `components/users/detail/user-security-factor-dialog.tsx` | 解除与重置安全要素的统一确认弹窗：原因、下线会话、通知用户、强制解除（`lib/user-security-hooks.ts`，[docs](../docs/security-factors.md)） |
 | `components/users/detail/user-assets-tab.tsx` | 积分经验 / 钱包与流水 / 会员与赠送 |
 | `components/users/detail/user-activity-tab.tsx` | 活动地图 / 活跃会话 / 登录记录 / 会话事件 / 风控评估 |
 | `components/users/detail/user-risk-tab.tsx` | 风控：顶部结论（等级、最高风险分、被拦、关联账号、名单，「处置」「解除」）+ 关系网络 + 五个子页签（`?sub=decisions\|network\|rules\|alerts\|events`），各块在 `detail/risk/` |

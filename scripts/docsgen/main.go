@@ -289,9 +289,9 @@ func localCallee(info *types.Info, call *ast.CallExpr) (string, bool) {
 func bindingTarget(call *ast.CallExpr) (arg ast.Expr, isQuery bool, ok bool) {
 	switch fn := call.Fun.(type) {
 	case *ast.Ident:
-		// 包级辅助函数：bind(c, &req) / bindLimitedJSON(c, &req, limit)
+		// 包级辅助函数：bind(c, &req) / bindLimitedJSON(c, &req, limit) / bindOptionalBody(c, &req)
 		switch fn.Name {
-		case "bind", "bindLimitedJSON":
+		case "bind", "bindLimitedJSON", "bindOptionalBody":
 			if len(call.Args) >= 2 {
 				return call.Args[1], false, true
 			}

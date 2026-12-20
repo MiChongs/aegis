@@ -262,6 +262,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 应用级第三方登录渠道：注入后 OAuth 链路按「应用级配置 → 平台级 .env」解析
 	appOAuthService := service.NewAppOAuthService(log, pg, cfg)
 	authService.SetAppOAuthService(appOAuthService)
+	securityService.SetOAuthBindings(appOAuthService)
 	loginGuardRepo := redisrepo.NewLoginGuardRepository(redisClient, cfg.Redis.KeyPrefix)
 	loginGuardService := service.NewLoginGuardService(cfg.LoginGuard, log, loginGuardRepo, pg)
 	authService.SetLoginGuard(loginGuardService)

@@ -3,8 +3,8 @@
 /**
  * 安全：这个账号怎么证明「他是他」，以及这些证明现在还好不好使。
  *
- *   安全评分     由密码强度、二次验证、Passkey、恢复码、第三方绑定推导，逐项给出结论
- *   登录凭据     密码生命周期、二次验证、恢复码三列并排；Passkey 单独一张表
+ *   安全评分     由密码强度、二次验证、Passkey、恢复码、第三方绑定推导，逐项给出结论；可一次重置多项安全要素
+ *   登录凭据     密码生命周期、二次验证、恢复码三列并排，可关闭两步验证、作废恢复码；Passkey 单独一张表，可逐个删除
  *   账号初始化   快速登录建的号补设用户名与密码的进度，改用户名、要求重新设置（user-account-setup）
  *   登录绑定基线 强绑定策略下的设备 / IP / 属地基线，可重置
  *   第三方绑定   可解绑（含强制解绑）
@@ -13,6 +13,7 @@
  *   认证模块     服务端各认证模块的运行态
  *
  * 评分只是控制台按已拉取的字段算出来的参考值，后端没有这个分数。
+ * 解除与重置共用 UserSecurityFactorDialog（原因、下线会话、通知用户），契约见 docs/security-factors.md。
  */
 
 import { useMemo, useState, type ComponentType, type ReactNode } from "react";
@@ -31,7 +32,9 @@ import {
   RotateCcw,
   ShieldCheck,
   ShieldHalf,
+  ShieldOff,
   Ticket,
+  Trash2,
   Unlock
 } from "lucide-react";
 import { toast } from "sonner";
@@ -71,6 +74,9 @@ import { UserAccountSetupSection } from "./user-account-setup";
 import { isPast, numberValue, textValue } from "./user-detail-shared";
 import { UserOAuthBindingsPanel } from "./user-oauth-bindings-panel";
 import { UserOAuth2GrantsPanel } from "./user-oauth2-grants-panel";
+import { UserSecurityFactorDialog, type SecurityFactorTarget } from "./user-security-factor-dialog";
+
+type OpenFactor = (target: SecurityFactorTarget) => void;
 
 // ── 评分 ──────────────────────────
 
@@ -189,7 +195,7 @@ function scoreLevel(score: number): { label: string; tone: Tone; badge: "success
   return { label: "防护薄弱", tone: "danger", badge: "danger" };
 }
 
-function ScoreCard({ security, onResetPassword }: { security?: AdminAppUserSecurity; onResetPassword: () => void }) {
+function ScoreCard({ security, onResetPassword, onFactor }: { security?: AdminAppUserSecurity; onResetPassword: () => void; onFactor: OpenFactor }) {
   const checks = useMemo(() => buildChecks(security), [security]);
   const score = checks.reduce((sum, item) => sum + item.score, 0);
   const level = scoreLevel(score);
@@ -201,10 +207,16 @@ function ScoreCard({ security, onResetPassword }: { security?: AdminAppUserSecur
       icon={ShieldHalf}
       tone={level.tone}
       actions={
-        <Button size="sm" variant="outline" onClick={onResetPassword}>
-          <KeyRound />
-          重置密码
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={onResetPassword}>
+            <KeyRound />
+            重置密码
+          </Button>
+          <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => onFactor({ kind: "reset" })}>
+            <RotateCcw />
+            重置安全要素
+          </Button>
+        </div>
       }
     >
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
@@ -260,7 +272,7 @@ function SubHeading({ icon, tone, title, badge }: { icon: ComponentType<{ classN
   );
 }
 
-function CredentialsSection({ security }: { security?: AdminAppUserSecurity }) {
+function CredentialsSection({ security, onFactor }: { security?: AdminAppUserSecurity; onFactor: OpenFactor }) {
   const strength = strengthOf(security?.passwordStrengthScore);
   const expired = isPast(security?.passwordExpiresAt);
   const totp = security?.twoFactor;
@@ -339,6 +351,12 @@ function CredentialsSection({ security }: { security?: AdminAppUserSecurity }) {
               }
             ]}
           />
+          {totp?.enabled ? (
+            <Button size="sm" variant="outline" className="self-start text-destructive hover:text-destructive" onClick={() => onFactor({ kind: "totp" })}>
+              <ShieldOff />
+              关闭两步验证
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex min-w-0 flex-col gap-4 lg:pl-5">
@@ -380,6 +398,17 @@ function CredentialsSection({ security }: { security?: AdminAppUserSecurity }) {
               ))}
             </div>
           ) : null}
+          {codes?.enabled ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="self-start text-destructive hover:text-destructive"
+              onClick={() => onFactor({ kind: "recovery_codes" })}
+            >
+              <Trash2 />
+              作废恢复码
+            </Button>
+          ) : null}
         </div>
       </div>
     </Section>
@@ -388,14 +417,18 @@ function CredentialsSection({ security }: { security?: AdminAppUserSecurity }) {
 
 // ── Passkey ──────────────────────────
 
-function PasskeySection({ security }: { security?: AdminAppUserSecurity }) {
+function passkeyName(p: PasskeyItem) {
+  return textValue(p.credentialName, `凭据 #${p.id}`);
+}
+
+function PasskeySection({ security, onFactor }: { security?: AdminAppUserSecurity; onFactor: OpenFactor }) {
   const [detail, setDetail] = useState<PasskeyItem | null>(null);
   const items = security?.passkeys?.items ?? [];
   const columns: Array<Column<PasskeyItem>> = [
     {
       id: "name",
       header: "名称",
-      cell: (p) => <span className="text-sm font-medium">{textValue(p.credentialName, `凭据 #${p.id}`)}</span>
+      cell: (p) => <span className="text-sm font-medium">{passkeyName(p)}</span>
     },
     {
       id: "credential",
@@ -422,6 +455,27 @@ function PasskeySection({ security }: { security?: AdminAppUserSecurity }) {
       header: "注册时间",
       hideBelow: "sm",
       cell: (p) => <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{formatDateTime(p.createdAt)}</span>
+    },
+    {
+      id: "actions",
+      header: "",
+      align: "right",
+      width: "44px",
+      cell: (p) => (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          className="text-destructive hover:text-destructive"
+          aria-label={`删除 ${passkeyName(p)}`}
+          title="删除"
+          onClick={(event) => {
+            event.stopPropagation();
+            onFactor({ kind: "passkey", passkeyId: p.id, name: passkeyName(p) });
+          }}
+        >
+          <Trash2 />
+        </Button>
+      )
     }
   ];
 
@@ -451,7 +505,7 @@ function PasskeySection({ security }: { security?: AdminAppUserSecurity }) {
       <RecordSheet
         open={Boolean(detail)}
         onOpenChange={(open) => !open && setDetail(null)}
-        title={detail ? textValue(detail.credentialName, `凭据 #${detail.id}`) : ""}
+        title={detail ? passkeyName(detail) : ""}
         description="Passkey 凭据"
         fields={
           detail
@@ -466,6 +520,21 @@ function PasskeySection({ security }: { security?: AdminAppUserSecurity }) {
             : undefined
         }
         raw={detail}
+        actions={
+          detail ? (
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                onFactor({ kind: "passkey", passkeyId: detail.id, name: passkeyName(detail) });
+                setDetail(null);
+              }}
+            >
+              <Trash2 />
+              删除此 Passkey
+            </Button>
+          ) : undefined
+        }
       />
     </>
   );
@@ -648,6 +717,7 @@ function ModulesSection({ security }: { security?: AdminAppUserSecurity }) {
 export function UserSecurityTab({ appKey, userId, user }: { appKey: string; userId: number; user: AdminAppUserDetail }) {
   const security = user.security;
   const [showResetPassword, setShowResetPassword] = useState(false);
+  const [factorTarget, setFactorTarget] = useState<SecurityFactorTarget | null>(null);
 
   return (
     <>
@@ -658,14 +728,14 @@ export function UserSecurityTab({ appKey, userId, user }: { appKey: string; user
           </Section>
         ) : null}
 
-        <ScoreCard security={security} onResetPassword={() => setShowResetPassword(true)} />
+        <ScoreCard security={security} onResetPassword={() => setShowResetPassword(true)} onFactor={setFactorTarget} />
 
-        <CredentialsSection security={security} />
+        <CredentialsSection security={security} onFactor={setFactorTarget} />
 
         <UserAccountSetupSection appKey={appKey} userId={userId} currentAccount={user.account ?? ""} />
 
         <div className="grid gap-5 xl:grid-cols-2">
-          <PasskeySection security={security} />
+          <PasskeySection security={security} onFactor={setFactorTarget} />
           <BaselineSection appKey={appKey} userId={userId} />
         </div>
 
@@ -679,6 +749,13 @@ export function UserSecurityTab({ appKey, userId, user }: { appKey: string; user
       </div>
 
       <UserResetPasswordDialog open={showResetPassword} onOpenChange={setShowResetPassword} appKey={appKey} userId={userId} />
+      <UserSecurityFactorDialog
+        appKey={appKey}
+        userId={userId}
+        security={security}
+        target={factorTarget}
+        onOpenChange={(open) => !open && setFactorTarget(null)}
+      />
     </>
   );
 }

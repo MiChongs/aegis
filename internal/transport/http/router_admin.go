@@ -580,6 +580,13 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.POST("/apps/:appkey/users/:userId/avatar", h.AdminUploadAppUserAvatar)
 		admin.DELETE("/apps/:appkey/users/:userId/avatar", h.AdminRemoveAppUserAvatar)
 		admin.POST("/apps/:appkey/users/:userId/reset-password", h.AdminResetUserPassword)
+		// 安全要素：查看归用户查看权限，解除与重置归 app:user:security（docs/security-factors.md）
+		admin.GET("/apps/:appkey/users/:userId/security", h.AdminAppUserSecurity)
+		admin.POST("/apps/:appkey/users/:userId/security/totp/disable", h.AdminDisableAppUserTOTP)
+		admin.POST("/apps/:appkey/users/:userId/security/recovery-codes/revoke", h.AdminRevokeAppUserRecoveryCodes)
+		admin.POST("/apps/:appkey/users/:userId/security/passkeys/:passkeyId/revoke", h.AdminRevokeAppUserPasskey)
+		admin.POST("/apps/:appkey/users/:userId/security/oauth-bindings/:provider/revoke", h.AdminRevokeAppUserOAuthBinding)
+		admin.POST("/apps/:appkey/users/:userId/security/reset", h.AdminResetAppUserSecurity)
 		admin.GET("/apps/:appkey/users/:userId/audits/login", h.AdminAppUserLoginAudits)
 		admin.GET("/apps/:appkey/users/:userId/audits/sessions", h.AdminAppUserSessionAudits)
 		admin.GET("/apps/:appkey/users/:userId/sessions", h.AdminListUserSessions)

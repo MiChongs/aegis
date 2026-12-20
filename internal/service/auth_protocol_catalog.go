@@ -54,7 +54,8 @@ var gatewayOperations = []authprotocol.Operation{
 	{Key: "oauthBindURL", Method: "POST", Path: "/auth/oauth/bind/url", Auth: true, Summary: "取第三方账号绑定授权地址"},
 	{Key: "oauthBindToken", Method: "POST", Path: "/auth/oauth/bind/token", Auth: true, Summary: "用原生 SDK 拿到的第三方 accessToken 绑定"},
 	{Key: "oauthBindings", Method: "GET", Path: "/auth/oauth/bindings", Auth: true, Summary: "我已绑定的第三方账号"},
-	{Key: "oauthUnbind", Method: "DELETE", Path: "/auth/oauth/bindings/{provider}", Auth: true, Summary: "解绑第三方账号"},
+	{Key: "oauthUnbind", Method: "DELETE", Path: "/auth/oauth/bindings/{provider}", Auth: true,
+		Summary: "解绑第三方账号；账号开启了两步验证时请求体带 code 或 recoveryCode"},
 
 	// ── 邮箱验证码与找回密码 ──
 	{Key: "emailCode", Method: "POST", Path: "/auth/email/code", Summary: "发送邮箱验证码"},
@@ -186,6 +187,8 @@ var gatewayOperations = []authprotocol.Operation{
 	{Key: "totpEnroll", Method: "POST", Path: "/me/2fa/totp/enroll", Auth: true, Summary: "发起 TOTP 绑定"},
 	{Key: "totpEnable", Method: "POST", Path: "/me/2fa/totp/enable", Auth: true, Summary: "启用 TOTP"},
 	{Key: "totpDisable", Method: "POST", Path: "/me/2fa/totp/disable", Auth: true, Summary: "关闭 TOTP"},
+	{Key: "totpReset", Method: "POST", Path: "/me/2fa/totp/reset", Auth: true,
+		Summary: "重新绑定 TOTP：带当前 code 或 recoveryCode，返回新的绑定（replace=true），再调 totpEnable 完成"},
 	{Key: "recoveryCodes", Method: "GET", Path: "/me/2fa/recovery-codes", Auth: true, Summary: "恢复码摘要"},
 	{Key: "recoveryCodesCreate", Method: "POST", Path: "/me/2fa/recovery-codes", Auth: true, Summary: "生成恢复码"},
 	{Key: "recoveryCodesRegenerate", Method: "POST", Path: "/me/2fa/recovery-codes/regenerate", Auth: true, Summary: "重置恢复码"},
@@ -194,7 +197,8 @@ var gatewayOperations = []authprotocol.Operation{
 	{Key: "passkeyList", Method: "GET", Path: "/me/passkeys", Auth: true, Summary: "我的 Passkey 列表"},
 	{Key: "passkeyRegisterOptions", Method: "POST", Path: "/me/passkeys/options", Auth: true, Summary: "取 Passkey 注册参数"},
 	{Key: "passkeyRegister", Method: "POST", Path: "/me/passkeys", Auth: true, Summary: "完成 Passkey 注册"},
-	{Key: "passkeyDelete", Method: "DELETE", Path: "/me/passkeys/{credentialId}", Auth: true, Summary: "删除 Passkey"},
+	{Key: "passkeyDelete", Method: "DELETE", Path: "/me/passkeys/{credentialId}", Auth: true,
+		Summary: "删除 Passkey；账号开启了两步验证时请求体带 code 或 recoveryCode"},
 
 	// ── 会话与审计 ──
 	{Key: "sessions", Method: "GET", Path: "/me/sessions", Auth: true, Summary: "当前在线会话列表"},

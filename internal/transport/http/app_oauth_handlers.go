@@ -7,6 +7,7 @@ import (
 
 	appdomain "aegis/internal/domain/app"
 	oauthdomain "aegis/internal/domain/oauth"
+	securitydomain "aegis/internal/domain/security"
 	"aegis/internal/service"
 	"aegis/pkg/response"
 
@@ -130,7 +131,7 @@ func (h *Handler) ListMyOAuthBindings(c *gin.Context) {
 }
 
 // UnbindMyOAuthProvider 当前登录用户解绑第三方账号。
-// 解绑最后一个登录方式会被拒绝（防止把自己锁在门外）。
+// 解绑最后一个登录方式会被拒绝（防止把自己锁在门外）；账号开启了两步验证时请求体要带 code 或 recoveryCode。
 func (h *Handler) UnbindMyOAuthProvider(c *gin.Context) {
 	if h.appOAuth == nil {
 		response.AppError(c, service.OAuthServiceUnavailableError())
@@ -141,7 +142,17 @@ func (h *Handler) UnbindMyOAuthProvider(c *gin.Context) {
 		respondSignInRequired(c)
 		return
 	}
-	if err := h.appOAuth.Unbind(c.Request.Context(), session.AppID, session.UserID, c.Param("provider"), false); err != nil {
+	var req FactorProofRequest
+	if err := bindOptionalBody(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	if h.security == nil {
+		response.Error(c, http.StatusServiceUnavailable, 50321, "安全模块暂不可用")
+		return
+	}
+	proof := securitydomain.FactorProof{Code: req.Code, RecoveryCode: req.RecoveryCode}
+	if err := h.security.UnbindOAuthVerified(c.Request.Context(), session, c.Param("provider"), proof); err != nil {
 		h.writeError(c, err)
 		return
 	}

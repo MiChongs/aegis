@@ -43,6 +43,8 @@ type SecurityService struct {
 	reloadedAt    time.Time
 	// notifications 站内信出口（两步验证、Passkey 变更提醒），见 SetNotificationService
 	notifications notificationDeliverer
+	// oauthBindings 第三方登录绑定（安全要素概览与解绑），见 SetOAuthBindings
+	oauthBindings securityOAuthBindings
 }
 
 // SetNotificationService 接上站内信：安全事件经 NotificationService.Deliver 投递并实时推送。
@@ -310,7 +312,6 @@ func (s *SecurityService) BeginTOTPEnrollment(ctx context.Context, session *auth
 	if err := s.ensureModuleReady(securitydomain.ModuleTOTP); err != nil {
 		return nil, err
 	}
-	cfg := s.currentConfig()
 	user, profile, err := s.loadUserProfile(ctx, session.AppID, session.UserID)
 	if err != nil {
 		return nil, err
@@ -322,46 +323,10 @@ func (s *SecurityService) BeginTOTPEnrollment(ctx context.Context, session *auth
 	if existing != nil && existing.Enabled {
 		return nil, apperrors.New(40920, http.StatusConflict, msgSecondFactorEnabled)
 	}
-
-	accountName := s.resolveTOTPAccountName(user, profile)
-	key, err := totp.Generate(totp.GenerateOpts{
-		Issuer:      cfg.TOTP.Issuer,
-		AccountName: accountName,
-		Period:      30,
-		Digits:      digitsFromInt(cfg.TOTP.Digits),
-		Algorithm:   otp.AlgorithmSHA1,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	enrollmentID := newChallengeID("totp")
-	expiresAt := time.Now().UTC().Add(cfg.TOTP.EnrollmentTTL)
-	state := securitydomain.TOTPEnrollmentState{
-		EnrollmentID: enrollmentID,
-		AppID:        session.AppID,
-		UserID:       session.UserID,
-		Secret:       key.Secret(),
-		Issuer:       cfg.TOTP.Issuer,
-		AccountName:  accountName,
-		ExpiresAt:    expiresAt,
-	}
 	if s.sessions == nil {
 		return nil, secureServiceUnavailableError()
 	}
-	if err := s.sessions.SetTOTPEnrollmentState(ctx, state, time.Until(expiresAt)); err != nil {
-		return nil, err
-	}
-
-	return &securitydomain.TOTPEnrollment{
-		EnrollmentID:    enrollmentID,
-		Secret:          key.Secret(),
-		SecretMasked:    maskSecret(key.Secret()),
-		ProvisioningURI: key.URL(),
-		Issuer:          cfg.TOTP.Issuer,
-		AccountName:     accountName,
-		ExpiresAt:       expiresAt,
-	}, nil
+	return s.startTOTPEnrollment(ctx, session, s.resolveTOTPAccountName(user, profile), false)
 }
 
 func (s *SecurityService) EnableTOTP(ctx context.Context, session *authdomain.Session, enrollmentID string, code string) (*securitydomain.TOTPStatus, *securitydomain.RecoveryCodeIssueResult, error) {
@@ -380,6 +345,16 @@ func (s *SecurityService) EnableTOTP(ctx context.Context, session *authdomain.Se
 	}
 	if err := s.verifyTOTPSecret(state.Secret, code); err != nil {
 		return nil, nil, err
+	}
+	// 普通绑定只在未开启时生效；已开启时只有经过身份再验证发起的重新绑定才能替换密钥
+	if !state.Replace {
+		existing, err := s.pg.GetUserTOTPSecret(ctx, session.AppID, session.UserID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if existing != nil && existing.Enabled {
+			return nil, nil, apperrors.New(40920, http.StatusConflict, msgSecondFactorEnabled)
+		}
 	}
 
 	ciphertext, err := encryptSecret(s.currentEncryptionKey(), state.Secret)
@@ -407,7 +382,11 @@ func (s *SecurityService) EnableTOTP(ctx context.Context, session *authdomain.Se
 		return nil, nil, err
 	}
 	s.invalidateSecurityCaches(ctx, session.AppID, session.UserID)
-	s.notifySecurityEvent(ctx, session.AppID, session.UserID, "security", "双因子认证已启用", "账户的双因子认证已启用。", "info")
+	if state.Replace {
+		s.notifySecurityEvent(ctx, session.AppID, session.UserID, "security", "双因子认证已重新绑定", "账户的双因子认证已换用新的身份验证器，旧的动态码与恢复码已失效。", "warning")
+	} else {
+		s.notifySecurityEvent(ctx, session.AppID, session.UserID, "security", "双因子认证已启用", "账户的双因子认证已启用。", "info")
+	}
 
 	status := &securitydomain.TOTPStatus{
 		Enabled:        true,

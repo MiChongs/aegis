@@ -269,9 +269,14 @@ class AegisAuthApi internal constructor(private val client: AegisClient) {
     @Throws(IOException::class)
     fun oauthBindings(): JsonElement = client.call("GET", "/auth/oauth/bindings", requireAuth = true)
 
+    /**
+     * 解绑第三方账号。账号开启了两步验证时带 [code]（身份验证器动态码）或 [recoveryCode] 之一，
+     * 缺了服务端回 40059。
+     */
     @Throws(IOException::class)
-    fun oauthUnbind(provider: String): JsonElement =
-        client.call("DELETE", "/auth/oauth/bindings/$provider", requireAuth = true)
+    @JvmOverloads
+    fun oauthUnbind(provider: String, code: String? = null, recoveryCode: String? = null): JsonElement =
+        client.call("DELETE", "/auth/oauth/bindings/$provider", factorProof(code, recoveryCode), requireAuth = true)
 
     // ── 邮箱与密码 ──
 
@@ -766,6 +771,15 @@ class AegisMeApi internal constructor(private val client: AegisClient) {
     fun disableTotp(code: String): JsonElement =
         client.call("POST", "/me/2fa/totp/disable", mapOf("code" to code), requireAuth = true)
 
+    /**
+     * 重新绑定 TOTP：用当前的 [code] 或 [recoveryCode] 证明身份，返回一次新的绑定（`replace` 为真），
+     * 再用新密钥上的码调 [enableTotp] 完成。完成前旧密钥照常可用。
+     */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun resetTotp(code: String? = null, recoveryCode: String? = null): JsonElement =
+        client.call("POST", "/me/2fa/totp/reset", factorProof(code, recoveryCode) ?: emptyMap<String, Any?>(), requireAuth = true)
+
     @Throws(IOException::class)
     fun recoveryCodes(): JsonElement = client.call("GET", "/me/2fa/recovery-codes", requireAuth = true)
 
@@ -824,9 +838,14 @@ class AegisMeApi internal constructor(private val client: AegisClient) {
         requireAuth = true,
     )
 
+    /**
+     * 删除 Passkey。账号开启了两步验证时带 [code]（身份验证器动态码）或 [recoveryCode] 之一，
+     * 缺了服务端回 40059。
+     */
     @Throws(IOException::class)
-    fun deletePasskey(credentialId: String): JsonElement =
-        client.call("DELETE", "/me/passkeys/${encodePathSegment(credentialId)}", requireAuth = true)
+    @JvmOverloads
+    fun deletePasskey(credentialId: String, code: String? = null, recoveryCode: String? = null): JsonElement =
+        client.call("DELETE", "/me/passkeys/${encodePathSegment(credentialId)}", factorProof(code, recoveryCode), requireAuth = true)
 
     // ── 会话与审计 ──
 
@@ -3183,6 +3202,11 @@ private fun encodePathSegment(value: String): String =
 /** 丢掉 null 值：服务端对「字段缺失」和「字段为 null」的处理不总是一致，不传最稳。 */
 private fun buildBody(vararg pairs: Pair<String, Any?>): Map<String, Any?> =
     pairs.filter { it.second != null }.toMap()
+
+/** 改动安全要素时的身份再验证；两样都没给时不带请求体。 */
+private fun factorProof(code: String?, recoveryCode: String?): Map<String, Any?>? =
+    buildBody("code" to code?.takeIf { it.isNotBlank() }, "recoveryCode" to recoveryCode?.takeIf { it.isNotBlank() })
+        .takeIf { it.isNotEmpty() }
 
 /**
  * 一起听（服务端 docs/listen-together.md）。

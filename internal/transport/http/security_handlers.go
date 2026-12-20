@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	authdomain "aegis/internal/domain/auth"
+	securitydomain "aegis/internal/domain/security"
 	"aegis/pkg/response"
 	"github.com/gin-gonic/gin"
 )
@@ -98,6 +99,33 @@ func (h *Handler) DisableTOTP(c *gin.Context) {
 		return
 	}
 	response.Success(c, 200, "关闭成功", status)
+}
+
+// ResetTOTP 重新绑定两步验证：校验当前的动态码或恢复码后发起一次替换用的绑定，
+// 返回值与 /me/2fa/totp/enroll 相同（replace 为真），随后照常调用 /me/2fa/totp/enable 完成。
+func (h *Handler) ResetTOTP(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		respondSignInRequired(c)
+		return
+	}
+	if h.security == nil {
+		response.Error(c, http.StatusServiceUnavailable, 50321, "安全模块暂不可用")
+		return
+	}
+
+	var req TOTPResetRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+
+	result, err := h.security.BeginTOTPReset(c.Request.Context(), session, securitydomain.FactorProof{Code: req.Code, RecoveryCode: req.RecoveryCode})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, 200, "获取成功", result)
 }
 
 func (h *Handler) ListRecoveryCodes(c *gin.Context) {
@@ -250,7 +278,13 @@ func (h *Handler) DeletePasskey(c *gin.Context) {
 		return
 	}
 
-	if err := h.security.RemovePasskey(c.Request.Context(), session, c.Param("credentialId")); err != nil {
+	var req FactorProofRequest
+	if err := bindOptionalBody(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	proof := securitydomain.FactorProof{Code: req.Code, RecoveryCode: req.RecoveryCode}
+	if err := h.security.RemovePasskeyVerified(c.Request.Context(), session, c.Param("credentialId"), proof); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -365,4 +399,13 @@ func credentialPayload(rawBody []byte, payloads ...json.RawMessage) []byte {
 		}
 	}
 	return nil
+}
+
+// bindOptionalBody 请求体可省略的接口（如 DELETE）：没有请求体时保持零值，有就照常绑定。
+func bindOptionalBody(c *gin.Context, target any) error {
+	raw, ok := snapshotRequestBody(c)
+	if !ok || len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	return bind(c, target)
 }

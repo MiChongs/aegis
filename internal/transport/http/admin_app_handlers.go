@@ -906,14 +906,22 @@ func (h *Handler) AdminRevokeUserSessions(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, "无效的用户标识")
 		return
 	}
-	if err := h.user.AdminRevokeUserSessions(c.Request.Context(), appID, userID); err != nil {
+	if err := h.revokeAllAppUserSessions(c, appID, userID); err != nil {
 		h.writeError(c, err)
 		return
 	}
-	// 令牌失效不会断开已建立的实时连接，这里一并断开，在线列表随即更新
+	response.Success(c, 200, "用户会话已全部踢出", nil)
+}
+
+// revokeAllAppUserSessions 下线用户的全部会话。
+// 令牌失效不会断开已建立的实时连接，这里一并断开，在线列表随即更新。
+func (h *Handler) revokeAllAppUserSessions(c *gin.Context, appID, userID int64) error {
+	if err := h.user.AdminRevokeUserSessions(c.Request.Context(), appID, userID); err != nil {
+		return err
+	}
 	h.realtime.DisconnectUser(c.Request.Context(), appID, userID)
 	h.listenTogether.RevokeUser(appID, userID, "sessions_revoked")
-	response.Success(c, 200, "用户会话已全部踢出", nil)
+	return nil
 }
 
 func (h *Handler) AdminListUserSessions(c *gin.Context) {

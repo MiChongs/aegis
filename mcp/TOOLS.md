@@ -2,7 +2,7 @@
 
 > 由 `tests/tools_doc.rs` 生成，勿手改：`AEGIS_UPDATE_TOOLS_DOC=1 cargo test --test tools_doc`。
 
-共 657 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
+共 660 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
 
 ## admins（20）
 
@@ -781,9 +781,9 @@
 | `tickets_update` | 写 | 修改工单标题、分类、优先级、标签或锁定状态（只传要改的）。 |
 | `tickets_watch` | 写 | 关注 / 取消关注工单，或整体设置关注人。 |
 
-## users（50）
+## users（53）
 
-应用用户：检索与详情、资料与启停、删除、密码与头像、会话、封禁、OAuth2 授权、登录绑定、账号注销、登录设备数、用户云存储。
+应用用户：检索与详情、资料与启停、删除、密码与头像、会话、封禁、OAuth2 授权、登录绑定、安全要素、账号注销、登录设备数、用户云存储。
 
 | 工具 | 类别 | 说明 |
 |---|---|---|
@@ -821,13 +821,16 @@
 | `users_reset_device_ledger` | 危险 | 清空用户的设备台账（新设备频率从零算）。不会下线在线设备，不可恢复。 |
 | `users_reset_login_baseline` | 危险 | 重置用户的登录绑定基线：下次登录重新记录设备 / IP（用户换机后登录不上时用）。 |
 | `users_reset_password` | 危险 | 把用户密码直接重置为指定值。原密码不可找回，执行前先向用户确认。 |
+| `users_reset_security` | 危险 | 一次重置用户的多项安全要素（用户丢失全部设备时用）。先校验再改动：没有密码的账号解除全部第三方登录需 force=true。默认给用户发站内信。 |
 | `users_restore_cloud_item` | 写 | 把回收站里的一条云存储条目恢复为正常状态。 |
 | `users_revoke_oauth2_grants` | 危险 | 撤销用户对第三方客户端的 OAuth2 授权（对应令牌失效，第三方需重新授权）。 |
+| `users_revoke_security_factor` | 危险 | 解除用户的一项安全要素（例如用户丢失手机时关闭两步验证、删除某个 Passkey）。默认给用户发站内信；不可恢复，用户需自行重新绑定。 |
 | `users_revoke_sessions` | 危险 | 撤销用户会话：指定 token_hashes 撤销其中几个，或 all_sessions=true 全部踢下线。被撤销的设备需要重新登录。 |
 | `users_rollback_cloud_item` | 写 | 把一条云存储条目回滚到指定修订（生成一条新修订，原有修订保留，可再回滚）。 |
 | `users_save_cloud_storage` | 写 | 设置用户云存储的配额覆盖、冻结与备注。整体覆盖：未给 quota_bytes 即回到应用默认配额。 |
 | `users_save_deletion_settings` | 写 | 修改账号注销配置。只传要改的字段，其余沿用现有配置（工具会先读再合并保存）。 |
 | `users_search` | 读 | 检索应用用户（支持账号、昵称、邮箱、手机号、邀请码、注册 IP、设备码、自定义 ID、启用状态、注册时间等过滤）。 |
+| `users_security` | 读 | 用户的全部安全要素：密码、两步验证、恢复码（数量与提示位）、Passkey 列表、第三方登录绑定与认证模块运行态。 |
 | `users_sessions` | 读 | 用户的在线会话（含设备、IP 与归属地）。items[].tokenHash 用于 users_revoke_sessions。 |
 | `users_set_device_limit_override` | 写 | 为单个用户设置设备数例外（豁免或另配上限，优先于会员档位）。整体覆盖该用户原有例外。 |
 | `users_set_status` | 写 | 启用或禁用一个用户（旧式禁用开关，可随时改回）。需要更细的封禁范围与证据时用 users_ban。 |

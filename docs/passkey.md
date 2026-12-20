@@ -70,6 +70,8 @@ Voyage 官网的实现见 `website/app/.well-known/assetlinks.json/route.ts`。
 3. `POST /me/passkeys` `{challengeId, credential: <registrationResponseJson>, credentialName?}`
 
 管理：`GET /me/passkeys`（含 `aaguid`，可据此认出密码管理器）、`DELETE /me/passkeys/{credentialId}`。
+账号开启了两步验证时删除要在请求体带 `code` 或 `recoveryCode`；管理员删除用户的 Passkey 走
+`POST /api/admin/apps/:appkey/users/:userId/security/passkeys/:passkeyId/revoke`，见 [security-factors.md](security-factors.md)。
 删除后建议客户端调用 Credential Manager 的 `SignalUnknownCredentialRequest` 让密码管理器同步移除。
 
 Kotlin SDK：`auth.passkeyOptions(deviceId)`、`auth.passkeyLogin(credential: JsonElement, challengeId, deviceId, device)`、

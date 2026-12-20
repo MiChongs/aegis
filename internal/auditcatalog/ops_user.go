@@ -21,6 +21,14 @@ func init() {
 		Write("PUT /api/admin/apps/:appkey/users/status/batch", "批量修改用户状态", "用户", SeverityCritical),
 		Write("DELETE /api/admin/apps/:appkey/users/:userId", "删除用户", "用户", SeverityCritical),
 		Write("POST /api/admin/apps/:appkey/users/:userId/reset-password", "重置用户密码", "用户", SeverityHigh),
+
+		// 安全要素
+		View("GET /api/admin/apps/:appkey/users/:userId/security", "查看用户安全要素", "用户"),
+		Write("POST /api/admin/apps/:appkey/users/:userId/security/totp/disable", "关闭用户两步验证", "用户", SeverityHigh),
+		Write("POST /api/admin/apps/:appkey/users/:userId/security/recovery-codes/revoke", "作废用户恢复码", "用户", SeverityHigh),
+		Write("POST /api/admin/apps/:appkey/users/:userId/security/passkeys/:passkeyId/revoke", "删除用户 Passkey", "用户", SeverityHigh),
+		Write("POST /api/admin/apps/:appkey/users/:userId/security/oauth-bindings/:provider/revoke", "解绑用户第三方登录", "用户", SeverityHigh),
+		Write("POST /api/admin/apps/:appkey/users/:userId/security/reset", "重置用户安全要素", "用户", SeverityCritical),
 		Write("POST /api/admin/apps/:appkey/users/:userId/avatar", "上传用户头像", "用户", SeverityLow),
 		Write("DELETE /api/admin/apps/:appkey/users/:userId/avatar", "移除用户头像", "用户", SeverityMedium),
 

@@ -221,7 +221,7 @@ pub const MODULES: &[ModuleInfo] = &[
     ModuleInfo {
         name: "users",
         namespace: "users",
-        summary: "应用用户：检索与详情、资料与启停、删除、密码与头像、会话、封禁、OAuth2 授权、登录绑定、账号注销、登录设备数、用户云存储。",
+        summary: "应用用户：检索与详情、资料与启停、删除、密码与头像、会话、封禁、OAuth2 授权、登录绑定、安全要素、账号注销、登录设备数、用户云存储。",
         router: AegisServer::users_router,
     },
     ModuleInfo {
