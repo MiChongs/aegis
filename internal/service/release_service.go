@@ -44,6 +44,9 @@ type ReleaseService struct {
 
 	cacheMu sync.Mutex
 	cache   map[int64]releaseCacheEntry
+
+	// assetFetcher 读取外部下载地址（release_asset_inspect.go）
+	assetFetcher releaseAssetFetcher
 }
 
 type releaseCacheEntry struct {

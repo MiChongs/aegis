@@ -93,6 +93,16 @@ impl Call {
     }
 }
 
+impl Call {
+    /// 以事件流接口发送（见 [`AegisClient::request_ndjson`](crate::client::AegisClient::request_ndjson)）。
+    pub async fn ndjson(mut self, timeout: std::time::Duration) -> Result<Value, ToolError> {
+        let path = build_path(self.route.template, &mut self.path).map_err(ToolError::new)?;
+        let key = current_key()?;
+        let runtime = runtime();
+        Ok(runtime.client.request_ndjson(self.route.method, &path, &key, self.body.as_ref(), timeout).await?)
+    }
+}
+
 impl IntoFuture for Call {
     type Output = Result<Value, ToolError>;
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;

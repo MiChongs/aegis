@@ -14,7 +14,8 @@
 //! ```
 //!
 //! - `reply(method, path, data)`：data 包进 `{code, message, data}` 信封；`reply_error(method, path, status, code, message)` 模拟业务错误。
-//!   同一「方法 + 路径」再次登记会覆盖。未登记的请求返回 `{"ok": true}`；`/api/admin/mcp/whoami` 默认带应用 demo（ID 42）。
+//!   同一「方法 + 路径」再次登记会覆盖（含 `reply_raw` 登记的正文）。未登记的请求返回 `{"ok": true}`；`/api/admin/mcp/whoami` 默认带应用 demo（ID 42）。
+//! - `reply_raw(method, path, content_type, body)`：原样返回一段正文（如 `application/x-ndjson` 事件流）。
 //! - `requests()` / `last()` / `find(method, path)`：记录下的请求，含 method、path、query、json、headers。
 //! - `call(name, args)` 返回工具结果（结构化内容，或把文本按 JSON 解析）；`call_error(name, args)` 断言工具报错并返回错误文本。
 
@@ -56,6 +57,7 @@ impl Recorded {
 #[derive(Default)]
 struct BackendState {
     routes: HashMap<(String, String), (u16, Value)>,
+    raw: HashMap<(String, String), (String, String)>,
     requests: Vec<Recorded>,
 }
 
@@ -80,12 +82,24 @@ impl MockBackend {
 
     pub fn reply(&self, method: &str, path: &str, data: Value) {
         let envelope = json!({"code": 200, "message": "ok", "data": data});
-        self.state.lock().unwrap().routes.insert((method.to_uppercase(), path.to_owned()), (200, envelope));
+        let mut state = self.state.lock().unwrap();
+        state.raw.remove(&(method.to_uppercase(), path.to_owned()));
+        state.routes.insert((method.to_uppercase(), path.to_owned()), (200, envelope));
     }
 
     pub fn reply_error(&self, method: &str, path: &str, status: u16, code: i64, message: &str) {
         let envelope = json!({"code": code, "message": message});
-        self.state.lock().unwrap().routes.insert((method.to_uppercase(), path.to_owned()), (status, envelope));
+        let mut state = self.state.lock().unwrap();
+        state.raw.remove(&(method.to_uppercase(), path.to_owned()));
+        state.routes.insert((method.to_uppercase(), path.to_owned()), (status, envelope));
+    }
+
+    pub fn reply_raw(&self, method: &str, path: &str, content_type: &str, body: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .raw
+            .insert((method.to_uppercase(), path.to_owned()), (content_type.to_owned(), body.to_owned()));
     }
 
     pub fn requests(&self) -> Vec<Recorded> {
@@ -113,6 +127,9 @@ async fn handle(
     let path = uri.path().to_owned();
     let mut state = state.lock().unwrap();
     state.requests.push(Recorded { method: method.to_string(), path: path.clone(), query, json, headers });
+    if let Some((content_type, body)) = state.raw.get(&(method.to_string(), path.clone())).cloned() {
+        return (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, content_type)], body).into_response();
+    }
     let reply = state.routes.get(&(method.to_string(), path.clone())).cloned();
     let (status, envelope) = match reply {
         Some(hit) => hit,
@@ -161,6 +178,10 @@ impl Harness {
 
     pub fn reply_error(&self, method: &str, path: &str, status: u16, code: i64, message: &str) {
         self.backend.reply_error(method, path, status, code, message);
+    }
+
+    pub fn reply_raw(&self, method: &str, path: &str, content_type: &str, body: &str) {
+        self.backend.reply_raw(method, path, content_type, body);
     }
 
     pub fn requests(&self) -> Vec<Recorded> {

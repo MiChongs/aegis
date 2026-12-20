@@ -2,7 +2,7 @@
 
 > 由 `tests/tools_doc.rs` 生成，勿手改：`AEGIS_UPDATE_TOOLS_DOC=1 cargo test --test tools_doc`。
 
-共 656 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
+共 657 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
 
 ## admins（20）
 
@@ -578,7 +578,7 @@
 | `register_update_policy` | 写 | 修改注册准入策略。只传要改的字段：工具先读现有策略再合并保存（嵌套对象按字段合并，rules 整体替换）。需要 app:write。收紧规则前建议先 register_simulate 或把 mode 设为 observe 观察几天。 |
 | `register_upsert_rule` | 写 | 新增或修改一条配额规则（按 rule_id），其余规则不动。新增时 scope、limit 必填，window_seconds 默认 3600、action 默认 reject。 |
 
-## releases（14）
+## releases（15）
 
 发布中心：版本发布（灰度、定向、暂停 / 恢复 / 撤回、更新说明预览、命中模拟）、发布渠道与成员、旧版本记录。
 
@@ -589,9 +589,10 @@
 | `releases_control` | 危险 | 发布生命周期控制。发布与调高灰度会立刻推送给用户，撤回会让已推送的更新失效，执行前先确认。 |
 | `releases_delete_channel` | 危险 | 删除发布渠道（挂在上面的发布回到默认可见范围，先确认）。 |
 | `releases_get` | 读 | 一个发布的详情（安装包、定向、灰度），可附带统计。 |
+| `releases_inspect_asset` | 读 | 服务端下载外部下载地址（如 OpenList 链接）上的安装包，返回大小、SHA-256 与解析出的安装包信息。 |
 | `releases_list` | 读 | 发布列表，可附带总览。 |
 | `releases_preview_notes` | 读 | 预览更新说明渲染后的净化 HTML（客户端看到的样子）。 |
-| `releases_save` | 写 | 新建或修改发布草稿（不会推送给用户，发布用 releases_control）。 |
+| `releases_save` | 写 | 新建或修改发布草稿（不会推送给用户，发布用 releases_control）。外部地址的安装包缺少大小或 SHA-256 时先由服务端读取补齐。 |
 | `releases_save_channel` | 写 | 新建或修改发布渠道。 |
 | `releases_save_version` | 写 | 新建或修改旧版本记录。 |
 | `releases_simulate` | 读 | 模拟一个客户端检查更新：会命中哪个发布、为什么没命中（渠道、可见范围、定向、灰度逐项说明）。 |

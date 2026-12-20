@@ -99,15 +99,15 @@ impl AegisClient {
         Self { http, base_url: settings.base_url.clone(), timeout: settings.timeout, cache: Mutex::new(HashMap::new()) }
     }
 
-    /// 发一次管理端请求，返回信封里的 data（无信封时返回原始 JSON / 文本）。
-    pub async fn request(
+    fn build(
         &self,
         method: &str,
         path: &str,
         key: &str,
         query: Option<&Map<String, Value>>,
         body: Option<&Value>,
-    ) -> Result<Value, ApiError> {
+        accept: &str,
+    ) -> Result<reqwest::RequestBuilder, ApiError> {
         if key.is_empty() {
             return Err(ApiError::new(401, 40110, "未提供 MCP 密钥"));
         }
@@ -117,7 +117,7 @@ impl AegisClient {
             .http
             .request(method.clone(), format!("{}{}", self.base_url, path))
             .bearer_auth(key)
-            .header(reqwest::header::ACCEPT, "application/json");
+            .header(reqwest::header::ACCEPT, accept);
         let params = clean_query(query);
         if !params.is_empty() {
             request = request.query(&params);
@@ -128,8 +128,65 @@ impl AegisClient {
         {
             request = request.json(body);
         }
+        Ok(request)
+    }
+
+    /// 发一次管理端请求，返回信封里的 data（无信封时返回原始 JSON / 文本）。
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        key: &str,
+        query: Option<&Map<String, Value>>,
+        body: Option<&Value>,
+    ) -> Result<Value, ApiError> {
+        let request = self.build(method, path, key, query, body, "application/json")?;
         let response = request.send().await.map_err(|error| self.transport_error(error))?;
         unwrap(response).await
+    }
+
+    /// 事件流接口（`application/x-ndjson`，一行一个 `{type, ...}`）：忽略 progress 行，
+    /// 返回 result 行的 data，error 行变成 [`ApiError`]。开始前就失败的请求仍是普通信封。
+    /// 这类接口可能远超普通请求的超时，`timeout` 单独指定。
+    pub async fn request_ndjson(
+        &self,
+        method: &str,
+        path: &str,
+        key: &str,
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<Value, ApiError> {
+        let request =
+            self.build(method, path, key, None, body, "application/x-ndjson, application/json")?.timeout(timeout);
+        let mut response = request.send().await.map_err(|error| self.transport_error(error))?;
+        let is_stream = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("ndjson"));
+        if !is_stream {
+            return unwrap(response).await;
+        }
+        let status = response.status().as_u16();
+        let mut buffer: Vec<u8> = Vec::new();
+        loop {
+            let chunk = response.chunk().await.map_err(|error| self.transport_error(error))?;
+            let done = chunk.is_none();
+            if let Some(bytes) = chunk {
+                buffer.extend_from_slice(&bytes);
+            } else {
+                buffer.push(b'\n');
+            }
+            while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = buffer.drain(..=end).collect();
+                if let Some(result) = stream_event(&line, status)? {
+                    return Ok(result);
+                }
+            }
+            if done {
+                return Err(ApiError::new(502, 0, "连接中断，没有收到结果"));
+            }
+        }
     }
 
     /// 免鉴权的公开资源（/openapi.json）。
@@ -301,6 +358,26 @@ async fn unwrap(response: reqwest::Response) -> Result<Value, ApiError> {
         return Err(ApiError::new(status.as_u16(), i64::from(status.as_u16()), message));
     }
     Ok(payload)
+}
+
+/// 事件流的一行：result 返回 data，error 返回错误，其余（progress、空行）返回 None。
+fn stream_event(line: &[u8], status: u16) -> Result<Option<Value>, ApiError> {
+    let text = String::from_utf8_lossy(line);
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let event: Value =
+        serde_json::from_str(text).map_err(|error| ApiError::new(502, 0, format!("事件流格式错误：{error}")))?;
+    match event.get("type").and_then(Value::as_str) {
+        Some("result") => Ok(Some(event.get("data").cloned().unwrap_or(Value::Null))),
+        Some("error") => {
+            let code = event.get("code").and_then(Value::as_i64).unwrap_or(0);
+            let message = event.get("message").and_then(Value::as_str).unwrap_or("请求失败");
+            Err(ApiError::new(status, code, message))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn reason(status: StatusCode) -> String {

@@ -6700,6 +6700,13 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/assets/inspect",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/apps/:appkey/releases/assets/presign",
     "permission": "version:release:write",
     "appScoped": true,

@@ -95,6 +95,7 @@ graph TD
 | **平台治理** | 全站应用的冻结 / 封禁 / 限制（超管与平台管理员）；一次违规按案件办理：立案取证、整改通知（逾期自动升级）、处置（可预约）、申诉（多轮对话、部分通过、二级复审、处理时限）、结案记分与信用分、关注标签、异常信号、治理策略 | [docs](docs/platform-governance.md) |
 | `pkg/clientip/` | **真实客户端 IP**：受信代理网段 + 平台探测 + 转发链判定 | [docs](docs/client-ip.md) |
 | `pkg/egress/` | **出海代理网关**：域名后缀路由 + 多协议端点 + 健康检查 | [docs](docs/egress-gateway.md) |
+| `pkg/pkginspect/` | **安装包解析**：APK / HAP / IPA 的包名、版本、SDK、架构、图标与签名证书，发布中心读取外部下载地址时使用 | [docs](docs/releases.md#外部下载地址的读取) |
 | `pkg/httpserve/` | **HTTPS + HTTP/3（QUIC）**：自己终止 TLS 时同端口号 TCP/UDP 双监听、Alt-Svc 宣告、证书热加载 / ACME、0-RTT 非幂等请求回 425；CDN 后面不必开 | [docs](docs/http3.md) |
 | `pkg/banner/` | **启动横幅渲染引擎**：FIGlet 艺术字 + 明细表格 + 终端能力降级 | [bootstrap](internal/bootstrap/CLAUDE.md#启动横幅) |
 | `pkg/montecarlo/` | **可复现的并行蒙特卡洛框架**：每次重复实验一条只由（种子，序号）决定的随机流，并行执行、按序号合并（同一个种子在几个核上都是逐字节相同的结果），内存有界、panic 变错误；配套可合并的统计件（Welford 均值方差与 Student t 置信区间、整数直方图、DDSketch 分位数、Wilson 区间）。抽奖的大规模推演建在它上面 | [docs](docs/lottery.md#大规模推演) |

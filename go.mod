@@ -153,6 +153,11 @@ require (
 )
 
 require (
+	github.com/shogo82148/androidbinary v1.0.6
+	howett.net/plist v1.0.1
+)
+
+require (
 	aidanwoods.dev/go-paseto v1.6.0 // indirect
 	aidanwoods.dev/go-result v0.3.1 // indirect
 	connectrpc.com/connect/v2 v2.0.0 // indirect

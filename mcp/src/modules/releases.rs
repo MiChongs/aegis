@@ -1,5 +1,7 @@
 //! 发布中心：版本发布（灰度、定向、暂停 / 恢复 / 撤回、更新说明预览、命中模拟）、发布渠道与成员、旧版本记录。
 
+use std::time::Duration;
+
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
@@ -25,6 +27,7 @@ routes! {
     RELEASE_ROLLOUT = PUT "/api/admin/apps/:appkey/releases/:rid/rollout";
     RELEASE_SIMULATE = POST "/api/admin/apps/:appkey/releases/simulate";
     RELEASE_NOTES_PREVIEW = POST "/api/admin/apps/:appkey/releases/notes/preview";
+    RELEASE_ASSET_INSPECT = POST "/api/admin/apps/:appkey/releases/assets/inspect";
     TOOL_CATALOG = GET "/api/admin/apps/:appkey/releases/tool-catalog";
 
     CHANNELS = GET "/api/admin/apps/:appkey/channels";
@@ -65,6 +68,49 @@ fn default_rollout() -> i64 {
 
 fn default_member_action() -> String {
     "add".into()
+}
+
+/// 服务端读取外部地址最长 30 分钟，多留一分钟收尾。
+const INSPECT_TIMEOUT: Duration = Duration::from_secs(31 * 60);
+
+/// 读取一个外部下载地址，返回服务端的读取结果。
+async fn inspect_asset(
+    app: &AppRef,
+    url: &str,
+    file_size: Option<i64>,
+    sha256: &str,
+) -> Result<Value, crate::toolkit::ToolError> {
+    RELEASE_ASSET_INSPECT
+        .at(path! {"appkey" => app})
+        .body(body! {"url" => url, "fileSize" => file_size, "sha256" => or_none(sha256)})
+        .ndjson(INSPECT_TIMEOUT)
+        .await
+}
+
+/// 外部地址（不是 storage:// 引用）且缺少大小或 SHA-256 的安装包，读取后补齐；类型没填时用读取结果。
+async fn fill_assets(app: &AppRef, assets: &mut [Map<String, Value>]) -> Result<(), crate::toolkit::ToolError> {
+    for asset in assets.iter_mut() {
+        let Some(url) = asset.get("url").and_then(Value::as_str).map(str::trim).map(str::to_owned) else { continue };
+        if url.is_empty() || url.starts_with("storage://") {
+            continue;
+        }
+        let has_size = asset.get("fileSize").and_then(Value::as_i64).is_some_and(|size| size > 0);
+        let has_hash = asset.get("sha256").and_then(Value::as_str).is_some_and(|hash| !hash.trim().is_empty());
+        if has_size && has_hash {
+            continue;
+        }
+        let result = inspect_asset(app, &url, None, "").await?;
+        for (from, to) in [("fileSize", "fileSize"), ("sha256", "sha256")] {
+            if let Some(value) = result.get(from) {
+                asset.insert(to.into(), value.clone());
+            }
+        }
+        let has_abi = asset.get("abi").and_then(Value::as_str).is_some_and(|abi| !abi.trim().is_empty());
+        if !has_abi && let Some(abi) = result.get("abi") {
+            asset.insert("abi".into(), abi.clone());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -151,15 +197,33 @@ pub struct SaveParams {
     /// 最低系统版本
     #[serde(default)]
     pub min_os_version: String,
-    /// 安装包：[{url, abi, fileSize, sha256, label}]（文件上传请在控制台完成）
+    /// 安装包：[{url, abi, fileSize, sha256, label}]（文件上传请在控制台完成）。外部地址（如 OpenList 链接）可以只填 url 与 abi
     #[serde(default)]
     pub assets: Option<Vec<Map<String, Value>>>,
+    /// 保存前由服务端读取缺少 fileSize 或 sha256 的外部地址并补齐（会完整下载文件）
+    #[serde(default = "crate::toolkit::defaults::yes")]
+    pub inspect_assets: bool,
     /// 定向条件：regions / locales / deviceModels / abis / minOsVersion / maxOsVersion / minSourceVersionCode / maxSourceVersionCode / excludeUserIds / excludeDeviceIds / testerUserIds / testerDeviceIds
     #[serde(default)]
     pub targeting: Option<Map<String, Value>>,
     /// 工具变更，整组替换：[{toolId, type: new|improved|fixed, notes: [一行一条]}]，toolId 取自 releases_tool_catalog；说明正文末尾的「工具更新」一节由它自动生成，正文里不必重复
     #[serde(default)]
     pub tool_changes: Option<Vec<Map<String, Value>>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InspectAssetParams {
+    pub app: AppRef,
+    /// 外部下载地址（http / https，如 OpenList 的 /d/ 链接）
+    #[schemars(length(min = 1))]
+    pub url: String,
+    /// 本地文件的大小（字节），填了就与远端核对
+    #[serde(default)]
+    #[schemars(range(min = 1))]
+    pub file_size: Option<i64>,
+    /// 本地文件的 SHA-256，填了就与远端核对
+    #[serde(default)]
+    pub sha256: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -422,9 +486,14 @@ impl AegisServer {
         Ok(Reply(Value::Object(result)))
     }
 
-    /// 新建或修改发布草稿（不会推送给用户，发布用 releases_control）。
+    /// 新建或修改发布草稿（不会推送给用户，发布用 releases_control）。外部地址的安装包缺少大小或 SHA-256 时先由服务端读取补齐。
     #[tool(meta = kind::write())]
-    async fn releases_save(&self, Parameters(p): Parameters<SaveParams>) -> ToolResult {
+    async fn releases_save(&self, Parameters(mut p): Parameters<SaveParams>) -> ToolResult {
+        if p.inspect_assets
+            && let Some(assets) = p.assets.as_mut()
+        {
+            fill_assets(&p.app, assets).await?;
+        }
         let payload = body! {
             "version" => p.version, "versionCode" => p.version_code, "platform" => p.platform,
             "title" => or_none(&p.title), "notesMarkdown" => or_none(&p.notes_markdown),
@@ -458,6 +527,15 @@ impl AegisServer {
             _ => RELEASE_DELETE.at(at).await?,
         };
         Ok(Reply(value))
+    }
+
+    /// 服务端下载外部下载地址（如 OpenList 链接）上的安装包，返回大小、SHA-256 与解析出的安装包信息。
+    ///
+    /// 结果含文件名、建议的安装包类型（abi），以及 info 里的包名、版本名、版本码、最低与目标 SDK、架构、签名证书、权限；
+    /// 给了本地文件的大小或 SHA-256 时，不一致的项列在 mismatches。文件会被完整下载，大文件需要几分钟。
+    #[tool(meta = kind::read())]
+    async fn releases_inspect_asset(&self, Parameters(p): Parameters<InspectAssetParams>) -> ToolResult {
+        Ok(Reply(inspect_asset(&p.app, p.url.trim(), p.file_size, p.sha256.trim()).await?))
     }
 
     /// 模拟一个客户端检查更新：会命中哪个发布、为什么没命中（渠道、可见范围、定向、灰度逐项说明）。

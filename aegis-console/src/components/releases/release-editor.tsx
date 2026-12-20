@@ -24,6 +24,7 @@ import { useAuthStore } from "@/lib/auth-store";
 import { inspectPackage, releasePackageInfo, type PackageInfo } from "@/lib/package-inspector/inspect";
 import { hashBlob } from "@/lib/package-inspector/sha256";
 import { usePublishReleaseMutation, useSaveReleaseMutation, useToolCatalogQuery } from "@/lib/release-hooks";
+import { inspectReleaseAssetUrl, toPackageInfo } from "@/lib/release-inspect";
 import { DIRECT_UPLOAD_MAX_BYTES, isUploadAborted, uploadReleaseAsset } from "@/lib/release-upload";
 import {
   AlertDialog,
@@ -45,7 +46,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/lib/utils";
 import { RELEASE_NOTES_MAX, ReleaseNotesEditor } from "./release-notes-editor";
 import { ReleaseToolChangesEditor, toToolChangeRows, toToolChanges, validateToolChangeRows, type ToolChangeRow } from "./release-tool-changes";
-import { AppIcon, AssetCard, PackageDropzone, computeAssetIssues, type AssetItem } from "./release-assets";
+import { AppIcon, AssetCard, PackageDropzone, computeAssetIssues, isAssetBusy, type AssetItem } from "./release-assets";
 import { ApiLevelRange, DevicePicker, LocalePicker, ModelPicker, RegionPicker, SourceVersionRange, UserPicker } from "./release-audience";
 import {
   COMMON_ABIS,
@@ -224,7 +225,7 @@ export function ReleaseEditor({
   const save = useSaveReleaseMutation(appKey);
   const publish = usePublishReleaseMutation(appKey);
   const toolCatalog = useToolCatalogQuery(appKey);
-  const busyRows = assets.filter((a) => a.phase === "parsing" || a.phase === "hashing" || a.phase === "uploading");
+  const busyRows = assets.filter(isAssetBusy);
   const failedRows = assets.filter((a) => a.phase === "error");
   const saving = save.isPending || publish.isPending;
   const live = item?.effectiveStatus === "published";
@@ -245,6 +246,11 @@ export function ReleaseEditor({
 
   const updateAsset = useCallback((key: string, changes: Partial<AssetItem>) => {
     setAssets((rows) => rows.map((row) => (row.key === key ? { ...row, ...changes } : row)));
+  }, []);
+
+  /** 上传流程的收尾：卡片在上传途中改用了外部地址时不再写回上传结果 */
+  const finishUpload = useCallback((key: string, changes: Partial<AssetItem>) => {
+    setAssets((rows) => rows.map((row) => (row.key === key && !row.external ? { ...row, ...changes } : row)));
   }, []);
 
   /** 用安装包信息填写空着的、或此前同样是自动填写的字段 */
@@ -303,7 +309,7 @@ export function ReleaseEditor({
           onProgress: (fraction) => updateAsset(key, { progress: fraction }),
           signal: abort.signal
         });
-        updateAsset(key, {
+        finishUpload(key, {
           phase: "done",
           progress: 1,
           url: outcome.result.reference,
@@ -314,15 +320,90 @@ export function ReleaseEditor({
           abort: undefined
         });
       } catch (error) {
-        updateAsset(key, {
+        finishUpload(key, {
           phase: "error",
           abort: undefined,
           error: isUploadAborted(error) ? "已取消上传" : error instanceof ApiError || error instanceof Error ? error.message : "上传失败"
         });
       }
     },
+    [appKey, autofill, finishUpload, token, updateAsset]
+  );
+
+  /** 服务端读取外部下载地址：下载、算大小与 SHA-256、解析安装包 */
+  const inspectAsset = useCallback(
+    async (key: string) => {
+      const row = assetsRef.current.find((r) => r.key === key);
+      const url = row?.url.trim();
+      if (!row || !url || isAssetBusy(row)) return;
+      if (!token) {
+        updateAsset(key, { error: "登录状态已失效，请重新登录" });
+        return;
+      }
+      const abort = new AbortController();
+      updateAsset(key, { phase: "fetching", progress: 0, received: 0, total: 0, error: undefined, mismatches: undefined, abort });
+      try {
+        const result = await inspectReleaseAssetUrl(url, {
+          token,
+          appKey,
+          fileSize: row.localFileSize,
+          sha256: row.localSha256,
+          signal: abort.signal,
+          onProgress: (received, total) => updateAsset(key, { received, total, progress: total ? received / total : 0 })
+        });
+        const remote = result.info ? toPackageInfo(result.info) : undefined;
+        // 由本地文件改来的卡片：远端与本地一致时保留本地解析结果（浏览器端能画出矢量图标）
+        const keepLocal = Boolean(row.info && row.localSha256 && result.mismatches.length === 0);
+        const info = keepLocal ? row.info : (remote ?? row.info);
+        if (!keepLocal && remote && row.info) releasePackageInfo(row.info);
+        updateAsset(key, {
+          phase: "done",
+          progress: 1,
+          abort: undefined,
+          url: result.url,
+          checkedUrl: result.url,
+          downloadUrl: result.url,
+          fileName: result.fileName,
+          fileSize: result.fileSize,
+          sha256: result.sha256,
+          info,
+          abi: info?.abi ?? result.abi,
+          mismatches: result.mismatches.length ? result.mismatches : undefined,
+          error: result.parseError ? `已下载并计算校验值，但无法解析安装包：${result.parseError}` : undefined
+        });
+        setErrors((e) => ({ ...e, assets: undefined }));
+        if (remote && !keepLocal) autofill(remote);
+      } catch (error) {
+        updateAsset(key, {
+          phase: "done",
+          progress: 1,
+          abort: undefined,
+          error: isUploadAborted(error) ? "已取消读取" : error instanceof Error ? error.message : "读取失败"
+        });
+      }
+    },
     [appKey, autofill, token, updateAsset]
   );
+
+  /** 本地文件改用外部下载地址：停止上传，保留解析结果、大小与 SHA-256，读取时用来核对远端文件 */
+  function switchToExternal(row: AssetItem) {
+    row.abort?.abort();
+    updateAsset(row.key, {
+      external: true,
+      file: undefined,
+      url: "",
+      downloadUrl: undefined,
+      mode: undefined,
+      note: undefined,
+      error: undefined,
+      phase: "done",
+      progress: 1,
+      abort: undefined,
+      checkedUrl: undefined,
+      localFileSize: row.fileSize,
+      localSha256: row.sha256
+    });
+  }
 
   const addFiles = useCallback(
     (files: File[]) => {
@@ -390,7 +471,7 @@ export function ReleaseEditor({
     const minSupported = toInt(form.minSupportedCode);
     if (minSupported && versionCode && minSupported > versionCode) next.minSupportedCode = "不能高于本版本码";
     const abis = assets.map((row) => row.abi.trim().toLowerCase());
-    if (busyRows.length) next.assets = "还有安装包在处理，请等上传完成";
+    if (busyRows.length) next.assets = "还有安装包在处理，请等处理完成";
     else if (failedRows.length) next.assets = "有安装包上传失败，请重试或移除";
     else if (assets.some((row) => !row.abi.trim() || !row.url.trim())) next.assets = "每个安装包都需要类型与下载地址";
     else if (new Set(abis).size !== abis.length) next.assets = "安装包类型不能重复";
@@ -620,7 +701,7 @@ export function ReleaseEditor({
 
           <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-y-auto">
             <div className="mx-auto max-w-3xl space-y-10 px-6 py-6">
-              <Section id="assets" title="安装包" description="安装包在本地解析与校验，文件直接上传到对象存储">
+              <Section id="assets" title="安装包" description="安装包在本地解析与校验，文件直接上传到对象存储；外部下载地址由服务端下载解析">
                 {assets.length === 0 ? (
                   <PackageDropzone onFiles={addFiles} />
                 ) : (
@@ -635,8 +716,10 @@ export function ReleaseEditor({
                           setErrors((e) => ({ ...e, assets: undefined }));
                         }}
                         onRemove={() => removeAsset(row)}
-                        onRetry={() => row.file && void processFile(row.key, row.file)}
+                        onRetry={() => (row.external ? void inspectAsset(row.key) : row.file && void processFile(row.key, row.file))}
                         onCancel={() => row.abort?.abort()}
+                        onInspect={() => void inspectAsset(row.key)}
+                        onUseExternal={() => switchToExternal(row)}
                       />
                     ))}
                     <PackageDropzone onFiles={addFiles} compact />

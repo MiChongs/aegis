@@ -132,3 +132,83 @@ async fn versions() {
     h.call("releases_version_control", json!({"app": "demo", "version_id": 4, "action": "revoke"})).await;
     assert_eq!(h.last().path, format!("{A}/versions/4/revoke"));
 }
+
+const NDJSON: &str = "application/x-ndjson; charset=utf-8";
+
+fn inspect_stream(result: serde_json::Value) -> String {
+    format!(
+        "{}\n{}\n",
+        json!({"type": "progress", "received": 1024, "total": 4096}),
+        json!({"type": "result", "data": result})
+    )
+}
+
+#[tokio::test]
+async fn inspect_asset_reads_event_stream() {
+    let h = Harness::new().await;
+    let result = json!({"url": "https://dl.example.com/d/app.apk", "fileName": "app.apk", "fileSize": 4096,
+                        "sha256": "ab".repeat(32), "abi": "arm64-v8a", "mismatches": [],
+                        "info": {"packageName": "com.example", "versionCode": 42}});
+    h.reply_raw("POST", &format!("{A}/releases/assets/inspect"), NDJSON, &inspect_stream(result.clone()));
+    let data = h
+        .call(
+            "releases_inspect_asset",
+            json!({"app": "demo", "url": " https://dl.example.com/d/app.apk ", "file_size": 4096}),
+        )
+        .await;
+    assert_eq!(data, result);
+    let req = h.last();
+    assert_eq!(req.body(), json!({"url": "https://dl.example.com/d/app.apk", "fileSize": 4096}));
+    assert!(req.headers["accept"].contains("application/x-ndjson"));
+
+    h.reply_raw(
+        "POST",
+        &format!("{A}/releases/assets/inspect"),
+        NDJSON,
+        &format!("{}\n", json!({"type": "error", "code": 50284, "message": "下载地址返回 HTTP 404"})),
+    );
+    let error =
+        h.call_error("releases_inspect_asset", json!({"app": "demo", "url": "https://dl.example.com/x.apk"})).await;
+    assert!(error.contains("50284") && error.contains("HTTP 404"), "{error}");
+
+    // 开始下载前的参数错误是普通信封
+    h.reply_error("POST", &format!("{A}/releases/assets/inspect"), 400, 40045, "下载地址应为 http 或 https 链接");
+    let error = h.call_error("releases_inspect_asset", json!({"app": "demo", "url": "ftp://x"})).await;
+    assert!(error.contains("40045"), "{error}");
+}
+
+#[tokio::test]
+async fn save_fills_external_assets() {
+    let h = Harness::new().await;
+    let sha = "cd".repeat(32);
+    h.reply_raw(
+        "POST",
+        &format!("{A}/releases/assets/inspect"),
+        NDJSON,
+        &inspect_stream(json!({"url": "https://dl.example.com/d/app.apk", "fileSize": 4096, "sha256": sha, "abi": "arm64-v8a", "mismatches": []})),
+    );
+    let complete =
+        json!({"url": "https://cdn.example.com/b.apk", "abi": "x86_64", "fileSize": 10, "sha256": "ef".repeat(32)});
+    let stored = json!({"url": "storage://3/apps/1/a.apk", "abi": "universal"});
+    h.call(
+        "releases_save",
+        json!({"app": "demo", "version": "1.4.2", "version_code": 42, "platform": "android",
+               "assets": [{"url": "https://dl.example.com/d/app.apk"}, complete, stored]}),
+    )
+    .await;
+    assert_eq!(h.count("POST", &format!("{A}/releases/assets/inspect")), 1);
+    let saved = h.find("POST", &format!("{A}/releases")).body();
+    assert_eq!(
+        saved["assets"],
+        json!([{"url": "https://dl.example.com/d/app.apk", "fileSize": 4096, "sha256": sha, "abi": "arm64-v8a"}, complete, stored])
+    );
+
+    let h = Harness::new().await;
+    h.call(
+        "releases_save",
+        json!({"app": "demo", "version": "1.4.2", "version_code": 42, "platform": "android", "inspect_assets": false,
+               "assets": [{"url": "https://dl.example.com/d/app.apk", "abi": "universal"}]}),
+    )
+    .await;
+    assert_eq!(h.count("POST", &format!("{A}/releases/assets/inspect")), 0);
+}

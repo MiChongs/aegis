@@ -1565,6 +1565,43 @@ export type ReleaseAssetUploadResult = {
   abi: string;
 };
 
+/** 服务端解析出的安装包信息，字段与浏览器端 PackageInfo 一致（图标是 data URL）。后端 pkg/pkginspect.Info */
+export type RemotePackageInfo = {
+  kind: "apk" | "aab" | "ipa" | "hap" | "desktop" | "unknown";
+  platform: string;
+  fileName: string;
+  fileSize: number;
+  appName?: string;
+  packageName?: string;
+  versionName?: string;
+  versionCode?: number;
+  minSdk?: number;
+  targetSdk?: number;
+  compileSdk?: number;
+  minOsLabel?: string;
+  nativeAbis: string[];
+  abi: string;
+  iconDataUrl?: string;
+  permissions: string[];
+  features: string[];
+  signer?: { scheme: string; sha256: string; subject?: string; issuer?: string; notAfter?: string } | null;
+  warnings: string[];
+};
+
+/** POST /releases/assets/inspect 的结果。url 是应当保存的原地址，finalUrl 是重定向后的实际下载地址 */
+export type ReleaseAssetInspection = {
+  url: string;
+  finalUrl?: string;
+  fileName: string;
+  fileSize: number;
+  sha256: string;
+  contentType?: string;
+  abi: string;
+  info?: RemotePackageInfo;
+  parseError?: string;
+  mismatches: string[];
+};
+
 export type ReleaseSimulateInput = {
   versionCode: number;
   platform?: string;

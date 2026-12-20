@@ -795,6 +795,7 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.POST("/apps/:appkey/releases/assets", h.AdminUploadReleaseAsset)
 		admin.POST("/apps/:appkey/releases/assets/presign", h.AdminPresignReleaseAsset)
 		admin.POST("/apps/:appkey/releases/assets/complete", h.AdminCompleteReleaseAsset)
+		admin.POST("/apps/:appkey/releases/assets/inspect", h.AdminInspectReleaseAsset)
 		admin.POST("/apps/:appkey/releases/simulate", h.AdminSimulateRelease)
 		admin.POST("/apps/:appkey/releases/import", h.AdminImportReleases)
 		admin.POST("/apps/:appkey/releases/notes/preview", h.AdminPreviewReleaseNotes)

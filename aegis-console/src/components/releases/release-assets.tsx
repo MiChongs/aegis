@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  CloudDownload,
   CloudUpload,
   Copy,
   Cpu,
@@ -36,13 +37,15 @@ import { COMMON_ABIS, DATA_FONT, formatBytes } from "./release-shared";
  * 发布编辑器的安装包区：拖放区与安装包卡片。
  *
  * 一张卡片走完一个文件的一生：本地解析 → 计算 SHA-256 → 上传（直传或经服务器）→ 就绪。
+ * 外部下载地址的卡片由服务端下载文件、算大小与 SHA-256 并解析（「读取」）；本地文件的卡片可以随时
+ * 改用外部地址，保留本地解析结果，读取时核对远端文件与本地文件是否一致。
  * 解析出的应用信息（图标、名称、包名、版本、SDK、架构、签名）直接画在卡片上，
  * 多个安装包之间版本、包名、签名不一致时就地标出 —— 签名不同的包互相无法覆盖安装。
  */
 
 export const PACKAGE_ACCEPT = ".apk,.aab,.ipa,.hap,.exe,.msi,.msix,.dmg,.pkg,.appimage,.AppImage,.deb,.rpm,.zip";
 
-export type AssetPhase = "idle" | "parsing" | "hashing" | "uploading" | "done" | "error";
+export type AssetPhase = "idle" | "parsing" | "hashing" | "uploading" | "fetching" | "done" | "error";
 
 export type AssetItem = {
   key: string;
@@ -65,7 +68,21 @@ export type AssetItem = {
   /** 手填外链 */
   external?: boolean;
   abort?: AbortController;
+  /** 服务端下载进度（fetching 阶段）；total 为 0 表示对方没给长度 */
+  received?: number;
+  total?: number;
+  /** 最近一次读取成功的地址；与 url 相同时大小与 SHA-256 来自远端文件 */
+  checkedUrl?: string;
+  /** 由本地文件改用外部地址时记下本地文件的大小与 SHA-256，读取时与远端核对 */
+  localFileSize?: number;
+  localSha256?: string;
+  /** 远端文件与本地文件不一致的项 */
+  mismatches?: string[];
 };
+
+export function isAssetBusy(item: AssetItem) {
+  return item.phase === "parsing" || item.phase === "hashing" || item.phase === "uploading" || item.phase === "fetching";
+}
 
 /** 跨安装包的一致性问题，按卡片 key 索引 */
 export type AssetIssues = Record<string, string[]>;
@@ -153,7 +170,7 @@ export function PackageDropzone({ onFiles, compact, disabled }: { onFiles: (file
         <div className="mt-0.5 text-xs text-muted-foreground">
           {compact
             ? "可一次拖入多个分架构安装包"
-            : "APK、AAB、IPA、HAP 与桌面安装包；在本地读取版本、包名、图标与签名并自动填写，文件直接上传到存储"}
+            : "APK、AAB、IPA、HAP 与桌面安装包；在本地读取版本、包名、图标与签名并自动填写，文件直接上传到存储，也可以改用外部下载地址"}
         </div>
       </div>
     </div>
@@ -190,6 +207,7 @@ const PHASE_TEXT: Record<AssetPhase, string> = {
   parsing: "正在读取安装包",
   hashing: "正在计算校验值",
   uploading: "正在上传",
+  fetching: "服务端正在下载",
   done: "",
   error: ""
 };
@@ -200,7 +218,9 @@ export function AssetCard({
   onChange,
   onRemove,
   onRetry,
-  onCancel
+  onCancel,
+  onInspect,
+  onUseExternal
 }: {
   item: AssetItem;
   issues?: string[];
@@ -208,11 +228,22 @@ export function AssetCard({
   onRemove: () => void;
   onRetry: () => void;
   onCancel: () => void;
+  /** 让服务端读取外部下载地址 */
+  onInspect: () => void;
+  /** 本地文件改用外部下载地址 */
+  onUseExternal: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editingLink, setEditingLink] = useState(Boolean(item.external && !item.url));
+  // 本地文件改用外部地址后直接展开地址输入框
+  const [wasExternal, setWasExternal] = useState(Boolean(item.external));
+  if (Boolean(item.external) !== wasExternal) {
+    setWasExternal(Boolean(item.external));
+    if (item.external) setEditingLink(true);
+  }
   const info = item.info;
-  const busy = item.phase === "parsing" || item.phase === "hashing" || item.phase === "uploading";
+  const busy = isAssetBusy(item);
+  const canUseExternal = !item.external && Boolean(item.file) && (item.phase === "uploading" || item.phase === "done");
   const title = info?.appName || item.label || item.fileName || (item.external ? "外部下载地址" : "安装包");
   const abiOptions = Array.from(new Set([...COMMON_ABIS, "x64", "arm64", item.abi].filter(Boolean)));
 
@@ -256,12 +287,18 @@ export function AssetCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {busy && item.phase === "uploading" ? (
-            <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" aria-label="取消上传" onClick={onCancel}>
+          {canUseExternal ? (
+            <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-xs text-muted-foreground" onClick={onUseExternal}>
+              <Link2 className="size-3.5" />
+              改用外部地址
+            </Button>
+          ) : null}
+          {item.phase === "uploading" || item.phase === "fetching" ? (
+            <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" aria-label={item.phase === "fetching" ? "取消读取" : "取消上传"} onClick={onCancel}>
               <X className="size-4" />
             </Button>
           ) : null}
-          {item.phase === "error" && item.file ? (
+          {(item.phase === "error" && item.file && !item.external) || (item.external && item.error && !busy && item.url.trim()) ? (
             <Button variant="ghost" size="icon" className="size-8" aria-label="重试" onClick={onRetry}>
               <RotateCw className="size-4" />
             </Button>
@@ -280,22 +317,40 @@ export function AssetCard({
               {PHASE_TEXT[item.phase]}
               {item.phase === "uploading" && item.mode === "direct" ? "（直传存储）" : null}
             </span>
-            {item.phase !== "parsing" ? <span className="tabular-nums">{Math.round(item.progress * 100)}%</span> : null}
+            {item.phase === "fetching" && !item.total ? (
+              <span className="tabular-nums">{formatBytes(item.received ?? 0)}</span>
+            ) : item.phase !== "parsing" ? (
+              <span className="tabular-nums">{Math.round(item.progress * 100)}%</span>
+            ) : null}
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-muted">
             <div
-              className={cn("h-full rounded-full bg-primary transition-[width] duration-300", item.phase === "parsing" && "w-1/3 animate-pulse")}
-              style={item.phase !== "parsing" ? { width: `${Math.max(2, item.progress * 100)}%` } : undefined}
+              className={cn(
+                "h-full rounded-full bg-primary transition-[width] duration-300",
+                (item.phase === "parsing" || (item.phase === "fetching" && !item.total)) && "w-1/3 animate-pulse"
+              )}
+              style={item.phase !== "parsing" && !(item.phase === "fetching" && !item.total) ? { width: `${Math.max(2, item.progress * 100)}%` } : undefined}
             />
           </div>
         </div>
       ) : null}
 
-      {item.phase === "error" ? (
+      {(item.phase === "error" || item.external) && item.error ? (
         <div className="mx-4 mb-3.5 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-words">{item.error}</span>
         </div>
+      ) : null}
+
+      {item.mismatches?.length ? (
+        <ul className="mx-4 mb-3.5 space-y-1 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {item.mismatches.map((text) => (
+            <li key={text} className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              {text}
+            </li>
+          ))}
+        </ul>
       ) : null}
 
       {issues?.length || info?.warnings.length ? (
@@ -327,19 +382,40 @@ export function AssetCard({
 
       {item.external && editingLink ? (
         <div className="space-y-2 border-t px-4 py-3">
-          <Input autoFocus className={cn("h-8 text-xs", DATA_FONT)} value={item.url} placeholder="https://example.com/app-release.apk" onChange={(e) => onChange({ url: e.target.value, downloadUrl: undefined })} />
+          <div className="flex gap-2">
+            <Input
+              autoFocus
+              className={cn("h-8 min-w-0 flex-1 text-xs", DATA_FONT)}
+              value={item.url}
+              disabled={busy}
+              placeholder="https://example.com/app-release.apk"
+              onChange={(e) => onChange({ url: e.target.value, downloadUrl: undefined, mismatches: undefined, error: undefined })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && item.url.trim() && !busy) {
+                  e.preventDefault();
+                  onInspect();
+                }
+              }}
+            />
+            <Button size="sm" variant="secondary" className="h-8 shrink-0 gap-1.5 text-xs" disabled={busy || !item.url.trim()} onClick={onInspect}>
+              {item.phase === "fetching" ? <Loader2 className="size-3.5 animate-spin" /> : <CloudDownload className="size-3.5" />}
+              读取
+            </Button>
+          </div>
           <div className="grid gap-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
             <Input
               className={cn("h-8 text-xs", DATA_FONT)}
               inputMode="numeric"
               value={item.fileSize ? String(item.fileSize) : ""}
               placeholder="大小（字节）"
+              disabled={busy}
               onChange={(e) => onChange({ fileSize: Number(e.target.value.replace(/\D/g, "")) || 0 })}
             />
-            <Input className={cn("h-8 text-xs", DATA_FONT)} value={item.sha256} placeholder="SHA-256，可留空" onChange={(e) => onChange({ sha256: e.target.value })} />
+            <Input className={cn("h-8 text-xs", DATA_FONT)} value={item.sha256} disabled={busy} placeholder="SHA-256，可留空" onChange={(e) => onChange({ sha256: e.target.value })} />
           </div>
-          <div className="flex justify-end">
-            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditingLink(false)}>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] text-muted-foreground">读取后由服务端下载文件，填写大小与 SHA-256 并解析安装包信息</span>
+            <Button size="sm" variant="ghost" className="h-7 shrink-0 text-xs" onClick={() => setEditingLink(false)}>
               完成
             </Button>
           </div>
@@ -364,6 +440,16 @@ export function AssetCard({
 }
 
 function StatusLine({ item }: { item: AssetItem }) {
+  if (item.phase === "fetching") return <span>正在读取外部下载地址</span>;
+  if (item.external) {
+    const checked = Boolean(item.url) && item.checkedUrl === item.url;
+    return (
+      <span className="flex min-w-0 items-center gap-1.5">
+        {checked ? <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
+        <span className={cn("min-w-0 truncate", DATA_FONT)}>{item.url || "尚未填写下载地址"}</span>
+      </span>
+    );
+  }
   if (item.phase === "done") {
     return (
       <span className="flex min-w-0 items-center gap-1.5">
@@ -375,9 +461,6 @@ function StatusLine({ item }: { item: AssetItem }) {
         {item.mode === "direct" ? <Zap className="size-3 shrink-0" /> : item.mode === "server" ? <Server className="size-3 shrink-0" /> : null}
       </span>
     );
-  }
-  if (item.external) {
-    return <span className={cn("min-w-0 truncate", DATA_FONT)}>{item.url || "尚未填写下载地址"}</span>;
   }
   if (item.phase === "error") return <span>上传未完成</span>;
   return <span>处理中</span>;

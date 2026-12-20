@@ -207,6 +207,7 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 | `POST` | `/releases/assets` | 上传安装包（multipart，`file` 字段，≤2 GB），返回 `{reference, downloadUrl, fileName, fileSize, sha256, abi}`；`reference` 填进安装包的 `url`，`abi` 由文件名猜出 |
 | `POST` | `/releases/assets/presign` | 申请浏览器直传：`{fileName, fileSize, contentType?, configName?}` → `{mode, method, uploadUrl, headers, token, expiresAt, provider, reason}`。`mode=direct` 时浏览器带 `headers` 直接 `PUT` 到 `uploadUrl`（1 小时内有效）；`mode=server` 表示当前存储不支持直传，改用上面的 multipart 接口 |
 | `POST` | `/releases/assets/complete` | 直传完成：`{token, sha256?}` → 与 multipart 上传相同的结果。服务端 HEAD 一次确认对象存在且大小与申请时一致，令牌只能用一次 |
+| `POST` | `/releases/assets/inspect` | 读取外部下载地址：`{url, fileSize?, sha256?}`。服务端下载文件，算大小与 SHA-256 并解析安装包，见下文「外部下载地址的读取」。参数错误按普通 JSON 信封返回；开始下载后响应为 `application/x-ndjson` 事件流，最后一行是 `result`（`{url, finalUrl?, fileName, fileSize, sha256, contentType?, abi, info?, parseError?, mismatches}`）或 `error`（`{code, message}`） |
 | `POST` | `/releases/notes/preview` | 更新说明预览：`{format, markdown, notes, toolChanges?}` → `{format, html, summary}`，与保存走同一条渲染与净化（含生成的「工具更新」一节），不落库 |
 | `GET` | `/releases/tool-catalog` | 工具目录（见上文「工具变更」），还没推送过时 `tools` 为空 |
 | `PUT` | `/releases/tool-catalog` | 整份替换工具目录：`{tools: [{id, title, category}], source}`；权限点 `version:release:catalog` |
@@ -283,6 +284,32 @@ IPA 的 Info.plist，HAP 的 module.json），自动填写版本名、版本码�
 - 支持直传的存储：S3 兼容（含 R2）、MinIO、RustFS、阿里云 OSS、腾讯云 COS。其余存储（本地磁盘、WebDAV、网盘类）自动退回经服务器上传（受同源代理 1 GB 上限约束）。
 - 存储桶需要允许控制台域名跨域 `PUT`（CORS：`AllowedOrigins` 为控制台地址，`AllowedMethods` 含 `PUT`，`AllowedHeaders` 含 `Content-Type`）。未配置时浏览器会拦下请求，控制台自动改为经服务器上传并提示原因。
 - 直传时 SHA-256 由浏览器计算后随 `complete` 提交，服务端只能核对大小；经服务器上传时服务端边传边算，与本地值不一致时控制台判为上传失败。
+
+## 外部下载地址的读取
+
+安装包放在自己的网盘或下载站（如 OpenList 的 `/d/…` 链接）时，不必上传到对象存储：
+
+- 只有链接：编辑器里点「改用外部下载地址」，粘贴地址后点「读取」（或按回车）。服务端下载这个文件，
+  算出大小与 SHA-256，解析安装包，卡片上显示与上传文件相同的应用信息，并按同一套规则自动填写版本信息。
+  读取期间显示下载进度，可以取消；失败时显示原因，可以重试。大小与 SHA-256 仍可手改。
+- 手上有文件：照常拖入，本地解析与计算 SHA-256 后点卡片上的「改用外部地址」。上传随即停止，
+  解析结果、大小与 SHA-256 保留；粘贴地址再点「读取」时，服务端把远端文件的大小与 SHA-256 与本地文件核对，
+  不一致时卡片上标红列出，保存的大小与 SHA-256 以远端文件为准（客户端下载后按它校验）。
+- 保存进安装包的是填写的原地址，不是重定向后的临时地址（`finalUrl` 只用于展示）。
+
+服务端实现：
+
+- `ReleaseService.InspectRemoteAsset`（`internal/service/release_asset_inspect.go`）。下载走出海网关的 `release.asset`
+  线路，直连时拒绝解析到本机与内网的目标（`BlockPrivateTargets`），最多跟随 10 次重定向。
+  文件边下载边算 SHA-256，写进临时文件后解析，结束即删除；上限 2 GB，总时长 30 分钟，连续 60 秒收不到数据即放弃，
+  同一进程最多同时读取 3 个（超出返回 42950）。返回网页（`text/html`）且无法解析时提示链接可能需要登录或已经过期。
+- 安装包解析在 `pkg/pkginspect`，字段与浏览器端解析器一致：APK 的清单与资源表用 `shogo82148/androidbinary`（MIT）解码，
+  位图图标以 data URL 返回（只有矢量自适应图标的应用不返回图标）；v2 / v3 / v3.1 签名块按 Android 官方块结构读取第一张证书
+  （宽松许可的 Go 库没有读签名块的实现），证书用 `crypto/x509` 解析；IPA 的 Info.plist 用 `howett.net/plist`；
+  HAP 读 `module.json`；AAB 只记录文件与架构。
+- 响应是一行一个 JSON 的事件流：`progress`（`received`、`total`，`total` 为 0 表示对方没有给出长度）至少每 15 秒一行，
+  避免 Cloudflare 等反向代理因长时间没有数据断开连接；客户端断开即取消下载。
+- MCP：`releases_inspect_asset` 读取单个地址；`releases_save` 默认先读取缺少 `fileSize` 或 `sha256` 的外部地址并补齐。
 
 ## 旧接口
 
