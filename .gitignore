@@ -1,6 +1,8 @@
 # Binaries and test artifacts
 bin/
 *.exe
+# 安装包解析的测试样本（pkg/pkginspect/windows_test.go）
+!pkg/pkginspect/testdata/*.exe
 *.test
 *.prof
 coverage.*

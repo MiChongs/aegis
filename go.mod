@@ -154,8 +154,12 @@ require (
 
 require (
 	github.com/shogo82148/androidbinary v1.0.6
+	github.com/tc-hib/winres v0.3.1
+	go.mozilla.org/pkcs7 v0.10.0
 	howett.net/plist v1.0.1
 )
+
+require github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646 // indirect
 
 require (
 	aidanwoods.dev/go-paseto v1.6.0 // indirect

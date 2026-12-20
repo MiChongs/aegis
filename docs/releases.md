@@ -275,10 +275,34 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 渠道沿用 `/channels` 接口，新增字段 `self_join`（允许用户自助加入）。渠道上旧的 `rollout_pct`、`rules`、
 `platforms`、`min/max_version_code` 不参与新的检测，灰度与定向一律设在版本上。
 
+## Windows 安装包
+
+exe 安装包在浏览器端（本地拖入）与服务端（外部下载地址）按同一套规则读取：
+
+| 项 | 来源 |
+|---|---|
+| 平台、安装包类型 | 平台为 `windows`；类型取自文件头的 Machine 字段：`x64`、`x86`、`arm64`、`arm` |
+| 应用名 | 版本资源（VERSIONINFO）的 `ProductName`，没有时用 `FileDescription` |
+| 版本名 | `ProductVersion` 字符串，没有时用 `FileVersion`，再没有时用定长数字版本（去掉末尾的 0 段）；都没有时取文件名里的版本号并提醒确认 |
+| 版本码 | 版本资源里的自定义字符串 `VersionCode`；没有时取 `ProductVersion` 的「+构建号」后缀（Flutter 的写法，`1.4.2+42` → 42）；都没有时提醒手动填写 |
+| 图标 | 第一个图标组，整组以 ICO 显示 |
+| 签名 | Authenticode（PKCS#7）里与 SignerInfo 的颁发者和序列号对应的证书，`scheme` 为 `authenticode`；没有签名时提醒 Windows 会提示发布者未知 |
+
+Windows 的四段数字版本每段只有 16 位，放不下 versionCode，所以版本码要写成自定义字符串。在 `.rc` 里这样写：
+
+```rc
+VALUE "ProductVersion", "1.1.5"
+VALUE "VersionCode", "1010599"
+```
+
+安装器在文件末尾追加的载荷不影响读取：浏览器端只读文件头、各节与签名目录。
+实现：服务端 `pkg/pkginspect/windows.go`（`debug/pe`、`tc-hib/winres`（0BSD）、`go.mozilla.org/pkcs7`（MIT）），
+浏览器端 `aegis-console/src/lib/package-inspector/windows.ts`（`pe-library`、`resedit`（MIT）、`pkijs`、`asn1js`（BSD-3-Clause））。
+
 ## 浏览器直传与本地解析
 
 控制台发布编辑器在浏览器里解析安装包（APK 的清单、资源表、v2/v3 签名证书，AAB 的 protobuf 清单，
-IPA 的 Info.plist，HAP 的 module.json），自动填写版本名、版本码、平台与最低系统要求，
+IPA 的 Info.plist，HAP 的 module.json，exe 的版本资源、图标与 Authenticode 签名），自动填写版本名、版本码、平台与最低系统要求，
 并在本地计算 SHA-256。文件随后直接 `PUT` 到对象存储，不经过 Next.js 代理与 Aegis 进程。
 
 - 支持直传的存储：S3 兼容（含 R2）、MinIO、RustFS、阿里云 OSS、腾讯云 COS。其余存储（本地磁盘、WebDAV、网盘类）自动退回经服务器上传（受同源代理 1 GB 上限约束）。
@@ -306,7 +330,7 @@ IPA 的 Info.plist，HAP 的 module.json），自动填写版本名、版本码�
 - 安装包解析在 `pkg/pkginspect`，字段与浏览器端解析器一致：APK 的清单与资源表用 `shogo82148/androidbinary`（MIT）解码，
   位图图标以 data URL 返回（只有矢量自适应图标的应用不返回图标）；v2 / v3 / v3.1 签名块按 Android 官方块结构读取第一张证书
   （宽松许可的 Go 库没有读签名块的实现），证书用 `crypto/x509` 解析；IPA 的 Info.plist 用 `howett.net/plist`；
-  HAP 读 `module.json`；AAB 只记录文件与架构。
+  HAP 读 `module.json`；AAB 只记录文件与架构；Windows 的 exe 见「Windows 安装包」一节。
 - 响应是一行一个 JSON 的事件流：`progress`（`received`、`total`，`total` 为 0 表示对方没有给出长度）至少每 15 秒一行，
   避免 Cloudflare 等反向代理因长时间没有数据断开连接；客户端断开即取消下载。
 - MCP：`releases_inspect_asset` 读取单个地址；`releases_save` 默认先读取缺少 `fileSize` 或 `sha256` 的外部地址并补齐。

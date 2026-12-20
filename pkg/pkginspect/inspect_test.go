@@ -167,6 +167,13 @@ func TestInspectDesktopAndInvalid(t *testing.T) {
 	if info.Kind != KindDesktop || info.Platform != "windows" || info.VersionName != "1.4.2" || info.Abi != "x64" {
 		t.Fatalf("桌面包 = %+v", info)
 	}
+	if !slices.Contains(info.Warnings, "不是有效的 Windows 可执行文件，只记录文件本身") {
+		t.Fatalf("坏的 exe 应提醒：%v", info.Warnings)
+	}
+	dmg := inspectBytes(t, []byte("x"), "Voyage-2.0.0.dmg")
+	if dmg.Platform != "macos" || dmg.VersionName != "2.0.0" {
+		t.Fatalf("dmg = %+v", dmg)
+	}
 	if _, err := Inspect(bytes.NewReader([]byte("not a zip")), 9, "broken.apk"); err == nil {
 		t.Fatal("坏的 APK 应报错")
 	}

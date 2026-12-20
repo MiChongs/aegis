@@ -4,7 +4,8 @@
 //	HAP   module.json（包名、版本、API 版本）、libs/ 下的 ABI
 //	IPA   Info.plist（Bundle ID、版本、最低系统、应用名）
 //	AAB   只记录文件与 base/lib/ 下的 ABI（清单是 protobuf，且 AAB 不能直接安装）
-//	其他  exe、msi、dmg、AppImage、deb、rpm 等按扩展名判断平台，从文件名里找版本号
+//	EXE   架构、版本资源（产品名、版本、版本码）、图标、Authenticode 签名证书（windows.go）
+//	其他  msi、dmg、AppImage、deb、rpm 等按扩展名判断平台，从文件名里找版本号
 //
 // 字段与控制台的浏览器端解析器（aegis-console/src/lib/package-inspector）一致，
 // 控制台拿到结果后按同一套规则自动填写版本信息。
@@ -221,6 +222,10 @@ func Inspect(r io.ReaderAt, size int64, fileName string) (*Info, error) {
 		info.Kind = KindDesktop
 		info.Platform = platform
 		info.VersionName = version
+		if ext == ".exe" {
+			inspectWindowsExe(r, size, info)
+			return info, nil
+		}
 		if version == "" {
 			info.Warnings = append(info.Warnings, "桌面安装包无法读取内部版本信息，请确认版本号")
 		}

@@ -5,12 +5,14 @@
  *   AAB   protobuf 清单、base/lib/ 下的 ABI（应用名需要编译后的资源表，取不到时用包名）
  *   IPA   Info.plist（Bundle ID、版本、最低系统、应用名）
  *   HAP   module.json（包名、版本、API 版本）、libs/ 下的 ABI
- *   其他  exe、msi、dmg、AppImage、deb、rpm 等按扩展名判断平台，从文件名里找版本号
+ *   EXE   架构、版本资源（产品名、版本、版本码）、图标、Authenticode 签名证书（windows.ts）
+ *   其他  msi、dmg、AppImage、deb、rpm 等按扩展名判断平台，从文件名里找版本号
  */
 
 import { ResourceTable, attrInt, attrString, findChildren, parseBinaryXml, type XmlElement } from "./android";
 import { parsePlist, parseProtoXml, readApkSigner, type PbElement, type PlistValue, type SignerInfo } from "./formats";
 import { vectorToSvg } from "./vector";
+import { inspectWindowsExe } from "./windows";
 import { ZipReader } from "./zip";
 
 export type PackageKind = "apk" | "aab" | "ipa" | "hap" | "desktop" | "unknown";
@@ -364,6 +366,10 @@ export async function inspectPackage(file: File): Promise<PackageInfo> {
     info.kind = "desktop";
     info.platform = DESKTOP[ext];
     info.versionName = fromName.version;
+    if (ext === ".exe") {
+      await inspectWindowsExe(file, info);
+      return info;
+    }
     if (!fromName.version) info.warnings.push("桌面安装包无法读取内部版本信息，请确认版本号");
     return info;
   }

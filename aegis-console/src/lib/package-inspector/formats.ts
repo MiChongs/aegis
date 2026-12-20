@@ -136,7 +136,7 @@ function timeString(der: Uint8Array, t: Tlv) {
   return `${full.slice(0, 4)}-${full.slice(4, 6)}-${full.slice(6, 8)}`;
 }
 
-function describeCertificate(der: Uint8Array): Pick<SignerInfo, "subject" | "issuer" | "notAfter"> {
+export function describeCertificate(der: Uint8Array): Pick<SignerInfo, "subject" | "issuer" | "notAfter"> {
   try {
     const cert = readTlv(der, 0);
     const tbs = children(der, cert)[0];
