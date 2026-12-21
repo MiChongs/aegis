@@ -23,6 +23,12 @@ describe("initialLevel", () => {
     ["Adreno (TM) 740", 1],
     ["Mali-T830", 2],
     ["Mali-G78", 1],
+    ["nvidia lovelace", 0],
+    ["apple metal-3", 0],
+    ["intel gen-12lp", 1],
+    ["qualcomm adreno-7xx", 1],
+    ["arm valhall", 1],
+    ["google swiftshader", 3],
     ["ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)", 3],
     ["ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)", 3]
   ];

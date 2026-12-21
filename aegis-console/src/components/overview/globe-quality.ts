@@ -27,7 +27,7 @@ export const GLOBE_PROFILES: Record<GlobeLevel, GlobeProfile> = {
 };
 
 export type DeviceTraits = {
-  /** WebGL 报告的显卡名称，取不到时为空串 */
+  /** WebGPU 或 WebGL 报告的显卡名称，取不到时为空串 */
   gpu: string;
   /** navigator.deviceMemory（GB），浏览器不提供时为 undefined */
   memory?: number;
@@ -38,7 +38,10 @@ export type DeviceTraits = {
 
 const SOFTWARE_GPU = /swiftshader|llvmpipe|softpipe|software|basic render/i;
 const WEAK_GPU = /mali-(4|t)|adreno[^0-9]*[1-5]\d\d\b|powervr|videocore|intel[^,]*(gma|hd graphics( [2-6]\d{2,3})?\b(?! 7))/i;
-const INTEGRATED_GPU = /intel|mali|adreno|radeon(\(tm\))? (vega \d+ )?graphics|xclipse/i;
+const INTEGRATED_GPU = /intel|mali|\barm\b|adreno|radeon(\(tm\))? (vega \d+ )?graphics|xclipse/i;
+
+/** 没有显卡加速，由处理器模拟 */
+export const isSoftwareGpu = (gpu: string) => SOFTWARE_GPU.test(gpu);
 
 /** 首次访问的起始档位：宁可起低一点，画面稳定比清晰重要 */
 export function initialLevel({ gpu, memory, cores, mobile, saveData }: DeviceTraits): GlobeLevel {
