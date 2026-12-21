@@ -89,9 +89,9 @@ export const manifesto = [
  * 只写登录后能做什么。标点只用逗号、顿号与句号，不用间隔号「·」。
  */
 export const signInPoster = {
-  title: "统一用户系统平台",
+  title: "应用与用户",
   accent: "管理控制台",
-  description: "集中管理认证、授权、会员、资产与风控，管理操作留存审计记录",
+  description: "供管理员查询用户、处理订单和工单",
 } as const;
 
 /* ─────────────────────────── 数字 ─────────────────────────── */
