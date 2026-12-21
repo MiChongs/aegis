@@ -47,7 +47,7 @@ function OIDCCallbackContent() {
     const errMsg = params.get("error");
 
     if (errMsg) { setError(errMsg); setPhase("error"); return; }
-    if (!ticket) { setError("缺少认证凭据"); setPhase("error"); return; }
+    if (!ticket) { setError("认证信息缺失，请重新登录"); setPhase("error"); return; }
 
     exchangeOIDCTicket(ticket)
       .then((result) => {
@@ -78,12 +78,12 @@ function OIDCCallbackContent() {
           setPhase("success");
           setTimeout(() => router.replace("/overview"), 600);
         } else {
-          setError("SSO 认证响应不完整");
+          setError("单点登录未完成，请重新登录");
           setPhase("error");
         }
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "SSO 认证失败");
+        setError(err instanceof Error ? err.message : "单点登录失败，请稍后重试");
         setPhase("error");
       });
   }, [params, router, setSession]);
@@ -106,7 +106,7 @@ function OIDCCallbackContent() {
                 </div>
               </div>
               <div className="text-center space-y-1">
-                <p className="text-sm font-medium">正在完成 SSO 认证</p>
+                <p className="text-sm font-medium">正在进行单点登录</p>
               </div>
               {/* 进度条模拟 */}
               <div className="w-full h-1 rounded-full bg-muted overflow-hidden">
@@ -121,8 +121,8 @@ function OIDCCallbackContent() {
                 <Check className="size-7" strokeWidth={2.5} />
               </div>
               <div className="text-center space-y-1">
-                <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">认证成功</p>
-                <p className="text-xs text-muted-foreground">正在进入控制台...</p>
+                <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">登录成功</p>
+                <p className="text-xs text-muted-foreground">正在进入管理控制台</p>
               </div>
             </>
           )}
@@ -133,7 +133,7 @@ function OIDCCallbackContent() {
                 <ShieldAlert className="size-7" />
               </div>
               <div className="text-center space-y-1">
-                <p className="text-sm font-semibold">SSO 登录失败</p>
+                <p className="text-sm font-semibold">单点登录失败</p>
                 <p className="text-xs text-muted-foreground leading-relaxed max-w-60">{error}</p>
               </div>
               <div className="flex gap-2 mt-2">

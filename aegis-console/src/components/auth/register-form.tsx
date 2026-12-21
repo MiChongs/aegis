@@ -31,7 +31,7 @@ const registerSchema = z
     }),
     password: z.string(),
     confirmPassword: z.string(),
-    displayName: z.string().max(64, "显示名称最多 64 个字符").optional(),
+    displayName: z.string().max(64, "显示名称长度不能超过 64 个字符").optional(),
     // zod v4：字符串格式校验改为顶层函数（z.string().email() 已废弃，顶层写法可被 tree-shake）
     email: z.email("邮箱格式不正确").optional().or(z.literal(""))
   })
@@ -45,7 +45,7 @@ const registerSchema = z
   });
 
 /** 用户名注册后只能修改一次，注册时就要把规则说清楚 */
-const ACCOUNT_HINT = `${ADMIN_ACCOUNT_RULE_TEXT}。注册后只能修改一次。`;
+const ACCOUNT_HINT = `${ADMIN_ACCOUNT_RULE_TEXT}。注册后仅可修改一次。`;
 
 type FieldName = "account" | "password" | "confirmPassword" | "displayName" | "email";
 type FieldErrors = Partial<Record<FieldName, string>>;
@@ -77,7 +77,7 @@ export function RegisterForm() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<"entry" | "login" | null>(null);
   const [captchaId, setCaptchaId] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
@@ -119,7 +119,7 @@ export function RegisterForm() {
 
     const captchaAnswer = String(new FormData(event.currentTarget).get("captchaAnswer") || "").trim();
     if (needCaptcha && (!captchaId || !captchaAnswer)) {
-      setError("请先完成验证码");
+      setError("请先完成验证码验证");
       return;
     }
 
@@ -134,8 +134,8 @@ export function RegisterForm() {
         captchaAnswer: needCaptcha ? captchaAnswer : undefined
       });
 
-      setDone(true);
       const accessToken = result.accessToken;
+      setDone(accessToken ? "entry" : "login");
       if (accessToken) {
         // 与登录同一个进站动画：地球转向本地并俯冲，控制台从概览地球处展开
         void entry.enter({
@@ -180,9 +180,9 @@ export function RegisterForm() {
                 className="flex flex-col gap-1.5"
               >
                 <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">
-                  {done ? "账号已创建" : "创建管理员账号"}
+                  {done ? "注册成功" : "注册管理员账号"}
                 </h1>
-                <p className="text-sm text-muted-foreground">{done ? "正在进入控制台" : "用于登录 Aegis 控制台"}</p>
+                <p className="text-sm text-muted-foreground">{done === "entry" ? "正在进入管理控制台" : done === "login" ? "正在前往登录页面" : "注册后可使用该账号登录管理控制台"}</p>
               </m.div>
             </AnimatePresence>
           </div>
@@ -253,7 +253,7 @@ export function RegisterForm() {
                         name="password"
                         type={showPassword ? "text" : "password"}
                         autoComplete="new-password"
-                        placeholder="至少 8 位，含字母和数字"
+                        placeholder="不少于 8 位，须包含字母和数字"
                         value={form.password}
                         onChange={(event) => patch("password", event.target.value)}
                         aria-invalid={Boolean(fieldErrors.password)}
@@ -305,7 +305,7 @@ export function RegisterForm() {
                         name="confirmPassword"
                         type={showPassword ? "text" : "password"}
                         autoComplete="new-password"
-                        placeholder="再次输入密码"
+                        placeholder="请再次输入密码"
                         value={form.confirmPassword}
                         onChange={(event) => patch("confirmPassword", event.target.value)}
                         aria-invalid={Boolean(fieldErrors.confirmPassword) || confirmState === "mismatch"}
@@ -415,7 +415,7 @@ export function RegisterForm() {
                         rel="noopener noreferrer"
                         className="text-foreground underline underline-offset-2 transition-colors hover:text-primary"
                       >
-                        用户协议
+                        《用户协议》
                       </Link>{" "}
                       与{" "}
                       <Link
@@ -424,14 +424,14 @@ export function RegisterForm() {
                         rel="noopener noreferrer"
                         className="text-foreground underline underline-offset-2 transition-colors hover:text-primary"
                       >
-                        隐私政策
+                        《隐私政策》
                       </Link>
                     </Label>
                   </div>
 
                   <Button type="submit" className="mt-1 h-11 w-full" disabled={loading || !agreeTerms}>
                     {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                    {loading ? "创建中…" : "创建账号"}
+                    {loading ? "正在注册…" : "注册"}
                   </Button>
 
                   <p className="text-center text-[13px] text-muted-foreground">
@@ -479,7 +479,7 @@ function Field({
     <div className="grid gap-2">
       <div className="flex items-baseline justify-between">
         <Label htmlFor={htmlFor}>{label}</Label>
-        {optional ? <span className="text-[11px] text-muted-foreground/60">可选</span> : null}
+        {optional ? <span className="text-[11px] text-muted-foreground/60">选填</span> : null}
       </div>
       {children}
       <AnimatePresence initial={false}>

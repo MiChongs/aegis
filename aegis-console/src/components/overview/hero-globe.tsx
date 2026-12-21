@@ -4,6 +4,8 @@ import { memo, useEffect, useRef, type RefObject } from "react";
 import * as THREE from "three";
 import { browserZoneLocation } from "@/lib/geo/browser-zone-location";
 import { cn } from "@/lib/utils";
+import { currentGlobeLevel, resolveGlobeLevel, setGlobeLevel } from "./globe-level-store";
+import { FrameGovernor, GLOBE_PROFILES, pixelRatioFor, textureTierFor, type GlobeLevel, type TextureTier } from "./globe-quality";
 import {
   ATMOSPHERE_RADIUS,
   CLOUD_RADIUS,
@@ -22,8 +24,11 @@ import {
  *   云层  独立的一层球壳，有自身明暗，并在地表投影
  *   大气  瑞利与米氏单次散射，蓝色边缘、晨昏线的橙红都由它算出
  *
- * 贴图由 scripts/build-earth-textures.py 生成，分两档：4K 先到先显示；`highDetail` 时（登录页的大地球）
- * 入场后再在后台换成 8K。云图与夜景只传单通道，8K 三张合计约 270MB 显存，手机与低内存设备停在 4K。
+ * 贴图由 scripts/build-earth-textures.py 生成，有 2K、4K、8K 三档，按地球在画面上的像素密度与画质档位选取：
+ * 先用小的显示，入场后在后台逐张换大。云图与夜景只传单通道。
+ *
+ * 画质分四档（globe-quality.ts）：起始档按显卡、内存与核心数估计，之后按实际帧间隔自动下调。
+ * 动画走自己的时钟，单帧最多推进 66 毫秒：掉帧时动作变慢，不会跳过去。
  *
  * 光照有两种：`solar` 按当前 UTC 时刻的太阳直射点，晨昏线随时间推进；
  * `cinematic` 固定从画面右上方低角度打光，任何时刻打开都同时看到白昼、晨昏线与城市灯光。
@@ -89,19 +94,8 @@ async function loadTexture(load: (url: string) => Promise<THREE.Texture>, file: 
   return texture;
 }
 
-/** 是否值得换 8K：显卡放得下、不是省流量模式、内存不低于 4GB、画布像素确实超过 4K 贴图的密度 */
-function supportsHighDetail(renderer: THREE.WebGLRenderer) {
-  const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
-  return (
-    renderer.capabilities.maxTextureSize >= 8192 &&
-    !device.connection?.saveData &&
-    (device.deviceMemory ?? 8) >= 4 &&
-    renderer.domElement.width >= 1200
-  );
-}
-
-/** 帧率上限：缓慢自转与云层漂移 30 帧已足够顺滑，入场动画期间放开到满帧。 */
-const FRAME_INTERVAL = 1000 / 30;
+/** 单帧最多推进的动画时间 */
+const MAX_STEP = 66;
 
 /**
  * 地球在画布里的取景：球心落在画布的哪个比例位置（0–1），镜头离球心多远（地球半径为 1）。
@@ -151,7 +145,6 @@ export const HeroGlobe = memo(function HeroGlobe({
   skipIntro = false,
   orbit: showOrbit = true,
   lighting = "solar",
-  highDetail = false,
   onGeometry,
   controllerRef,
   className
@@ -172,8 +165,6 @@ export const HeroGlobe = memo(function HeroGlobe({
   orbit?: boolean;
   /** 光照：`solar` 按真实太阳位置；`cinematic` 固定打光，归位（settleTo）时渐变到真实太阳位置 */
   lighting?: "solar" | "cinematic";
-  /** 地球在画面里很大时打开：入场后换 8K 贴图 */
-  highDetail?: boolean;
   /** 入场完成后的第一帧报告地球在视口里的球心与投影半径（进站时概览地球用，过渡地球据此归位） */
   onGeometry?: (geometry: GlobeGeometry) => void;
   /** 命令式控制：俯冲降落（登录页用） */
@@ -190,7 +181,6 @@ export const HeroGlobe = memo(function HeroGlobe({
   const skipIntroRef = useRef(skipIntro);
   const orbitRef = useRef(showOrbit);
   const lightingRef = useRef(lighting);
-  const highDetailRef = useRef(highDetail);
   const onGeometryRef = useRef(onGeometry);
   const controllerRefRef = useRef(controllerRef);
 
@@ -215,13 +205,37 @@ export const HeroGlobe = memo(function HeroGlobe({
     if (!container) return;
 
     let renderer: THREE.WebGLRenderer;
+    let level: GlobeLevel;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+      // 多重采样只能在建上下文时决定，先建好上下文才知道显卡型号；已知是低档时不开
+      const open = (antialias: boolean) => {
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("webgl2", {
+          alpha: true,
+          depth: true,
+          stencil: false,
+          premultipliedAlpha: true,
+          antialias,
+          // 概览的小地球用不着独立显卡
+          powerPreference: lightingRef.current === "cinematic" ? "high-performance" : "default"
+        });
+        return context && { canvas, context };
+      };
+      const known = currentGlobeLevel();
+      let opened = open(known === null || known < 2);
+      if (!opened) return;
+      level = resolveGlobeLevel(opened.context);
+      if (known === null && level >= 2) {
+        opened.context.getExtension("WEBGL_lose_context")?.loseContext();
+        opened = open(false);
+        if (!opened) return;
+      }
+      const { canvas, context } = opened;
+      renderer = new THREE.WebGLRenderer({ canvas, context, alpha: true });
     } catch {
       return; // 没有 WebGL：首屏照常显示文字与指标，只是没有地球
     }
     const motion = reducedMotion ? 0 : 1;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -237,6 +251,9 @@ export const HeroGlobe = memo(function HeroGlobe({
     let visible = true;
     let pageVisible = !document.hidden;
     let disposed = false;
+    /** 动画时钟（毫秒），由帧循环推进 */
+    let clock = 0;
+    let introRunning = true;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 100);
@@ -262,34 +279,50 @@ export const HeroGlobe = memo(function HeroGlobe({
       uClouds: { value: null as THREE.Texture | null },
       uRelief: { value: null as THREE.Texture | null }
     };
-    const layerMaterial = (fragmentShader: string, options: THREE.ShaderMaterialParameters = {}) =>
-      new THREE.ShaderMaterial({
-        uniforms: shared,
-        vertexShader: globeVertex,
-        fragmentShader,
-        transparent: true,
-        // 着色器直接输出预乘颜色
-        blending: THREE.CustomBlending,
-        blendSrc: THREE.OneFactor,
-        blendDst: THREE.OneMinusSrcAlphaFactor,
-        depthWrite: false,
-        ...options
+    /** 某一档画质的三层球壳。地表先画并写深度，挡住大气外壳正对镜头的那片背面 */
+    const buildLayers = (forLevel: GlobeLevel) => {
+      const { vertexScatter } = GLOBE_PROFILES[forLevel];
+      const [surfaceSteps, cloudSteps, shellSteps] = forLevel === 0 ? [8, 6, 16] : forLevel === 1 ? [5, 4, 10] : [6, 4, 7];
+      const [columns, rows] = vertexScatter ? [160, 100] : [256, 160];
+      const layer = (radius: number, order: number, steps: number, fragmentShader: string, options: THREE.ShaderMaterialParameters = {}) => {
+        const material = new THREE.ShaderMaterial({
+          uniforms: shared,
+          vertexShader: globeVertex,
+          fragmentShader,
+          transparent: true,
+          // 着色器直接输出预乘颜色
+          blending: THREE.CustomBlending,
+          blendSrc: THREE.OneFactor,
+          blendDst: THREE.OneMinusSrcAlphaFactor,
+          depthWrite: false,
+          ...options,
+          defines: {
+            SCATTER_STEPS: steps,
+            ...(forLevel === 0 ? { DETAIL_NOISE: "" } : {}),
+            ...options.defines
+          }
+        });
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, columns, rows), material);
+        // SphereGeometry 的经度 0 在 +x，转 -90° 对齐到 +z
+        mesh.rotation.y = -Math.PI / 2;
+        mesh.renderOrder = order;
+        return mesh;
+      };
+      const scatter: Record<string, string> = vertexScatter ? { VERTEX_SCATTER: "" } : {};
+      return [
+        layer(1, 0, surfaceSteps, surfaceFragment, { depthWrite: true, defines: scatter }),
+        layer(ATMOSPHERE_RADIUS + 0.001, 1, shellSteps, atmosphereFragment, { side: THREE.BackSide }),
+        layer(CLOUD_RADIUS, 2, cloudSteps, cloudFragment, { defines: scatter })
+      ];
+    };
+    const disposeLayers = (meshes: ReturnType<typeof buildLayers>) => {
+      meshes.forEach((mesh) => {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
       });
-
-    // SphereGeometry 的经度 0 在 +x，转 -90° 对齐到 +z
-    const earth = new THREE.Mesh(new THREE.SphereGeometry(1, 256, 160), layerMaterial(surfaceFragment, { depthWrite: true }));
-    earth.rotation.y = -Math.PI / 2;
-    const clouds = new THREE.Mesh(new THREE.SphereGeometry(CLOUD_RADIUS, 256, 160), layerMaterial(cloudFragment));
-    clouds.rotation.y = -Math.PI / 2;
-    // 地表先画并写深度，挡住大气外壳正对镜头的那片背面
-    const atmosphere = new THREE.Mesh(
-      new THREE.SphereGeometry(ATMOSPHERE_RADIUS + 0.001, 256, 128),
-      layerMaterial(atmosphereFragment, { side: THREE.BackSide })
-    );
-    earth.renderOrder = 0;
-    atmosphere.renderOrder = 1;
-    clouds.renderOrder = 2;
-    globe.add(earth, clouds, atmosphere);
+    };
+    let layers = buildLayers(level);
+    globe.add(...layers);
     // 贴图到位前不画，避免第一帧闪出没有贴图的球
     globe.visible = false;
 
@@ -333,75 +366,119 @@ export const HeroGlobe = memo(function HeroGlobe({
     const load = createTextureLoader();
     const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
-    /** 等到镜头静止再动手：贴图上传会占用主线程，不能落在俯冲与归位中间 */
+    const nextFrame = () => new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+
+    /** 当前画面与画质需要哪一档贴图 */
+    const wantedTier = () =>
+      textureTierFor(level, pixelsPerUnitNow() / Math.max(view.distance - 1, 0.1), renderer.capabilities.maxTextureSize);
+
+    const slots = [
+      { name: "day", kind: "color", uniform: shared.uDay },
+      { name: "night", kind: "single", uniform: shared.uNight },
+      { name: "clouds", kind: "single", uniform: shared.uClouds },
+      { name: "relief", kind: "data", uniform: shared.uRelief }
+    ] as const;
+    const fetchSlot = (slot: (typeof slots)[number], tier: TextureTier) =>
+      loadTexture(load, slot.name === "relief" ? `relief-${tier}.avif` : `${slot.name}-${tier}.webp`, slot.kind, anisotropy);
+    const showSlot = (slot: (typeof slots)[number], texture: THREE.Texture) => {
+      renderer.initTexture(texture);
+      const previous = slot.uniform.value;
+      slot.uniform.value = texture;
+      owned.add(texture);
+      if (previous) {
+        owned.delete(previous);
+        previous.dispose();
+      }
+    };
+
+    /** 等到镜头静止再动手：贴图上传会占用主线程，不能落在入场、俯冲与归位中间 */
     const whenIdle = () =>
       new Promise<void>((resolve) => {
         const check = () => {
-          if (disposed || (!flight && !settle && performance.now() - revealStart > 2400)) resolve();
+          if (disposed || (!introRunning && !flight && !settle)) resolve();
           else window.setTimeout(check, 400);
         };
         check();
       });
 
-    /** 逐张换成 8K，每张之间让出主线程；进站开始后不再换 */
-    const upgrade = async () => {
-      const files = [
-        ["day-8k.webp", "color", shared.uDay],
-        ["night-8k.webp", "single", shared.uNight],
-        ["clouds-8k.webp", "single", shared.uClouds]
-      ] as const;
-      for (const [file, kind, uniform] of files) {
+    /** 逐张换成 `tier` 档；期间画质下调、不再需要这一档时停下 */
+    const upgrade = async (tier: "4k" | "8k") => {
+      for (const slot of slots) {
+        if (slot.name === "relief" && tier === "8k") continue; // 坡度图最高 4K
         await whenIdle();
-        if (disposed) return;
-        const texture = await loadTexture(load, file, kind, anisotropy);
+        if (disposed || wantedTier() < tier) return;
+        const texture = await fetchSlot(slot, tier);
         await whenIdle();
-        if (disposed) {
+        if (disposed || wantedTier() < tier) {
           texture.dispose();
           return;
         }
-        renderer.initTexture(texture);
-        owned.add(texture);
-        const previous = uniform.value;
-        uniform.value = texture;
-        if (previous) {
-          owned.delete(previous);
-          previous.dispose();
-        }
+        showSlot(slot, texture);
         requestRender();
       }
     };
 
-    Promise.all([
-      loadTexture(load, "day-4k.webp", "color", anisotropy),
-      loadTexture(load, "night-4k.webp", "single", anisotropy),
-      loadTexture(load, "clouds-4k.webp", "single", anisotropy),
-      loadTexture(load, "relief-4k.avif", "data", anisotropy)
-    ])
-      .then((textures) => {
-        if (disposed) {
-          textures.forEach((texture) => texture.dispose());
-          return;
+    const start = async () => {
+      const target = wantedTier();
+      // 高档直接从 4K 开始；其余先用 2K 尽快显示
+      const first: TextureTier = target !== "2k" && level === 0 ? "4k" : "2k";
+      try {
+        const [textures] = await Promise.all([
+          Promise.all(slots.map((slot) => fetchSlot(slot, first))),
+          // 着色器在驱动的后台线程编译，揭幕时不卡第一帧
+          renderer.compileAsync(scene, camera)
+        ]);
+        for (const [index, texture] of textures.entries()) {
+          if (disposed) {
+            texture.dispose();
+            continue;
+          }
+          // 每张之间让出主线程，输入框不会跟着卡住
+          showSlot(slots[index]!, texture);
+          await nextFrame();
         }
-        [shared.uDay.value, shared.uNight.value, shared.uClouds.value, shared.uRelief.value] = textures;
-        textures.forEach((texture) => {
-          owned.add(texture);
-          // 先上传到显卡，揭幕时不卡第一帧
-          renderer.initTexture(texture);
+      } catch {
+        return; // 贴图加载失败时不显示地球，页面其他部分不受影响
+      }
+      if (disposed) return;
+      globe.visible = true;
+      ready = true;
+      introRunning = true;
+      revealStart = clock;
+      onReadyRef.current?.();
+      requestRender();
+      if (target !== "2k" && target !== first) {
+        upgrade(target).catch(() => {
+          /* 更高一档没拿到就停在当前这一档 */
         });
-        globe.visible = true;
-        ready = true;
-        revealStart = performance.now();
-        onReadyRef.current?.();
-        requestRender();
-        if (highDetailRef.current && supportsHighDetail(renderer)) {
-          upgrade().catch(() => {
-            /* 8K 没拿到就停在 4K */
-          });
-        }
-      })
-      .catch(() => {
-        /* 贴图加载失败时不显示地球，页面其他部分不受影响 */
-      });
+      }
+    };
+
+    /** 切换画质：新着色器在后台编译好再替换，期间旧的照常显示 */
+    const applyLevel = async (next: GlobeLevel) => {
+      level = next;
+      setGlobeLevel(next, true);
+      resize();
+      if (next === 3) return; // 画面停住，不必再换着色器
+      const incoming = buildLayers(next);
+      const staging = new THREE.Group();
+      staging.add(...incoming);
+      try {
+        await renderer.compileAsync(staging, camera, scene);
+      } catch {
+        disposeLayers(incoming);
+        return;
+      }
+      if (disposed || level !== next) {
+        disposeLayers(incoming);
+        return;
+      }
+      globe.remove(...layers);
+      disposeLayers(layers);
+      layers = incoming;
+      globe.add(...layers);
+      requestRender();
+    };
 
     // ── 交互：在地球区域内移动指针时轻微偏转 ──
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
@@ -429,7 +506,7 @@ export const HeroGlobe = memo(function HeroGlobe({
     const pushZoom = (amount: number) => {
       if (!ready) return;
       zoomOut = Math.max(0, zoomOut + amount);
-      lastZoomAt = performance.now();
+      lastZoomAt = clock;
       if (zoomOut >= 1) {
         zoomOut = 0.6;
         onCosmosRef.current?.();
@@ -498,6 +575,7 @@ export const HeroGlobe = memo(function HeroGlobe({
     const resize = () => {
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
+      renderer.setPixelRatio(pixelRatioFor(level, width, height, window.devicePixelRatio));
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       // 窄而高的容器里按宽度收住，地球不被左右裁掉
@@ -512,7 +590,6 @@ export const HeroGlobe = memo(function HeroGlobe({
 
     const sunLocal = new THREE.Vector3();
     const globeQuaternion = new THREE.Quaternion();
-    const startedAt = performance.now();
     const baseYaw = -zoneLng;
     const skipIntroAtMount = skipIntroRef.current;
 
@@ -542,6 +619,9 @@ export const HeroGlobe = memo(function HeroGlobe({
     /** 镜头距离 ↔ 投影半径（以半个画布高为 1），见 GlobeFraming 的说明 */
     const radiusAt = (distance: number) => camera.zoom / (Math.sqrt(Math.max(distance * distance - 1, 1e-6)) * tanHalfFov());
     const distanceFor = (radius: number) => Math.sqrt(1 + Math.pow(camera.zoom / (radius * tanHalfFov()), 2));
+
+    /** 距镜头 1 个单位处，一个地球半径占多少物理像素 */
+    const pixelsPerUnitNow = () => (renderer.domElement.height * camera.zoom) / (2 * tanHalfFov());
 
     // 所在城市的标记：一个点与一圈向外扩散的环，贴在球面上随地球转；几何以像素为单位，每帧按距离换算，远近一样大
     const marker = new THREE.Group();
@@ -586,7 +666,7 @@ export const HeroGlobe = memo(function HeroGlobe({
           }
           placeMarker(target.lat, target.lng);
           flight = {
-            start: performance.now(),
+            start: clock,
             duration: Math.max(1, durationMs),
             from: {
               yaw: globe.rotation.y,
@@ -611,7 +691,7 @@ export const HeroGlobe = memo(function HeroGlobe({
           }
           const rect = container.getBoundingClientRect();
           settle = {
-            start: performance.now(),
+            start: clock,
             duration: Math.max(1, durationMs),
             from: {
               yaw: globe.rotation.y,
@@ -702,20 +782,22 @@ export const HeroGlobe = memo(function HeroGlobe({
     const sunTurn = new THREE.Quaternion();
     const markerWorld = new THREE.Vector3();
 
-    const renderOnce = (time: number) => {
-      const t = (time - startedAt) / 1000;
-      const progress = !ready ? 0 : reducedMotion || skipIntroAtMount ? 1 : Math.min(1, (time - revealStart) / 2200);
+    const renderOnce = (time: number, step: number) => {
+      const t = time / 1000;
+      const progress = !ready ? 0 : reducedMotion || skipIntroAtMount || level === 3 ? 1 : Math.min(1, (time - revealStart) / 2200);
       const eased = 1 - Math.pow(1 - progress, 4);
       const restDistance = view.distance;
 
-      pointer.x += (pointer.tx - pointer.x) * 0.05;
-      pointer.y += (pointer.ty - pointer.y) * 0.05;
+      // 按经过的时间收敛，帧率不同时手感一致（30 帧时每帧约 5%）
+      const follow = 1 - Math.exp(-step / 650);
+      pointer.x += (pointer.tx - pointer.x) * follow;
+      pointer.y += (pointer.ty - pointer.y) * follow;
 
       globe.rotation.y = baseYaw + motion * (Math.sin(t * 0.06) * 0.35 + pointer.x * 0.2) + (1 - eased) * 1.1;
       tilt.rotation.x = view.tilt + motion * pointer.y * 0.07;
       tilt.position.y = view.lift;
       // 停手 0.6 秒后开始回弹
-      if (zoomOut > 0 && time - lastZoomAt > 600) zoomOut = Math.max(0, zoomOut - 0.012);
+      if (zoomOut > 0 && time - lastZoomAt > 600) zoomOut = Math.max(0, zoomOut - step * 0.00072);
       camera.position.set(0, 0, restDistance + (1 - eased) * 1.6 + zoomOut * 2.6);
       camera.lookAt(0, 0, 0);
 
@@ -749,7 +831,7 @@ export const HeroGlobe = memo(function HeroGlobe({
       globe.getWorldPosition(shared.uCenter.value);
 
       // 地表每弧度占多少物理像素：超过贴图密度后逐渐补上细部噪声
-      const pixelsPerUnit = (renderer.domElement.height * camera.zoom) / (2 * tanHalfFov());
+      const pixelsPerUnit = pixelsPerUnitNow();
       const nearest = Math.max(camera.position.distanceTo(shared.uCenter.value) - 1, 0.1);
       shared.uDetail.value = THREE.MathUtils.smoothstep(pixelsPerUnit / nearest, 900, 3200);
 
@@ -774,17 +856,32 @@ export const HeroGlobe = memo(function HeroGlobe({
     // ── 帧循环：离开视野或标签页隐藏时暂停 ──
     const active = () => visible && pageVisible && !disposed;
 
+    const governor = new FrameGovernor(level);
+    const governWarmup = lightingRef.current === "cinematic" ? 0 : 4000;
     let lastFrame = 0;
-    let introRunning = true;
-    const loop = (time: number) => {
+    let lastTick = 0;
+    const loop = (now: number) => {
       frame = 0;
-      // 入场动画满帧，之后限到 30 帧；跳过的帧不渲染，只续排下一帧
-      if (introRunning || time - lastFrame >= FRAME_INTERVAL - 1) {
-        lastFrame = time;
-        introRunning = renderOnce(time);
+      // 进站镜头与概览刚打开时主线程忙着加载页面，此时的掉帧与画质无关，不参与调节
+      if (lastTick && ready && motion && !flight && !settle && clock - revealStart >= governWarmup) {
+        const next = governor.sample(now - lastTick);
+        if (next !== null) void applyLevel(next);
+      }
+      lastTick = now;
+      // 入场、俯冲与归位满帧，其余时间按档位限帧；跳过的帧不渲染，只续排下一帧
+      if (introRunning || now - lastFrame >= GLOBE_PROFILES[level].idleInterval - 2 || level === 3) {
+        const step = lastFrame ? Math.min(now - lastFrame, MAX_STEP) : 0;
+        clock += step;
+        lastFrame = now;
+        introRunning = renderOnce(clock, step);
       }
       // 贴图到位前不空转；俯冲例外，贴图没到也要把时间走完，调用方在等它结束
-      if (active() && (ready || flight || settle) && (motion || introRunning)) frame = requestAnimationFrame(loop);
+      if (active() && (ready || flight || settle) && ((motion && level < 3) || introRunning)) {
+        frame = requestAnimationFrame(loop);
+      } else {
+        lastFrame = 0;
+        lastTick = 0;
+      }
     };
     function requestRender() {
       if (frame || queued || disposed) return;
@@ -794,6 +891,10 @@ export const HeroGlobe = memo(function HeroGlobe({
       });
     }
     const stopLoop = () => {
+      // 暂停期间的时间不计入动画，也不计入帧率统计
+      lastFrame = 0;
+      lastTick = 0;
+      governor.reset();
       cancelAnimationFrame(frame);
       cancelAnimationFrame(queued);
       frame = 0;
@@ -813,10 +914,11 @@ export const HeroGlobe = memo(function HeroGlobe({
     };
     document.addEventListener("visibilitychange", onVisibility);
 
-    // 静态模式下每分钟重画一次，晨昏线仍随真实时间推进
-    const staticTimer = motion ? 0 : window.setInterval(requestRender, 60_000);
+    // 静止画面每分钟重画一次，晨昏线仍随真实时间推进；动画在跑时这里不起作用
+    const staticTimer = window.setInterval(requestRender, 60_000);
 
     resize();
+    start();
 
     return () => {
       disposed = true;

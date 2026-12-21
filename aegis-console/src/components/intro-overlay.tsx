@@ -29,6 +29,12 @@ const FADE_OUT_MS = 520;
  */
 const SKIP_PREFIXES = ["/pay/"];
 
+/**
+ * 登录与注册页有自己的入场画面（地球）。两段动画叠放会遮住表单约三秒，低端设备上还互相争抢渲染时间。
+ * 在这里跳过时记为已展示，登录后的进站镜头才不会被它盖住。
+ */
+const OWN_INTRO_PATHS = ["/login", "/register"];
+
 // SSR 阶段永远返回 "idle"（不渲染任何 DOM），挂载后再决定是否展示动画；
 // 避免因 typeof window 分支导致服务端 / 客户端首次渲染的 DOM 不一致而触发
 // React 19 的 hydration mismatch 错误。
@@ -37,6 +43,7 @@ type Phase = "idle" | "visible" | "fading" | "gone";
 export function IntroOverlay() {
   const pathname = usePathname();
   const skip = SKIP_PREFIXES.some((prefix) => pathname?.startsWith(prefix));
+  const ownIntro = OWN_INTRO_PATHS.some((path) => pathname?.startsWith(path));
   const [phase, setPhase] = useState<Phase>("idle");
 
   // 挂载后（仅客户端）判定是否展示；通过 microtask 异步 setState，
@@ -52,7 +59,7 @@ export function IntroOverlay() {
           setPhase("gone");
           return;
         }
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        if (ownIntro || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
           window.localStorage.setItem(STORAGE_KEY, "1");
           setPhase("gone");
           return;
@@ -69,7 +76,7 @@ export function IntroOverlay() {
     };
     // skip 只在跳过时阻止这次判定，**不写 STORAGE_KEY** ——
     // 用户之后进控制台还是该看到一次开场，不该被一次支付回跳吃掉。
-  }, [skip]);
+  }, [skip, ownIntro]);
 
   const handleDone = useCallback(() => {
     setPhase("fading");

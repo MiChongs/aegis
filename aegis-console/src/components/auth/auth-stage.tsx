@@ -7,6 +7,7 @@ import { m, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AegisMark } from "@/components/brand/aegis-mark";
 import { signInPoster } from "@/components/brand/home/home-content";
+import { currentGlobeLevel } from "@/components/overview/globe-level-store";
 import { AUTH_EASE } from "@/components/auth/auth-motion";
 import { getAdminMe } from "@/lib/api/auth";
 import { useAuthStore } from "@/lib/auth-store";
@@ -44,7 +45,7 @@ export function useConsoleEntry() {
  *
  * 进站（`useConsoleEntry().enter`）：成功勾号停留片刻，卡片、文案、顶部的首页入口与版权退场；
  * 同时预取会话，控制台的会话校验屏不会闪出来；然后交给 SignInBackdrop（`runConsoleEntry`）。
- * 开了「减少动态效果」时直接跳转。
+ * 开了「减少动态效果」、没有显卡加速或地球尚未加载时直接跳转。
  */
 export function AuthStage({
   footnote,
@@ -63,10 +64,14 @@ export function AuthStage({
 
   useEffect(() => {
     entered = true;
-    // 空闲时预热时区坐标，点登录时不必再等这一下
-    const idle = window.requestIdleCallback?.(() => void browserZoneLocation()) ?? 0;
+    // 空闲时预热时区坐标与概览页代码，点登录时不必再等，俯冲期间主线程也更空
+    const idle =
+      window.requestIdleCallback?.(() => {
+        void browserZoneLocation();
+        router.prefetch("/overview");
+      }) ?? 0;
     return () => window.cancelIdleCallback?.(idle);
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     reducedRef.current = reduced;
@@ -81,7 +86,9 @@ export function AuthStage({
         void queryClient.prefetchQuery({ queryKey: ["admin-session", token], queryFn: () => getAdminMe(token) });
       }
 
-      if (reducedRef.current) {
+      // 没有显卡加速（静态档）或地球还没加载出来时，镜头动画只会是一段卡顿，直接进入
+      const level = currentGlobeLevel();
+      if (reducedRef.current || level === null || level === 3) {
         router.replace(target);
         endConsoleEntry();
         return;

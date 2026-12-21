@@ -75,6 +75,32 @@ float enterAtmosphere(vec3 origin, vec3 ray) {
 }
 `;
 
+/**
+ * 视线到球面这一段的大气与到达该处的阳光。默认逐像素算；定义 VERTEX_SCATTER 时在顶点上算好再插值，
+ * 低端显卡的像素着色器里就没有循环了。
+ */
+const aerialVaryings = /* glsl */ `
+#ifdef VERTEX_SCATTER
+varying vec3 vAir;
+varying vec3 vTransmittance;
+varying vec3 vSunlight;
+#endif
+`;
+const aerial = /* glsl */ `
+${aerialVaryings}
+void aerial(vec3 eye, vec3 ray, float mu, out vec3 air, out vec3 transmittance, out vec3 sunlight) {
+#ifdef VERTEX_SCATTER
+  air = vAir;
+  transmittance = vTransmittance;
+  sunlight = vSunlight;
+#else
+  float reach = length(vPosition - eye);
+  air = inscatter(eye, ray, min(enterAtmosphere(eye, ray), reach), reach, uSun, transmittance);
+  sunlight = sunTransmittance(max(length(vPosition) - 1.0, 0.0), mu) * uSunPower * 0.3183;
+#endif
+}
+`;
+
 const noise = /* glsl */ `
 float hash13(vec3 p) {
   p = fract(p * 0.1031);
@@ -107,7 +133,14 @@ uniform float uReveal;
 const defines = `#define ATMOSPHERE_RADIUS ${ATMOSPHERE_RADIUS.toFixed(4)}\n#define SLOPE_LIMIT ${SLOPE_LIMIT.toFixed(4)}\n`;
 
 export const globeVertex = /* glsl */ `
+#ifdef VERTEX_SCATTER
+${defines}
+${sharedUniforms}
+${scattering}
+#else
 uniform vec3 uCenter;
+#endif
+${aerialVaryings}
 varying vec2 vUv;
 varying vec3 vPosition;
 varying vec3 vLocal;
@@ -119,6 +152,15 @@ void main() {
   vPosition = world.xyz - uCenter;
   vPole = normalize(mat3(modelMatrix) * vec3(0.0, 1.0, 0.0));
   gl_Position = projectionMatrix * viewMatrix * world;
+#ifdef VERTEX_SCATTER
+  vec3 eye = cameraPosition - uCenter;
+  vec3 ray = normalize(vPosition - eye);
+  // 背面的顶点只算到地平线为止，跨过轮廓的三角形插值才连续
+  float reach = min(length(vPosition - eye), sqrt(max(dot(eye, eye) - 1.0, 0.0)));
+  vAir = inscatter(eye, ray, min(enterAtmosphere(eye, ray), reach), reach, uSun, vTransmittance);
+  float radius = length(vPosition);
+  vSunlight = sunTransmittance(max(radius - 1.0, 0.0), dot(vPosition / radius, uSun)) * uSunPower * 0.3183;
+#endif
 }
 `;
 
@@ -131,7 +173,6 @@ varying vec3 vPole;
 
 export const surfaceFragment = /* glsl */ `
 ${defines}
-#define SCATTER_STEPS 8
 uniform sampler2D uDay;
 uniform sampler2D uNight;
 uniform sampler2D uClouds;
@@ -142,6 +183,7 @@ ${sharedUniforms}
 ${varyings}
 ${scattering}
 ${noise}
+${aerial}
 
 vec2 decodeSlope(vec2 encoded) {
   vec2 unit = (encoded * 255.0 - 128.0) / 127.0;
@@ -161,7 +203,11 @@ void main() {
   vec3 day = texture2D(uDay, vUv).rgb;
   vec3 relief = texture2D(uRelief, vUv).rgb;
   float water = smoothstep(0.35, 0.65, relief.b);
+#ifdef DETAIL_NOISE
   float grain = uDetail > 0.001 ? detailNoise(vLocal) * uDetail : 0.0;
+#else
+  float grain = 0.0;
+#endif
 
   // 地形：坡度夸张后折成法线，低角度的阳光在山脉上拉出明暗
   vec2 slope = decodeSlope(relief.rg) * 9.0 * (1.0 - water);
@@ -174,7 +220,10 @@ void main() {
   vec3 sea = day * vec3(0.55, 0.92, 1.0);
   vec3 albedo = max(mix(land, sea, water), 0.0);
 
-  vec3 sunlight = sunTransmittance(0.0, mu) * uSunPower * 0.3183;
+  vec3 transmittance;
+  vec3 air;
+  vec3 sunlight;
+  aerial(eye, ray, mu, air, transmittance, sunlight);
 
   // 云影：从地表沿阳光方向回到云层高度再取云量
   vec2 toSun = vec2(dot(uSun, east) / cosLat * 0.15915, dot(uSun, north) * 0.31831) * 0.005 / max(mu, 0.2);
@@ -203,10 +252,6 @@ void main() {
   // 月光：夜半球的海陆轮廓隐约可见
   color += (albedo * vec3(0.5, 0.68, 1.0) * 0.05 + vec3(0.0012, 0.0022, 0.0045)) * night;
 
-  vec3 transmittance;
-  float distanceToSurface = length(vPosition - eye);
-  vec3 air = inscatter(eye, ray, min(enterAtmosphere(eye, ray), distanceToSurface), distanceToSurface, uSun, transmittance);
-
   gl_FragColor = vec4(color * transmittance + air, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -216,7 +261,6 @@ void main() {
 
 export const cloudFragment = /* glsl */ `
 ${defines}
-#define SCATTER_STEPS 6
 uniform sampler2D uClouds;
 uniform sampler2D uNight;
 uniform float uCloudShift;
@@ -225,6 +269,7 @@ ${sharedUniforms}
 ${varyings}
 ${scattering}
 ${noise}
+${aerial}
 
 void main() {
   vec3 n = normalize(vPosition);
@@ -243,27 +288,30 @@ void main() {
   float city = texture2D(uNight, vUv, 4.0).r;
 
   // 薄云的边缘被细部噪声咬碎，放大时不是一团糊
+#ifdef DETAIL_NOISE
   if (uDetail > 0.001) raw += detailNoise(vLocal * 0.8) * uDetail * 0.16 * raw * (1.0 - raw) * 4.0;
+#endif
   float density = smoothstep(0.3, 0.9, raw);
   float edge = smoothstep(0.02, 0.22, dot(n, -ray));
   float alpha = density * 0.96 * edge;
-  if (alpha < 0.004) discard;
+  if (alpha < 0.004) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
 
   // 朝太阳方向云更厚，说明这里被挡住；太阳越低影子越重
   float occlusion = max(ahead - raw, 0.0) * 1.6 + max(farther - raw, 0.0) * 0.9;
   float relief = exp(-occlusion * mix(2.6, 0.9, clamp(mu, 0.0, 1.0)));
-  float height = length(vPosition) - 1.0;
-  vec3 sunlight = sunTransmittance(height, mu) * uSunPower * 0.3183;
+  vec3 transmittance;
+  vec3 air;
+  vec3 sunlight;
+  aerial(eye, ray, mu, air, transmittance, sunlight);
   vec3 color = vec3(0.86) * sunlight * (max(mu, 0.0) * 0.92 + 0.08 * smoothstep(-0.1, 0.1, mu)) * relief;
   color += vec3(0.34, 0.52, 0.86) * uSunPower * 0.02 * smoothstep(-0.16, 0.3, mu);
 
   float night = 1.0 - smoothstep(-0.13, 0.05, mu);
   color += vec3(0.0045, 0.0065, 0.011) * night;
   color += vec3(1.0, 0.55, 0.24) * smoothstep(0.17, 0.6, city) * 0.2 * night;
-
-  vec3 transmittance;
-  float distanceToCloud = length(vPosition - eye);
-  vec3 air = inscatter(eye, ray, min(enterAtmosphere(eye, ray), distanceToCloud), distanceToCloud, uSun, transmittance);
 
   gl_FragColor = vec4(color * transmittance + air, 1.0);
   #include <tonemapping_fragment>
@@ -274,7 +322,6 @@ void main() {
 
 export const atmosphereFragment = /* glsl */ `
 ${defines}
-#define SCATTER_STEPS 16
 ${sharedUniforms}
 ${varyings}
 ${scattering}
@@ -284,8 +331,8 @@ void main() {
   vec3 ray = normalize(vPosition - eye);
   float b = dot(eye, ray);
   float d = b * b - dot(eye, eye) + ATMOSPHERE_RADIUS * ATMOSPHERE_RADIUS;
-  if (d <= 0.0) discard;
-  float halfChord = sqrt(d);
+  // 不用 discard：保留提前深度测试，被地表挡住的大半个外壳不进着色器
+  float halfChord = sqrt(max(d, 0.0));
 
   vec3 transmittance;
   vec3 air = inscatter(eye, ray, max(-b - halfChord, 0.0), -b + halfChord, uSun, transmittance);

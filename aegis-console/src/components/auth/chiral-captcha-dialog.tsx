@@ -152,14 +152,14 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
             手性碳验证
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            点击图中的手性碳位置
+            请在图中标出全部手性碳原子的位置
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 px-5 py-4 sm:px-6">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-            <span>已选 {selectedCount} 个</span>
-            {chiralCount > 0 ? <span>目标 {chiralCount} 个</span> : null}
+            <span>已选择 {selectedCount} 个</span>
+            {chiralCount > 0 ? <span>共 {chiralCount} 个</span> : null}
             {remainingCount > 0 ? <span>剩余 {remainingCount} 个</span> : null}
             {result === "success" ? <span className="text-emerald-600">验证通过</span> : null}
             {result === "fail" ? <span className="text-destructive">验证失败</span> : null}
@@ -170,7 +170,7 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
               <div className="flex h-[320px] items-center justify-center sm:h-[420px]">
                 <div className="flex flex-col items-center gap-2 text-slate-500">
                   <Loader2 className="size-6 animate-spin" />
-                  <p className="text-sm">加载中...</p>
+                  <p className="text-sm">正在加载…</p>
                 </div>
               </div>
             ) : captcha?.imageData ? (
@@ -207,7 +207,7 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
 
           <div className="flex min-h-9 flex-wrap gap-2">
             {clicks.length === 0 ? (
-              <div className="text-sm text-muted-foreground">未选择点位</div>
+              <div className="text-sm text-muted-foreground">尚未选择位置</div>
             ) : (
               clicks.map((point, index) => (
                 <button
@@ -216,7 +216,7 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
                   onClick={() => handleRemovePoint(index)}
                   className="border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:border-foreground/30"
                 >
-                  点位 {index + 1}
+                  位置 {index + 1}
                 </button>
               ))
             )}
@@ -273,7 +273,7 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
                 onClick={() => void handleVerify()}
               >
                 {verifying ? <Loader2 className="size-4 animate-spin" /> : result === "success" ? <CheckCircle2 className="size-4" /> : result === "fail" ? <XCircle className="size-4" /> : <MousePointerClick className="size-4" />}
-                {verifying ? "验证中" : "确认验证"}
+                {verifying ? "正在验证…" : "提交验证"}
               </Button>
             </div>
           </div>

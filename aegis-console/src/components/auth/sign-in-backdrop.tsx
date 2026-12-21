@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useReducedMotion } from "motion/react";
 import { useTheme } from "next-themes";
 import { AUTH_EASE } from "@/components/auth/auth-motion";
+import { currentGlobeLevel } from "@/components/overview/globe-level-store";
 import type { GlobeController, GlobeFraming } from "@/components/overview/hero-globe";
 import {
   endConsoleEntry,
@@ -38,6 +39,8 @@ const PORTRAIT_FRAMING: GlobeFraming = { centerX: 0.5, centerY: 1.08, distance: 
 
 /** 俯冲：转向本地城市、移到画面中央并下降 */
 const FLIGHT_MS = 2400;
+/** 低画质档的俯冲：短一些，并且落地后才跳转，控制台的加载不与镜头抢主线程 */
+const LIGHT_FLIGHT_MS = 1600;
 /** 俯冲开始多久后在下面跳转：星空已盖到最上层，控制台在下面加载，等地球落地时概览地球多半已就位 */
 const NAVIGATE_AFTER_MS = 300;
 /** 归位：从地表缩小并移到概览地球所在处 */
@@ -89,6 +92,18 @@ function BackdropStage() {
   const skyRef = useRef<HTMLDivElement>(null);
   const globeLayerRef = useRef<HTMLDivElement>(null);
   const themeRef = useRef(resolvedTheme);
+  // 表单先可用，地球等主线程空下来再加载
+  const [globeMounted, setGlobeMounted] = useState(false);
+
+  useEffect(() => {
+    const mount = () => setGlobeMounted(true);
+    if (typeof window.requestIdleCallback !== "function") {
+      const timer = window.setTimeout(mount, 200);
+      return () => window.clearTimeout(timer);
+    }
+    const idle = window.requestIdleCallback(mount, { timeout: 1200 });
+    return () => window.cancelIdleCallback(idle);
+  }, []);
 
   useEffect(() => {
     themeRef.current = resolvedTheme;
@@ -104,14 +119,17 @@ function BackdropStage() {
         setStage("overlay");
         setDiving(true);
 
+        const light = (currentGlobeLevel() ?? 0) >= 2;
+        const flightMs = light ? LIGHT_FLIGHT_MS : FLIGHT_MS;
         const location = await browserZoneLocation();
-        const flight = globeRef.current?.flyTo(location, FLIGHT_MS) ?? delay(FLIGHT_MS);
-        await delay(NAVIGATE_AFTER_MS);
-        router.replace(target);
+        const flight = globeRef.current?.flyTo(location, flightMs) ?? delay(flightMs);
         // 标签页在后台时帧循环暂停，俯冲不会走完：最多再多等一秒
-        await Promise.race([flight, delay(FLIGHT_MS + 1000)]);
+        const landed = Promise.race([flight, delay(flightMs + 1000)]);
+        await (light ? landed : delay(NAVIGATE_AFTER_MS));
+        router.replace(target);
+        await landed;
 
-        const found = path === "/overview" ? await waitForEntryGlobe(4000) : null;
+        const found = path === "/overview" ? await waitForEntryGlobe(light ? 2500 : 4000) : null;
         const shortSide = Math.min(window.innerWidth, window.innerHeight);
         const origin: EntryGlobe = found ?? {
           x: window.innerWidth / 2,
@@ -125,7 +143,7 @@ function BackdropStage() {
         await Promise.race([settle, delay(SETTLE_MS + 1000)]);
 
         setStage("revealing");
-        await reveal(skyRef.current, globeLayerRef.current, origin);
+        await reveal(skyRef.current, globeLayerRef.current, origin, light);
         delete root.dataset.consoleEntry;
         endConsoleEntry();
       }),
@@ -137,7 +155,7 @@ function BackdropStage() {
       aria-hidden
       className={cn("pointer-events-none fixed inset-0 overflow-hidden select-none", stage === "backdrop" ? "z-0" : "z-[200]")}
     >
-      <div ref={skyRef} className="auth-entry-sky absolute inset-0 bg-[var(--auth-ink)]">
+      <div ref={skyRef} className="absolute inset-0 bg-[var(--auth-ink)]">
         <div
           className={cn(
             "absolute inset-0 transition-[transform,opacity] duration-[2400ms] ease-in",
@@ -156,16 +174,17 @@ function BackdropStage() {
         </div>
       </div>
       <div ref={globeLayerRef} className="absolute inset-0">
-        <HeroGlobe
-          theme={globeTheme}
-          reducedMotion={Boolean(reduced)}
-          framing={wide ? WIDE_FRAMING : PORTRAIT_FRAMING}
-          lighting="cinematic"
-          highDetail
-          orbit={false}
-          controllerRef={globeRef}
-          className="absolute inset-0"
-        />
+        {globeMounted ? (
+          <HeroGlobe
+            theme={globeTheme}
+            reducedMotion={Boolean(reduced)}
+            framing={wide ? WIDE_FRAMING : PORTRAIT_FRAMING}
+            lighting="cinematic"
+            orbit={false}
+            controllerRef={globeRef}
+            className="absolute inset-0"
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -173,10 +192,18 @@ function BackdropStage() {
 
 /**
  * 展开：星空的遮罩洞从地球半径扩到盖满全屏（洞边缘留 48px 羽化），过渡地球在前 45% 时间里淡出。
+ * 遮罩只在这一步挂上，平时星空层没有逐帧遮罩开销；低画质档整体淡出，不做逐帧重绘的遮罩。
  * `--entry-hole` 在 globals.css 里用 @property 注册为 <length>，WAAPI 才能对它做连续插值。
  */
-async function reveal(sky: HTMLDivElement | null, globeLayer: HTMLDivElement | null, origin: EntryGlobe) {
+async function reveal(sky: HTMLDivElement | null, globeLayer: HTMLDivElement | null, origin: EntryGlobe, light: boolean) {
   if (!sky) return;
+  if (light) {
+    const fade = { duration: REVEAL_MS / 2, easing: "ease-out", fill: "forwards" } as const;
+    globeLayer?.animate([{ opacity: 1 }, { opacity: 0 }], fade);
+    await sky.animate([{ opacity: 1 }, { opacity: 0 }], fade).finished.catch(() => undefined);
+    return;
+  }
+  sky.classList.add("auth-entry-sky");
   const cover =
     Math.hypot(Math.max(origin.x, window.innerWidth - origin.x), Math.max(origin.y, window.innerHeight - origin.y)) + 64;
   sky.style.setProperty("--entry-x", `${origin.x}px`);

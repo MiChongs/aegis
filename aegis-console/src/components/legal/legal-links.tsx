@@ -8,12 +8,12 @@ import { cn } from "@/lib/utils";
  * 账号、密码、确认密码，点一下条款就把整页导航走，回来时表单是空的 ——
  * 而条款恰恰是这个页面上唯一鼓励用户点开的东西。
  *
- * 文案不写死在这里：链接的**标题**由目标页面从服务端取，这里只写「用户协议」
- * 这四个字作为入口标签。整份文本在 `/legal/[docType]`。
+ * 文案不写死在这里：链接的**标题**由目标页面从服务端取，这里只写「《用户协议》」
+ * 作为入口标签。整份文本在 `/legal/[docType]`。
  */
 export function LegalLinks({
   className,
-  prefix = "登录即表示同意",
+  prefix = "登录即表示您已阅读并同意",
 }: {
   className?: string;
   prefix?: string;
@@ -27,7 +27,7 @@ export function LegalLinks({
         rel="noopener noreferrer"
         className="underline underline-offset-2 transition-colors hover:text-foreground"
       >
-        用户协议
+        《用户协议》
       </Link>{" "}
       与{" "}
       <Link
@@ -36,7 +36,7 @@ export function LegalLinks({
         rel="noopener noreferrer"
         className="underline underline-offset-2 transition-colors hover:text-foreground"
       >
-        隐私政策
+        《隐私政策》
       </Link>
     </p>
   );

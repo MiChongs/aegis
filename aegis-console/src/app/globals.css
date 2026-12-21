@@ -1871,6 +1871,13 @@
   }
 }
 
+/* 低画质档（components/overview/globe-level-store.ts）：地球每画一帧，背景模糊就要重算整块卡片，改用实色 */
+html:is([data-globe-level="2"], [data-globe-level="3"]) .auth-card {
+  background: rgb(12 18 32 / 0.94);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* 进站展开（components/auth/sign-in-backdrop.tsx）：星空层以地球为圆心开一个洞，洞的半径由 JS 用 WAAPI
    从地球半径推到盖满全屏，露出下面的控制台。注册成 <length> 才能被连续插值，否则只会在终点跳变。
    初始值取负数：平时洞不存在，整张星空完全不透明（取 0 的话 48px 的羽化边会在中心漏出一个小洞）。 */

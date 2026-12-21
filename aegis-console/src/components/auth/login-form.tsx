@@ -33,8 +33,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const loginSchema = z.object({
-  account: z.string().trim().min(1, "请输入账号").min(3, "账号至少 3 个字符"),
-  password: z.string().min(1, "请输入密码").min(4, "密码至少 4 个字符")
+  account: z.string().trim().min(1, "请输入账号").min(3, "账号长度不能少于 3 个字符"),
+  password: z.string().min(1, "请输入密码").min(4, "密码长度不能少于 4 个字符")
 });
 
 const TOTP_LENGTH = 6;
@@ -48,9 +48,9 @@ type FormPhase = "login" | "mfa" | "success";
 
 /** 三态的抬头文案。集中一处，省得三个分支各写一遍 `phase === ...`。 */
 const PHASE_COPY: Record<FormPhase, { title: string; desc: string }> = {
-  login: { title: "登录控制台", desc: "使用管理员账号继续" },
-  mfa: { title: "两步验证", desc: "完成验证后进入控制台" },
-  success: { title: "登录成功", desc: "正在进入控制台" }
+  login: { title: "登录", desc: "请使用管理员账号登录管理控制台" },
+  mfa: { title: "两步验证", desc: "请完成身份验证以继续登录" },
+  success: { title: "登录成功", desc: "正在进入管理控制台" }
 };
 
 /**
@@ -103,13 +103,13 @@ export function LoginForm() {
       password: formData.get("password")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message || "请检查填写内容");
+      setError(parsed.error.issues[0]?.message || "填写内容有误，请检查后重试");
       return;
     }
 
     const captchaAnswer = String(formData.get("captchaAnswer") || "").trim();
     if (needCaptcha && (!captchaId || !captchaAnswer)) {
-      setError("请先完成验证码");
+      setError("请先完成验证码验证");
       return;
     }
 
@@ -125,7 +125,7 @@ export function LoginForm() {
         setPhase("mfa");
         return;
       }
-      if (!result.accessToken) throw new ApiError("登录未完成，请重试");
+      if (!result.accessToken) throw new ApiError("登录未完成，请重新登录");
       showSuccess(result);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "登录失败，请稍后重试");
@@ -148,7 +148,7 @@ export function LoginForm() {
         if (!result.accessToken) throw new ApiError("验证未完成，请重新登录");
         showSuccess(result);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "验证失败，请重试");
+        setError(cause instanceof Error ? cause.message : "验证失败，请稍后重试");
       } finally {
         setMfaLoading(false);
       }
@@ -280,7 +280,7 @@ export function LoginForm() {
 
                     <Button type="submit" className="mt-1 h-11 w-full" disabled={loading || passkey.pending}>
                       {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                      {loading ? "登录中…" : "登录"}
+                      {loading ? "正在登录…" : "登录"}
                     </Button>
 
                     {passkey.supported ? (
@@ -298,7 +298,7 @@ export function LoginForm() {
                           ) : (
                             <Fingerprint className="size-4" />
                           )}
-                          {passkey.pending ? "等待验证…" : "通行密钥登录"}
+                          {passkey.pending ? "正在等待验证…" : "使用通行密钥登录"}
                         </Button>
                       </>
                     ) : null}
@@ -306,12 +306,12 @@ export function LoginForm() {
                     <SSOSection divider={!passkey.supported} />
 
                     <p className="text-center text-[13px] text-muted-foreground">
-                      还没有账号？{" "}
+                      尚无账号？{" "}
                       <Link
                         href="/register"
                         className="font-medium text-foreground underline-offset-4 transition-colors hover:underline"
                       >
-                        创建账号
+                        注册账号
                       </Link>
                     </p>
 
@@ -449,7 +449,7 @@ function TOTPForm({
 
       <Button type="submit" className="h-11 w-full" disabled={loading || code.length !== TOTP_LENGTH}>
         {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
-        {loading ? "验证中…" : "确认"}
+        {loading ? "正在验证…" : "验证"}
       </Button>
     </form>
   );
@@ -478,7 +478,7 @@ function RecoveryForm({
       }}
     >
       <div className="grid gap-2">
-        <Label htmlFor={fieldId}>恢复码，每个只能使用一次</Label>
+        <Label htmlFor={fieldId}>恢复码（每个仅可使用一次）</Label>
         <Input
           id={fieldId}
           value={value}
@@ -494,7 +494,7 @@ function RecoveryForm({
 
       <Button type="submit" className="h-11 w-full" disabled={loading || !value.trim()}>
         {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
-        {loading ? "验证中…" : "确认"}
+        {loading ? "正在验证…" : "验证"}
       </Button>
     </form>
   );
@@ -615,7 +615,7 @@ function SSOSection({ divider }: { divider: boolean }) {
         disabled={redirecting}
       >
         {redirecting ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
-        {redirecting ? "正在跳转…" : "单点登录"}
+        {redirecting ? "正在跳转…" : "使用单点登录"}
       </Button>
     </>
   );

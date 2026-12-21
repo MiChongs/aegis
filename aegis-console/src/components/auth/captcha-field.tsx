@@ -88,7 +88,7 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
                   </span>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground">{chiralVerified ? "已完成" : "点击开始"}</p>
+              <p className="text-xs text-muted-foreground">{chiralVerified ? "验证已完成" : "请完成验证后继续"}</p>
             </div>
 
             <Button
@@ -98,7 +98,7 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
               onClick={() => setChiralOpen(true)}
             >
               {chiralVerified ? <ShieldCheck className="size-4" /> : <MousePointerClick className="size-4" />}
-              {chiralVerified ? "重新检查" : "开始验证"}
+              {chiralVerified ? "重新验证" : "开始验证"}
               <ChevronRight className="size-4 opacity-70" />
             </Button>
           </div>
@@ -129,7 +129,7 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
             onClick={() => setAudioMode((v) => !v)}
           >
             <Volume2 className="size-3" />
-            {audioMode ? "切换图片" : "听声音"}
+            {audioMode ? "图片验证码" : "语音验证码"}
           </button>
         )}
       </div>
@@ -158,7 +158,7 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
           id="captchaAnswer"
           name="captchaAnswer"
           autoComplete="off"
-          placeholder={isAudio ? "输入听到的数字" : "请输入验证码"}
+          placeholder={isAudio ? "请输入语音中的数字" : "请输入验证码"}
           className="h-11 flex-1"
         />
         <Button

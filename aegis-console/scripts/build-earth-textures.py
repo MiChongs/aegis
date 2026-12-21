@@ -13,8 +13,8 @@
 https://registry.opendata.aws/terrain-tiles/），脚本自动下载到 <源图目录>/terrain。
 
 产物：
-  day / night / clouds 各有 4k（概览、手机、宇宙彩蛋）与 8k（登录页的大地球）两档
-  relief-4k.avif  R、G 为向东、向北的坡度（见 encode_slope），B 为水体遮罩；4:4:4 采样，三个通道互不串色
+  day / night / clouds 各有 2k（概览、低端设备）、4k（登录页、宇宙彩蛋）与 8k（登录页，性能充足时）三档
+  relief-2k / 4k.avif  R、G 为向东、向北的坡度（见 encode_slope），B 为水体遮罩；4:4:4 采样，三个通道互不串色
   water-4k.png    单独的水体遮罩，宇宙彩蛋用
 
 用法：python scripts/build-earth-textures.py <源图目录>（需要 Pillow 11.3 以上与 numpy）
@@ -31,7 +31,7 @@ from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public", "textures", "earth")
-SIZES = {"4k": (4096, 2048), "8k": (8192, 4096)}
+SIZES = {"2k": (2048, 1024), "4k": (4096, 2048), "8k": (8192, 4096)}
 OCEAN_RGB = np.array([2, 5, 20])
 
 TERRAIN_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
@@ -108,8 +108,14 @@ def build_relief(source: str) -> None:
     step = EARTH_CIRCUMFERENCE_M / width
     east = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) / (2 * step * np.maximum(np.cos(latitude), 0.15))
     north = -np.gradient(height, step, axis=0)
+    save_relief("4k", east, north, water)
+    half = lambda slope: slope.reshape(rows // 2, 2, width // 2, 2).mean(axis=(1, 3))
+    save_relief("2k", half(east), half(north), water.resize(SIZES["2k"], Image.BOX))
+
+
+def save_relief(tier: str, east: np.ndarray, north: np.ndarray, water: Image.Image) -> None:
     relief = np.dstack([encode_slope(east), encode_slope(north), np.asarray(water)])
-    Image.fromarray(relief).save(os.path.join(OUT, "relief-4k.avif"), quality=82, subsampling="4:4:4", speed=4)
+    Image.fromarray(relief).save(os.path.join(OUT, f"relief-{tier}.avif"), quality=82, subsampling="4:4:4", speed=4)
 
 
 def build_imagery(source: str, name: str, file: str, quality: dict[str, int]) -> None:
@@ -125,9 +131,9 @@ def main(source: str) -> None:
     with ThreadPoolExecutor(4) as pool:
         jobs = [
             pool.submit(build_relief, source),
-            pool.submit(build_imagery, source, "day", "day.jpg", {"4k": 86, "8k": 82}),
-            pool.submit(build_imagery, source, "night", "night.jpg", {"4k": 86, "8k": 82}),
-            pool.submit(build_imagery, source, "clouds", "clouds.png", {"4k": 80, "8k": 74}),
+            pool.submit(build_imagery, source, "day", "day.jpg", {"2k": 86, "4k": 86, "8k": 82}),
+            pool.submit(build_imagery, source, "night", "night.jpg", {"2k": 86, "4k": 86, "8k": 82}),
+            pool.submit(build_imagery, source, "clouds", "clouds.png", {"2k": 80, "4k": 80, "8k": 74}),
         ]
         for job in jobs:
             job.result()
