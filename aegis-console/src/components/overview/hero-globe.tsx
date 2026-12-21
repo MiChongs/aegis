@@ -2,26 +2,31 @@
 
 import { memo, useEffect, useRef, type RefObject } from "react";
 import * as THREE from "three";
+import { browserZoneLocation } from "@/lib/geo/browser-zone-location";
 import { cn } from "@/lib/utils";
+import {
+  ATMOSPHERE_RADIUS,
+  CLOUD_RADIUS,
+  atmosphereFragment,
+  cloudFragment,
+  globeVertex,
+  surfaceFragment
+} from "./hero-globe-shaders";
 
 /*
- * 概览首屏的写实地球。
+ * 写实地球，概览首屏与登录页共用。
  *
- * 与 background/dither 相同，不走 @react-three/fiber：在一个 effect 里手动建
- * WebGLRenderer，用原生 requestAnimationFrame 驱动，帧循环完全由这里掌控。
+ * 在一个 effect 里手动建 WebGLRenderer，用原生 requestAnimationFrame 驱动，帧循环完全由这里掌控。
+ * 画面分三层（着色器见 hero-globe-shaders.ts）：
+ *   地表  Blue Marble 影像 + 真实海拔算出的地形明暗、海面倒影、Black Marble 城市灯光
+ *   云层  独立的一层球壳，有自身明暗，并在地表投影
+ *   大气  瑞利与米氏单次散射，蓝色边缘、晨昏线的橙红都由它算出
  *
- * 贴图全部来自 NASA Visible Earth（公有领域），由 scripts/build-earth-textures.py 生成：
- *   day    Blue Marble Next Generation 2004 年 10 月（地形与海底地形）
- *   night  Black Marble 2016 城市灯光
- *   clouds Blue Marble 合成云图
- *   water  由 Blue Marble 海洋色抠出的水体遮罩（海面高光）
- *   height GEBCO 2008 陆地高程（地形凹凸）
- * 地球在页面上只有几百像素宽，4K 已经比屏幕像素更密；8K 的解码与约 500MB 显存
- * 换不来可见的差别，所以只用 4K，并在后台线程解码（ImageBitmap），不卡主线程。
+ * 贴图由 scripts/build-earth-textures.py 生成，分两档：4K 先到先显示；`highDetail` 时（登录页的大地球）
+ * 入场后再在后台换成 8K。云图与夜景只传单通道，8K 三张合计约 270MB 显存，手机与低内存设备停在 4K。
  *
- * 光照对应真实时间：太阳直射点按当前 UTC 时刻与日期计算，
- * 晨昏线、夜半球灯光都随时间推进；浏览器所在时区的中央经线画成一条细线，
- * 地球默认把它转到正面。
+ * 光照有两种：`solar` 按当前 UTC 时刻的太阳直射点，晨昏线随时间推进；
+ * `cinematic` 固定从画面右上方低角度打光，任何时刻打开都同时看到白昼、晨昏线与城市灯光。
  */
 
 const DEG = Math.PI / 180;
@@ -51,124 +56,9 @@ function localZoneLongitude(date: Date) {
   return (-date.getTimezoneOffset() / 60) * 15 * DEG;
 }
 
-const earthVertex = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vWorldNormal;
-varying vec3 vWorldPosition;
-void main() {
-  vUv = uv;
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorldPosition = world.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * world;
-}
-`;
-
-const earthFragment = /* glsl */ `
-uniform sampler2D uDay;
-uniform sampler2D uNight;
-uniform sampler2D uClouds;
-uniform sampler2D uWater;
-uniform sampler2D uHeight;
-uniform vec3 uSun;
-uniform float uCloudShift;
-uniform float uBump;
-uniform float uReveal;
-uniform vec3 uAtmosphere;
-varying vec2 vUv;
-varying vec3 vWorldNormal;
-varying vec3 vWorldPosition;
-
-// 与 three.js bumpmap 相同的屏幕空间法线扰动
-vec3 perturbNormal(vec3 position, vec3 normal, float scale) {
-  vec2 dSTdx = dFdx(vUv);
-  vec2 dSTdy = dFdy(vUv);
-  float h = texture2D(uHeight, vUv).r;
-  float dBx = scale * (texture2D(uHeight, vUv + dSTdx).r - h);
-  float dBy = scale * (texture2D(uHeight, vUv + dSTdy).r - h);
-  vec3 sigmaX = dFdx(position);
-  vec3 sigmaY = dFdy(position);
-  vec3 r1 = cross(sigmaY, normal);
-  vec3 r2 = cross(normal, sigmaX);
-  float det = dot(sigmaX, r1);
-  vec3 grad = sign(det) * (dBx * r1 + dBy * r2);
-  return normalize(abs(det) * normal - grad);
-}
-
-void main() {
-  vec3 n = normalize(vWorldNormal);
-  vec3 view = normalize(cameraPosition - vWorldPosition);
-  float water = texture2D(uWater, vUv).r;
-  vec3 bumped = perturbNormal(vWorldPosition, n, uBump * (1.0 - water));
-
-  float sunGeo = dot(n, uSun);
-  float daylight = smoothstep(-0.16, 0.2, sunGeo);
-  float diffuse = clamp(dot(bumped, uSun) * 1.05, 0.0, 1.0);
-
-  vec3 day = texture2D(uDay, vUv).rgb;
-  vec2 cloudUv = vec2(vUv.x + uCloudShift, vUv.y);
-  float cloud = smoothstep(0.16, 0.86, texture2D(uClouds, cloudUv).r);
-  // 云影：沿太阳方向略微错开采样
-  float cloudShadow = smoothstep(0.16, 0.86, texture2D(uClouds, cloudUv + vec2(0.0018, -0.0012)).r);
-
-  vec3 surface = day * diffuse * (1.0 - 0.38 * cloudShadow);
-
-  // 海面高光
-  vec3 halfway = normalize(uSun + view);
-  float spec = pow(max(dot(n, halfway), 0.0), 160.0) * water * (1.0 - cloud) * daylight;
-  surface += vec3(1.0, 0.95, 0.86) * spec * 0.28;
-
-  // 云层：受光面偏白，晨昏线附近染一点暖色
-  float twilight = exp(-pow(sunGeo / 0.16, 2.0));
-  vec3 cloudLit = mix(vec3(0.96), vec3(1.0, 0.72, 0.5), twilight * 0.55) * clamp(sunGeo * 1.2 + 0.02, 0.0, 1.0);
-  surface = mix(surface, cloudLit, cloud * 0.92);
-
-  // 夜半球的城市灯光，云层会挡掉一部分
-  // 夜景图的陆地底色是灰蓝，只取明显亮于底色的城市像素，否则整个夜半球会发浑。
-  // 阈值放低到 0.12、亮度 2.1：夜里正对镜头的是夜半球，灯光要撑得起整面，读起来是一张亮着的城市网
-  vec3 nightTex = texture2D(uNight, vUv).rgb;
-  float glow = smoothstep(0.12, 0.55, dot(nightTex, vec3(0.299, 0.587, 0.114)));
-  vec3 lights = vec3(1.0, 0.78, 0.48) * glow * 2.1;
-  float night = 1.0 - smoothstep(-0.22, 0.04, sunGeo);
-  surface += lights * night * (1.0 - cloud * 0.8);
-  // 夜侧的微弱地照：陆地轮廓与云层隐约可见，夜半球不是一整块纯黑
-  surface += (day * 0.05 + vec3(0.02, 0.03, 0.05) * cloud) * night;
-
-  // 晨昏线散射与边缘大气：受光侧满强度，夜侧保留约三成，夜里也有一圈淡蓝的大气边
-  surface += vec3(1.0, 0.5, 0.25) * twilight * daylight * 0.035;
-  float rim = pow(1.0 - max(dot(n, view), 0.0), 4.0);
-  surface += uAtmosphere * rim * (0.12 + 0.88 * smoothstep(-0.25, 0.5, sunGeo)) * 0.35;
-
-  gl_FragColor = vec4(surface, uReveal);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}
-`;
-
-const haloVertex = /* glsl */ `
-varying vec3 vNormal;
-varying vec3 vWorldNormal;
-void main() {
-  vNormal = normalize(normalMatrix * normal);
-  vWorldNormal = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}
-`;
-
-const haloFragment = /* glsl */ `
-uniform vec3 uColor;
-uniform vec3 uSun;
-uniform float uIntensity;
-uniform float uReveal;
-varying vec3 vNormal;
-varying vec3 vWorldNormal;
-void main() {
-  float rim = pow(clamp(0.62 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 4.5);
-  // 夜侧的辉光保留约四分之一（原为一成），夜里地球外缘仍有一圈大气光晕，不会和黑色背景糊成一片
-  float lit = 0.25 + 0.75 * smoothstep(-0.3, 0.6, dot(vWorldNormal, uSun));
-  gl_FragColor = vec4(uColor, clamp(rim * lit * uIntensity * uReveal, 0.0, 1.0));
-}
-`;
+/** 电影光照的太阳方向（世界坐标，镜头在 +z）：右上方略靠后，晨昏线斜穿画面 */
+const CINEMATIC_SUN = new THREE.Vector3(0.8, 0.46, -0.24).normalize();
+const SUN_POWER = 9.5;
 
 /** 后台线程解码贴图；不支持 createImageBitmap 的浏览器退回 TextureLoader。 */
 function createTextureLoader() {
@@ -187,12 +77,27 @@ function createTextureLoader() {
   return (url: string) => loader.loadAsync(url);
 }
 
-async function loadTexture(load: (url: string) => Promise<THREE.Texture>, url: string, color: boolean, anisotropy: number) {
-  const texture = await load(url);
-  texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+type TextureKind = "color" | "data" | "single";
+
+/** `single` 只上传红色通道（R8），显存是 RGBA 的四分之一 */
+async function loadTexture(load: (url: string) => Promise<THREE.Texture>, file: string, kind: TextureKind, anisotropy: number) {
+  const texture = await load(`${TEXTURE_BASE}/${file}`);
+  texture.colorSpace = kind === "color" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  if (kind === "single") texture.format = THREE.RedFormat;
   texture.anisotropy = anisotropy;
   texture.wrapS = THREE.RepeatWrapping;
   return texture;
+}
+
+/** 是否值得换 8K：显卡放得下、不是省流量模式、内存不低于 4GB、画布像素确实超过 4K 贴图的密度 */
+function supportsHighDetail(renderer: THREE.WebGLRenderer) {
+  const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+  return (
+    renderer.capabilities.maxTextureSize >= 8192 &&
+    !device.connection?.saveData &&
+    (device.deviceMemory ?? 8) >= 4 &&
+    renderer.domElement.width >= 1200
+  );
 }
 
 /** 帧率上限：缓慢自转与云层漂移 30 帧已足够顺滑，入场动画期间放开到满帧。 */
@@ -201,8 +106,12 @@ const FRAME_INTERVAL = 1000 / 30;
 /**
  * 地球在画布里的取景：球心落在画布的哪个比例位置（0–1），镜头离球心多远（地球半径为 1）。
  * 偏离中心用 `camera.setViewOffset` 平移投影，不移动地球本身，光照与自转都不受影响。
+ * `tilt` 是绕水平轴的前倾（弧度，越大越俯视北半球），`lift` 是球心的上下偏移，默认为概览首屏的姿态。
  */
-export type GlobeFraming = { centerX: number; centerY: number; distance: number };
+export type GlobeFraming = { centerX: number; centerY: number; distance: number; tilt?: number; lift?: number };
+
+const REST_TILT = 0.3;
+const REST_LIFT = -0.12;
 
 /** 概览首屏的默认取景：居中，镜头距离 4.15 */
 const DEFAULT_FRAMING: GlobeFraming = { centerX: 0.5, centerY: 0.5, distance: 4.15 };
@@ -241,6 +150,8 @@ export const HeroGlobe = memo(function HeroGlobe({
   framing = DEFAULT_FRAMING,
   skipIntro = false,
   orbit: showOrbit = true,
+  lighting = "solar",
+  highDetail = false,
   onGeometry,
   controllerRef,
   className
@@ -259,6 +170,10 @@ export const HeroGlobe = memo(function HeroGlobe({
    * 地球放大并偏到画面一角时，固定倾角的轨道几乎侧对镜头，只剩一条横在旁边的扁线，登录页关掉
    */
   orbit?: boolean;
+  /** 光照：`solar` 按真实太阳位置；`cinematic` 固定打光，归位（settleTo）时渐变到真实太阳位置 */
+  lighting?: "solar" | "cinematic";
+  /** 地球在画面里很大时打开：入场后换 8K 贴图 */
+  highDetail?: boolean;
   /** 入场完成后的第一帧报告地球在视口里的球心与投影半径（进站时概览地球用，过渡地球据此归位） */
   onGeometry?: (geometry: GlobeGeometry) => void;
   /** 命令式控制：俯冲降落（登录页用） */
@@ -274,6 +189,8 @@ export const HeroGlobe = memo(function HeroGlobe({
   const applyFramingRef = useRef<((framing: GlobeFraming) => void) | null>(null);
   const skipIntroRef = useRef(skipIntro);
   const orbitRef = useRef(showOrbit);
+  const lightingRef = useRef(lighting);
+  const highDetailRef = useRef(highDetail);
   const onGeometryRef = useRef(onGeometry);
   const controllerRefRef = useRef(controllerRef);
 
@@ -299,8 +216,7 @@ export const HeroGlobe = memo(function HeroGlobe({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      // 高分屏本身足够细，多重采样只在 1 倍屏上开
-      renderer = new THREE.WebGLRenderer({ antialias: (window.devicePixelRatio || 1) < 1.5, alpha: true, powerPreference: "high-performance" });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
     } catch {
       return; // 没有 WebGL：首屏照常显示文字与指标，只是没有地球
     }
@@ -327,91 +243,84 @@ export const HeroGlobe = memo(function HeroGlobe({
 
     // 外层倾斜让北半球朝向观众，内层自转到本地时区
     const tilt = new THREE.Group();
-    tilt.rotation.x = 0.3;
-    tilt.position.y = -0.12;
+    tilt.rotation.x = framingRef.current.tilt ?? REST_TILT;
+    tilt.position.y = framingRef.current.lift ?? REST_LIFT;
     const globe = new THREE.Group();
     tilt.add(globe);
     scene.add(tilt);
 
-    const placeholder = new THREE.Texture();
-    const earthUniforms = {
-      uDay: { value: placeholder as THREE.Texture },
-      uNight: { value: placeholder as THREE.Texture },
-      uClouds: { value: placeholder as THREE.Texture },
-      uWater: { value: placeholder as THREE.Texture },
-      uHeight: { value: placeholder as THREE.Texture },
+    // 三层共用同一批 uniform 对象，每帧只写一次
+    const shared = {
       uSun: { value: new THREE.Vector3(0, 0, 1) },
-      uCloudShift: { value: 0 },
-      uBump: { value: 0.9 },
+      uCenter: { value: new THREE.Vector3() },
+      uSunPower: { value: SUN_POWER },
       uReveal: { value: 0 },
-      uAtmosphere: { value: new THREE.Color("#9cc3ff") }
+      uCloudShift: { value: 0 },
+      uDetail: { value: 0 },
+      uDay: { value: null as THREE.Texture | null },
+      uNight: { value: null as THREE.Texture | null },
+      uClouds: { value: null as THREE.Texture | null },
+      uRelief: { value: null as THREE.Texture | null }
     };
-    const earthMaterial = new THREE.ShaderMaterial({
-      uniforms: earthUniforms,
-      vertexShader: earthVertex,
-      fragmentShader: earthFragment,
-      transparent: true
-    });
+    const layerMaterial = (fragmentShader: string, options: THREE.ShaderMaterialParameters = {}) =>
+      new THREE.ShaderMaterial({
+        uniforms: shared,
+        vertexShader: globeVertex,
+        fragmentShader,
+        transparent: true,
+        // 着色器直接输出预乘颜色
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        depthWrite: false,
+        ...options
+      });
+
     // SphereGeometry 的经度 0 在 +x，转 -90° 对齐到 +z
-    const earth = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), earthMaterial);
+    const earth = new THREE.Mesh(new THREE.SphereGeometry(1, 256, 160), layerMaterial(surfaceFragment, { depthWrite: true }));
     earth.rotation.y = -Math.PI / 2;
-    globe.add(earth);
-
-    const haloUniforms = {
-      uColor: { value: new THREE.Color("#8bb8ff") },
-      uSun: { value: new THREE.Vector3(0, 0, 1) },
-      uIntensity: { value: 0.9 },
-      uReveal: { value: 0 }
-    };
-    const haloMaterial = new THREE.ShaderMaterial({
-      uniforms: haloUniforms,
-      vertexShader: haloVertex,
-      fragmentShader: haloFragment,
-      side: THREE.BackSide,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending
-    });
-    const halo = new THREE.Mesh(new THREE.SphereGeometry(1.1, 64, 48), haloMaterial);
-    // 地球先画并写深度，挡住辉光球正对镜头的那片背面
+    const clouds = new THREE.Mesh(new THREE.SphereGeometry(CLOUD_RADIUS, 256, 160), layerMaterial(cloudFragment));
+    clouds.rotation.y = -Math.PI / 2;
+    // 地表先画并写深度，挡住大气外壳正对镜头的那片背面
+    const atmosphere = new THREE.Mesh(
+      new THREE.SphereGeometry(ATMOSPHERE_RADIUS + 0.001, 256, 128),
+      layerMaterial(atmosphereFragment, { side: THREE.BackSide })
+    );
     earth.renderOrder = 0;
-    halo.renderOrder = 1;
-    tilt.add(halo);
+    atmosphere.renderOrder = 1;
+    clouds.renderOrder = 2;
+    globe.add(earth, clouds, atmosphere);
+    // 贴图到位前不画，避免第一帧闪出没有贴图的球
+    globe.visible = false;
 
-    // 本地时区中央经线
-    const now = new Date();
-    const zoneLng = localZoneLongitude(now);
-    const meridianPoints: THREE.Vector3[] = [];
-    for (let i = 0; i <= 128; i++) meridianPoints.push(toVector(-Math.PI / 2 + (i / 128) * Math.PI, zoneLng, 1.004));
-    const meridianMaterial = new THREE.LineBasicMaterial({ color: "#7dd3fc", transparent: true, opacity: 0, depthWrite: false });
-    const meridian = new THREE.Line(new THREE.BufferGeometry().setFromPoints(meridianPoints), meridianMaterial);
-    globe.add(meridian);
+    const zoneLng = localZoneLongitude(new Date());
 
-    // 轨道环与一颗绕行的卫星
+    // 卫星与它身后渐隐的轨迹：轨迹是一整圈顶点透明度递减的线，跟着卫星一起转
     const orbit = new THREE.Group();
     orbit.rotation.set(1.2, 0.18, -0.42);
-    const ringPoints: THREE.Vector3[] = [];
-    for (let i = 0; i <= 192; i++) {
-      const a = (i / 192) * Math.PI * 2;
-      ringPoints.push(new THREE.Vector3(Math.cos(a) * 1.34, Math.sin(a) * 1.34, 0));
+    const orbitSpin = new THREE.Group();
+    orbit.add(orbitSpin);
+    const trailPoints: THREE.Vector3[] = [];
+    const trailColors: number[] = [];
+    for (let i = 0; i <= 256; i++) {
+      const a = (-i / 256) * Math.PI * 2;
+      trailPoints.push(new THREE.Vector3(Math.cos(a) * 1.34, Math.sin(a) * 1.34, 0));
+      trailColors.push(1, 1, 1, 0.08 + 0.92 * Math.pow(1 - i / 256, 4));
     }
-    const ringMaterial = new THREE.LineBasicMaterial({ color: "#a1a1aa", transparent: true, opacity: 0, depthWrite: false });
-    orbit.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ringPoints), ringMaterial));
-    const satelliteMaterial = new THREE.MeshBasicMaterial({ color: "#e0f2fe", transparent: true, opacity: 0 });
-    const satellite = new THREE.Mesh(new THREE.SphereGeometry(0.016, 16, 16), satelliteMaterial);
-    orbit.add(satellite);
+    const trailGeometry = new THREE.BufferGeometry().setFromPoints(trailPoints);
+    trailGeometry.setAttribute("color", new THREE.Float32BufferAttribute(trailColors, 4));
+    const trailMaterial = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false });
+    orbitSpin.add(new THREE.Line(trailGeometry, trailMaterial));
+    const satelliteMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 });
+    const satellite = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 16), satelliteMaterial);
+    satellite.position.x = 1.34;
+    orbitSpin.add(satellite);
     orbit.visible = orbitRef.current;
     tilt.add(orbit);
 
     const applyTheme = (name: "dark" | "light") => {
-      // 浅色底上加法混合的辉光会被吃掉，改用普通混合的深一点的蓝
-      haloUniforms.uColor.value.set(name === "dark" ? "#8bb8ff" : "#60a5fa");
-      haloUniforms.uIntensity.value = name === "dark" ? 0.9 : 0.55;
-      haloMaterial.blending = name === "dark" ? THREE.AdditiveBlending : THREE.NormalBlending;
-      haloMaterial.needsUpdate = true;
-      ringMaterial.color.set(name === "dark" ? "#a1a1aa" : "#52525b");
-      meridianMaterial.color.set(name === "dark" ? "#7dd3fc" : "#0284c7");
-      satelliteMaterial.color.set(name === "dark" ? "#e0f2fe" : "#0369a1");
+      trailMaterial.color.set(name === "dark" ? "#c7d8f5" : "#334155");
+      satelliteMaterial.color.set(name === "dark" ? "#f1f6ff" : "#0f172a");
       requestRender();
     };
     applyThemeRef.current = applyTheme;
@@ -420,45 +329,85 @@ export const HeroGlobe = memo(function HeroGlobe({
     // ── 贴图 ──
     let ready = false;
     let revealStart = 0;
-    const owned: THREE.Texture[] = [];
+    const owned = new Set<THREE.Texture>();
     const load = createTextureLoader();
-    const anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
-    Promise.all(
-      [
-        ["day-4k.webp", true],
-        ["night-4k.webp", true],
-        ["clouds-4k.webp", false],
-        ["water-4k.png", false],
-        ["height-4k.jpg", false]
-      ].map(([file, color]) => loadTexture(load, `${TEXTURE_BASE}/${file}`, color as boolean, anisotropy))
-    )
+    /** 等到镜头静止再动手：贴图上传会占用主线程，不能落在俯冲与归位中间 */
+    const whenIdle = () =>
+      new Promise<void>((resolve) => {
+        const check = () => {
+          if (disposed || (!flight && !settle && performance.now() - revealStart > 2400)) resolve();
+          else window.setTimeout(check, 400);
+        };
+        check();
+      });
+
+    /** 逐张换成 8K，每张之间让出主线程；进站开始后不再换 */
+    const upgrade = async () => {
+      const files = [
+        ["day-8k.webp", "color", shared.uDay],
+        ["night-8k.webp", "single", shared.uNight],
+        ["clouds-8k.webp", "single", shared.uClouds]
+      ] as const;
+      for (const [file, kind, uniform] of files) {
+        await whenIdle();
+        if (disposed) return;
+        const texture = await loadTexture(load, file, kind, anisotropy);
+        await whenIdle();
+        if (disposed) {
+          texture.dispose();
+          return;
+        }
+        renderer.initTexture(texture);
+        owned.add(texture);
+        const previous = uniform.value;
+        uniform.value = texture;
+        if (previous) {
+          owned.delete(previous);
+          previous.dispose();
+        }
+        requestRender();
+      }
+    };
+
+    Promise.all([
+      loadTexture(load, "day-4k.webp", "color", anisotropy),
+      loadTexture(load, "night-4k.webp", "single", anisotropy),
+      loadTexture(load, "clouds-4k.webp", "single", anisotropy),
+      loadTexture(load, "relief-4k.avif", "data", anisotropy)
+    ])
       .then((textures) => {
         if (disposed) {
           textures.forEach((texture) => texture.dispose());
           return;
         }
-        const [day, night, clouds, water, height] = textures as [THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture];
-        earthUniforms.uDay.value = day;
-        earthUniforms.uNight.value = night;
-        earthUniforms.uClouds.value = clouds;
-        earthUniforms.uWater.value = water;
-        earthUniforms.uHeight.value = height;
-        owned.push(...textures);
-        // 先上传到显卡，揭幕时不卡第一帧
-        textures.forEach((texture) => renderer.initTexture(texture));
+        [shared.uDay.value, shared.uNight.value, shared.uClouds.value, shared.uRelief.value] = textures;
+        textures.forEach((texture) => {
+          owned.add(texture);
+          // 先上传到显卡，揭幕时不卡第一帧
+          renderer.initTexture(texture);
+        });
+        globe.visible = true;
         ready = true;
         revealStart = performance.now();
         onReadyRef.current?.();
         requestRender();
+        if (highDetailRef.current && supportsHighDetail(renderer)) {
+          upgrade().catch(() => {
+            /* 8K 没拿到就停在 4K */
+          });
+        }
       })
       .catch(() => {
-        /* 贴图加载失败时不显示地球，首屏其他部分不受影响 */
+        /* 贴图加载失败时不显示地球，页面其他部分不受影响 */
       });
 
     // ── 交互：在地球区域内移动指针时轻微偏转 ──
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
     const hoverTarget = container.parentElement ?? container;
+    // 登录页的地球是整屏背景，外层不接收指针，改听整个文档
+    const pointerTarget: EventTarget = lightingRef.current === "cinematic" ? document.documentElement : hoverTarget;
     const onPointerMove = (event: PointerEvent) => {
       const rect = container.getBoundingClientRect();
       pointer.tx = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width - 0.5) * 2));
@@ -469,8 +418,8 @@ export const HeroGlobe = memo(function HeroGlobe({
       pointer.ty = 0;
     };
     if (motion) {
-      hoverTarget.addEventListener("pointermove", onPointerMove);
-      hoverTarget.addEventListener("pointerleave", onPointerLeave);
+      pointerTarget.addEventListener("pointermove", onPointerMove as EventListener);
+      pointerTarget.addEventListener("pointerleave", onPointerLeave);
     }
 
     // ── 彩蛋：对着地球连续缩小（触控板捏合、Ctrl+滚轮、双指捏合）──
@@ -530,7 +479,9 @@ export const HeroGlobe = memo(function HeroGlobe({
       height: 1,
       centerX: framingRef.current.centerX,
       centerY: framingRef.current.centerY,
-      distance: framingRef.current.distance
+      distance: framingRef.current.distance,
+      tilt: framingRef.current.tilt ?? REST_TILT,
+      lift: framingRef.current.lift ?? REST_LIFT
     };
     const applyView = () => {
       camera.setViewOffset(
@@ -592,27 +543,35 @@ export const HeroGlobe = memo(function HeroGlobe({
     const radiusAt = (distance: number) => camera.zoom / (Math.sqrt(Math.max(distance * distance - 1, 1e-6)) * tanHalfFov());
     const distanceFor = (radius: number) => Math.sqrt(1 + Math.pow(camera.zoom / (radius * tanHalfFov()), 2));
 
-    // 落点标记：贴在球面上的一个点与一圈脉冲环，随地球一起转
+    // 所在城市的标记：一个点与一圈向外扩散的环，贴在球面上随地球转；几何以像素为单位，每帧按距离换算，远近一样大
     const marker = new THREE.Group();
-    const markerDotMaterial = new THREE.MeshBasicMaterial({ color: "#dbe7ff", transparent: true, opacity: 0, depthWrite: false });
-    const markerRingMaterial = new THREE.MeshBasicMaterial({
-      color: "#8ab4ff",
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    const markerRing = new THREE.Mesh(new THREE.RingGeometry(0.012, 0.0145, 64), markerRingMaterial);
-    marker.add(new THREE.Mesh(new THREE.CircleGeometry(0.0055, 32), markerDotMaterial));
-    marker.add(markerRing);
+    const markerDotMaterial = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0, depthWrite: false });
+    const markerRingMaterial = new THREE.MeshBasicMaterial({ color: "#9cc2ff", transparent: true, opacity: 0, depthWrite: false });
+    const markerRing = new THREE.Mesh(new THREE.RingGeometry(4, 5, 64), markerRingMaterial);
+    const markerDot = new THREE.Mesh(new THREE.CircleGeometry(2.2, 32), markerDotMaterial);
+    markerDot.renderOrder = 3;
+    markerRing.renderOrder = 3;
+    marker.add(markerDot, markerRing);
     marker.visible = false;
     globe.add(marker);
+    const placeMarker = (lat: number, lng: number) => {
+      toVector(lat * DEG, lng * DEG, 1.007, marker.position);
+      marker.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), marker.position.clone().normalize());
+      marker.visible = true;
+    };
+    void browserZoneLocation().then((location) => {
+      if (disposed || flight || !location.exact) return;
+      placeMarker(location.lat, location.lng);
+      requestRender();
+    });
 
     const applyFraming = (next: GlobeFraming) => {
       if (flight || settle) return; // 俯冲与归位期间取景由动画接管
       view.centerX = next.centerX;
       view.centerY = next.centerY;
       view.distance = next.distance;
+      view.tilt = next.tilt ?? REST_TILT;
+      view.lift = next.lift ?? REST_LIFT;
       applyView();
       requestRender();
     };
@@ -625,10 +584,7 @@ export const HeroGlobe = memo(function HeroGlobe({
             resolve();
             return;
           }
-          const surface = toVector(target.lat * DEG, target.lng * DEG, 1.003);
-          marker.position.copy(surface);
-          marker.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), surface.clone().normalize());
-          marker.visible = true;
+          placeMarker(target.lat, target.lng);
           flight = {
             start: performance.now(),
             duration: Math.max(1, durationMs),
@@ -694,13 +650,8 @@ export const HeroGlobe = memo(function HeroGlobe({
       const approach = lerp(current.from.distance, 2.4, turn);
       camera.position.set(0, 0, lerp(approach, FLIGHT_END_DISTANCE, dive));
       camera.lookAt(0, 0, 0);
-      // 轨道环与卫星在转向时退场，落点标记在转向时出现并持续脉冲
-      ringMaterial.opacity = 0.16 * (1 - turn);
+      trailMaterial.opacity = 0.5 * (1 - turn);
       satelliteMaterial.opacity = 1 - turn;
-      const pulse = ((time - current.start) / 900) % 1;
-      markerDotMaterial.opacity = turn;
-      markerRingMaterial.opacity = turn * (1 - pulse);
-      markerRing.scale.setScalar(1 + pulse * 2.2);
       if (p >= 1 && !current.done) {
         current.done = true;
         current.resolve();
@@ -708,14 +659,13 @@ export const HeroGlobe = memo(function HeroGlobe({
     };
 
     /**
-     * 归位的一帧：姿态回到默认（球心不再下移，直接对准目标圆心）、球心移到目标、投影半径按对数插值缩到目标，
-     * 落点标记淡出。
+     * 归位的一帧：姿态回到默认（球心不再下移，直接对准目标圆心）、球心移到目标、投影半径按对数插值缩到目标。
      */
     const renderSettle = (time: number, current: Settle) => {
       const p = Math.min(1, (time - current.start) / current.duration);
       const k = easeInOutCubic(p);
       globe.rotation.y = lerp(current.from.yaw, current.to.yaw, k);
-      tilt.rotation.x = lerp(current.from.tilt, 0.3, k);
+      tilt.rotation.x = lerp(current.from.tilt, REST_TILT, k);
       tilt.position.y = lerp(current.from.lift, 0, k);
       view.centerX = lerp(current.from.centerX, current.to.centerX, k);
       view.centerY = lerp(current.from.centerY, current.to.centerY, k);
@@ -723,8 +673,7 @@ export const HeroGlobe = memo(function HeroGlobe({
       const radius = Math.exp(lerp(Math.log(current.from.radius), Math.log(current.to.radius), k));
       camera.position.set(0, 0, distanceFor(radius));
       camera.lookAt(0, 0, 0);
-      markerDotMaterial.opacity = 1 - k;
-      markerRingMaterial.opacity = 0;
+      solarBlend = k;
       if (p >= 1 && !current.done) {
         current.done = true;
         current.resolve();
@@ -748,6 +697,11 @@ export const HeroGlobe = memo(function HeroGlobe({
       });
     };
 
+    // 电影光照到真实太阳位置的过渡进度，归位时从 0 推到 1
+    let solarBlend = lightingRef.current === "solar" ? 1 : 0;
+    const sunTurn = new THREE.Quaternion();
+    const markerWorld = new THREE.Vector3();
+
     const renderOnce = (time: number) => {
       const t = (time - startedAt) / 1000;
       const progress = !ready ? 0 : reducedMotion || skipIntroAtMount ? 1 : Math.min(1, (time - revealStart) / 2200);
@@ -758,17 +712,20 @@ export const HeroGlobe = memo(function HeroGlobe({
       pointer.y += (pointer.ty - pointer.y) * 0.05;
 
       globe.rotation.y = baseYaw + motion * (Math.sin(t * 0.06) * 0.35 + pointer.x * 0.2) + (1 - eased) * 1.1;
-      tilt.rotation.x = 0.3 + motion * pointer.y * 0.07;
+      tilt.rotation.x = view.tilt + motion * pointer.y * 0.07;
+      tilt.position.y = view.lift;
       // 停手 0.6 秒后开始回弹
       if (zoomOut > 0 && time - lastZoomAt > 600) zoomOut = Math.max(0, zoomOut - 0.012);
       camera.position.set(0, 0, restDistance + (1 - eased) * 1.6 + zoomOut * 2.6);
       camera.lookAt(0, 0, 0);
 
-      earthUniforms.uReveal.value = eased;
-      haloUniforms.uReveal.value = eased;
-      earthUniforms.uCloudShift.value = motion * t * 0.0009;
-      meridianMaterial.opacity = (0.14 + 0.12 * (0.5 + 0.5 * Math.sin(t * 2)) * motion) * eased;
-      ringMaterial.opacity = 0.16 * eased;
+      shared.uReveal.value = eased;
+      shared.uCloudShift.value = -motion * t * 0.0004;
+      const pulse = motion ? (t / 2.4) % 1 : 0.35;
+      markerDotMaterial.opacity = eased;
+      markerRingMaterial.opacity = eased * (1 - pulse) * 0.9;
+      markerRing.scale.setScalar(1 + pulse * 2.4);
+      trailMaterial.opacity = 0.5 * eased;
       satelliteMaterial.opacity = eased;
 
       // 俯冲覆盖上面算出的姿态与镜头；必须在下面换算太阳方向之前，晨昏线才跟着新姿态走
@@ -776,17 +733,30 @@ export const HeroGlobe = memo(function HeroGlobe({
       // 归位接在俯冲之后，覆盖俯冲的终点姿态
       if (settle) renderSettle(time, settle);
 
-      const angle = t * 0.3;
-      satellite.position.set(Math.cos(angle) * 1.34, Math.sin(angle) * 1.34, 0);
+      orbitSpin.rotation.z = t * 0.3;
 
-      // 真实太阳方向：直射点换到地球当前姿态下的世界坐标（登录页与概览首屏同一套光照）
+      // 真实太阳方向：直射点换到地球当前姿态下的世界坐标
       const sun = subsolarPoint(new Date());
       toVector(sun.lat, sun.lng, 1, sunLocal);
       globe.updateWorldMatrix(true, false);
       globe.getWorldQuaternion(globeQuaternion);
       sunLocal.applyQuaternion(globeQuaternion);
-      earthUniforms.uSun.value.copy(sunLocal);
-      haloUniforms.uSun.value.copy(sunLocal);
+      if (solarBlend < 1) {
+        sunTurn.identity().slerp(globeQuaternion.setFromUnitVectors(CINEMATIC_SUN, sunLocal), solarBlend);
+        sunLocal.copy(CINEMATIC_SUN).applyQuaternion(sunTurn);
+      }
+      shared.uSun.value.copy(sunLocal);
+      globe.getWorldPosition(shared.uCenter.value);
+
+      // 地表每弧度占多少物理像素：超过贴图密度后逐渐补上细部噪声
+      const pixelsPerUnit = (renderer.domElement.height * camera.zoom) / (2 * tanHalfFov());
+      const nearest = Math.max(camera.position.distanceTo(shared.uCenter.value) - 1, 0.1);
+      shared.uDetail.value = THREE.MathUtils.smoothstep(pixelsPerUnit / nearest, 900, 3200);
+
+      if (marker.visible) {
+        marker.getWorldPosition(markerWorld);
+        marker.scale.setScalar((camera.position.distanceTo(markerWorld) * renderer.getPixelRatio()) / pixelsPerUnit);
+      }
 
       renderer.render(scene, camera);
       if (!geometryAnnounced && ready && progress >= 1) {
@@ -861,8 +831,8 @@ export const HeroGlobe = memo(function HeroGlobe({
       intersection.disconnect();
       resizeObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
-      hoverTarget.removeEventListener("pointermove", onPointerMove);
-      hoverTarget.removeEventListener("pointerleave", onPointerLeave);
+      pointerTarget.removeEventListener("pointermove", onPointerMove as EventListener);
+      pointerTarget.removeEventListener("pointerleave", onPointerLeave);
       hoverTarget.removeEventListener("wheel", onWheel);
       hoverTarget.removeEventListener("gesturestart", onGestureStart);
       hoverTarget.removeEventListener("gesturechange", onGestureChange);

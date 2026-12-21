@@ -85,14 +85,13 @@ export const manifesto = [
 ] as const;
 
 /**
- * 登录 / 注册页左侧的宣传文案（`components/auth/auth-stage.tsx`），数字直接复用下方 `metrics`。
- * 标点只用逗号、顿号与句号，不用间隔号「·」：并列项写成顿号，定位语写成完整短语。
+ * 登录 / 注册页左上的标题与说明（`components/auth/auth-stage.tsx`）。来到这里的是要登录控制台的管理员，
+ * 只写登录后能做什么。标点只用逗号、顿号与句号，不用间隔号「·」。
  */
 export const signInPoster = {
-  eyebrow: "自托管的多租户用户系统",
-  title: "统一用户系统平台",
-  accent: "守护每一次登录",
-  description: "认证、授权、组织、资产与风控，由平台统一承载",
+  title: "一个控制台",
+  accent: "管理全部应用与用户",
+  description: "认证、授权、会员、资产与风控集中管理，管理操作留有审计记录",
 } as const;
 
 /* ─────────────────────────── 数字 ─────────────────────────── */

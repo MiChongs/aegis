@@ -45,7 +45,7 @@ const registerSchema = z
   });
 
 /** 用户名注册后只能修改一次，注册时就要把规则说清楚 */
-const ACCOUNT_HINT = `${ADMIN_ACCOUNT_RULE_TEXT}。注册后仅可修改一次。`;
+const ACCOUNT_HINT = `${ADMIN_ACCOUNT_RULE_TEXT}。注册后只能修改一次。`;
 
 type FieldName = "account" | "password" | "confirmPassword" | "displayName" | "email";
 type FieldErrors = Partial<Record<FieldName, string>>;
@@ -182,7 +182,7 @@ export function RegisterForm() {
                 <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">
                   {done ? "账号已创建" : "创建管理员账号"}
                 </h1>
-                <p className="text-sm text-muted-foreground">{done ? "正在进入控制台" : "创建账号后即可开始接入你的第一个应用"}</p>
+                <p className="text-sm text-muted-foreground">{done ? "正在进入控制台" : "用于登录 Aegis 控制台"}</p>
               </m.div>
             </AnimatePresence>
           </div>
@@ -233,7 +233,7 @@ export function RegisterForm() {
                       id="account"
                       name="account"
                       autoComplete="username"
-                      placeholder="字母开头，3–32 位"
+                      placeholder="请输入用户名"
                       value={form.account}
                       onChange={(event) => patch("account", event.target.value)}
                       aria-invalid={Boolean(fieldErrors.account)}
@@ -440,7 +440,7 @@ export function RegisterForm() {
                       href="/login"
                       className="font-medium text-foreground underline-offset-4 transition-colors hover:underline"
                     >
-                      返回登录
+                      登录
                     </Link>
                   </p>
                 </m.form>

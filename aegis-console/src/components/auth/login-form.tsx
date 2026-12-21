@@ -33,8 +33,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const loginSchema = z.object({
-  account: z.string().min(3, "请输入账号"),
-  password: z.string().min(4, "请输入密码")
+  account: z.string().trim().min(1, "请输入账号").min(3, "账号至少 3 个字符"),
+  password: z.string().min(1, "请输入密码").min(4, "密码至少 4 个字符")
 });
 
 const TOTP_LENGTH = 6;
@@ -48,8 +48,8 @@ type FormPhase = "login" | "mfa" | "success";
 
 /** 三态的抬头文案。集中一处，省得三个分支各写一遍 `phase === ...`。 */
 const PHASE_COPY: Record<FormPhase, { title: string; desc: string }> = {
-  login: { title: "登录", desc: "" },
-  mfa: { title: "两步验证", desc: "输入认证器中的验证码" },
+  login: { title: "登录控制台", desc: "使用管理员账号继续" },
+  mfa: { title: "两步验证", desc: "完成验证后进入控制台" },
   success: { title: "登录成功", desc: "正在进入控制台" }
 };
 
@@ -103,7 +103,7 @@ export function LoginForm() {
       password: formData.get("password")
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message || "表单校验失败");
+      setError(parsed.error.issues[0]?.message || "请检查填写内容");
       return;
     }
 
@@ -125,7 +125,7 @@ export function LoginForm() {
         setPhase("mfa");
         return;
       }
-      if (!result.accessToken) throw new ApiError("登录成功，但未获取到访问令牌");
+      if (!result.accessToken) throw new ApiError("登录未完成，请重试");
       showSuccess(result);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "登录失败，请稍后重试");
@@ -145,10 +145,10 @@ export function LoginForm() {
           code: payload.code?.trim() || undefined,
           recoveryCode: payload.recoveryCode?.trim() || undefined
         });
-        if (!result.accessToken) throw new ApiError("验证成功，但未获取到访问令牌");
+        if (!result.accessToken) throw new ApiError("验证未完成，请重新登录");
         showSuccess(result);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "验证失败");
+        setError(cause instanceof Error ? cause.message : "验证失败，请重试");
       } finally {
         setMfaLoading(false);
       }
@@ -229,7 +229,7 @@ export function LoginForm() {
                         id="account"
                         name="account"
                         autoComplete="username webauthn"
-                        placeholder="管理员账号"
+                        placeholder="请输入账号"
                         aria-invalid={Boolean(error)}
                         className="h-11"
                         autoFocus
@@ -244,7 +244,7 @@ export function LoginForm() {
                           name="password"
                           type={showPassword ? "text" : "password"}
                           autoComplete="current-password"
-                          placeholder="登录密码"
+                          placeholder="请输入密码"
                           aria-invalid={Boolean(error)}
                           className="h-11 pr-10"
                         />
@@ -298,7 +298,7 @@ export function LoginForm() {
                           ) : (
                             <Fingerprint className="size-4" />
                           )}
-                          {passkey.pending ? "等待验证…" : "使用通行密钥登录"}
+                          {passkey.pending ? "等待验证…" : "通行密钥登录"}
                         </Button>
                       </>
                     ) : null}
@@ -311,7 +311,7 @@ export function LoginForm() {
                         href="/register"
                         className="font-medium text-foreground underline-offset-4 transition-colors hover:underline"
                       >
-                        立即注册
+                        创建账号
                       </Link>
                     </p>
 
@@ -478,7 +478,7 @@ function RecoveryForm({
       }}
     >
       <div className="grid gap-2">
-        <Label htmlFor={fieldId}>一次性恢复码</Label>
+        <Label htmlFor={fieldId}>恢复码，每个只能使用一次</Label>
         <Input
           id={fieldId}
           value={value}
@@ -615,7 +615,7 @@ function SSOSection({ divider }: { divider: boolean }) {
         disabled={redirecting}
       >
         {redirecting ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
-        {redirecting ? "正在跳转…" : "使用单点登录"}
+        {redirecting ? "正在跳转…" : "单点登录"}
       </Button>
     </>
   );

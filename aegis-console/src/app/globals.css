@@ -1817,47 +1817,44 @@
 /*  登录 / 注册页（components/auth/auth-stage.tsx）                       */
 /* ==================================================================== */
 
-/* 配色按 60/30/10：午夜墨蓝做底（背景与压暗层），冷银灰做文字与面板，冰川蓝是唯一的强调色
-   （标题第二行、流光、卡片里的按钮与焦点环）。画面在深浅两种主题下都是深色，这几个值不跟随主题。 */
+/* 配色按 60/30/10：午夜墨蓝做底（天空与卡片），冷银灰做文字与主按钮，冰川蓝只用在焦点环与链接。画面在深浅两种主题下都是深色，这几个值不跟随主题。 */
 :root {
   --auth-ink: #050913;
   --auth-silver: #c7d0dd;
   --auth-accent: #8ab4ff;
-  --auth-accent-strong: #3d74f5;
 }
 
-/* 磨砂玻璃卡片：页面上唯一的一层玻璃，只有这一套（登录页固定深色画面，不随主题切换）。
-   白色低不透明度填充 + 强模糊 + 提饱和，左上到右下一道极淡的白色渐层做出玻璃的受光面，
-   顶边内高光与 1px 白色细边勾出玻璃边缘；卡片里的控件走深色令牌（舞台根节点挂了 .dark）。
+/* 深色玻璃卡片：页面上唯一的一层玻璃（登录页固定深色画面，不随主题切换）。
+   墨蓝半透明填充 + 模糊，地平线与城市灯光从卡片后面透出来；1px 白色细边与顶边内高光勾出边缘。
+   填充足够深，卡片压在白昼半球的云层上时文字对比度仍然够。卡片里的控件走深色令牌（舞台根节点挂了 .dark）。
    这里是全站「不用毛玻璃」的例外：背景是固定不动的整屏画面，没有滚动内容从玻璃后面经过，
    页面上也只有这一块。 */
 .auth-card {
-  --primary: var(--auth-accent-strong);
-  --primary-foreground: #ffffff;
+  --primary: #eef2f8;
+  --primary-foreground: var(--auth-ink);
   --ring: var(--auth-accent);
   /* 深色令牌是给实色深底设计的（#27272a 一类的灰），压在玻璃上几乎看不见：分隔线（bg-border）、
      outline 按钮与输入框的描边（border-input）、页签与骨架（bg-muted / bg-accent）都会消失。
      在卡片作用域里统一换成白色的不同透明度，所有 shadcn 控件随之显形，不必逐个改 className。 */
-  --border: rgb(255 255 255 / 0.14);
-  --input: rgb(255 255 255 / 0.2);
+  --border: rgb(255 255 255 / 0.12);
+  --input: rgb(255 255 255 / 0.16);
   --muted: rgb(255 255 255 / 0.08);
-  --muted-foreground: rgb(255 255 255 / 0.68);
+  --muted-foreground: rgb(226 234 246 / 0.7);
   --accent: rgb(255 255 255 / 0.1);
   --accent-foreground: #ffffff;
-  background: linear-gradient(140deg, rgb(255 255 255 / 0.18), rgb(255 255 255 / 0.08) 60%, rgb(255 255 255 / 0.12));
-  border: 1px solid rgb(255 255 255 / 0.25);
+  background: rgb(9 14 26 / 0.66);
+  border: 1px solid rgb(255 255 255 / 0.12);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.35),
-    inset 0 -1px 0 rgb(255 255 255 / 0.06),
-    0 8px 32px rgb(0 0 0 / 0.37);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 24px 64px -16px rgb(0 0 0 / 0.6);
+  -webkit-backdrop-filter: blur(32px) saturate(150%);
+  backdrop-filter: blur(32px) saturate(150%);
 }
 
 /* 玻璃上的输入框：再叠一层更淡的白（描边已由上面的 --input 提亮），焦点时边框换成冰川蓝 */
 .auth-card [data-slot="input"],
 .auth-card [data-slot="input-otp-slot"] {
-  background-color: rgb(255 255 255 / 0.07);
+  background-color: rgb(255 255 255 / 0.05);
 }
 
 .auth-card [data-slot="input"]:focus-visible {
@@ -1871,53 +1868,6 @@
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .auth-card {
     background: rgb(20 26 40 / 0.92);
-  }
-}
-
-/* 描边流光：两段冰川蓝沿卡片 1px 边绕行。
-   .auth-card-beam 用遮罩只露出 1px 边框环（content-box 与整块做 exclude），里面放一个足够大的
-   正方形 conic 渐变整块旋转。正方形边长不小于卡片对角线（注册卡片高约 1000px），转到任何角度四边都有覆盖。
-   流光层叠在卡片上方、不接收指针；卡片本身没有不透明的底，毛玻璃取到的是背景画面。 */
-.auth-card-beam {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  overflow: hidden;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box exclude,
-    linear-gradient(#000 0 0);
-}
-
-.auth-card-beam > span {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(260%, 80rem);
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    color-mix(in srgb, var(--auth-accent) 75%, transparent) 34deg,
-    transparent 92deg,
-    transparent 180deg,
-    color-mix(in srgb, var(--auth-accent) 35%, transparent) 212deg,
-    transparent 268deg,
-    transparent 360deg
-  );
-  animation: auth-beam-spin 10s linear infinite;
-}
-
-@keyframes auth-beam-spin {
-  to {
-    rotate: 1turn;
   }
 }
 
@@ -1957,10 +1907,4 @@ html[data-console-entry] #nprogress {
     transparent var(--entry-hole),
     #000 calc(var(--entry-hole) + 48px)
   );
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .auth-card-beam > span {
-    animation: none;
-  }
 }
