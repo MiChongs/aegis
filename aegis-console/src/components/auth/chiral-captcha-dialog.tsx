@@ -52,45 +52,44 @@ function decodeChiralCount(encoded?: string) {
 }
 
 export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
-  const [captcha, setCaptcha] = useState<CaptchaGenerateResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  // 每次打开或换一题加一，据此判断当前题目是否已取回
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ attempt: number; captcha: CaptchaGenerateResult | null } | null>(null);
+  const loading = open && loaded?.attempt !== attempt;
+  const captcha = open && loaded?.attempt === attempt ? loaded.captcha : null;
   const [verifying, setVerifying] = useState(false);
   const [clicks, setClicks] = useState<ClickPos[]>([]);
   const [result, setResult] = useState<"success" | "fail" | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(() => {
+    setAttempt((count) => count + 1);
     setClicks([]);
     setResult(null);
-    try {
-      const res = await generateCaptcha({ type: "chiral", purpose: "admin_login" });
-      setCaptcha(res);
-    } catch {
-      setCaptcha(null);
-    } finally {
-      setLoading(false);
-    }
   }, []);
 
-  const handleOpenChange = useCallback((nextOpen: boolean) => {
-    if (nextOpen) {
-      void refresh();
-    } else {
-      setCaptcha(null);
-      setClicks([]);
-      setResult(null);
-    }
-    onOpenChange(nextOpen);
-  }, [onOpenChange, refresh]);
+  // 每次打开都换新题，清掉上次的选择
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) refresh();
+  }
 
   useEffect(() => {
-    if (!open) {
-      setCaptcha(null);
-      setClicks([]);
-      setResult(null);
-    }
-  }, [open]);
+    if (!open) return;
+    let stale = false;
+    generateCaptcha({ type: "chiral", purpose: "admin_login" }).then(
+      (captchaResult) => {
+        if (!stale) setLoaded({ attempt, captcha: captchaResult });
+      },
+      () => {
+        if (!stale) setLoaded({ attempt, captcha: null });
+      }
+    );
+    return () => {
+      stale = true;
+    };
+  }, [open, attempt]);
 
   function handleImageClick(e: React.MouseEvent<HTMLImageElement>) {
     if (!imgRef.current || !captcha || result === "success" || verifying) return;
@@ -128,7 +127,7 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
       if (res.valid) {
         setResult("success");
         onVerified(captcha.captchaId);
-        window.setTimeout(() => handleOpenChange(false), 700);
+        window.setTimeout(() => onOpenChange(false), 700);
       } else {
         setResult("fail");
       }
@@ -144,7 +143,7 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
   const remainingCount = chiralCount > 0 ? Math.max(chiralCount - selectedCount, 0) : 0;
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="border-border bg-background p-0 shadow-none sm:max-w-4xl">
         <DialogHeader className="gap-1 border-b px-5 py-4 sm:px-6">
           <DialogTitle className="flex items-center gap-2 text-lg">
@@ -253,7 +252,7 @@ export function ChiralCaptchaDialog({ open, onOpenChange, onVerified }: Props) {
                 variant="outline"
                 className="gap-1.5"
                 disabled={loading || verifying}
-                onClick={() => void refresh()}
+                onClick={refresh}
               >
                 <RefreshCw className={cn("size-3.5", (loading || verifying) && "animate-spin")} />
                 刷新

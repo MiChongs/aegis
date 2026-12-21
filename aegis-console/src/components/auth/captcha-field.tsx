@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronRight, MousePointerClick, Pause, Play, RefreshCw, ShieldCheck, Volume2 } from "lucide-react";
 import { generateCaptcha } from "@/lib/api-client";
 import { ChiralCaptchaDialog } from "./chiral-captcha-dialog";
@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import type { AdminCaptchaPublicConfig } from "@/lib/api/captcha";
+import type { AdminCaptchaPublicConfig, CaptchaGenerateResult } from "@/lib/api/captcha";
 
 type CaptchaFieldProps = {
   config: AdminCaptchaPublicConfig;
@@ -22,10 +22,9 @@ type CaptchaFieldProps = {
  * 供登录和注册表单复用
  */
 export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFieldProps) {
-  const [imageData, setImageData] = useState<string | null>(null);
-  const [audioData, setAudioData] = useState<string | null>(null);
-  const [mimeType, setMimeType] = useState<string>("image/png");
-  const [loading, setLoading] = useState(false);
+  // 每次换一张加一；与请求类型一起决定当前应当显示哪一次的结果
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ key: string; captcha: CaptchaGenerateResult | null } | null>(null);
   const [audioMode, setAudioMode] = useState(false);
   const [chiralOpen, setChiralOpen] = useState(false);
   const [chiralVerified, setChiralVerified] = useState(false);
@@ -33,30 +32,33 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
   const isChiral = config.type === "chiral";
   const requestType = isChiral ? "chiral" : audioMode ? "audio" : (config.type || "image");
 
-  // 手性碳验证码：不需要自动生成，由 Dialog 内部处理
-  const refresh = useCallback(async () => {
-    if (isChiral) return;
-    setLoading(true);
-    try {
-      const result = await generateCaptcha({
-        type: requestType,
-        purpose: "admin_login"
-      });
-      setImageData(result.imageData || null);
-      setAudioData(result.audioData || null);
-      setMimeType(result.mimeType || "image/png");
-      onCaptchaIdChange(result.captchaId);
-    } catch {
-      setImageData(null);
-      setAudioData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [isChiral, requestType, onCaptchaIdChange]);
+  const requestKey = `${requestType}:${attempt}`;
+  const loading = loaded?.key !== requestKey;
+  const captcha = loading ? null : loaded.captcha;
+  const imageData = captcha?.imageData || null;
+  const audioData = captcha?.audioData || null;
+  const mimeType = captcha?.mimeType || "image/png";
+  const refresh = () => setAttempt((count) => count + 1);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    // 手性碳验证码由对话框自己取题
+    if (isChiral) return;
+    // 切换类型或连续点击时，较早那次请求的结果作废
+    let stale = false;
+    generateCaptcha({ type: requestType, purpose: "admin_login" }).then(
+      (result) => {
+        if (stale) return;
+        setLoaded({ key: requestKey, captcha: result });
+        onCaptchaIdChange(result.captchaId);
+      },
+      () => {
+        if (!stale) setLoaded({ key: requestKey, captcha: null });
+      }
+    );
+    return () => {
+      stale = true;
+    };
+  }, [isChiral, requestType, requestKey, onCaptchaIdChange]);
 
   const isAudio = mimeType === "audio/wav" || !!audioData;
 
@@ -146,7 +148,7 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
             src={imageData}
             alt="验证码"
             className="h-11 shrink-0 cursor-pointer rounded-md border border-black/10 bg-white"
-            onClick={() => void refresh()}
+            onClick={refresh}
           />
         ) : (
           <div className="flex h-11 w-28 shrink-0 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
@@ -166,7 +168,7 @@ export function CaptchaField({ config, captchaId, onCaptchaIdChange }: CaptchaFi
           variant="ghost"
           size="icon"
           className="size-11 shrink-0"
-          onClick={() => void refresh()}
+          onClick={refresh}
           disabled={loading}
         >
           <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />

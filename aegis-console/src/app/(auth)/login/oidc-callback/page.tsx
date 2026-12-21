@@ -39,15 +39,16 @@ function OIDCCallbackContent() {
   const params = useSearchParams();
   const router = useRouter();
   const setSession = useAuthStore((s) => s.setSession);
-  const [phase, setPhase] = useState<Phase>("loading");
-  const [error, setError] = useState<string>("");
+  const ticket = params.get("ticket");
+  // 地址里带着错误或缺少凭据时不必请求，直接给出结果
+  const invalid = params.get("error") || (ticket ? "" : "认证信息缺失，请重新登录");
+  const [exchangePhase, setPhase] = useState<Phase>("loading");
+  const [exchangeError, setError] = useState<string>("");
+  const phase: Phase = invalid ? "error" : exchangePhase;
+  const error = invalid || exchangeError;
 
   useEffect(() => {
-    const ticket = params.get("ticket");
-    const errMsg = params.get("error");
-
-    if (errMsg) { setError(errMsg); setPhase("error"); return; }
-    if (!ticket) { setError("认证信息缺失，请重新登录"); setPhase("error"); return; }
+    if (invalid || !ticket) return;
 
     exchangeOIDCTicket(ticket)
       .then((result) => {
@@ -86,7 +87,7 @@ function OIDCCallbackContent() {
         setError(err instanceof Error ? err.message : "单点登录失败，请稍后重试");
         setPhase("error");
       });
-  }, [params, router, setSession]);
+  }, [invalid, ticket, router, setSession]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
