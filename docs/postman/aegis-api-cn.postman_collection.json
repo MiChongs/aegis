@@ -15469,7 +15469,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/admin/apps/{{appkey}}/users/export?appid={{appid}}\u0026keyword=test\u0026account=示例值\u0026nickname=示例值\u0026email=示例值\u0026phone=示例值\u0026inviteCode=示例值\u0026registerIp=示例值\u0026userId=0\u0026enabled=false\u0026createdFrom=示例值\u0026createdTo=示例值\u0026sort=示例值\u0026order=示例值\u0026page=1\u0026limit=20",
+              "raw": "{{baseUrl}}/api/admin/apps/{{appkey}}/users/export?appid={{appid}}\u0026keyword=test\u0026account=示例值\u0026nickname=示例值\u0026email=示例值\u0026phone=示例值\u0026registerIp=示例值\u0026userId=0\u0026enabled=false\u0026createdFrom=示例值\u0026createdTo=示例值\u0026sort=示例值\u0026order=示例值\u0026page=1\u0026limit=20",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -15504,10 +15504,6 @@
                 },
                 {
                   "key": "phone",
-                  "value": "示例值"
-                },
-                {
-                  "key": "inviteCode",
                   "value": "示例值"
                 },
                 {
@@ -28031,7 +28027,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/admin/apps/{{appkey}}/users?appid={{appid}}\u0026keyword=test\u0026account=示例值\u0026nickname=示例值\u0026email=示例值\u0026phone=示例值\u0026inviteCode=示例值\u0026registerIp=示例值\u0026userId=0\u0026enabled=false\u0026createdFrom=示例值\u0026createdTo=示例值\u0026sort=示例值\u0026order=示例值\u0026page=1\u0026limit=20",
+              "raw": "{{baseUrl}}/api/admin/apps/{{appkey}}/users?appid={{appid}}\u0026keyword=test\u0026account=示例值\u0026nickname=示例值\u0026email=示例值\u0026phone=示例值\u0026registerIp=示例值\u0026userId=0\u0026enabled=false\u0026createdFrom=示例值\u0026createdTo=示例值\u0026sort=示例值\u0026order=示例值\u0026page=1\u0026limit=20",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -28065,10 +28061,6 @@
                 },
                 {
                   "key": "phone",
-                  "value": "示例值"
-                },
-                {
-                  "key": "inviteCode",
                   "value": "示例值"
                 },
                 {

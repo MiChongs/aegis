@@ -55,7 +55,7 @@ export function getAdminAppAuthSources(token: string, appKey: string) {
  * 应用用户列表查询。
  *
  * 这些字段与后端 `AdminUserListQuery` 一一对应，**不要只透传 keyword** ——
- * 精确字段（account / email / registerIp / inviteCode）走等值/前缀匹配，
+ * 精确字段（account / email / registerIp）走等值/前缀匹配，
  * 与 keyword 的全字段模糊搜是两种完全不同的查法：
  * 「按注册 IP 找同源小号」用 keyword 会把 UA 里含该串的行也捞进来。
  */
@@ -66,7 +66,6 @@ export type AdminAppUserListParams = {
   nickname?: string;
   email?: string;
   phone?: string;
-  inviteCode?: string;
   registerIp?: string;
   markcode?: string;
   customId?: string;

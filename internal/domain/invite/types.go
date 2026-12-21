@@ -78,7 +78,7 @@ const (
 	MaxPrefixLength        = 6
 	MinCustomCodeLength    = 4
 	MaxCustomCodeLength    = 16
-	// MaxStoredCodeLength 库里能存的最长邀请码（前缀 + 主体，以及老系统 24 位的个人码）
+	// MaxStoredCodeLength 库里能存的最长邀请码（`invite_codes.code` 的列宽）
 	MaxStoredCodeLength  = 32
 	MaxRewardsPerList    = 6
 	MaxMilestones        = 10
@@ -191,8 +191,6 @@ type Code struct {
 	CreatedBy string     `json:"createdBy,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
 	UpdatedAt time.Time  `json:"updatedAt"`
-	// Legacy 老系统 user_profiles.invite_code 回落查到的个人码（库里没有这一行，ID 为 0）
-	Legacy bool `json:"legacy,omitempty"`
 }
 
 // AdminCode 管理端的邀请码：带主人 / 推广人的账号。

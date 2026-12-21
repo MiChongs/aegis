@@ -942,7 +942,6 @@ func (r *Repository) GetUserProfileByUserID(ctx context.Context, userID int64) (
     COALESCE(mark_code, ''),
     COALESCE(custom_id, ''),
     custom_id_count,
-    COALESCE(invite_code, ''),
     COALESCE(parent_invite_account, ''),
     COALESCE(register_ip, ''),
     COALESCE(register_isp, ''),
@@ -970,7 +969,6 @@ LIMIT 1`
 		&profile.MarkCode,
 		&profile.CustomID,
 		&profile.CustomIDCount,
-		&profile.InviteCode,
 		&profile.ParentInviteAccount,
 		&profile.RegisterIP,
 		&profile.RegisterISP,
@@ -1053,23 +1051,6 @@ LIMIT 1`
 	return userID, nil
 }
 
-func (r *Repository) HasInviteCode(ctx context.Context, inviteCode string) (bool, error) {
-	inviteCode = strings.TrimSpace(inviteCode)
-	if inviteCode == "" {
-		return false, nil
-	}
-	var exists bool
-	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(
-SELECT 1
-FROM user_profiles
-WHERE UPPER(COALESCE(invite_code, '')) = UPPER($1)
-LIMIT 1
-)`, inviteCode).Scan(&exists); err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
 func (r *Repository) ListAdminUsersByApp(ctx context.Context, appID int64, keyword string, enabled *bool, page int, limit int) ([]userdomain.AdminUserView, int64, error) {
 	return r.ListAdminUsersByAppQuery(ctx, appID, userdomain.AdminUserQuery{
 		Keyword: keyword,
@@ -1119,7 +1100,6 @@ func (r *Repository) ListAdminUsersByAppQuery(ctx context.Context, appID int64, 
 	COALESCE(p.avatar, ''),
 	COALESCE(p.email, ''),
 	COALESCE(p.phone, ''),
-	COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', '')),
 	COALESCE(p.register_ip, ''),
 	p.register_time,
 	COALESCE(p.register_province, ''),
@@ -1202,7 +1182,6 @@ SELECT
     COALESCE(p.avatar, ''),
     COALESCE(p.email, ''),
     COALESCE(p.phone, ''),
-    COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', '')),
     COALESCE(p.register_ip, ''),
     p.register_time,
     COALESCE(p.register_province, ''),
@@ -1253,7 +1232,6 @@ func (r *Repository) GetAdminUserByApp(ctx context.Context, appID int64, userID 
 	COALESCE(p.avatar, ''),
 	COALESCE(p.email, ''),
 	COALESCE(p.phone, ''),
-	COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', '')),
 	COALESCE(p.register_ip, ''),
 	p.register_time,
 	COALESCE(p.register_province, ''),
@@ -1301,7 +1279,6 @@ func (r *Repository) ListAdminUsersForExportQuery(ctx context.Context, appID int
 	COALESCE(p.avatar, ''),
 	COALESCE(p.email, ''),
 	COALESCE(p.phone, ''),
-	COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', '')),
 	COALESCE(p.register_ip, ''),
 	p.register_time,
 	COALESCE(p.register_province, ''),
@@ -1353,7 +1330,6 @@ func (r *Repository) ListAdminUsersByIDs(ctx context.Context, appID int64, userI
 	COALESCE(p.avatar, ''),
 	COALESCE(p.email, ''),
 	COALESCE(p.phone, ''),
-	COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', '')),
 	COALESCE(p.register_ip, ''),
 	p.register_time,
 	COALESCE(p.register_province, ''),
@@ -1393,7 +1369,6 @@ func (r *Repository) ListAdminUserSearchSourcesByApp(ctx context.Context, appID 
     COALESCE(p.nickname, ''),
     COALESCE(p.email, ''),
     COALESCE(p.phone, ''),
-    COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', '')),
     COALESCE(p.register_ip, COALESCE(p.extra->>'register_ip', '')),
     u.enabled,
     u.created_at,
@@ -1430,7 +1405,7 @@ LIMIT $4`, appID, afterUpdatedAt.UTC(), afterUserID, limit)
 	items := make([]userdomain.AdminUserSearchSource, 0, limit)
 	for rows.Next() {
 		var item userdomain.AdminUserSearchSource
-		if err := rows.Scan(&item.UserID, &item.AppID, &item.Account, &item.Nickname, &item.Email, &item.Phone, &item.InviteCode, &item.RegisterIP, &item.Enabled, &item.CreatedAt, &item.SourceUpdatedAt); err != nil {
+		if err := rows.Scan(&item.UserID, &item.AppID, &item.Account, &item.Nickname, &item.Email, &item.Phone, &item.RegisterIP, &item.Enabled, &item.CreatedAt, &item.SourceUpdatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -1505,7 +1480,6 @@ func isAdminUserFastPath(adminQuery userdomain.AdminUserQuery) bool {
 		strings.TrimSpace(adminQuery.Nickname) == "" &&
 		strings.TrimSpace(adminQuery.Email) == "" &&
 		strings.TrimSpace(adminQuery.Phone) == "" &&
-		strings.TrimSpace(adminQuery.InviteCode) == "" &&
 		strings.TrimSpace(adminQuery.RegisterIP) == "" &&
 		strings.TrimSpace(adminQuery.MarkCode) == "" &&
 		strings.TrimSpace(adminQuery.CustomID) == "" &&
@@ -1621,13 +1595,12 @@ WHERE u.appid = $1`
     OR COALESCE(p.nickname, '') ILIKE $%d
     OR COALESCE(p.email, '') ILIKE $%d
     OR COALESCE(p.phone, '') ILIKE $%d
-    OR COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', '')) ILIKE $%d
     OR COALESCE(p.register_ip, COALESCE(p.extra->>'register_ip', '')) ILIKE $%d
     OR COALESCE(p.mark_code, COALESCE(p.extra->>'markcode', '')) ILIKE $%d
     OR COALESCE(p.custom_id, COALESCE(p.extra->>'custom_id', '')) ILIKE $%d
     OR CAST(u.id AS TEXT) ILIKE $%d
     OR CAST(u.number AS TEXT) ILIKE $%d
-  )`, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1)
+  )`, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1, len(args)+1)
 		args = append(args, "%"+keyword+"%")
 	}
 
@@ -1635,7 +1608,6 @@ WHERE u.appid = $1`
 	appendLike("COALESCE(p.nickname, '')", adminQuery.Nickname)
 	appendLike("COALESCE(p.email, '')", adminQuery.Email)
 	appendLike("COALESCE(p.phone, '')", adminQuery.Phone)
-	appendLike("COALESCE(p.invite_code, COALESCE(p.extra->>'invite_code', ''))", adminQuery.InviteCode)
 	appendLike("COALESCE(p.register_ip, COALESCE(p.extra->>'register_ip', ''))", adminQuery.RegisterIP)
 	appendLike("COALESCE(p.mark_code, COALESCE(p.extra->>'markcode', ''))", adminQuery.MarkCode)
 	appendLike("COALESCE(p.custom_id, COALESCE(p.extra->>'custom_id', ''))", adminQuery.CustomID)
@@ -2227,7 +2199,7 @@ func createUserExec(ctx context.Context, q queryExecutor, appID int64, account s
 // 任一步失败整体回滚，杜绝「用户已建但档案缺失」的孤儿状态（遵循复杂写操作必须显式事务的项目规范）。
 // 错误语义：
 //   - 账号唯一冲突 → ErrAccountAlreadyExists
-//   - 其他唯一冲突（如邀请码撞码）→ 原样返回，调用方可用 IsUniqueViolation 判定后换码重试
+//   - 其他错误 → 原样返回
 func (r *Repository) CreateUserWithProfile(ctx context.Context, appID int64, account string, passwordHash string, profile userdomain.Profile, security userdomain.ProfileSecurityState) (*userdomain.User, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -2335,14 +2307,14 @@ func upsertUserProfileExec(ctx context.Context, q queryExecutor, profile userdom
 	contactsJSON, _ := json.Marshal(profile.Contacts)
 	query := `INSERT INTO user_profiles (
     user_id, nickname, avatar, email, phone, birthday, bio,
-    role, mark_code, custom_id, custom_id_count, invite_code, parent_invite_account,
+    role, mark_code, custom_id, custom_id_count, parent_invite_account,
     register_ip, register_isp, register_province, register_city, register_time,
     disabled_reason, contacts, extra, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12, $13,
-    $14, $15, $16, $17, $18,
-    $19, $20, $21, NOW()
+    $8, $9, $10, $11, $12,
+    $13, $14, $15, $16, $17,
+    $18, $19, $20, NOW()
 )
 ON CONFLICT (user_id) DO UPDATE SET
     nickname = EXCLUDED.nickname,
@@ -2355,7 +2327,6 @@ ON CONFLICT (user_id) DO UPDATE SET
     mark_code = COALESCE(EXCLUDED.mark_code, user_profiles.mark_code),
     custom_id = COALESCE(EXCLUDED.custom_id, user_profiles.custom_id),
     custom_id_count = COALESCE(EXCLUDED.custom_id_count, user_profiles.custom_id_count),
-    invite_code = COALESCE(EXCLUDED.invite_code, user_profiles.invite_code),
     parent_invite_account = COALESCE(EXCLUDED.parent_invite_account, user_profiles.parent_invite_account),
     register_ip = COALESCE(EXCLUDED.register_ip, user_profiles.register_ip),
     register_isp = COALESCE(EXCLUDED.register_isp, user_profiles.register_isp),
@@ -2378,7 +2349,6 @@ ON CONFLICT (user_id) DO UPDATE SET
 		profileStringValue(profile.MarkCode, profile.Extra, "markcode"),
 		profileStringValue(profile.CustomID, profile.Extra, "custom_id"),
 		profileIntValue(profile.CustomIDCount, profile.Extra, "custom_id_count"),
-		profileStringValue(profile.InviteCode, profile.Extra, "invite_code"),
 		profileStringValue(profile.ParentInviteAccount, profile.Extra, "parent_invite_account"),
 		profileStringValue(profile.RegisterIP, profile.Extra, "register_ip"),
 		profileStringValue(profile.RegisterISP, profile.Extra, "register_isp"),
@@ -2453,20 +2423,19 @@ ON CONFLICT (user_id) DO NOTHING`, userID); err != nil {
 func (r *Repository) PatchUserProfileExtra(ctx context.Context, userID int64, extra map[string]any) error {
 	extraJSON, _ := json.Marshal(sanitizeUserProfileExtra(extra))
 	query := `INSERT INTO user_profiles (
-    user_id, role, mark_code, custom_id, custom_id_count, invite_code, parent_invite_account,
+    user_id, role, mark_code, custom_id, custom_id_count, parent_invite_account,
     register_ip, register_isp, register_province, register_city, register_time, disabled_reason,
     extra, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12, $13,
-    $14, NOW()
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10, $11, $12,
+    $13, NOW()
 )
 ON CONFLICT (user_id) DO UPDATE SET
     role = COALESCE(EXCLUDED.role, user_profiles.role),
     mark_code = COALESCE(EXCLUDED.mark_code, user_profiles.mark_code),
     custom_id = COALESCE(EXCLUDED.custom_id, user_profiles.custom_id),
     custom_id_count = COALESCE(EXCLUDED.custom_id_count, user_profiles.custom_id_count),
-    invite_code = COALESCE(EXCLUDED.invite_code, user_profiles.invite_code),
     parent_invite_account = COALESCE(EXCLUDED.parent_invite_account, user_profiles.parent_invite_account),
     register_ip = COALESCE(EXCLUDED.register_ip, user_profiles.register_ip),
     register_isp = COALESCE(EXCLUDED.register_isp, user_profiles.register_isp),
@@ -2482,7 +2451,6 @@ ON CONFLICT (user_id) DO UPDATE SET
 		profileStringValue("", extra, "markcode"),
 		profileStringValue("", extra, "custom_id"),
 		intValueFromMap(extra, "custom_id_count"),
-		profileStringValue("", extra, "invite_code"),
 		profileStringValue("", extra, "parent_invite_account"),
 		profileStringValue("", extra, "register_ip"),
 		profileStringValue("", extra, "register_isp"),
@@ -4143,7 +4111,6 @@ func scanAdminUser(row interface{ Scan(dest ...any) error }) (*userdomain.AdminU
 		&item.Avatar,
 		&item.Email,
 		&item.Phone,
-		&item.InviteCode,
 		&item.RegisterIP,
 		&item.RegisterTime,
 		&item.RegisterProvince,
@@ -4165,7 +4132,6 @@ func hydrateAdminUserLegacyFields(item *userdomain.AdminUserView) {
 		return
 	}
 	item.RegisterIP = firstNonEmpty(item.RegisterIP, stringFromMap(item.Extra, "register_ip"))
-	item.InviteCode = firstNonEmpty(item.InviteCode, stringFromMap(item.Extra, "invite_code"))
 	item.RegisterProvince = firstNonEmpty(item.RegisterProvince, stringFromMap(item.Extra, "register_province"))
 	item.RegisterCity = firstNonEmpty(item.RegisterCity, stringFromMap(item.Extra, "register_city"))
 	item.RegisterISP = firstNonEmpty(item.RegisterISP, stringFromMap(item.Extra, "register_isp"))
@@ -4202,7 +4168,6 @@ func hydrateUserProfileLegacyFields(profile *userdomain.Profile) {
 	if profile.CustomIDCount == nil {
 		profile.CustomIDCount = intPtrFromMap(profile.Extra, "custom_id_count")
 	}
-	profile.InviteCode = firstNonEmpty(profile.InviteCode, stringFromMap(profile.Extra, "invite_code"))
 	profile.ParentInviteAccount = firstNonEmpty(profile.ParentInviteAccount, stringFromMap(profile.Extra, "parent_invite_account"))
 	profile.RegisterIP = firstNonEmpty(profile.RegisterIP, stringFromMap(profile.Extra, "register_ip"))
 	profile.RegisterISP = firstNonEmpty(profile.RegisterISP, stringFromMap(profile.Extra, "register_isp"))

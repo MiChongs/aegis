@@ -358,7 +358,6 @@ type AdminUserListQuery struct {
 	Nickname   string `form:"nickname"`
 	Email      string `form:"email"`
 	Phone      string `form:"phone"`
-	InviteCode string `form:"inviteCode"`
 	RegisterIP string `form:"registerIp"`
 	MarkCode   string `form:"markcode"`
 	CustomID   string `form:"customId"`
@@ -409,7 +408,6 @@ func (q AdminUserListQuery) toDomain() (userdomain.AdminUserQuery, string) {
 		Nickname:    q.Nickname,
 		Email:       q.Email,
 		Phone:       q.Phone,
-		InviteCode:  q.InviteCode,
 		RegisterIP:  q.RegisterIP,
 		MarkCode:    q.MarkCode,
 		CustomID:    q.CustomID,

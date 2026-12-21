@@ -153,7 +153,7 @@ WHERE c.appid = $1 AND c.owner_user_id = $2 AND c.kind = 'personal'
 RETURNING `+inviteCodeColumns, appID, userID, code, custom))
 }
 
-// InviteCodeTaken 码是否已被占用（新码或老系统的个人码）。
+// InviteCodeTaken 码是否已被占用。
 func (r *Repository) InviteCodeTaken(ctx context.Context, appID int64, code string) (bool, error) {
 	found, err := findInviteCode(ctx, r.pool, appID, code, false)
 	if err != nil {
@@ -162,7 +162,7 @@ func (r *Repository) InviteCodeTaken(ctx context.Context, appID int64, code stri
 	return found != nil, nil
 }
 
-// FindInviteCode 按填写的码查（已规范化：大写、无空白）。查不到时回落到老系统的个人码，仍查不到返回 nil。
+// FindInviteCode 按填写的码查（已规范化：大写、无空白）。查不到返回 nil。
 func (r *Repository) FindInviteCode(ctx context.Context, appID int64, code string) (*invite.Code, error) {
 	return findInviteCode(ctx, r.pool, appID, code, false)
 }
@@ -179,19 +179,7 @@ func findInviteCode(ctx context.Context, q queryExecutor, appID int64, code stri
 	if !errors.Is(err, ErrInviteCodeNotFound) {
 		return nil, err
 	}
-	// 老系统的个人码：24 位、全局唯一、存的就是大写，按原值比对能走唯一索引
-	var ownerID int64
-	var createdAt time.Time
-	err = q.QueryRow(ctx, `SELECT u.id, u.created_at FROM user_profiles p JOIN users u ON u.id = p.user_id
-WHERE p.invite_code = $2 AND u.appid = $1`, appID, code).Scan(&ownerID, &createdAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &invite.Code{AppID: appID, Code: code, Kind: invite.KindPersonal, OwnerUserID: &ownerID,
-		Status: invite.CodeActive, CreatedAt: createdAt, UpdatedAt: createdAt, Legacy: true}, nil
+	return nil, nil
 }
 
 // ListInviteCodes 管理端邀请码列表（kind / status / ownerId / keyword），新的在前。

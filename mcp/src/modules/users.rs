@@ -133,9 +133,6 @@ pub struct SearchParams {
     /// 手机号
     #[serde(default)]
     pub phone: String,
-    /// 邀请码
-    #[serde(default)]
-    pub invite_code: String,
     /// 注册 IP
     #[serde(default)]
     pub register_ip: String,
@@ -965,7 +962,7 @@ pub struct RollbackCloudItemParams {
 impl AegisServer {
     // ═══════════════════════ 检索与详情 ═══════════════════════
 
-    /// 检索应用用户（支持账号、昵称、邮箱、手机号、邀请码、注册 IP、设备码、自定义 ID、启用状态、注册时间等过滤）。
+    /// 检索应用用户（支持账号、昵称、邮箱、手机号、注册 IP、设备码、自定义 ID、启用状态、注册时间等过滤）。
     ///
     /// 返回分页结果，items[].id 即后续工具要用的用户 ID，items[].number / numberTier 为用户号码与等级（展示用，可更换，见 numbers_）。需要 app:user:read。
     #[tool(meta = kind::read())]
@@ -975,7 +972,7 @@ impl AegisServer {
                 .at(path! {"appkey" => p.app})
                 .query(q! {
                     "keyword" => p.keyword, "account" => p.account, "nickname" => p.nickname, "email" => p.email,
-                    "phone" => p.phone, "inviteCode" => p.invite_code, "registerIp" => p.register_ip,
+                    "phone" => p.phone, "registerIp" => p.register_ip,
                     "markcode" => p.markcode, "customId" => p.custom_id, "userId" => p.user_id, "ids" => p.ids,
                     "enabled" => p.enabled, "createdFrom" => p.created_from, "createdTo" => p.created_to,
                     "sort" => p.sort, "order" => p.order, "page" => p.page, "limit" => p.limit,

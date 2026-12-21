@@ -1118,9 +1118,6 @@ func mergeAdminUserProfileFields(item *userdomain.AdminUserView, profile *userdo
 	if strings.TrimSpace(item.Phone) == "" {
 		item.Phone = profile.Phone
 	}
-	if strings.TrimSpace(item.InviteCode) == "" {
-		item.InviteCode = profile.InviteCode
-	}
 	if strings.TrimSpace(item.RegisterIP) == "" {
 		item.RegisterIP = profile.RegisterIP
 	}
@@ -1176,9 +1173,6 @@ func mergeAdminUserProfileFields(item *userdomain.AdminUserView, profile *userdo
 	}
 	if strings.TrimSpace(profile.Phone) == "" {
 		profile.Phone = item.Phone
-	}
-	if strings.TrimSpace(profile.InviteCode) == "" {
-		profile.InviteCode = item.InviteCode
 	}
 	if strings.TrimSpace(profile.RegisterIP) == "" {
 		profile.RegisterIP = item.RegisterIP

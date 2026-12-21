@@ -23,7 +23,6 @@ import {
   Shapes,
   ShieldUser,
   Smartphone,
-  Ticket,
   Trash2,
   Undo2,
   UserPlus,
@@ -74,7 +73,7 @@ import { UserPreferences, humanizeKey, readableValue, updatedText } from "./user
  *              右上「编辑」进入编辑态：分组表单 + 底部固定的保存条（显示未保存改动数）
  *   联系方式   邮箱、手机号（可编辑）与用户在客户端维护的第三方账号
  *   个人简介   全文，可复制、可编辑
- *   注册来源   注册时间、IP、归属地、运营商、设备标识码、邀请码、上级邀请人（只读，可复制）
+ *   注册来源   注册时间、IP、归属地、运营商、设备标识码、上级邀请人（只读，可复制）
  *   附加字段   应用写进 extra 的数据，键值卡片或 JSON 两种看法
  *   偏好设置   用户端设置翻译成人话（见 user-preferences）
  *
@@ -1053,7 +1052,6 @@ function RegistrationSection({ user }: { user: AdminAppUserDetail }) {
     .join(" ");
   const isp = str(user.registerIsp) || str(profile?.registerIsp);
   const markcode = str(user.markcode) || str(profile?.markcode);
-  const inviteCode = str(user.inviteCode) || str(profile?.inviteCode);
   const inviter = str(profile?.parentInviteAccount);
 
   const items: InfoItem[] = [
@@ -1067,7 +1065,6 @@ function RegistrationSection({ user }: { user: AdminAppUserDetail }) {
     { label: "归属地", icon: MapPin, value: place, copy: place || null },
     { label: "运营商", icon: Network, value: isp },
     { label: "设备标识码", icon: Fingerprint, value: markcode, mono: true, copy: markcode || null },
-    { label: "邀请码", icon: Ticket, value: inviteCode, mono: true, copy: inviteCode || null, hint: inviteCode ? "该用户自己的邀请码" : undefined },
     {
       label: "上级邀请人",
       icon: UserPlus,
@@ -1083,7 +1080,6 @@ function RegistrationSection({ user }: { user: AdminAppUserDetail }) {
     ["归属地", place],
     ["运营商", isp],
     ["设备标识码", markcode],
-    ["邀请码", inviteCode],
     ["上级邀请人", inviter]
   ]
     .filter(([, value]) => value)

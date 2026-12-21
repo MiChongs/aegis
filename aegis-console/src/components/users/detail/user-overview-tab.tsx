@@ -147,7 +147,6 @@ export function UserOverviewTab({
                 value: textValue(profile?.customId, ""),
                 hint: typeof profile?.customIdCount === "number" ? `已修改 ${profile.customIdCount} 次` : undefined
               },
-              { label: "邀请码", value: textValue(user.inviteCode || profile?.inviteCode, ""), mono: true, copy: textValue(user.inviteCode || profile?.inviteCode, "") || null },
               { label: "上级邀请人", icon: Link2, value: textValue(profile?.parentInviteAccount, "") },
               { label: "设备标识码", icon: Smartphone, value: textValue(user.markcode || profile?.markcode, ""), mono: true, copy: textValue(user.markcode || profile?.markcode, "") || null },
               ...(textValue(profile?.bio, "")

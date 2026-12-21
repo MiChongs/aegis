@@ -3075,7 +3075,6 @@ export type AdminAppUserProfile = {
   markcode?: string;
   customId?: string;
   customIdCount?: number;
-  inviteCode?: string;
   parentInviteAccount?: string;
   registerIp?: string;
   registerIsp?: string;

@@ -34,7 +34,6 @@ export type UserQueryState = {
   nickname: string;
   email: string;
   phone: string;
-  inviteCode: string;
   registerIp: string;
   markcode: string;
   customId: string;
@@ -61,7 +60,6 @@ export const DEFAULT_QUERY: UserQueryState = {
   nickname: "",
   email: "",
   phone: "",
-  inviteCode: "",
   registerIp: "",
   markcode: "",
   customId: "",
@@ -82,7 +80,6 @@ export const PRECISE_FIELDS = [
   { key: "nickname", label: "昵称", placeholder: "昵称" },
   { key: "email", label: "邮箱", placeholder: "user@example.com" },
   { key: "phone", label: "手机", placeholder: "13800000000" },
-  { key: "inviteCode", label: "邀请码", placeholder: "邀请码" },
   { key: "registerIp", label: "注册 IP", placeholder: "IP 地址或网段前缀" },
   { key: "markcode", label: "标识码", placeholder: "设备标识码" },
   { key: "customId", label: "自定义 ID", placeholder: "自定义 ID" }
@@ -176,7 +173,6 @@ export function parseQuery(params: URLSearchParams): UserQueryState {
     nickname: text("nickname"),
     email: text("email"),
     phone: text("phone"),
-    inviteCode: text("inviteCode"),
     registerIp: text("registerIp"),
     markcode: text("markcode"),
     customId: text("customId"),
@@ -251,7 +247,6 @@ export function toListParams(state: UserQueryState) {
     nickname: trim(state.nickname),
     email: trim(state.email),
     phone: trim(state.phone),
-    inviteCode: trim(state.inviteCode),
     registerIp: trim(state.registerIp),
     markcode: trim(state.markcode),
     customId: trim(state.customId),

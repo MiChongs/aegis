@@ -304,24 +304,17 @@ func (s *AuthService) createOAuthUser(ctx context.Context, appID int64, profile 
 		return nil, err
 	}
 	account := base
-	for attempt := 0; attempt < inviteCodeMaxAttempts && user == nil; attempt++ {
-		inviteCode, err := randomInviteCode(inviteCodeLength)
-		if err != nil {
-			return nil, err
-		}
-		userProfile.InviteCode = inviteCode
+	for attempt := 0; attempt < accountSuffixMaxAttempts && user == nil; attempt++ {
 		created, err := s.pg.CreateUserWithProfile(ctx, appID, account, "", userProfile, userdomain.ProfileSecurityState{})
 		switch {
 		case err == nil:
 			user = created
 		case err == pgrepo.ErrAccountAlreadyExists:
-			suffix, suffixErr := randomInviteCode(6)
+			suffix, suffixErr := randomAccountSuffix(6)
 			if suffixErr != nil {
 				return nil, suffixErr
 			}
-			account = truncateBytes(base, 121) + "_" + strings.ToLower(suffix)
-		case pgrepo.IsUniqueViolation(err):
-			// 邀请码撞码：换码重试
+			account = truncateBytes(base, 121) + "_" + suffix
 		default:
 			return nil, err
 		}
@@ -367,11 +360,10 @@ func (s *AuthService) fillOAuthProfileBlanks(ctx context.Context, appID, userID 
 		return err
 	}
 	if existing == nil {
-		_, err := s.upsertUserProfileWithInviteCode(ctx, userdomain.Profile{
+		return s.pg.UpsertUserProfile(ctx, userdomain.Profile{
 			UserID: userID, Nickname: nickname, Avatar: avatar, Email: strings.TrimSpace(profile.Email),
 			Extra: map[string]any{"provider": profile.Provider},
 		})
-		return err
 	}
 	updated := *existing
 	changed := false
@@ -386,8 +378,7 @@ func (s *AuthService) fillOAuthProfileBlanks(ctx context.Context, appID, userID 
 	if !changed {
 		return nil
 	}
-	_, err = s.upsertUserProfileWithInviteCode(ctx, updated)
-	return err
+	return s.pg.UpsertUserProfile(ctx, updated)
 }
 
 // truncateBytes 按字节截断但不切开 UTF-8 字符。

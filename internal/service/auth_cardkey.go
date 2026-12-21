@@ -193,28 +193,15 @@ func (s *AuthService) createCardKeyUser(ctx context.Context, input CardKeyLoginI
 		},
 	}
 
-	// 与密码 / 短信注册同款：邀请码撞码则换码整体重试，靠唯一约束兜底而非预查询。
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		inviteCode, codeErr := randomInviteCode(inviteCodeLength)
-		if codeErr != nil {
-			return nil, codeErr
-		}
-		profile.InviteCode = inviteCode
-		created, createErr := s.pg.CreateUserWithProfile(
-			ctx, input.AppID, account, "", profile, userdomain.ProfileSecurityState{})
-		if createErr == nil {
-			s.afterCardKeyRegister(ctx, input, created)
-			return created, nil
-		}
-		if createErr == pgrepo.ErrAccountAlreadyExists {
-			return nil, nil
-		}
-		if pgrepo.IsUniqueViolation(createErr) {
-			continue
-		}
-		return nil, createErr
+	created, err := s.pg.CreateUserWithProfile(ctx, input.AppID, account, "", profile, userdomain.ProfileSecurityState{})
+	if err == pgrepo.ErrAccountAlreadyExists {
+		return nil, nil
 	}
-	return nil, apperrors.New(50000, http.StatusInternalServerError, "创建账号失败，请重试")
+	if err != nil {
+		return nil, err
+	}
+	s.afterCardKeyRegister(ctx, input, created)
+	return created, nil
 }
 
 // afterCardKeyRegister 建号之后的副作用，全部不反噬主链路。

@@ -38,7 +38,6 @@ type LegacyUser struct {
 	RegisterISP            string
 	Reason                 string
 	ParentInviteAccount    string
-	InviteCode             string
 	CustomID               string
 	CustomIDCount          int64
 	TwoFactorEnabled       bool
@@ -76,7 +75,7 @@ SELECT id, appid, COALESCE(account, ''), COALESCE(password, ''), COALESCE(name, 
        COALESCE(role, 'user'), COALESCE(markcode, ''), COALESCE(open_qq, ''), COALESCE(open_wechat, ''),
        COALESCE(integral, 0), COALESCE(experience, 0), COALESCE(register_ip, ''), register_time,
        COALESCE(register_province, ''), COALESCE(register_city, ''), COALESCE(register_isp, ''), COALESCE(reason, ''),
-       COALESCE(parent_invite_account, ''), COALESCE(invite_code, ''), COALESCE(customId, ''), COALESCE(customIdCount, 0),
+       COALESCE(parent_invite_account, ''), COALESCE(customId, ''), COALESCE(customIdCount, 0),
        COALESCE(two_factor_enabled, FALSE), COALESCE(two_factor_method, ''), two_factor_enabled_at, two_factor_disabled_at,
        COALESCE(passkey_enabled, FALSE), passkey_enabled_at, password_changed_at, password_expires_at,
        COALESCE(password_change_required, FALSE), COALESCE(password_strength_score, 0), created_at, updated_at
@@ -92,7 +91,7 @@ SELECT id, appid, COALESCE(account, ''), COALESCE(password, ''), COALESCE(name, 
        COALESCE(role, 'user'), COALESCE(markcode, ''), COALESCE(open_qq, ''), COALESCE(open_wechat, ''),
        COALESCE(integral, 0), COALESCE(experience, 0), COALESCE(register_ip, ''), register_time,
        COALESCE(register_province, ''), COALESCE(register_city, ''), COALESCE(register_isp, ''), COALESCE(reason, ''),
-       COALESCE(parent_invite_account, ''), COALESCE(invite_code, ''), COALESCE(customId, ''), COALESCE(customIdCount, 0),
+       COALESCE(parent_invite_account, ''), COALESCE(customId, ''), COALESCE(customIdCount, 0),
        COALESCE(two_factor_enabled, FALSE), COALESCE(two_factor_method, ''), two_factor_enabled_at, two_factor_disabled_at,
        COALESCE(passkey_enabled, FALSE), passkey_enabled_at, password_changed_at, password_expires_at,
        COALESCE(password_change_required, FALSE), COALESCE(password_strength_score, 0), created_at, updated_at
@@ -187,7 +186,6 @@ func scanLegacyUser(scanner interface{ Scan(dest ...any) error }) (*LegacyUser, 
 		&item.RegisterISP,
 		&item.Reason,
 		&item.ParentInviteAccount,
-		&item.InviteCode,
 		&item.CustomID,
 		&item.CustomIDCount,
 		&item.TwoFactorEnabled,

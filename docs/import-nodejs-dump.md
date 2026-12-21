@@ -42,7 +42,7 @@ go run ./cmd/server import-dump backup.sql --appid 10001 --source-appid 10000 --
 - **保留字段**：昵称 / 头像 / 邮箱 / 手机 / 角色 / 设备标识 / customId / 邀请关系 / 注册 IP·ISP·省市·时间 /
   封禁原因 / 积分 / 经验 / VIP 到期（`vip_time=999999999` 归一化为 2099-12-31）/ 启用状态 / 原建号时间。
 - **三方登录**：`open_qq` / `open_wechat` 重建为新应用下的 OAuth 绑定，移动端 QQ/微信直登无缝衔接。
-- **邀请码**：优先沿用旧码，撞库自动重生成；customId 撞库时置空重试。
+- **邀请码**：旧系统的 `invite_code` 不导入，用户的个人码由[邀请](invite.md)在首次查看时生成。
 
 ## dump 文件要求
 

@@ -43,9 +43,9 @@ import (
 )
 
 const (
-	inviteCodeLength      = 24
-	inviteCodeMaxAttempts = 16
-	inviteCodeCharset     = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	// 第三方建号时账号名撞名的重试次数与随机后缀字符集
+	accountSuffixMaxAttempts = 16
+	accountSuffixCharset     = "abcdefghjklmnpqrstuvwxyz23456789"
 )
 
 type AuthService struct {
@@ -622,32 +622,14 @@ func (s *AuthService) registerWithPasswordOnce(ctx context.Context, app *appdoma
 		security.PasswordExpiresAt = s.app.ResolvePasswordLifecycle(ctx, input.AppID, now).ExpiresAt
 	}
 
-	// 用户 + 档案（含邀请码）+ 密码安全状态在单个事务中原子落库，
+	// 用户 + 档案 + 密码安全状态在单个事务中原子落库，
 	// 消除原实现「三段独立写入、中途失败产生无档案孤儿用户」的问题。
-	// 邀请码为 24 位随机（32 字符集），撞码概率趋近于零：直接依赖唯一约束、
-	// 撞码时换码整体重试，省去原实现每次注册的 HasInviteCode 预查询
-	var user *userdomain.User
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		inviteCode, codeErr := randomInviteCode(inviteCodeLength)
-		if codeErr != nil {
-			return nil, codeErr
-		}
-		profile.InviteCode = inviteCode
-		created, createErr := s.pg.CreateUserWithProfile(ctx, input.AppID, input.Account, passwordHash, profile, security)
-		if createErr == nil {
-			user = created
-			break
-		}
-		if createErr == pgrepo.ErrAccountAlreadyExists {
-			return nil, apperrors.New(40901, http.StatusConflict, "账号已存在")
-		}
-		if pgrepo.IsUniqueViolation(createErr) {
-			continue // 邀请码等唯一键撞码：换码后整体重试
-		}
-		return nil, createErr
+	user, err := s.pg.CreateUserWithProfile(ctx, input.AppID, input.Account, passwordHash, profile, security)
+	if err == pgrepo.ErrAccountAlreadyExists {
+		return nil, apperrors.New(40901, http.StatusConflict, "账号已存在")
 	}
-	if user == nil {
-		return nil, fmt.Errorf("create user with invite code exceeded max retries")
+	if err != nil {
+		return nil, err
 	}
 	ticket.Commit(user.ID, user.Account)
 
@@ -1994,58 +1976,16 @@ func parseInt64(value string) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 }
 
-func (s *AuthService) upsertUserProfileWithInviteCode(ctx context.Context, profile userdomain.Profile) (string, error) {
-	profile.InviteCode = strings.TrimSpace(profile.InviteCode)
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		if profile.InviteCode == "" {
-			inviteCode, err := s.generateGlobalInviteCode(ctx)
-			if err != nil {
-				return "", err
-			}
-			profile.InviteCode = inviteCode
-		}
-		if err := s.pg.UpsertUserProfile(ctx, profile); err != nil {
-			if pgrepo.IsUniqueViolation(err) {
-				profile.InviteCode = ""
-				continue
-			}
-			return "", err
-		}
-		return profile.InviteCode, nil
-	}
-	return "", fmt.Errorf("generate invite code exceeded max retries")
-}
-
-func (s *AuthService) generateGlobalInviteCode(ctx context.Context) (string, error) {
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		inviteCode, err := randomInviteCode(inviteCodeLength)
-		if err != nil {
-			return "", err
-		}
-		exists, err := s.pg.HasInviteCode(ctx, inviteCode)
-		if err != nil {
-			return "", err
-		}
-		if !exists {
-			return inviteCode, nil
-		}
-	}
-	return "", fmt.Errorf("generate invite code exceeded max retries")
-}
-
-func randomInviteCode(length int) (string, error) {
-	if length <= 0 {
-		return "", fmt.Errorf("invalid invite code length")
-	}
-	buffer := make([]byte, length)
+// randomAccountSuffix 账号名撞名时追加的随机后缀（小写字母与数字，去掉易混的 0 O 1 I）。
+func randomAccountSuffix(length int) (string, error) {
 	randomBytes := make([]byte, length)
 	if _, err := rand.Read(randomBytes); err != nil {
 		return "", err
 	}
-	for i := 0; i < length; i++ {
-		buffer[i] = inviteCodeCharset[int(randomBytes[i])%len(inviteCodeCharset)]
+	for i, value := range randomBytes {
+		randomBytes[i] = accountSuffixCharset[int(value)%len(accountSuffixCharset)]
 	}
-	return string(buffer), nil
+	return string(randomBytes), nil
 }
 
 // loginCandidateLimit 一个邮箱 / 手机号最多认几个账号（逐个比对密码，bcrypt 次数的上限）。

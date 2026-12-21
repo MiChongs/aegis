@@ -169,7 +169,6 @@ func MatchAdminUserFields(view AdminUserView, raw string) []AdminUserSearchMatch
 		{field: "nickname", label: "昵称", value: view.Nickname},
 		{field: "email", label: "邮箱", value: view.Email},
 		{field: "phone", label: "手机", value: view.Phone, digits: true},
-		{field: "inviteCode", label: "邀请码", value: view.InviteCode},
 		{field: "registerIp", label: "注册 IP", value: view.RegisterIP},
 		{field: "markcode", label: "标识码", value: view.MarkCode},
 	}

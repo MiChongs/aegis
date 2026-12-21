@@ -58,7 +58,6 @@ func TestMatchAdminUserFields(t *testing.T) {
 		Nickname:   "张三",
 		Email:      "Alice@Example.com",
 		Phone:      "138-0013-8000",
-		InviteCode: "AB12CD",
 		RegisterIP: "192.168.1.10",
 	}
 

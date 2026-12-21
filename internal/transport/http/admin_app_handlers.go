@@ -623,7 +623,7 @@ func (h *Handler) ExportAdminAppUsers(c *gin.Context) {
 	writer := csv.NewWriter(c.Writer)
 	defer writer.Flush()
 
-	_ = writer.Write([]string{"id", "appid", "account", "nickname", "avatar", "email", "phone", "enabled", "integral", "experience", "invite_code", "markcode", "register_ip", "register_time", "register_province", "register_city", "register_isp", "vip_expire_at", "disabled_reason", "created_at", "vip_lifetime_at"})
+	_ = writer.Write([]string{"id", "appid", "account", "nickname", "avatar", "email", "phone", "enabled", "integral", "experience", "markcode", "register_ip", "register_time", "register_province", "register_city", "register_isp", "vip_expire_at", "disabled_reason", "created_at", "vip_lifetime_at"})
 	for _, item := range items {
 		registerTime := ""
 		if item.RegisterTime != nil {
@@ -649,7 +649,6 @@ func (h *Handler) ExportAdminAppUsers(c *gin.Context) {
 			strconv.FormatBool(item.Enabled),
 			strconv.FormatInt(item.Integral, 10),
 			strconv.FormatInt(item.Experience, 10),
-			item.InviteCode,
 			item.MarkCode,
 			item.RegisterIP,
 			registerTime,

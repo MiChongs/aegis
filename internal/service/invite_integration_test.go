@@ -325,17 +325,6 @@ func TestInviteIntegration(t *testing.T) {
 		t.Fatalf("重新生成失败：%+v %v", regenerated, err)
 	}
 
-	// ── 老系统的个人码 ──
-	legacyOwner, leo := user("legacy-owner"), user("leo")
-	const legacy = "ABCDEFGHJKLMNPQRSTUVWX23"
-	if _, err := pool.Exec(ctx, `UPDATE user_profiles SET invite_code = $2 WHERE user_id = $1`, legacyOwner, legacy); err != nil {
-		t.Fatal(err)
-	}
-	result = mustBind(leo, strings.ToLower(legacy), "dev-leo")
-	if result.Relation.InviterID == nil || *result.Relation.InviterID != legacyOwner || result.Relation.CodeID != nil {
-		t.Fatalf("老码应找到原主人：%+v", result.Relation)
-	}
-
 	// ── 并发抢次数：3 次的码，8 个人同时填 ──
 	limited, err := svc.CreateCampaignCodes(ctx, invite.CodeInput{AppID: appID, Code: "RACE01", Title: "并发", MaxUses: ptrTo(int64(3))})
 	if err != nil {

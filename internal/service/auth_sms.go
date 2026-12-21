@@ -172,30 +172,12 @@ func (s *AuthService) createPhoneUser(ctx context.Context, input SMSLoginInput, 
 		profile.Extra[key] = value
 	}
 
-	// 与密码注册同款：邀请码撞码则换码整体重试，靠唯一约束兜底而非预查询。
-	var user *userdomain.User
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		inviteCode, codeErr := randomInviteCode(inviteCodeLength)
-		if codeErr != nil {
-			return nil, codeErr
-		}
-		profile.InviteCode = inviteCode
-		created, createErr := s.pg.CreateUserWithProfile(
-			ctx, input.AppID, phone, "", profile, userdomain.ProfileSecurityState{})
-		if createErr == nil {
-			user = created
-			break
-		}
-		if createErr == pgrepo.ErrAccountAlreadyExists {
-			return nil, apperrors.New(40901, http.StatusConflict, "该手机号已注册")
-		}
-		if pgrepo.IsUniqueViolation(createErr) {
-			continue
-		}
-		return nil, createErr
+	user, err := s.pg.CreateUserWithProfile(ctx, input.AppID, phone, "", profile, userdomain.ProfileSecurityState{})
+	if err == pgrepo.ErrAccountAlreadyExists {
+		return nil, apperrors.New(40901, http.StatusConflict, "该手机号已注册")
 	}
-	if user == nil {
-		return nil, apperrors.New(50000, http.StatusInternalServerError, "创建账号失败，请重试")
+	if err != nil {
+		return nil, err
 	}
 
 	userID := user.ID
@@ -237,8 +219,7 @@ func (s *AuthService) ensureProfilePhone(ctx context.Context, userID int64, phon
 		profile = *existing
 		profile.Phone = phone
 	}
-	_, err = s.upsertUserProfileWithInviteCode(ctx, profile)
-	return err
+	return s.pg.UpsertUserProfile(ctx, profile)
 }
 
 // normalizePhone 去掉空白与常见分隔符；不做号段校验，各国格式差异交给短信服务商。

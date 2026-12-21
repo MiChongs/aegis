@@ -47781,13 +47781,6 @@
           },
           {
             "in": "query",
-            "name": "inviteCode",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "registerIp",
             "schema": {
               "type": "string"
@@ -48402,13 +48395,6 @@
           {
             "in": "query",
             "name": "phone",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "inviteCode",
             "schema": {
               "type": "string"
             }

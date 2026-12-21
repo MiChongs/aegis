@@ -225,37 +225,13 @@ func (s *DumpImportService) importRow(ctx context.Context, row dumpRow, opts Dum
 		},
 	}
 
-	// 邀请码：优先沿用旧码，被占用则随机重生成
-	preferredInvite := strings.TrimSpace(dumpColStr(row, "invite_code"))
-	inviteCode, err := s.resolveInviteCode(ctx, preferredInvite)
+	// 事务创建（新 ID 自动分配）
+	created, err := s.pg.CreateUserWithProfile(ctx, opts.TargetAppID, account, unifiedHash, profile, security)
+	if errors.Is(err, pgrepo.ErrAccountAlreadyExists) {
+		return fmt.Errorf("%w: appid=%d account=%s", errImportRowSkipped, opts.TargetAppID, account)
+	}
 	if err != nil {
 		return err
-	}
-	profile.InviteCode = inviteCode
-
-	// 事务创建（新 ID 自动分配）；邀请码/自定义 ID 撞唯一索引时重试
-	var created *userdomain.User
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		created, err = s.pg.CreateUserWithProfile(ctx, opts.TargetAppID, account, unifiedHash, profile, security)
-		if err == nil {
-			break
-		}
-		if errors.Is(err, pgrepo.ErrAccountAlreadyExists) {
-			return fmt.Errorf("%w: appid=%d account=%s", errImportRowSkipped, opts.TargetAppID, account)
-		}
-		if pgrepo.IsUniqueViolation(err) {
-			// 邀请码或 customId 撞库：换随机邀请码、放弃 customId 后重试
-			profile.InviteCode, err = s.resolveInviteCode(ctx, "")
-			if err != nil {
-				return err
-			}
-			profile.CustomID = ""
-			continue
-		}
-		return err
-	}
-	if created == nil {
-		return fmt.Errorf("创建用户重试超限: account=%s", account)
 	}
 
 	// 回填积分 / 经验 / VIP / 启用状态 / 原注册时间（按新 ID upsert）
@@ -297,32 +273,6 @@ func (s *DumpImportService) importRow(ctx context.Context, row dumpRow, opts Dum
 		}
 	}
 	return nil
-}
-
-func (s *DumpImportService) resolveInviteCode(ctx context.Context, preferred string) (string, error) {
-	if preferred != "" {
-		exists, err := s.pg.HasInviteCode(ctx, preferred)
-		if err != nil {
-			return "", err
-		}
-		if !exists {
-			return preferred, nil
-		}
-	}
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		code, err := randomInviteCode(inviteCodeLength)
-		if err != nil {
-			return "", err
-		}
-		exists, err := s.pg.HasInviteCode(ctx, code)
-		if err != nil {
-			return "", err
-		}
-		if !exists {
-			return code, nil
-		}
-	}
-	return "", fmt.Errorf("生成邀请码超过最大重试次数")
 }
 
 func defaultIfEmpty(value, fallback string) string {

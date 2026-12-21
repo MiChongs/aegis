@@ -123,7 +123,7 @@ func TestNativeOAuthIntegration(t *testing.T) {
 	}
 	quickUser := registered.UserID
 	profile, err := pg.GetUserProfileByUserID(ctx, quickUser)
-	if err != nil || profile == nil || profile.Nickname != "小明" || !strings.Contains(profile.Avatar, "OPENID_A") || profile.InviteCode == "" {
+	if err != nil || profile == nil || profile.Nickname != "小明" || !strings.Contains(profile.Avatar, "OPENID_A") {
 		t.Fatalf("快速注册的档案不对：%+v / %v", profile, err)
 	}
 	if bound, _ := pg.FindOAuthBinding(ctx, appID, "qq", "OPENID_A"); bound != quickUser {

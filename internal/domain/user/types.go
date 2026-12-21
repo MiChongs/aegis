@@ -47,7 +47,6 @@ type Profile struct {
 	MarkCode            string         `json:"markcode,omitempty"`
 	CustomID            string         `json:"customId,omitempty"`
 	CustomIDCount       *int           `json:"customIdCount,omitempty"`
-	InviteCode          string         `json:"inviteCode,omitempty"`
 	ParentInviteAccount string         `json:"parentInviteAccount,omitempty"`
 	RegisterIP          string         `json:"registerIp,omitempty"`
 	RegisterISP         string         `json:"registerIsp,omitempty"`
@@ -440,7 +439,6 @@ type AdminUserQuery struct {
 	Nickname   string `json:"nickname"`
 	Email      string `json:"email"`
 	Phone      string `json:"phone"`
-	InviteCode string `json:"inviteCode"`
 	RegisterIP string `json:"registerIp"`
 	MarkCode   string `json:"markcode"`
 	CustomID   string `json:"customId"`
@@ -524,7 +522,6 @@ type AdminUserView struct {
 	Avatar          string     `json:"avatar,omitempty"`
 	Email           string     `json:"email,omitempty"`
 	Phone           string     `json:"phone,omitempty"`
-	InviteCode      string     `json:"inviteCode,omitempty"`
 	Integral        int64      `json:"integral"`
 	Experience      int64      `json:"experience"`
 	Enabled         bool       `json:"enabled"`
@@ -566,7 +563,6 @@ type AdminUserSearchSource struct {
 	Nickname        string    `json:"nickname"`
 	Email           string    `json:"email"`
 	Phone           string    `json:"phone"`
-	InviteCode      string    `json:"inviteCode"`
 	RegisterIP      string    `json:"registerIp"`
 	Enabled         bool      `json:"enabled"`
 	CreatedAt       time.Time `json:"createdAt"`

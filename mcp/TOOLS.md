@@ -829,7 +829,7 @@
 | `users_rollback_cloud_item` | 写 | 把一条云存储条目回滚到指定修订（生成一条新修订，原有修订保留，可再回滚）。 |
 | `users_save_cloud_storage` | 写 | 设置用户云存储的配额覆盖、冻结与备注。整体覆盖：未给 quota_bytes 即回到应用默认配额。 |
 | `users_save_deletion_settings` | 写 | 修改账号注销配置。只传要改的字段，其余沿用现有配置（工具会先读再合并保存）。 |
-| `users_search` | 读 | 检索应用用户（支持账号、昵称、邮箱、手机号、邀请码、注册 IP、设备码、自定义 ID、启用状态、注册时间等过滤）。 |
+| `users_search` | 读 | 检索应用用户（支持账号、昵称、邮箱、手机号、注册 IP、设备码、自定义 ID、启用状态、注册时间等过滤）。 |
 | `users_security` | 读 | 用户的全部安全要素：密码、两步验证、恢复码（数量与提示位）、Passkey 列表、第三方登录绑定与认证模块运行态。 |
 | `users_sessions` | 读 | 用户的在线会话（含设备、IP 与归属地）。items[].tokenHash 用于 users_revoke_sessions。 |
 | `users_set_device_limit_override` | 写 | 为单个用户设置设备数例外（豁免或另配上限，优先于会员档位）。整体覆盖该用户原有例外。 |

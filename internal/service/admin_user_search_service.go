@@ -42,7 +42,7 @@ import (
 // 任何写入（建号、改资料、删除、同步）都让该应用的缓存代次 +1，缓存立即作废。
 const (
 	adminUserSearchBatchSize     = 2000
-	adminUserSearchIndexVersion  = 4
+	adminUserSearchIndexVersion  = 5
 	adminUserSearchMaxPinyinPath = 16
 	adminUserSearchMaxShards     = 16
 	adminUserSearchCacheTTL      = 15 * time.Second
@@ -51,8 +51,8 @@ const (
 
 var adminUserSearchPinyinPathLimit = adminUserSearchMaxPinyinPath
 
-// 旧版本（单一索引）目录名：新版本打开后在后台删掉，它们只是可重建的派生数据。
-var adminUserSearchLegacyDir = regexp.MustCompile(`^admin_users_v[0-3]\.bleve$`)
+// 旧版本的索引目录名（v0–v3 单一索引、v4 分片索引）：新版本打开后在后台删掉，它们只是可重建的派生数据。
+var adminUserSearchLegacyDir = regexp.MustCompile(`^admin_users_v(?:[0-3]\.bleve|4_s\d+)$`)
 
 type AdminUserSearchService struct {
 	log *zap.Logger
@@ -160,8 +160,6 @@ type adminUserSearchDocument struct {
 	EmailKeyword          string    `json:"email_keyword"`
 	Phone                 string    `json:"phone"`
 	PhoneKeyword          string    `json:"phone_keyword"`
-	InviteCode            string    `json:"invite_code"`
-	InviteCodeKeyword     string    `json:"invite_code_keyword"`
 	RegisterIP            string    `json:"register_ip"`
 	RegisterIPKeyword     string    `json:"register_ip_keyword"`
 	Searchable            string    `json:"searchable"`
@@ -295,7 +293,7 @@ func (s *AdminUserSearchService) resetCheckpoints() {
 	}
 }
 
-// removeLegacyIndexes 删除旧版本的单一索引目录（只匹配 admin_users_v0–v3.bleve 与其它分片数的 v4 目录）。
+// removeLegacyIndexes 删除旧版本的索引目录与当前版本其它分片数的目录。
 func (s *AdminUserSearchService) removeLegacyIndexes(rootDir string) {
 	entries, err := os.ReadDir(rootDir)
 	if err != nil {
@@ -517,7 +515,6 @@ func (s *AdminUserSearchService) indexUserLocal(ctx context.Context, appID int64
 		Nickname:   item.Nickname,
 		Email:      item.Email,
 		Phone:      item.Phone,
-		InviteCode: item.InviteCode,
 		RegisterIP: item.RegisterIP,
 		Enabled:    item.Enabled,
 		CreatedAt:  item.CreatedAt,
@@ -859,7 +856,6 @@ func newAdminUserSearchMapping() mapping.IndexMapping {
 		"nickname_initials",
 		"email_keyword",
 		"phone_keyword",
-		"invite_code_keyword",
 		"register_ip_keyword",
 	} {
 		addKeywordField(doc, field)
@@ -870,7 +866,6 @@ func newAdminUserSearchMapping() mapping.IndexMapping {
 		"nickname",
 		"email",
 		"phone",
-		"invite_code",
 		"register_ip",
 		"searchable",
 		"pinyin_searchable",
@@ -892,7 +887,6 @@ func buildAdminUserSearchDocument(item userdomain.AdminUserSearchSource) adminUs
 	nickname := strings.TrimSpace(item.Nickname)
 	email := strings.TrimSpace(item.Email)
 	phone := normalizeSearchKeyword(item.Phone)
-	inviteCode := normalizeSearchKeyword(item.InviteCode)
 	registerIP := normalizeSearchKeyword(item.RegisterIP)
 
 	accountPinyin := buildPinyinSearchValue(account)
@@ -903,7 +897,6 @@ func buildAdminUserSearchDocument(item userdomain.AdminUserSearchSource) adminUs
 		nickname,
 		email,
 		item.Phone,
-		item.InviteCode,
 		item.RegisterIP,
 		strconv.FormatInt(item.UserID, 10),
 	)
@@ -931,8 +924,6 @@ func buildAdminUserSearchDocument(item userdomain.AdminUserSearchSource) adminUs
 		EmailKeyword:          normalizeSearchKeyword(email),
 		Phone:                 item.Phone,
 		PhoneKeyword:          phone,
-		InviteCode:            item.InviteCode,
-		InviteCodeKeyword:     inviteCode,
 		RegisterIP:            item.RegisterIP,
 		RegisterIPKeyword:     registerIP,
 		Searchable:            searchable,
@@ -997,10 +988,6 @@ func buildAdminUserSearchQueries(appID int64, adminQuery userdomain.AdminUserQue
 		TextField:        "phone",
 		NormalizedFields: []string{"phone_keyword"},
 	})
-	addSpecificFieldQuery(&queries, adminQuery.InviteCode, adminUserFieldQueryOptions{
-		TextField:        "invite_code",
-		NormalizedFields: []string{"invite_code_keyword"},
-	})
 	addSpecificFieldQuery(&queries, adminQuery.RegisterIP, adminUserFieldQueryOptions{
 		TextField:        "register_ip",
 		NormalizedFields: []string{"register_ip_keyword"},
@@ -1027,7 +1014,6 @@ func buildKeywordSearchQuery(keyword string) query.Query {
 			"nickname_keyword",
 			"email_keyword",
 			"phone_keyword",
-			"invite_code_keyword",
 			"register_ip_keyword",
 			"user_id_text",
 			"account_pinyin",
@@ -1184,7 +1170,6 @@ func hasAdminUserSearchConditions(adminQuery userdomain.AdminUserQuery) bool {
 		strings.TrimSpace(adminQuery.Nickname) != "" ||
 		strings.TrimSpace(adminQuery.Email) != "" ||
 		strings.TrimSpace(adminQuery.Phone) != "" ||
-		strings.TrimSpace(adminQuery.InviteCode) != "" ||
 		strings.TrimSpace(adminQuery.RegisterIP) != "" ||
 		adminQuery.UserID != nil ||
 		adminQuery.Enabled != nil ||

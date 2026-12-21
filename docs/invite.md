@@ -12,8 +12,7 @@
 | `invite_relations` | 邀请关系：一个用户在一个应用里只能被邀请一次（`uq_invite_relations_invitee`） |
 | `invite_milestone_grants` | 阶梯奖励的发放记录，每人每档一次 |
 
-老系统的 `user_profiles.invite_code`（24 位、全局唯一）与 `parent_invite_account` 保留：
-查不到新码时回落到老的个人码；绑定时把邀请人账号写回 `parent_invite_account`，读老字段的地方照样知道是谁邀请的。
+用户档案只存邀请人账号 `user_profiles.parent_invite_account`，绑定时写入；用户自己的邀请码只在 `invite_codes`。
 
 ## 配置
 

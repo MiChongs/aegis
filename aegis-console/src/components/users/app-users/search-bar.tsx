@@ -16,7 +16,6 @@ import {
   Phone,
   ScanLine,
   Search,
-  Ticket,
   UserRound,
   X,
   type LucideIcon
@@ -41,7 +40,7 @@ import { displayName, formatCount, initials, vipState, type UserQueryState } fro
  * 空输入时列出本应用的最近搜索。
  */
 
-type ScopeKey = "keyword" | "account" | "nickname" | "email" | "phone" | "inviteCode" | "registerIp" | "markcode" | "customId" | "region";
+type ScopeKey = "keyword" | "account" | "nickname" | "email" | "phone" | "registerIp" | "markcode" | "customId" | "region";
 
 const SCOPE_META: Record<ScopeKey, { label: string; icon: LucideIcon }> = {
   keyword: { label: "全部字段", icon: Search },
@@ -49,7 +48,6 @@ const SCOPE_META: Record<ScopeKey, { label: string; icon: LucideIcon }> = {
   nickname: { label: "昵称", icon: UserRound },
   email: { label: "邮箱", icon: AtSign },
   phone: { label: "手机", icon: Phone },
-  inviteCode: { label: "邀请码", icon: Ticket },
   registerIp: { label: "注册 IP", icon: Globe2 },
   markcode: { label: "标识码", icon: ScanLine },
   customId: { label: "自定义 ID", icon: Fingerprint },
@@ -64,7 +62,7 @@ const SCOPES_BY_KIND: Record<AdminUserSearchKind, ScopeKey[]> = {
   email: ["email", "keyword"],
   phone: ["phone", "keyword"],
   ip: ["registerIp", "keyword"],
-  text: ["keyword", "account", "nickname", "inviteCode", "markcode", "customId", "region"]
+  text: ["keyword", "account", "nickname", "markcode", "customId", "region"]
 };
 
 const KIND_LABEL: Record<AdminUserSearchKind, string> = {
@@ -85,7 +83,6 @@ const FIELD_ICON: Record<string, LucideIcon> = {
   nickname: UserRound,
   email: AtSign,
   phone: Phone,
-  inviteCode: Ticket,
   registerIp: Globe2,
   markcode: ScanLine,
   pinyin: UserRound

@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -155,12 +154,7 @@ func (s *MigrationService) syncLegacyUser(ctx context.Context, legacyUser legacy
 		DisabledReason:      legacyUser.Reason,
 		Extra:               map[string]any{},
 	}
-	inviteCode, err := s.resolveLegacyInviteCode(ctx, legacyUser.ID, legacyUser.InviteCode)
-	if err != nil {
-		return err
-	}
-	profile.InviteCode = inviteCode
-	if err := s.upsertLegacyProfileWithInviteCode(ctx, profile); err != nil {
+	if err := s.pg.UpsertUserProfile(ctx, profile); err != nil {
 		return err
 	}
 	if err := s.pg.UpsertUserSecurityState(ctx, userdomain.ProfileSecurityState{
@@ -223,56 +217,4 @@ func boolPtr(value bool) *bool {
 
 func int64ToIntPtr(value int64) *int {
 	return new(int(value))
-}
-
-func (s *MigrationService) resolveLegacyInviteCode(ctx context.Context, userID int64, preferred string) (string, error) {
-	preferred = strings.TrimSpace(preferred)
-	if preferred != "" {
-		existingProfile, err := s.pg.GetUserProfileByUserID(ctx, userID)
-		if err != nil {
-			return "", err
-		}
-		if existingProfile != nil && strings.EqualFold(strings.TrimSpace(existingProfile.InviteCode), preferred) {
-			return preferred, nil
-		}
-		exists, err := s.pg.HasInviteCode(ctx, preferred)
-		if err != nil {
-			return "", err
-		}
-		if !exists {
-			return preferred, nil
-		}
-	}
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		inviteCode, err := randomInviteCode(inviteCodeLength)
-		if err != nil {
-			return "", err
-		}
-		exists, err := s.pg.HasInviteCode(ctx, inviteCode)
-		if err != nil {
-			return "", err
-		}
-		if !exists {
-			return inviteCode, nil
-		}
-	}
-	return "", fmt.Errorf("generate invite code exceeded max retries")
-}
-
-func (s *MigrationService) upsertLegacyProfileWithInviteCode(ctx context.Context, profile userdomain.Profile) error {
-	for attempt := 0; attempt < inviteCodeMaxAttempts; attempt++ {
-		if err := s.pg.UpsertUserProfile(ctx, profile); err != nil {
-			if pgrepo.IsUniqueViolation(err) {
-				inviteCode, retryErr := s.resolveLegacyInviteCode(ctx, profile.UserID, "")
-				if retryErr != nil {
-					return retryErr
-				}
-				profile.InviteCode = inviteCode
-				continue
-			}
-			return err
-		}
-		return nil
-	}
-	return fmt.Errorf("upsert legacy profile invite code exceeded max retries")
 }
