@@ -86,12 +86,12 @@ export const manifesto = [
 
 /**
  * 登录 / 注册页左上的标题与说明（`components/auth/auth-stage.tsx`）。来到这里的是要登录控制台的管理员，
- * 标题写控制台管理什么，说明是产品副标题，写 Aegis 是什么系统。标点只用逗号、顿号与句号，不用间隔号「·」。
+ * 标题写产品定位，说明是产品副标题，写 Aegis 是什么平台。标点只用逗号、顿号与句号，不用间隔号「·」。
  */
 export const signInPoster = {
-  title: "应用与用户",
-  accent: "管理控制台",
-  description: "面向多应用的账号、会员、支付与风控系统",
+  title: "所有应用",
+  accent: "同一套用户系统",
+  description: "Aegis 账号、会员、支付与风控平台",
 } as const;
 
 /* ─────────────────────────── 数字 ─────────────────────────── */
