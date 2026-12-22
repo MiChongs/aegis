@@ -156,7 +156,7 @@ src/
 │   │   └── profile/            # 管理员个人资料
 │   ├── developers/             # 公开开发者门户（免登录，不走 AuthGate）
 │   │   ├── layout.tsx          # PortalShell（独立外壳，无侧边栏）
-│   │   ├── page.tsx            # 快速接入（三档安全等级 + 多语言示例）
+│   │   ├── page.tsx            # 接入指南（九步流程 + 按需接入 + 平台说明）
 │   │   └── api/                # 接口文档（消费 /openapi.json）
 │   └── status/                 # 状态页
 ├── components/
@@ -164,7 +164,7 @@ src/
 │   ├── brand/                  # 公开站点：AegisMark、PublicHeader、SiteFooter
 │   │   └── home/               # 首页各分区 + home-content.ts（文案单一事实源）
 │   ├── dashboard/              # MetricCard、ActivityFeed
-│   ├── developers/             # PortalShell、CodeBlock、CodeSamples（门户 + 接入页共用）
+│   ├── developers/             # PortalShell、CodeBlock、CodeSamples；guide/ 是接入指南各部件
 │   ├── functions/              # 远程函数工作台（见下方「远程函数」一节）
 │   ├── layout/                 # ConsoleShell（外壳装配：侧边栏 + 顶栏 + 快捷键）
 │   │   ├── sidebar/            # 侧边栏各部件（导航树 / 折叠轨道 / 命令面板 / 宽度手柄）
@@ -452,6 +452,22 @@ src/
 - 后端 `/docs` 与 `/docs/tags/:slug` 已改为 302 到本门户，由 `DOCS_PORTAL_URL` 配置目标；
   Go 侧不再有任何手写 HTML 文档页。
 
+### 接入指南（/developers）
+
+| 文件 | 职责 |
+|---|---|
+| `components/developers/guide/guide-content.ts` | **文案与表格的单一事实源**：章节目录与编号、参数、等级、登录结果、错误码分组、上线清单 |
+| `guide/guide-context.tsx` | 全页共用状态：App Key、读到的应用配置、安全等级、示例语言 |
+| `guide/guide-hero.tsx` | 首屏（参数表单 + 随等级变化的登录报文）与三阶段总览 |
+| `guide/guide-layout.tsx` | 目录（宽屏侧栏 / 窄屏吸顶下拉）、`GuideStep`（左讲解、右代码吸顶） |
+| `guide/guide-code.tsx` | 代码面板，深浅主题都用深底（外层套 `.dark`） |
+| `guide/guide-sections.tsx` | 各章节 |
+| `lib/integration-guide-snippets.ts` | 指南独有的示例；登录、注册、短信、第三方与 SDK 仍取自 `integration-snippets.ts` |
+
+- 章节 `id` 是对外锚点（顶栏指向 `#capabilities`、`#architecture`，控制台 `/functions` 指向 `#functions`），不要改名；增删步骤改 `GUIDE_PHASES`，编号自动跟着变，正文里写了「第 2 步」的地方要一起改。
+- 浅色主题的 `--muted` 与 `--background` 同色，页面底上的选中态与底块用 `bg-foreground/[0.06]`，不用 `bg-muted`。
+- 文案用平实的书面语，不用破折号；错误码与字段以 `docs/app-integration.md` 为准。
+
 ### 接口文档（/developers/api）—— 可调试的参考手册
 
 ```
@@ -491,7 +507,7 @@ components/developers/
   code-block.tsx              单个代码块：图标 + 高亮 + 复制
 ```
 
-- **示例只有一份**：`buildScenarios()` 同时供门户 `/developers` 与控制台「接入」页使用，
+- **示例只有一份**：`buildScenarios()` 同时供门户 `/developers` 与控制台「接入」页使用（指南另有 `integration-guide-snippets.ts`），
   两处不可能漂移。**新增语言只改 `code-languages.tsx` 登记 + 在对应场景数组里加一项**，
   UI 会自动多出一个带图标的 Tab。
 - 只有「登录」场景随安全等级变化；其余场景的包装方式与它一致，统一按标准档展示形状。
@@ -561,6 +577,15 @@ bun 只负责**装依赖和跑脚本**。`next`、`tsc`、`eslint` 的 bin 都�
 
 `next build` 会把各阶段耗时逐行打出来（编译 / 静态生成），`tsc` 那一步单独计时即可。
 构建变慢时先看是哪一段涨的，再决定查什么 —— 缓存被清掉表现为编译阶段成倍变长。
+
+### React Compiler 与 Turbopack 优化项
+
+`reactCompiler` 走 Turbopack 内的 Rust 实现（`experimental.turbopackRustReactCompiler`），不装 Babel 插件。
+代价实测：全站客户端 JS gzip 合计 6.85MB → 8.55MB（记忆化代码本身的体积），换来的是更少的重渲染。
+用到 `useVirtualizer` 的组件函数体首行必须写 `"use no memo"`：它返回可变实例，被记忆化后滚动时列表不更新。
+
+`cacheComponents` / `partialPrefetching` 没有开：它们会用 `<Activity>` 保留离开的页面，
+而控制台页面带地图、WebGL 与 WebSocket，开之前要逐页核对。
 
 ### `turbopack.root` 只能指本目录
 
@@ -701,7 +726,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:8088
 
 新增导航时注意：
 
-- **三级子项只能挂在「Tab 同步到 URL」的页面上**（当前为 `/apps`、`/users`、`/reports`、`/storage`、`/functions`、
+- **三级子项只能挂在「Tab 同步到 URL」的页面上**（当前为 `/apps`、`/users`、`/reports`、`/storage/platform`、`/storage/app`、`/functions`、
   `/tickets`、`/commerce`、`/configuration`、`/security`、`/risk-control`，即 `const tab = searchParams.get("tab")` + `router.replace(...?tab=)` 那套写法）。
   若某页 Tab 只存在于组件 state，登记子项后链接点了不会切面板。
   `children` 数组的**首项必须是该页默认 Tab**，否则无 `?tab=` 时高亮会错位。
@@ -1638,31 +1663,47 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 
 ## 存储中心（/storage）
 
-后端契约见 [docs/storage.md](../docs/storage.md)。页面按 `?tab=` 切十个面板，**键沿用旧页面**
-（`global` 是「存储源」、`app` 是「应用存储」），已分享的深链不失效；`overview` 是默认页。
+后端契约见 [docs/storage.md](../docs/storage.md)。平台级与应用级是**两个页面、两组接口、两组权限点**：
+
+| 路由 | 内容 |
+|---|---|
+| `/storage` | 入口：有平台权限转到平台存储，否则转到应用存储；旧书签的 `?tab=`、`?app=` 在这里换成新地址 |
+| `/storage/platform` | 平台存储：平台级存储源、存储池，全部应用的文件、规则与用量 |
+| `/storage/app` | 转到最近打开的应用（`app-scope-store`），`?tab=` 带过去 |
+| `/storage/app/[appKey]` | 一个应用的存储：自有存储源、可用的平台存储，该应用的文件、规则与用量；没有存储池 |
+
+两个页面共用 `StorageShell` 与全部面板，差别只来自作用域。页签由 `lib/storage-tabs.ts` 一份目录派生，
+侧边栏子项与页面页签都用它；面板内的筛选、排序、分页与选中的存储源在 URL 里（nuqs），换页签时丢弃。
 
 | 文件 | 职责 |
 |---|---|
-| `lib/api/storage-center.ts` / `lib/storage-center-hooks.ts` | 存储源、提供商目录、总览、池、事件、检测、CORS、转向、迁移的 API 与 hooks（写操作整组失效） |
-| `components/storage/storage-shared.tsx` | 品牌徽章（Simple Icons，未收录用中性图标）、状态徽标、容量条、策略 / 角色元信息、MB/GB/TB 换算 |
-| `storage-overview-panel.tsx` | 汇总、异常告警、各存储用量图、进行中的迁移、最近事件、池概况 |
-| `storage-sources-panel.tsx` + `storage-source-sheet.tsx` + `storage-source-dialogs.tsx` | 存储源卡片网格（平台级 / 应用级共用）、目录驱动的新建与编辑、深度检测、CORS |
-| `storage-pools-panel.tsx` + `storage-pool-editor.tsx` | 池卡片（成员容量与状态、恢复写入）、模拟写入、编辑器（拖动排序即优先级） |
-| `storage-cloudflare-wizard.tsx` | Cloudflare 快速接入：连接令牌 → 选账户与桶（可新建）→ 凭据 / 访问 / CORS / 池 → 逐步结果；R2 卡片的「更新凭据」复用它 |
-| `storage-migrations-panel.tsx` / `storage-events-panel.tsx` | 迁移任务与读取转向；运行事件时间线（概览复用紧凑版） |
-| `storage-rules-panel.tsx` / `storage-cdn-panel.tsx` / `storage-usage-panel.tsx` | 结构化上传规则、CDN 与防盗链、用量趋势与类型分布 |
-| `file-manager.tsx` 等 | 文件管理（未改动） |
+| `lib/storage-permissions.ts` / `lib/storage-scope.tsx` | 每个动作在两个作用域里的权限代码；`StorageScopeProvider` 与 `useStorageScope()`（`target`、`isPlatform`、`can(动作)`） |
+| `lib/api/storage-center.ts` / `lib/api/storage-resource.ts` / `lib/storage-center-hooks.ts` | API 与 hooks。API 函数都收 `StorageTarget`，响应里缺失或为 null 的列表在这里用 `lib/api/lists.ts` 补成空数组；hooks 从 Provider 取作用域，写操作整组失效 |
+| `components/storage/storage-shell.tsx` / `storage-scope-switch.tsx` | 标题、平台与应用切换、应用选择器、写入目标、刷新、页签 |
+| `storage-kit.tsx` / `storage-shared.tsx` | 卡片、空状态、存储源下拉、大小输入、`attempt()` 错误提示、分类色；品牌徽章、状态徽标、容量条、单位换算 |
+| `storage-overview-panel.tsx` + `storage-topology.tsx` | 已用空间分布、待处理的异常、进行中的迁移、最近事件；写入路径图（`@xyflow/react`，列位置固定） |
+| `storage-sources-panel.tsx` + `storage-source-{actions,sheet,dialogs}.tsx` | 存储源的卡片与表格视图；操作菜单与弹层只挂一份；目录驱动的表单；深度检测与 CORS |
+| `storage-cloudflare-wizard.tsx` | Cloudflare 快速接入：连接令牌 → 选账户与桶（可新建）→ 凭据 / 访问 / CORS → 逐步结果；「更新凭据」复用它 |
+| `storage-pools-panel.tsx` + `storage-pool-editor.tsx` | 池卡片（成员占用、状态、恢复写入）、模拟写入、编辑器 |
+| `file-manager.tsx` + `file-tree.tsx` + `file-detail.tsx` + `file-shared.tsx` | 文件三栏：存储源与目录树、列表或网格、详情。窄屏时目录与详情放进抽屉 |
+| `storage-{migrations,rules,cdn,usage,events}-panel.tsx` | 迁移与读取转向、上传规则、CDN 与防盗链、用量、运行事件 |
 
-六条硬约束：
+九条硬约束：
 
-1. **表单由后端目录驱动。** 字段、密钥标记、能力、品牌色都来自 `GET /api/admin/app/storage-config/providers`；
-   新增提供商只改后端，这里零改动。不要在前端再抄一份字段表。
-2. **密钥一律留空即不修改。** 存储源的密钥、CDN 签名密钥出网已被抹除（`secrets_set` / `signUrlSecretSet`
-   只告诉你配没配过），编辑表单显示「已配置，留空不修改」，提交原样带空串。
-3. **成员顺序就是优先级。** 编辑器按列表顺序写 `priority = index × 10`，不另给优先级输入框。
-4. **轮询跟着状态走。** 总览在概览 / 存储池页 5 秒一刷、其余 30 秒；迁移列表只在有任务排队或进行中时 2 秒一刷。
-5. **Cloudflare 令牌只放组件状态。** 不进 localStorage、不进查询键（键会出现在开发工具里），关闭向导即丢弃。
-6. **池只收平台级存储源。** 应用存储页不出现池相关的东西；成员下拉只列 `scope = global` 的源。
+1. **面板不自己判断作用域。** 接口路径只由 `storageCenterBase` / `storageResourceBase` 拼，权限只问 `can("file.purge")`
+   这样的动作；新增动作先在 `STORAGE_PERMISSIONS` 登记两个作用域的代码，应用级没有的写 `null`。
+2. **平台权限按平台级授权判定。** 平台页面用 `useGlobalPermissionChecker`：某个应用内的授权不代表能管平台。
+   没有权限的操作不显示，也不发对应的查询。
+3. **平台规则在应用里只读。** 应用页把 `scope = platform` 的规则单独列出，不给编辑入口。
+4. **表单由后端目录驱动。** 字段、密钥标记、能力、品牌色都来自 `GET /api/admin/app/storage-config/providers`；
+   新增提供商只改后端，不在前端再抄一份字段表。`globalOnly` 的提供商在应用页不出现。
+5. **密钥一律留空即不修改。** 存储源的密钥、CDN 签名密钥出网已被抹除（`secrets_set` / `signUrlSecretSet`
+   只说明配没配过），编辑表单显示「已配置，留空不修改」，提交原样带空串。
+6. **池只收平台级存储源，成员顺序就是优先级。** 编辑器按列表顺序写 `priority = index × 10`，不另给优先级输入框。
+7. **轮询跟着状态走。** 总览在概览 / 存储池页 5 秒一刷、其余 30 秒；迁移列表只在有任务排队或进行中时 2 秒一刷。
+8. **Cloudflare 令牌只放组件状态。** 不进 localStorage、不进查询键（键会出现在开发工具里），关闭向导即丢弃。
+9. **图表只有一根数值轴。** 大小与数量用切换，不画双轴；分类色取 `SERIES_COLORS`，超过五项归入「其他」，
+   图例带名称与数值。
 
 ## 内容中心（/content）
 

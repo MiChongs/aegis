@@ -52,7 +52,7 @@ export function AppDetailHero({
   const related: Array<{ href: string; label: string; icon: LucideIcon; value?: string; hint: string }> = [
     { href: `/app-users?app=${enc}`, label: "用户", icon: Users2, value: stats ? formatCount(stats.totalUsers) : undefined, hint: "账号管理" },
     { href: `/content?app=${enc}`, label: "内容", icon: FileText, value: contentCount === undefined ? undefined : formatCount(contentCount), hint: "横幅与公告" },
-    { href: `/storage?tab=app&app=${enc}`, label: "存储", icon: HardDrive, hint: "文件与配额" },
+    { href: `/storage/app/${enc}`, label: "存储", icon: HardDrive, hint: "文件与配额" },
     { href: "/releases", label: "发布", icon: Rocket, hint: "版本与渠道" }
   ];
 

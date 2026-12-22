@@ -5,13 +5,12 @@ import { siAlibabacloud, siCloudflare, siDropbox, siGoogledrive, siMinio } from 
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type {
+  StorageDownloadMode,
   StorageMemberMode,
   StorageMemberState,
   StoragePoolStrategy,
   StorageProviderMeta
 } from "@/lib/api/storage-center";
-
-export { formatBytes } from "@/components/storage/file-shared";
 
 /* ================================================================== */
 /*  品牌徽章                                                           */
@@ -143,7 +142,7 @@ export function UsageMeter({
       <div className="flex items-baseline justify-between gap-2 text-[11px] tabular-nums">
         <span className="font-medium text-foreground">{formatSize(used)}</span>
         <span className="text-muted-foreground">
-          {limited ? `${formatSize(capacity as number)} · ${Math.round(ratio * 100)}%` : "不限"}
+          {limited ? `${formatSize(capacity as number)}（${Math.round(ratio * 100)}%）` : "不限"}
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -165,6 +164,12 @@ export const STRATEGY_META: Record<StoragePoolStrategy, { label: string; short: 
   round_robin: { label: "轮询", short: "依次轮流写入" },
   weighted: { label: "按权重", short: "按权重随机分配" },
   least_used: { label: "最少占用", short: "优先写入占用比例最低的" }
+};
+
+export const DOWNLOAD_MODE_LABEL: Record<StorageDownloadMode, string> = {
+  proxy: "服务器转发",
+  redirect: "直链跳转",
+  public: "公开地址"
 };
 
 export const MODE_META: Record<StorageMemberMode, { label: string }> = {
@@ -203,16 +208,18 @@ export function joinSize(value: string, unit: SizeUnit): number {
 
 const SIZE_LABELS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
+/** 数值与单位分开给，大号数字单独排版用。 */
+export function sizeParts(bytes: number): { value: number; unit: string } {
+  if (!Number.isFinite(bytes) || bytes <= 0) return { value: 0, unit: "B" };
+  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), SIZE_LABELS.length - 1);
+  return { value: bytes / 1024 ** exponent, unit: SIZE_LABELS[exponent]! };
+}
+
 /** 紧凑大小（卡片与图表刻度用）。 */
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), SIZE_LABELS.length - 1);
-  const value = bytes / 1024 ** exponent;
-  return `${value.toFixed(exponent === 0 || value >= 100 ? 0 : 1)} ${SIZE_LABELS[exponent]}`;
-}
-
-export function providerName(providers: StorageProviderMeta[] | undefined, provider: string): string {
-  return providers?.find((item) => item.provider === provider)?.name ?? provider;
+  const { value, unit } = sizeParts(bytes);
+  return `${value.toFixed(unit === "B" || value >= 100 ? 0 : 1)} ${unit}`;
 }
 
 export function providerMeta(providers: StorageProviderMeta[] | undefined, provider: string) {

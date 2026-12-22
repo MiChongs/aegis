@@ -12,18 +12,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ApiError } from "@/lib/api/client";
 import type {
   StorageConfigField,
   StorageDownloadMode,
   StorageProviderMeta,
-  StorageScope,
   StorageSource,
   StorageSourcePayload
 } from "@/lib/api/storage-center";
 import { useSaveStorageSourceMutation, useStorageProvidersQuery } from "@/lib/storage-center-hooks";
+import { useStorageScope } from "@/lib/storage-scope";
 import { cn } from "@/lib/utils";
-import { StorageBrandBadge } from "./storage-shared";
+import { errorText } from "./storage-kit";
+import { DOWNLOAD_MODE_LABEL, StorageBrandBadge } from "./storage-shared";
 
 type Form = StorageSourcePayload;
 
@@ -60,10 +60,10 @@ function seedForm(meta: StorageProviderMeta | undefined, source: StorageSource |
   };
 }
 
-const DOWNLOAD_MODES: Record<StorageDownloadMode, { label: string; description: string }> = {
-  proxy: { label: "服务器转发", description: "文件内容经 Aegis 转发给用户" },
-  redirect: { label: "直链跳转", description: "跳转到存储的真实下载链接，流量不经过服务器；取不到可用链接时由服务器转发" },
-  public: { label: "公开地址", description: "直接使用公开访问域名下的永久地址" }
+const DOWNLOAD_MODE_HELP: Record<StorageDownloadMode, string> = {
+  proxy: "文件内容经 Aegis 转发给用户",
+  redirect: "跳转到存储的真实下载链接，流量不经过服务器；取不到可用链接时由服务器转发",
+  public: "直接使用公开访问域名下的永久地址"
 };
 
 function downloadModes(meta: StorageProviderMeta, accessMode: Form["access_mode"]): StorageDownloadMode[] {
@@ -82,26 +82,23 @@ function downloadModes(meta: StorageProviderMeta, accessMode: Form["access_mode"
 export function StorageSourceSheet({
   open,
   onOpenChange,
-  scope,
-  appid,
   source,
   onSaved
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  scope: StorageScope;
-  appid?: number | null;
   source: StorageSource | null;
   onSaved?: (saved: StorageSource, created: boolean) => void;
 }) {
+  const { isPlatform } = useStorageScope();
   const providersQuery = useStorageProvidersQuery();
   const providers = useMemo(
-    () => (providersQuery.data ?? []).filter((item) => scope === "global" || !item.globalOnly),
-    [providersQuery.data, scope]
+    () => (providersQuery.data ?? []).filter((item) => isPlatform || !item.globalOnly),
+    [providersQuery.data, isPlatform]
   );
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ key: string; value: Form } | null>(null);
-  const save = useSaveStorageSourceMutation(scope);
+  const save = useSaveStorageSourceMutation();
 
   const providerKey = source?.provider ?? picked;
   const meta = providers.find((item) => item.provider === providerKey);
@@ -138,17 +135,12 @@ export function StorageSourceSheet({
       return;
     }
     try {
-      const saved = await save.mutateAsync({
-        ...form,
-        provider: meta.provider,
-        config_id: source?.id,
-        appid: scope === "app" ? appid : undefined
-      });
+      const saved = await save.mutateAsync({ payload: { ...form, provider: meta.provider }, configId: source?.id });
       toast.success(source ? "已保存" : "已添加");
       onSaved?.(saved, !source);
       close(false);
     } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "保存失败");
+      toast.error(errorText(error, "保存失败"));
     }
   }
 
@@ -165,7 +157,7 @@ export function StorageSourceSheet({
               </Button>
             ) : null}
             {meta ? <StorageBrandBadge meta={meta} size="sm" /> : null}
-            {source ? `编辑 ${source.config_name}` : meta ? `添加 ${meta.name}` : "添加存储"}
+            {source ? `编辑 ${source.config_name}` : meta ? `添加 ${meta.name}` : "添加存储源"}
           </SheetTitle>
         </SheetHeader>
 
@@ -261,7 +253,7 @@ export function StorageSourceSheet({
                     公开
                   </ToggleGroupItem>
                 </ToggleGroup>
-                <FieldShell label="下载方式" help={DOWNLOAD_MODES[form.download_mode].description}>
+                <FieldShell label="下载方式" help={DOWNLOAD_MODE_HELP[form.download_mode]}>
                   <Select
                     value={form.download_mode}
                     onValueChange={(value) => patch({ download_mode: value as StorageDownloadMode })}
@@ -272,7 +264,7 @@ export function StorageSourceSheet({
                     <SelectContent>
                       {downloadModes(meta, form.access_mode).map((mode) => (
                         <SelectItem key={mode} value={mode}>
-                          {DOWNLOAD_MODES[mode].label}
+                          {DOWNLOAD_MODE_LABEL[mode]}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -300,7 +292,7 @@ export function StorageSourceSheet({
               <section className="grid gap-2 sm:grid-cols-2">
                 <ToggleRow label="启用" checked={form.enabled} onChange={(value) => patch({ enabled: value })} />
                 <ToggleRow
-                  label={scope === "global" ? "平台默认" : "应用默认"}
+                  label={isPlatform ? "平台默认" : "应用默认"}
                   checked={form.is_default}
                   onChange={(value) => patch({ is_default: value })}
                 />

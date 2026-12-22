@@ -2603,6 +2603,8 @@ export type StorageObjectAccessLink = {
 
 export type StorageRule = {
   id: number;
+  /** 归属：平台规则在应用里只读 */
+  scope: "platform" | "app";
   configId?: number | null;
   appId?: number | null;
   name: string;
@@ -2622,20 +2624,11 @@ export type StorageCDNConfig = {
   refererBlacklist: string[];
   ipWhitelist: string[];
   signUrlEnabled: boolean;
-  signUrlSecret?: string;
+  /** 签名密钥出网已抹除，这里只说明是否配置过 */
+  signUrlSecretSet: boolean;
   signUrlTtl: number;
   createdAt: string;
   updatedAt: string;
-};
-
-export type StorageImageRule = {
-  id: number;
-  configId?: number | null;
-  name: string;
-  ruleType: string;
-  ruleData: Record<string, unknown>;
-  isActive: boolean;
-  createdAt: string;
 };
 
 export type StorageUsageSnapshot = {
@@ -2649,6 +2642,9 @@ export type StorageUsageSnapshot = {
   snapshotAt: string;
 };
 
+/** 一个存储源或应用占用的文件；id 为 0 表示不属于任何应用 */
+export type StorageUsageShare = { id: number; name: string; count: number; size: number };
+
 export type StorageUsageStats = {
   configId: number;
   totalFiles: number;
@@ -2656,6 +2652,11 @@ export type StorageUsageStats = {
   activeFiles: number;
   deletedFiles: number;
   topTypes: Array<{ contentType: string; count: number; size: number }>;
+  /** 最近 30 天每天新增 */
+  daily: Array<{ date: string; count: number; size: number }>;
+  configs: StorageUsageShare[];
+  /** 仅平台级 */
+  apps?: StorageUsageShare[];
 };
 
 // ── 用户主数据 ──

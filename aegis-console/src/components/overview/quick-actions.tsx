@@ -14,15 +14,16 @@ import { OverviewCard } from "./overview-kit";
  *
  * 只登记 href 与色调，标题 / 图标 / 说明一律从 `navigation.ts` 反查，
  * 这样侧边栏改名换图标时这里自动跟随；href 若已从导航里移除则该项自动消失。
+ * `fallback`：没有 `href` 的权限时改用的页面。
  */
-const QUICK_ACTIONS: Array<{ href: string; tone: KitTone }> = [
+const QUICK_ACTIONS: Array<{ href: string; fallback?: string; tone: KitTone }> = [
   { href: "/apps", tone: "primary" },
   { href: "/users", tone: "sky" },
   { href: "/content", tone: "violet" },
   { href: "/reports", tone: "emerald" },
   { href: "/organization", tone: "amber" },
   { href: "/firewall", tone: "rose" },
-  { href: "/storage", tone: "sky" },
+  { href: "/storage/platform", fallback: "/storage/app", tone: "sky" },
   { href: "/workflows", tone: "violet" }
 ];
 
@@ -41,9 +42,11 @@ export function QuickActions({ className }: { className?: string }) {
 
   const actions = useMemo(
     () =>
-      QUICK_ACTIONS.flatMap(({ href, tone }) => {
-        const item = navigationItems.find((nav) => nav.href === href);
-        return item && can(item.permission, item.superAdmin) ? [{ ...item, tone }] : [];
+      QUICK_ACTIONS.flatMap(({ href, fallback, tone }) => {
+        const item = [href, fallback]
+          .map((target) => navigationItems.find((nav) => nav.href === target))
+          .find((nav) => nav && can(nav.permission, nav.superAdmin));
+        return item ? [{ ...item, tone }] : [];
       }),
     [can]
   );

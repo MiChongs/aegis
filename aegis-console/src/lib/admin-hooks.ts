@@ -7,7 +7,6 @@ import * as authProtocol from "@/lib/api/app-auth-protocol";
 import * as database from "@/lib/api/database";
 import * as risk from "@/lib/api/risk";
 import * as userMaster from "@/lib/api/user-master";
-import * as storageRes from "@/lib/api/storage-resource";
 import * as sessionMgmt from "@/lib/api/session-mgmt";
 import {
   archiveSystemAnnouncement,
@@ -190,7 +189,6 @@ import {
 import type { FirewallLogListParams, IPBanListParams } from "@/lib/api/system";
 import type { AdminAppNotificationParams, AdminAppUserListParams, PointsAdjustPayload } from "@/lib/api/apps";
 import { getAdminAppUserSummary, searchAdminAppUsers } from "@/lib/api/apps";
-import type { StorageBatchAction, StorageObjectQuery } from "@/lib/api/types";
 import {
   bulkDeletePlatformBanners,
   createPlatformBanner,
@@ -687,108 +685,6 @@ export function useDeactivationsQuery() {
 export function useCancelDeactivationMutation() {
   const token = useAdminToken(); const qc = useQueryClient();
   return useMutation({ mutationFn: (id: number) => userMaster.cancelDeactivation(token as string, id), onSuccess: () => { qc.invalidateQueries({ queryKey: ["deactivations"] }); } });
-}
-
-// ── 存储资源 Hooks ──
-
-/**
- * 一次操作会同时改变列表、回收站与用量三张表。失效关系集中在这里而不是散在
- * 组件的 onSuccess 里 —— 散着写必然漏掉其中几张（重构前删完文件用量还是旧数字）。
- */
-const STORAGE_OBJECT_SCOPE_KEYS = [["storage-objects"], ["storage-trash"], ["storage-usage"]] as const;
-
-function invalidateStorageObjectScope(qc: ReturnType<typeof useQueryClient>) {
-  STORAGE_OBJECT_SCOPE_KEYS.forEach((queryKey) => qc.invalidateQueries({ queryKey: [...queryKey] }));
-}
-
-export function useStorageObjectsQuery(params?: StorageObjectQuery) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["storage-objects", params, token],
-    queryFn: () => storageRes.listStorageObjects(token as string, params),
-    enabled: Boolean(token),
-    // 翻页 / 切目录时保留上一页数据，避免列表整体闪成骨架屏
-    placeholderData: (previous) => previous,
-  });
-}
-export function useTrashObjectsQuery(configId?: number) {
-  const token = useAdminToken();
-  return useQuery({ queryKey: ["storage-trash", configId, token], queryFn: () => storageRes.listTrashObjects(token as string, { configId }), enabled: Boolean(token) });
-}
-export function useSoftDeleteObjectMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => storageRes.softDeleteStorageObject(token as string, id), onSuccess: () => invalidateStorageObjectScope(qc) });
-}
-export function useRestoreObjectMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => storageRes.restoreStorageObject(token as string, id), onSuccess: () => invalidateStorageObjectScope(qc) });
-}
-export function usePermanentDeleteObjectMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => storageRes.permanentDeleteStorageObject(token as string, id), onSuccess: () => invalidateStorageObjectScope(qc) });
-}
-export function useBatchStorageObjectsMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (args: { action: StorageBatchAction; ids: number[] }) =>
-      storageRes.batchMutateStorageObjects(token as string, args.action, args.ids),
-    onSuccess: () => invalidateStorageObjectScope(qc),
-  });
-}
-export function useStorageObjectLinkMutation() {
-  const token = useAdminToken();
-  return useMutation({
-    mutationFn: (args: { objectId: number; download?: boolean; expiresIn?: number }) =>
-      storageRes.createStorageObjectLink(token as string, args.objectId, args),
-  });
-}
-export function useCleanupTrashMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (days?: number) => storageRes.cleanupTrash(token as string, days), onSuccess: () => invalidateStorageObjectScope(qc) });
-}
-export function useStorageRulesQuery(configId?: number, appId?: number) {
-  const token = useAdminToken();
-  return useQuery({ queryKey: ["storage-rules", configId, appId, token], queryFn: () => storageRes.listStorageRules(token as string, { configId, appId }), enabled: Boolean(token) });
-}
-export function useCreateStorageRuleMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (data: { configId?: number; appId?: number; name: string; ruleType: string; ruleData: Record<string, unknown> }) => storageRes.createStorageRule(token as string, data), onSuccess: () => { qc.invalidateQueries({ queryKey: ["storage-rules"] }); } });
-}
-export function useDeleteStorageRuleMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => storageRes.deleteStorageRule(token as string, id), onSuccess: () => { qc.invalidateQueries({ queryKey: ["storage-rules"] }); } });
-}
-export function useCDNConfigQuery(configId?: number | null) {
-  const token = useAdminToken();
-  return useQuery({ queryKey: ["cdn-config", configId, token], queryFn: () => storageRes.getCDNConfig(token as string, configId as number), enabled: Boolean(token && configId) });
-}
-export function useUpsertCDNConfigMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (args: { configId: number; data: Record<string, unknown> }) => storageRes.upsertCDNConfig(token as string, args.configId, args.data), onSuccess: () => { qc.invalidateQueries({ queryKey: ["cdn-config"] }); } });
-}
-export function useDeleteCDNConfigMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (configId: number) => storageRes.deleteCDNConfig(token as string, configId), onSuccess: () => { qc.invalidateQueries({ queryKey: ["cdn-config"] }); } });
-}
-export function useImageRulesQuery(configId?: number) {
-  const token = useAdminToken();
-  return useQuery({ queryKey: ["image-rules", configId, token], queryFn: () => storageRes.listImageRules(token as string, configId), enabled: Boolean(token) });
-}
-export function useCreateImageRuleMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (data: { configId?: number; name: string; ruleType: string; ruleData: Record<string, unknown> }) => storageRes.createImageRule(token as string, data), onSuccess: () => { qc.invalidateQueries({ queryKey: ["image-rules"] }); } });
-}
-export function useDeleteImageRuleMutation() {
-  const token = useAdminToken(); const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: number) => storageRes.deleteImageRule(token as string, id), onSuccess: () => { qc.invalidateQueries({ queryKey: ["image-rules"] }); } });
-}
-export function useStorageUsageQuery(configId?: number) {
-  const token = useAdminToken();
-  return useQuery({ queryKey: ["storage-usage", configId, token], queryFn: () => storageRes.getStorageUsage(token as string, configId), enabled: Boolean(token) });
-}
-export function useStorageUsageHistoryQuery(configId?: number | null, days?: number) {
-  const token = useAdminToken();
-  return useQuery({ queryKey: ["storage-usage-history", configId, days, token], queryFn: () => storageRes.getStorageUsageHistory(token as string, configId as number, days), enabled: Boolean(token && configId) });
 }
 
 export function useAdminDashboardQuery() {

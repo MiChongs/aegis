@@ -41,7 +41,7 @@ export function StorageProbeDialog({
                   result.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"
                 )}
               >
-                {result.ok ? `通过 · ${total} ms` : "未通过"}
+                {result.ok ? `通过，${total} ms` : "未通过"}
               </span>
             ) : null}
           </DialogTitle>
@@ -90,7 +90,7 @@ export function StorageProbeDialog({
               <div className="flex items-center justify-between rounded-xl border px-3 py-2 text-xs">
                 <span className="text-muted-foreground">桶用量</span>
                 <span className="font-mono tabular-nums">
-                  {formatSize(result.usage.bytes)} · {result.usage.objects} 个对象
+                  {formatSize(result.usage.bytes)}，{result.usage.objects.toLocaleString()} 个对象
                 </span>
               </div>
             ) : null}
@@ -145,7 +145,7 @@ export function StorageCORSDialog({
     >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-base">CORS · {name}</DialogTitle>
+          <DialogTitle className="text-base">配置 {name} 的 CORS</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
           {query.isLoading ? (

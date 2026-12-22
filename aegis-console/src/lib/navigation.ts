@@ -10,6 +10,7 @@ import {
   Code2,
   Database,
   FileCheck2,
+  FolderLock,
   GalleryHorizontalEnd,
   Gavel,
   LayoutDashboard,
@@ -28,6 +29,8 @@ import {
   Workflow
 } from "lucide-react";
 import { appSections } from "@/lib/app-sections";
+import { storageReadCodes } from "@/lib/storage-permissions";
+import { storageTabs } from "@/lib/storage-tabs";
 
 type NavIcon = typeof LayoutDashboard;
 
@@ -444,22 +447,23 @@ export const navigationGroups: NavigationGroup[] = [
         ]
       },
       {
-        title: "存储中心",
-        href: "/storage",
+        // 平台级与应用级是两组接口、两组权限点，各占一项：只有应用权限的管理员只看得到「应用存储」
+        title: "平台存储",
+        href: "/storage/platform",
         icon: Database,
-        summary: "对象存储、存储池与迁移",
-        children: [
-          { title: "概览", tab: "overview" },
-          { title: "存储源", tab: "global" },
-          { title: "存储池", tab: "pools" },
-          { title: "迁移", tab: "migrations" },
-          { title: "运行事件", tab: "events" },
-          { title: "应用存储", tab: "app" },
-          { title: "文件管理", tab: "files" },
-          { title: "上传规则", tab: "rules" },
-          { title: "CDN 与安全", tab: "cdn" },
-          { title: "用量", tab: "usage" }
-        ]
+        summary: "平台存储源、存储池与全部文件",
+        permission: storageReadCodes("platform"),
+        children: storageTabs("platform").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission }))
+      },
+      {
+        // 具体应用在下级路由 /storage/app/{appKey}，不带 appKey 的链接转交给最近打开的那个应用
+        title: "应用存储",
+        href: "/storage/app",
+        icon: FolderLock,
+        summary: "各应用自有的存储与文件",
+        permission: storageReadCodes("app"),
+        children: storageTabs("app").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission })),
+        childrenOnSubRoute: true
       },
       {
         title: "工作流",

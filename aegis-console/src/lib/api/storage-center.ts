@@ -1,13 +1,39 @@
 import { apiRequest, buildQuery } from "@/lib/api/client";
+import { asList, withLists } from "@/lib/api/lists";
+import type { StorageObjectSummary } from "@/lib/api/types";
 
 /**
- * 存储中心 API：存储源（平台级 / 应用级配置）、提供商目录、总览、存储池、运行事件、
- * 深度检测、CORS、读取转向、迁移。
+ * 存储中心 API：存储源、提供商目录、总览、存储池、运行事件、深度检测、CORS、读取转向、迁移、
+ * Cloudflare 接入。
  *
- * 存储源的增删改沿用 `storage-config` 那组 POST 接口（权限点也随之沿用），
- * 其余在 `/api/admin/platform/storage` 下。密钥字段出网已被抹除：
- * 编辑表单只拿到 `secrets_set`，提交时留空即不修改。
+ * 平台级与应用级是两组接口，形状相同、前缀不同，因此每个函数都收一个 `StorageTarget`。
+ * 存储池只有平台级。密钥字段出网已被抹除：编辑表单只拿到 `secrets_set`，提交时留空即不修改。
  */
+
+export type StorageTarget = { kind: "platform" } | { kind: "app"; appId: number; appKey: string };
+
+export const PLATFORM_STORAGE: StorageTarget = { kind: "platform" };
+
+const PLATFORM = "/api/admin/platform/storage";
+
+function appBase(target: Extract<StorageTarget, { kind: "app" }>) {
+  return `/api/admin/apps/${encodeURIComponent(target.appKey)}/storage`;
+}
+
+/** 存储源、运行状态、迁移所在的前缀 */
+export function storageCenterBase(target: StorageTarget) {
+  return target.kind === "platform" ? PLATFORM : appBase(target);
+}
+
+/** 文件、规则、CDN、用量所在的前缀 */
+export function storageResourceBase(target: StorageTarget) {
+  return target.kind === "platform" ? "/api/admin/system/storage" : appBase(target);
+}
+
+/** 查询键里标识作用域的一段 */
+export function storageTargetKey(target: StorageTarget) {
+  return target.kind === "platform" ? "platform" : `app:${target.appId}`;
+}
 
 // ── 提供商目录 ──
 
@@ -61,8 +87,11 @@ export type StorageProviderMeta = {
   notes?: string[];
 };
 
-export function getStorageProviders(token: string) {
-  return apiRequest<{ providers: StorageProviderMeta[] }>("/api/admin/app/storage-config/providers", { token });
+export async function getStorageProviders(token: string) {
+  return withLists(
+    await apiRequest<{ providers: StorageProviderMeta[] }>("/api/admin/app/storage-config/providers", { token }),
+    ["providers"]
+  );
 }
 
 // ── 存储源 ──
@@ -102,45 +131,33 @@ export type StorageSourcePayload = {
   config_data: Record<string, unknown>;
 };
 
-function configBase(scope: StorageScope) {
-  return scope === "global" ? "/api/admin/platform/storage-config" : "/api/admin/app/storage-config";
-}
+const PLATFORM_CONFIG = "/api/admin/platform/storage-config";
 
-export function listStorageSources(token: string, scope: StorageScope, appid?: number | null) {
-  return apiRequest<StorageSource[]>(`${configBase(scope)}/list`, {
-    method: "POST",
-    token,
-    body: JSON.stringify(scope === "app" ? { appid } : {})
-  });
-}
-
-export function saveStorageSource(
-  token: string,
-  scope: StorageScope,
-  payload: StorageSourcePayload & { config_id?: number; appid?: number | null }
-) {
-  const action = payload.config_id ? "update" : "create";
-  return apiRequest<StorageSource>(`${configBase(scope)}/${action}`, {
-    method: "POST",
+export function saveStorageSource(token: string, target: StorageTarget, payload: StorageSourcePayload, configId?: number) {
+  if (target.kind === "platform") {
+    return apiRequest<StorageSource>(`${PLATFORM_CONFIG}/${configId ? "update" : "create"}`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({ ...payload, config_id: configId })
+    });
+  }
+  const base = `${appBase(target)}/configs`;
+  return apiRequest<StorageSource>(configId ? `${base}/${configId}` : base, {
+    method: configId ? "PUT" : "POST",
     token,
     body: JSON.stringify(payload)
   });
 }
 
-export function deleteStorageSource(token: string, scope: StorageScope, configId: number, appid?: number | null) {
-  return apiRequest<null>(`${configBase(scope)}/delete`, {
-    method: "POST",
-    token,
-    body: JSON.stringify({ config_id: configId, appid: appid ?? undefined })
-  });
-}
-
-export function testStorageSource(token: string, scope: StorageScope, configId: number, appid?: number | null) {
-  return apiRequest<{ success: boolean; message: string; metadata?: Record<string, unknown> }>(`${configBase(scope)}/test`, {
-    method: "POST",
-    token,
-    body: JSON.stringify({ config_id: configId, appid: appid ?? undefined })
-  });
+export function deleteStorageSource(token: string, target: StorageTarget, configId: number) {
+  if (target.kind === "platform") {
+    return apiRequest<null>(`${PLATFORM_CONFIG}/delete`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({ config_id: configId })
+    });
+  }
+  return apiRequest<null>(`${appBase(target)}/configs/${configId}`, { method: "DELETE", token });
 }
 
 // ── 总览 ──
@@ -193,9 +210,29 @@ export type StorageWriteTarget = {
   scope: string;
 };
 
+/** 应用还能写入的平台存储源或存储池（只有名称与能力） */
+export type StorageSharedOption = {
+  configId: number;
+  configName: string;
+  provider: string;
+  scope: string;
+  accessMode: string;
+  downloadMode?: StorageDownloadMode;
+  enabled: boolean;
+  isDefault: boolean;
+  directUpload?: boolean;
+  /** 选项是存储池时为池 ID（此时 configId 为 0） */
+  poolId?: number;
+};
+
 export type StorageOverview = {
   configs: StorageConfigOverview[];
-  pools: StoragePool[];
+  /** 仅平台级 */
+  pools?: StoragePool[];
+  /** 仅应用级 */
+  shared?: StorageSharedOption[];
+  /** 仅应用级：该应用的全部文件，含写在平台存储源里的 */
+  files?: StorageObjectSummary;
   migrations: StorageMigration[];
   writeTarget?: StorageWriteTarget;
   totals: {
@@ -209,8 +246,14 @@ export type StorageOverview = {
   generatedAt: string;
 };
 
-export function getStorageOverview(token: string) {
-  return apiRequest<StorageOverview>("/api/admin/platform/storage/overview", { token });
+export async function getStorageOverview(token: string, target: StorageTarget): Promise<StorageOverview> {
+  const data = await apiRequest<StorageOverview>(`${storageCenterBase(target)}/overview`, { token });
+  return {
+    ...withLists(data, ["configs", "migrations"]),
+    configs: asList(data.configs).map((item) => withLists(item, ["poolIds"])),
+    pools: data.pools ? data.pools.map((pool) => withLists(pool, ["members"])) : undefined,
+    shared: data.shared ?? undefined
+  };
 }
 
 // ── 存储池 ──
@@ -265,10 +308,8 @@ export type StoragePoolPlan = {
   steps: Array<{ configId: number; name: string; provider: string; eligible: boolean; reason?: string }>;
 };
 
-const CENTER = "/api/admin/platform/storage";
-
 export function saveStoragePool(token: string, input: StoragePoolInput, poolId?: number) {
-  return apiRequest<StoragePool>(poolId ? `${CENTER}/pools/${poolId}` : `${CENTER}/pools`, {
+  return apiRequest<StoragePool>(poolId ? `${PLATFORM}/pools/${poolId}` : `${PLATFORM}/pools`, {
     method: poolId ? "PUT" : "POST",
     token,
     body: JSON.stringify(input)
@@ -276,15 +317,16 @@ export function saveStoragePool(token: string, input: StoragePoolInput, poolId?:
 }
 
 export function deleteStoragePool(token: string, poolId: number) {
-  return apiRequest<null>(`${CENTER}/pools/${poolId}`, { method: "DELETE", token });
+  return apiRequest<null>(`${PLATFORM}/pools/${poolId}`, { method: "DELETE", token });
 }
 
-export function simulateStoragePool(token: string, poolId: number, size: number) {
-  return apiRequest<StoragePoolPlan>(`${CENTER}/pools/${poolId}/simulate`, {
+export async function simulateStoragePool(token: string, poolId: number, size: number) {
+  const plan = await apiRequest<StoragePoolPlan>(`${PLATFORM}/pools/${poolId}/simulate`, {
     method: "POST",
     token,
     body: JSON.stringify({ size })
   });
+  return withLists(plan, ["steps"]);
 }
 
 // ── 事件 ──
@@ -311,8 +353,8 @@ export type StorageEventQuery = {
   limit?: number;
 };
 
-export function listStorageEvents(token: string, query: StorageEventQuery) {
-  return apiRequest<StorageEvent[]>(`${CENTER}/events${buildQuery(query)}`, { token });
+export async function listStorageEvents(token: string, target: StorageTarget, query: StorageEventQuery) {
+  return asList(await apiRequest<StorageEvent[] | null>(`${storageCenterBase(target)}/events${buildQuery(query)}`, { token }));
 }
 
 // ── 检测、CORS、转向 ──
@@ -326,12 +368,15 @@ export type StorageProbeResult = {
   usage?: { bytes: number; objects: number; source: string; sampledAt?: string };
 };
 
-export function probeStorageSource(token: string, configId: number) {
-  return apiRequest<StorageProbeResult>(`${CENTER}/configs/${configId}/probe`, { method: "POST", token });
+export async function probeStorageSource(token: string, target: StorageTarget, configId: number) {
+  return withLists(
+    await apiRequest<StorageProbeResult>(`${storageCenterBase(target)}/configs/${configId}/probe`, { method: "POST", token }),
+    ["steps"]
+  );
 }
 
-export function resetStorageHealth(token: string, configId: number) {
-  return apiRequest<null>(`${CENTER}/configs/${configId}/reset-health`, { method: "POST", token });
+export function resetStorageHealth(token: string, target: StorageTarget, configId: number) {
+  return apiRequest<null>(`${storageCenterBase(target)}/configs/${configId}/reset-health`, { method: "POST", token });
 }
 
 export type StorageCORSRule = {
@@ -342,24 +387,25 @@ export type StorageCORSRule = {
   maxAgeSeconds: number;
 };
 
-export function getStorageCORS(token: string, configId: number) {
-  return apiRequest<StorageCORSRule[]>(`${CENTER}/configs/${configId}/cors`, { token });
+export async function getStorageCORS(token: string, target: StorageTarget, configId: number) {
+  const rules = asList(await apiRequest<StorageCORSRule[] | null>(`${storageCenterBase(target)}/configs/${configId}/cors`, { token }));
+  return rules.map((rule) => withLists(rule, ["allowedOrigins", "allowedMethods", "allowedHeaders", "exposeHeaders"]));
 }
 
-export function setStorageCORS(token: string, configId: number, origins: string[]) {
-  return apiRequest<StorageCORSRule[]>(`${CENTER}/configs/${configId}/cors`, {
+export function setStorageCORS(token: string, target: StorageTarget, configId: number, origins: string[]) {
+  return apiRequest<StorageCORSRule[]>(`${storageCenterBase(target)}/configs/${configId}/cors`, {
     method: "PUT",
     token,
     body: JSON.stringify({ origins })
   });
 }
 
-export function clearStorageRedirect(token: string, configId: number) {
-  return apiRequest<null>(`${CENTER}/configs/${configId}/redirect`, { method: "DELETE", token });
+export function clearStorageRedirect(token: string, target: StorageTarget, configId: number) {
+  return apiRequest<null>(`${storageCenterBase(target)}/configs/${configId}/redirect`, { method: "DELETE", token });
 }
 
 export function collectStorageUsage(token: string) {
-  return apiRequest<null>(`${CENTER}/usage/collect`, { method: "POST", token });
+  return apiRequest<null>(`${PLATFORM}/usage/collect`, { method: "POST", token });
 }
 
 // ── 迁移 ──
@@ -400,20 +446,20 @@ export type StorageMigrationInput = {
   setRedirect: boolean;
 };
 
-export function listStorageMigrations(token: string) {
-  return apiRequest<StorageMigration[]>(`${CENTER}/migrations`, { token });
+export async function listStorageMigrations(token: string, target: StorageTarget) {
+  return asList(await apiRequest<StorageMigration[] | null>(`${storageCenterBase(target)}/migrations`, { token }));
 }
 
-export function createStorageMigration(token: string, input: StorageMigrationInput) {
-  return apiRequest<StorageMigration>(`${CENTER}/migrations`, {
+export function createStorageMigration(token: string, target: StorageTarget, input: StorageMigrationInput) {
+  return apiRequest<StorageMigration>(`${storageCenterBase(target)}/migrations`, {
     method: "POST",
     token,
     body: JSON.stringify(input)
   });
 }
 
-export function controlStorageMigration(token: string, id: number, action: "pause" | "resume" | "cancel") {
-  return apiRequest<StorageMigration>(`${CENTER}/migrations/${id}/${action}`, { method: "POST", token });
+export function controlStorageMigration(token: string, target: StorageTarget, id: number, action: "pause" | "resume" | "cancel") {
+  return apiRequest<StorageMigration>(`${storageCenterBase(target)}/migrations/${id}/${action}`, { method: "POST", token });
 }
 
 // ── Cloudflare 快速接入 ──
@@ -478,34 +524,46 @@ export type CloudflareSetupResult = {
   probe?: StorageProbeResult;
 };
 
-const CF = `${CENTER}/cloudflare`;
+const cloudflareBase = (target: StorageTarget) => `${storageCenterBase(target)}/cloudflare`;
 
-export function connectCloudflare(token: string, cfToken: string) {
-  return apiRequest<CloudflareConnection>(`${CF}/connect`, { method: "POST", token, body: JSON.stringify({ token: cfToken }) });
+export async function connectCloudflare(token: string, target: StorageTarget, cfToken: string) {
+  return withLists(
+    await apiRequest<CloudflareConnection>(`${cloudflareBase(target)}/connect`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({ token: cfToken })
+    }),
+    ["accounts"]
+  );
 }
 
-export function getCloudflareResources(token: string, cfToken: string, accountId: string) {
-  return apiRequest<CloudflareResources>(`${CF}/resources`, {
+export async function getCloudflareResources(token: string, target: StorageTarget, cfToken: string, accountId: string) {
+  const data = await apiRequest<CloudflareResources>(`${cloudflareBase(target)}/resources`, {
     method: "POST",
     token,
     body: JSON.stringify({ token: cfToken, accountId })
   });
+  return withLists(data, ["buckets", "zones"]);
 }
 
 export function createCloudflareBucket(
   token: string,
+  target: StorageTarget,
   input: { token: string; accountId: string; bucket: string; jurisdiction: string; locationHint?: string }
 ) {
-  return apiRequest<CloudflareBucket>(`${CF}/buckets`, { method: "POST", token, body: JSON.stringify(input) });
+  return apiRequest<CloudflareBucket>(`${cloudflareBase(target)}/buckets`, { method: "POST", token, body: JSON.stringify(input) });
 }
 
-export function getCloudflareBucketDetail(
+export async function getCloudflareBucketDetail(
   token: string,
+  target: StorageTarget,
   input: { token: string; accountId: string; bucket: string; jurisdiction: string }
 ) {
-  return apiRequest<CloudflareBucketDetail>(`${CF}/bucket`, { method: "POST", token, body: JSON.stringify(input) });
+  const data = await apiRequest<CloudflareBucketDetail>(`${cloudflareBase(target)}/bucket`, { method: "POST", token, body: JSON.stringify(input) });
+  return withLists(data, ["customDomains", "corsOrigins"]);
 }
 
-export function setupCloudflareR2(token: string, input: CloudflareSetupInput) {
-  return apiRequest<CloudflareSetupResult>(`${CF}/setup`, { method: "POST", token, body: JSON.stringify(input) });
+export async function setupCloudflareR2(token: string, target: StorageTarget, input: CloudflareSetupInput) {
+  const data = await apiRequest<CloudflareSetupResult>(`${cloudflareBase(target)}/setup`, { method: "POST", token, body: JSON.stringify(input) });
+  return withLists(data, ["steps"]);
 }

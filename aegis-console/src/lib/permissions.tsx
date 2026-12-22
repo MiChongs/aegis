@@ -28,7 +28,8 @@ import {
  * 判定口径：
  *   - 超级管理员 / 系统管理员：一切放行；
  *   - 不带应用：平台级、任意应用、或任意一个应用里持有即算（用于导航与页面入口）；
- *   - 带应用：该应用的完整集合（已并入全局授权），没单独列出的应用用「任意应用」集合。
+ *   - 带应用：该应用的完整集合（已并入全局授权），没单独列出的应用用「任意应用」集合；
+ *   - 只看平台级：仅平台级集合，应用内的授权不算（管理平台资源的页面用）。
  *
  * 旧的合并权限点（app:read、system:admin:manage …）仍可传入：它等于「名下任意一个细分项」，
  * 映射关系来自权限树。新代码请直接用细分权限点。
@@ -81,6 +82,29 @@ function collectLegacy(
   }
 }
 
+/**
+ * 旧合并代码自己也可能隶属更早的合并代码（system:storage:read → system:admin:manage）。
+ * 把下级名下的细分项沿链并到每一层上级，判定时查一次表即可。
+ */
+function mergeLegacyParents(
+  legacy: Map<string, string[]>,
+  parents: Record<string, string> | undefined,
+) {
+  if (!parents) return;
+  const own = [...legacy.entries()];
+  for (const [code, children] of own) {
+    const seen = new Set([code]);
+    let parent = parents[code];
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      legacy.set(parent, [
+        ...new Set([...(legacy.get(parent) ?? []), ...children]),
+      ]);
+      parent = parents[parent];
+    }
+  }
+}
+
 export function PermissionProvider({ children }: { children: ReactNode }) {
   const token = useAuthStore((s) => s.accessToken);
   const operator = useAuthStore((s) => s.operator);
@@ -111,6 +135,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
     }
     const legacy = new Map<string, string[]>();
     collectLegacy(catalogQuery.data?.tree, legacy);
+    mergeLegacyParents(legacy, catalogQuery.data?.legacyParents);
     const roleKeys = (snapshot?.assignments ?? operator?.assignments ?? [])
       .map((a) => a.roleKey)
       .filter((key): key is string => Boolean(key));
@@ -212,6 +237,33 @@ export function useAppPermissionChecker(
     (permission?: string | string[]) =>
       evaluate(ctx, permission, appId ?? null),
     [ctx, appId],
+  );
+}
+
+/**
+ * 只按平台级授权判定的检查函数。
+ *
+ * 管理平台资源的页面用它：某个应用内的授权不代表能管平台，
+ * 用 `usePermissionChecker` 会把应用管理员放进一个处处 403 的页面。
+ */
+export function useGlobalPermissionChecker(): (
+  permission?: string | string[],
+) => boolean {
+  const ctx = useContext(PermissionContext);
+  return useCallback(
+    (permission?: string | string[]) => {
+      if (ctx.isSuperAdmin) return true;
+      const codes = Array.isArray(permission)
+        ? permission
+        : permission
+          ? [permission]
+          : [];
+      return (
+        codes.length === 0 ||
+        codes.some((code) => holds(ctx.global, code, ctx.legacy))
+      );
+    },
+    [ctx],
   );
 }
 
