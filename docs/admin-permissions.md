@@ -94,6 +94,10 @@ m = g(r.sub, p.sub) && keyMatch(r.dom, p.dom) && objMatch(r.obj, p.obj)
 - 旧的前缀通配（`app:*`、`system:admin:*`）同样覆盖拆出来的细分项；
 - 旧代码上的 deny 压住它名下的每个细分项。
 
+隶属可以有两级：平台文件与规则先从 `system:admin:manage` 分出 `system:storage:{read,write,delete}`，
+又细分到 `system:storage:file:*` / `rule:*` / `cdn:*`。上一级关系登记在 `tree.go` 的 `legacyParents`，
+`LegacyChain` 给出整条链，判定沿链逐级看；控制台从权限目录的 `legacyParents` 取同一份关系。
+
 `authz/compat_test.go` 用拆分前的快照（`testdata/legacy_*.json`）逐条比对：
 每个旧权限点及其每一级前缀通配、每个内置角色，在新体系下能进的接口与以前**一项不多、一项不少**。
 

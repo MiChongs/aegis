@@ -39,6 +39,7 @@ func (h *Handler) AdminAuthzModel(c *gin.Context) {
 	response.Success(c, 200, "ok", gin.H{
 		"tree":             authz.PermissionTree(),
 		"legacy":           authz.LegacyPermissionNames(),
+		"legacyParents":    authz.LegacyParents(),
 		"permissionGroups": authz.PermissionCatalog(),
 		"builtinRoles":     authz.BuiltinRoles(),
 		"routeRules":       routes,
@@ -52,8 +53,9 @@ func (h *Handler) AdminAuthzModel(c *gin.Context) {
 // 「个人授权」的人打不开授权树）。
 func (h *Handler) AdminAuthzCatalog(c *gin.Context) {
 	response.Success(c, 200, "ok", gin.H{
-		"tree":   authz.PermissionTree(),
-		"legacy": authz.LegacyPermissionNames(),
+		"tree":          authz.PermissionTree(),
+		"legacy":        authz.LegacyPermissionNames(),
+		"legacyParents": authz.LegacyParents(),
 	})
 }
 

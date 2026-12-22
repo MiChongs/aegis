@@ -4,7 +4,42 @@
 
 所有上传（用户上传、头像、云存储、工单附件、横幅、发布包）都经 `StorageService.UploadForApp`
 写到一个**存储配置**或一个**存储池**；读取永远按对象记录里的 `config_id` 去原处读。
-控制台入口：`/storage`。
+控制台入口：平台级 `/storage/platform`，应用级 `/storage/app/<appKey>`（`/storage` 按权限跳转）。
+
+## 平台级与应用级
+
+两个作用域各管各的，接口、权限点与控制台页面都分开。服务层统一用 `appID *int64` 表示（`nil` 为平台级），
+按 ID 操作前先核对归属（`storage_scope.go` 的 `RequireConfig` / `RequireMigration`、
+`ObjectInScope`、`RequireStorageRule`），不归它管的一律 404，不透露那个 ID 是否存在。
+
+| | 平台级 | 应用级 |
+|---|---|---|
+| 存储源 | `scope = global` | 该应用的 `scope = app` |
+| 存储池 | 有 | 无（可写入平台默认的池） |
+| 文件 | 全部应用的文件 | 该应用的文件，含写在平台存储源里的 |
+| 上传规则 | `scope = platform`，可限定存储源与应用 | 自己建的 `scope = app`；平台给它设的只读可见 |
+| 迁移 | 平台存储源之间 | 该应用自有存储源之间 |
+| 事件 | 平台存储源与存储池的 | 自有存储源的 |
+| 用量 | 全部，另有按应用分布 | 该应用的 |
+| CDN、CORS、检测、Cloudflare 接入 | 平台存储源 | 自有存储源（不能加入存储池） |
+
+应用级批量操作里混着别的应用的文件时跳过它们，计入 `skipped`。两个应用的文件指向同一存储里的同一个键时，
+彻底删除只删索引，物理文件留到最后一个引用者。平台设下的读取转向（目标是平台存储源）应用不能撤销。
+
+### 权限点
+
+| 平台级 | 应用级 | 管什么 |
+|---|---|---|
+| `platform:storage:config:{read,write,delete,probe}` | `storage:config:{read,write,delete,probe}` | 存储源、CORS、Cloudflare 接入；`probe` 是检测与恢复写入 |
+| `platform:storage:pool:{read,write,delete}` | | 存储池 |
+| `platform:storage:migration:{read,write}` | `storage:migration:{read,write}` | 迁移与读取转向 |
+| `system:storage:file:{read,download,restore,delete}` | `storage:file:{read,download,restore,delete}` | 文件；`download` 签发访问链接 |
+| `system:storage:purge` | `storage:file:purge` | 彻底删除与清空回收站，单独授予 |
+| `system:storage:rule:{read,write,delete}` | `storage:rule:{read,write,delete}` | 上传规则 |
+| `system:storage:cdn:{read,write,delete}` | `storage:cdn:{read,write,delete}` | CDN 与防盗链 |
+| `system:storage:usage:read` | `storage:usage:read` | 用量 |
+
+内置角色：平台管理员有平台级全部权限，彻底删除除外；应用管理员有自己应用的全部权限。
 
 ## 提供商
 
@@ -162,7 +197,7 @@ S3 的 `NoSuchKey` / `NotFound`、OSS / COS / Azure 各自的不存在错误）�
 
 ## 迁移
 
-把一个配置里**已索引**的对象逐个复制到另一个平台级配置，键不变（`storage_migration.go`）。
+把一个配置里**已索引**的对象逐个复制到同一作用域的另一个配置（平台级之间，或同一应用自有的之间），键不变（`storage_migration.go`）。
 
 - 复制成功：索引行改记到目标配置（文件管理、用量跟着走）；可选删除源对象。
 - 完成后设读取转向：散落在各处的 `storage://` 引用、云存储修订、头像记录都不用改。
@@ -178,7 +213,7 @@ S3 的 `NoSuchKey` / `NotFound`、OSS / COS / Azure 各自的不存在错误）�
 
 ## 上传规则（`storage_rules.go`）
 
-规则按 `config_id` / `app_id` 叠加（为空即全部），可用 `uploaderTypes` 限定只管 `user` 或 `admin`
+规则按 `config_id` / `app_id` 叠加（为空即全部），平台级与应用级（`scope`）的同时生效，可用 `uploaderTypes` 限定只管 `user` 或 `admin`
 （免得「只许图片」把云存储的 JSON、发布包一起拦掉）。在 `uploadWithConfig` 里、魔数识别之后执行。
 
 | 类型 | rule_data | 拦截 |
@@ -203,7 +238,28 @@ S3 的 `NoSuchKey` / `NotFound`、OSS / COS / Azure 各自的不存在错误）�
 
 ## 接口
 
-平台级，前缀 `/api/admin/platform/storage`，读要 `platform:storage:read`，写要 `platform:storage:write`：
+应用级前缀 `/api/admin/apps/:appkey/storage`（处理函数与平台级共用，作用域取自路径）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/overview` | 自有存储源（用量、健康、能力）、可用的平台存储、写入目标、文件汇总、最近迁移 |
+| GET / POST | `/configs` | 自有存储源列表 / 新建 |
+| GET / PUT / DELETE | `/configs/:configId` | 详情 / 修改（没给的字段不变）/ 删除 |
+| POST | `/configs/:configId/{test,probe,reset-health}` | 连通测试 / 深度检测 / 恢复写入 |
+| GET / PUT | `/configs/:configId/cors` | 桶 CORS |
+| DELETE | `/configs/:configId/redirect` | 撤销读取转向 |
+| POST | `/cloudflare/{connect,resources,buckets,bucket,setup}` | Cloudflare 接入 |
+| GET / POST | `/migrations`、`/migrations/:migrationId`、`…/{pause,resume,cancel}` | 迁移 |
+| GET | `/events`、`/usage`、`/usage/history` | 事件与用量 |
+| GET | `/objects`、`/objects/:objectId`、`…/thumbnail` | 文件 |
+| POST / DELETE | `/objects/:objectId`、`…/{link,restore,permanent}`、`/objects/batch/{delete,restore,purge}`、`/trash/cleanup` | 文件操作 |
+| GET / POST / PUT / DELETE | `/rules`、`/rules/:ruleId` | 上传规则 |
+| GET / PUT / DELETE | `/cdn/:configId` | CDN 与防盗链 |
+
+平台级的文件、规则、CDN 与用量在 `/api/admin/system/storage` 下，路径与上表相同；批量操作按动作分成
+`/objects/batch/{delete,restore,purge}`，各用各的权限点（`/objects/batch` 把动作写在请求体里，同样按动作核对）。
+
+其余平台级接口的前缀是 `/api/admin/platform/storage`：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -232,6 +288,10 @@ S3 的 `NoSuchKey` / `NotFound`、OSS / COS / Azure 各自的不存在错误）�
 MCP 的 `storage_` 工具覆盖本页全部接口，清单见 [mcp/TOOLS.md](../mcp/TOOLS.md)。
 
 ## 测试
+
+- 作用域隔离（真实 PG）：`… -run TestStorageScopeIntegration`，两个应用共用一个平台存储源，
+  逐项核对存储源、文件、规则、迁移、转向、事件与用量互不越界；
+  权限侧是 `go test ./internal/authz -run 'TestStorageScopesAreSeparate|TestStorageFilePermissionsAreIndependent'`。
 
 - 网盘与直链（本机模拟各家协议，不出网）：
   `go test ./internal/service -run 'TestOpenList|TestYun139|TestPan123|TestAlipan|TestDropbox|TestStorageCredentials|TestDirectLink|TestClientReachable|TestApplyDownloadMode'`

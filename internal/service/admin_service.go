@@ -785,8 +785,8 @@ const (
 	PermissionPlatformAppGovern    = authz.PermPlatformAppGovern
 	PermissionPlatformAppDanger    = authz.PermPlatformAppDanger
 	PermissionPlatformAppealReview = authz.PermPlatformAppealReview
-	PermissionPlatformStorageRead  = authz.PermPlatformStorageRead
-	PermissionPlatformStorageWrite = authz.PermPlatformStorageWrite
+	PermissionPlatformStorageRead  = authz.LegacyPlatformStorageRead
+	PermissionPlatformStorageWrite = authz.LegacyPlatformStorageWrite
 )
 
 // allPermissionGroups 返回所有权限分组定义（唯一事实源在 internal/authz）。

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func TestNewPermissionDescendsFromLegacy(t *testing.T) {
 			continue
 		}
 		got := decision.Permission
-		if got == row.Permission || LegacyOf(got) == row.Permission {
+		if got == row.Permission || slices.Contains(LegacyChain(got), row.Permission) {
 			continue
 		}
 		t.Errorf("%s %s：旧权限 %q → 新权限 %q（隶属 %q，命中 %q）",
@@ -110,7 +111,10 @@ func legacyPatterns(t *testing.T) []string {
 		}
 	}
 	for code := range LegacyPermissionNames() {
-		set[code] = true
+		// 有上一级的旧权限点是拆分之后才有的，拆分前的授予里不会出现
+		if _, later := legacyParents[code]; !later {
+			set[code] = true
+		}
 	}
 	// 每一级前缀通配
 	for code := range set {
@@ -173,7 +177,17 @@ func TestLegacyDenyCoversChildren(t *testing.T) {
 	}
 }
 
-// 内置角色在新体系下的路由访问与拆分前逐条一致（作用域分平台 / 应用两档判）。
+// builtinRoleGrants 拆分之后有意加给内置角色的权限点。
+var builtinRoleGrants = map[string][]string{
+	// 平台管理员管得了平台存储源，也管得了里面的文件、上传规则与分发；彻底删除仍要单独授予。
+	"platform_admin": {
+		"system:storage:file:read", "system:storage:file:download", "system:storage:file:restore", "system:storage:file:delete",
+		"system:storage:rule:read", "system:storage:rule:write", "system:storage:rule:delete",
+		"system:storage:cdn:read", "system:storage:cdn:write", "system:storage:cdn:delete", "system:storage:usage:read",
+	},
+}
+
+// 内置角色在新体系下的路由访问与拆分前逐条一致（作用域分平台 / 应用两档判），builtinRoleGrants 登记的除外。
 func TestBuiltinRolesKeepRouteAccess(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/legacy_builtin_role_definitions.json")
@@ -200,6 +214,9 @@ func TestBuiltinRolesKeepRouteAccess(t *testing.T) {
 			}
 			decision, _ := ResolveRoute(row.Method, row.Path)
 			after := engine.Allow(subjects, AppDomain(1), decision.Permission)
+			if after && !before && slices.Contains(builtinRoleGrants[roleKey], decision.Permission) {
+				continue
+			}
 			if before != after {
 				t.Errorf("角色 %s 对 %s %s：拆分前 %v，拆分后 %v（%s）", roleKey, row.Method, row.Path, before, after, decision.Permission)
 			}
@@ -289,4 +306,68 @@ func head(items []string) []string {
 		return items[:6]
 	}
 	return items
+}
+
+// 存储的两个作用域互不越界：应用角色进不了平台存储，平台存储的授权也带不出应用存储。
+func TestStorageScopesAreSeparate(t *testing.T) {
+	t.Parallel()
+	engine := newTestEngine(t, append(BuiltinPolicies(),
+		allow(RoleSubject("platform_storage"), AnyDomain, "platform:storage:*"),
+		allow(RoleSubject("platform_storage"), AnyDomain, "system:storage:*"),
+	))
+	appAdmin, platform := []string{RoleSubject("app_admin")}, []string{RoleSubject("platform_storage")}
+	var appCodes, platformCodes int
+	for _, row := range loadGoldenAdminRoutes(t) {
+		decision, ok := ResolveRoute(row.Method, row.Path)
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(row.Path, "/api/admin/apps/:appkey/storage/"):
+			appCodes++
+			if !decision.AppScoped() {
+				t.Errorf("%s %s：应用存储接口必须按应用作用域判定", row.Method, row.Path)
+			}
+			if !engine.Allow(appAdmin, AppDomain(1), decision.Permission) {
+				t.Errorf("%s %s：应用管理员应能使用（%s）", row.Method, row.Path, decision.Permission)
+			}
+			if engine.Allow(platform, AppDomain(1), decision.Permission) {
+				t.Errorf("%s %s：平台存储授权不应带出应用存储（%s）", row.Method, row.Path, decision.Permission)
+			}
+		case strings.HasPrefix(row.Path, "/api/admin/platform/storage"), strings.HasPrefix(row.Path, "/api/admin/system/storage/"):
+			platformCodes++
+			if decision.AppScoped() {
+				t.Errorf("%s %s：平台存储接口必须按平台作用域判定", row.Method, row.Path)
+			}
+			if engine.Allow(appAdmin, AppDomain(1), decision.Permission) {
+				t.Errorf("%s %s：应用管理员不应能使用（%s）", row.Method, row.Path, decision.Permission)
+			}
+		}
+	}
+	if appCodes < 40 || platformCodes < 40 {
+		t.Fatalf("应用级 %d 条、平台级 %d 条，路由快照不完整", appCodes, platformCodes)
+	}
+}
+
+// 只看存储源的角色看不到文件内容，只有编辑权的也不能彻底删除。
+func TestStorageFilePermissionsAreIndependent(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		granted, requested string
+		want               bool
+	}{
+		{LegacyStorageRead, "storage:file:read", false},
+		{LegacyStorageRead, "storage:config:read", true},
+		{LegacyStorageWrite, "storage:file:delete", true},
+		{LegacyStorageWrite, "storage:file:purge", false},
+		{"storage:*", "storage:file:purge", true},
+		{LegacySystemStorageWrite, PermSystemStoragePurge, false},
+		{LegacySystemStorageWrite, "system:storage:file:download", true},
+		{LegacySystemAdminManage, "system:storage:file:read", true},
+		{"system:storage:*", "system:storage:rule:delete", true},
+	} {
+		if got := Implies(c.granted, c.requested); got != c.want {
+			t.Errorf("Implies(%q, %q) = %v，应为 %v", c.granted, c.requested, got, c.want)
+		}
+	}
 }

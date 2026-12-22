@@ -53,7 +53,10 @@ func BuiltinRoles() map[string]admindomain.RoleDefinition {
 				// 平台治理：可冻结 / 限制 / 解除，但**不含**封禁与归档 ——
 				// 那两档是不可逆感极强的动作，留给超管或显式授权的自定义角色。
 				PermPlatformAppRead, PermPlatformAppGovern, PermPlatformAppealReview,
-				PermPlatformStorageRead, PermPlatformStorageWrite,
+				"platform:storage:*",
+				// 平台文件、上传规则与分发：可查看、编辑、移入回收站。彻底删除（system:storage:purge）
+				// 不可恢复，与封禁、归档同一档，仍需单独授予。
+				LegacySystemStorageRead, LegacySystemStorageWrite, LegacySystemStorageDelete,
 				"system:settings:*", "system:user_setting:*",
 				"app:*",
 				"content:*",
@@ -114,7 +117,7 @@ func BuiltinRoles() map[string]admindomain.RoleDefinition {
 				PermEmailRead,
 				PermPaymentRead,
 				PermRoleApplicationRead,
-				PermStorageRead,
+				LegacyStorageRead,
 				PermTicketRead, PermTicketWrite, PermTicketReply, PermTicketInternal,
 				PermTicketAssign, PermTicketClose, PermTicketExport,
 				PermOrgDeptRead, PermOrgMemberRead,
@@ -137,7 +140,7 @@ func BuiltinRoles() map[string]admindomain.RoleDefinition {
 				PermEmailRead,
 				PermPaymentRead,
 				PermRoleApplicationRead, PermRoleApplicationReview,
-				PermStorageRead,
+				LegacyStorageRead,
 				PermTicketRead, PermTicketReply, PermTicketInternal, PermTicketExport,
 				PermOrgDeptRead, PermOrgMemberRead,
 			},
@@ -173,7 +176,7 @@ func BuiltinRoles() map[string]admindomain.RoleDefinition {
 				PermEmailRead,
 				PermPaymentRead,
 				PermRoleApplicationRead,
-				PermStorageRead,
+				LegacyStorageRead,
 				PermTicketRead,
 				PermOrgDeptRead, PermOrgMemberRead,
 			},

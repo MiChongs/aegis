@@ -108,6 +108,8 @@ type CloudflareBucketDetail struct {
 
 // CloudflareTokenInput 每个请求都带令牌（不落库）。
 type CloudflareTokenInput struct {
+	// AppID 非空时接入为该应用自有的存储源。取自鉴权通过的作用域。
+	AppID     *int64 `json:"-"`
 	Token     string `json:"token"`
 	AccountID string `json:"accountId"`
 }
@@ -299,7 +301,7 @@ func (s *StorageService) CloudflareResources(ctx context.Context, input Cloudfla
 	if accountID == "" {
 		return nil, apperrors.New(42213, http.StatusUnprocessableEntity, "请选择账户")
 	}
-	existing := s.existingR2Configs(ctx, accountID)
+	existing := s.existingR2Configs(ctx, input.AppID, accountID)
 	result := &CloudflareResources{Buckets: []CloudflareBucket{}, Zones: []CloudflareZone{}}
 	for _, jurisdiction := range []string{r2JurisdictionDefault, r2JurisdictionEU, r2JurisdictionFedRAMP} {
 		params := r2.BucketListParams{AccountID: cloudflare.F(accountID), PerPage: cloudflare.F(1000.0)}
@@ -339,10 +341,10 @@ func (s *StorageService) CloudflareResources(ctx context.Context, input Cloudfla
 	return result, nil
 }
 
-// existingR2Configs 已接入的 R2 存储源，键为「管辖区/桶名」。
-func (s *StorageService) existingR2Configs(ctx context.Context, accountID string) map[string]storagedomain.Config {
+// existingR2Configs 同一作用域内已接入的 R2 存储源，键为「管辖区/桶名」。
+func (s *StorageService) existingR2Configs(ctx context.Context, appID *int64, accountID string) map[string]storagedomain.Config {
 	out := map[string]storagedomain.Config{}
-	configs, err := s.pg.ListStorageConfigs(ctx, storagedomain.ListQuery{Scope: storagedomain.ScopeGlobal, Provider: storagedomain.ProviderR2})
+	configs, err := s.pg.ListStorageConfigs(ctx, storagedomain.ListQuery{Scope: storageScopeOf(appID), AppID: appID, Provider: storagedomain.ProviderR2})
 	if err != nil {
 		return out
 	}
@@ -468,13 +470,16 @@ func (s *StorageService) SetupCloudflareR2(ctx context.Context, input Cloudflare
 		return nil, apperrors.New(42213, http.StatusUnprocessableEntity, "不支持的公开访问方式")
 	}
 	var existing *storagedomain.Config
+	if input.AppID != nil && input.PoolID > 0 {
+		return nil, apperrors.New(42213, http.StatusUnprocessableEntity, "存储池只收平台级存储源")
+	}
 	if input.ConfigID > 0 {
-		existing, err = s.pg.GetStorageConfigByID(ctx, input.ConfigID)
+		existing, err = s.pg.GetStorageConfigByScopeID(ctx, storageScopeOf(input.AppID), input.AppID, input.ConfigID)
 		if err != nil {
 			return nil, err
 		}
-		if existing == nil || existing.Provider != storagedomain.ProviderR2 || existing.Scope != storagedomain.ScopeGlobal {
-			return nil, apperrors.New(42213, http.StatusUnprocessableEntity, "要更新的存储源不存在或不是平台级 R2")
+		if existing == nil || existing.Provider != storagedomain.ProviderR2 {
+			return nil, apperrors.New(42213, http.StatusUnprocessableEntity, "要更新的存储源不存在或不是 Cloudflare R2")
 		}
 	}
 	configName := strings.TrimSpace(input.ConfigName)
@@ -551,12 +556,13 @@ func (s *StorageService) SetupCloudflareR2(ctx context.Context, input Cloudflare
 		"token_id": tokenID, "token_kind": tokenKind, "managed_by": "cloudflare",
 	}
 	mutation := storagedomain.ConfigMutation{
-		Scope: storagedomain.ScopeGlobal, Provider: ptr(storagedomain.ProviderR2), ConfigName: ptr(configName),
+		Scope: storageScopeOf(input.AppID), AppID: input.AppID, Provider: ptr(storagedomain.ProviderR2), ConfigName: ptr(configName),
 		AccessMode: ptr(accessMode), Enabled: ptr(true), ProxyDownload: ptr(proxy), BaseURL: ptr(baseURL),
 		Description: ptr(strings.TrimSpace(input.Description)), ConfigData: data,
 	}
-	if input.SetDefault {
-		mutation.IsDefault = ptr(true)
+	// 新建时明确给出是否默认；更新已有存储源时没勾选就保持原样。
+	if input.SetDefault || existing == nil {
+		mutation.IsDefault = ptr(input.SetDefault)
 	}
 	if existing != nil {
 		mutation.ID = existing.ID

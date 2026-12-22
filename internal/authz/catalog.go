@@ -23,8 +23,13 @@ const (
 	PermPlatformAppGovern    = "platform:app:govern"
 	PermPlatformAppDanger    = "platform:app:danger"
 	PermPlatformAppealReview = "platform:appeal:review"
-	PermPlatformStorageRead  = "platform:storage:read"
-	PermPlatformStorageWrite = "platform:storage:write"
+
+	PermPlatformStorageConfigRead   = "platform:storage:config:read"
+	PermPlatformStorageConfigWrite  = "platform:storage:config:write"
+	PermPlatformStorageConfigDelete = "platform:storage:config:delete"
+	PermPlatformStorageConfigProbe  = "platform:storage:config:probe"
+	PermSystemStorageFileDelete     = "system:storage:file:delete"
+	PermSystemStoragePurge          = "system:storage:purge"
 )
 
 // 系统管理权限点（原 system:admin:manage 拆分而来）。
@@ -85,8 +90,10 @@ const (
 	PermAuditLoginRead   = "audit:login:read"
 	PermAuditSessionRead = "audit:session:read"
 
-	PermStorageRead  = "storage:read"
-	PermStorageWrite = "storage:write"
+	PermStorageConfigRead   = "storage:config:read"
+	PermStorageConfigWrite  = "storage:config:write"
+	PermStorageConfigDelete = "storage:config:delete"
+	PermStorageConfigProbe  = "storage:config:probe"
 
 	PermWorkflowRead  = "workflow:read"
 	PermWorkflowWrite = "workflow:write"
@@ -252,6 +259,30 @@ func LegacyPermissionNames() map[string]string {
 // LegacyOf 细分权限点所替换的旧权限点；未拆分的权限点返回空串。
 func LegacyOf(code string) string { return catalog().legacy[code] }
 
+// LegacyChain 细分权限点往上的全部旧权限点，由近及远。再细分过一次的（平台文件与规则）有两级。
+func LegacyChain(code string) []string {
+	var chain []string
+	current := catalog().legacy[code]
+	if current == "" {
+		current = legacyParents[code]
+	}
+	// 上限只防 legacyParents 被误写成环
+	for hops := 0; current != "" && hops < 8; hops++ {
+		chain = append(chain, current)
+		current = legacyParents[current]
+	}
+	return chain
+}
+
+// LegacyParents 旧权限点 → 它自己的上一级旧权限点。
+func LegacyParents() map[string]string {
+	out := make(map[string]string, len(legacyParents))
+	for code, parent := range legacyParents {
+		out[code] = parent
+	}
+	return out
+}
+
 // LegacyChildren 旧权限点名下的全部细分权限点。
 func LegacyChildren(legacy string) []string {
 	return append([]string(nil), catalog().children[legacy]...)
@@ -312,8 +343,10 @@ func Implies(granted, requested string) bool {
 	if patternMatches(granted, requested) {
 		return true
 	}
-	if legacy := LegacyOf(requested); legacy != "" {
-		return patternMatches(granted, legacy)
+	for _, legacy := range LegacyChain(requested) {
+		if patternMatches(granted, legacy) {
+			return true
+		}
 	}
 	return false
 }

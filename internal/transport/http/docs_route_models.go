@@ -376,6 +376,24 @@ func generatedRouteModels() map[string]any {
 		routeKey("GET", "/api/admin/apps/{appkey}/signin/stats"):                                                           AdminAppSignInStatsQuery{},               // AdminAppSignInStats
 		routeKey("GET", "/api/admin/apps/{appkey}/stats/regions"):                                                          AdminRegionStatsQuery{},                  // AdminAppRegionStats
 		routeKey("GET", "/api/admin/apps/{appkey}/stats/user-trend"):                                                       AdminAppTrendQuery{},                     // AdminAppUserTrend
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/cdn/{configId}"):                                                 UpsertCDNConfigRequest{},                 // UpsertCDNConfig
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/bucket"):                                             service.CloudflareBucketInput{},          // AdminCloudflareBucketDetail
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/buckets"):                                            service.CloudflareBucketInput{},          // AdminCloudflareCreateBucket
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/connect"):                                            service.CloudflareTokenInput{},           // AdminCloudflareConnect
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/resources"):                                          service.CloudflareTokenInput{},           // AdminCloudflareResources
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/setup"):                                              service.CloudflareSetupInput{},           // AdminCloudflareSetup
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/configs"):                                                       AdminStorageConfigSaveRequest{},          // AdminCreateAppStorageConfig
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/configs/{configId}"):                                             AdminStorageConfigSaveRequest{},          // AdminUpdateAppStorageConfig
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/configs/{configId}/cors"):                                        StorageCORSRequest{},                     // AdminSetStorageCORS
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/migrations"):                                                    storage.MigrationInput{},                 // AdminCreateStorageMigration
+		routeKey("GET", "/api/admin/apps/{appkey}/storage/objects"):                                                        ListObjectsQuery{},                       // ListStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/batch/delete"):                                          StorageObjectIDsRequest{},                // BatchTrashStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/batch/purge"):                                           StorageObjectIDsRequest{},                // BatchPurgeStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/batch/restore"):                                         StorageObjectIDsRequest{},                // BatchRestoreStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/{objectId}/link"):                                       ObjectAccessLinkRequest{},                // CreateStorageObjectLink
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/rules"):                                                         CreateRuleRequest{},                      // CreateStorageRule
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/rules/{ruleId}"):                                                 UpdateRuleRequest{},                      // UpdateStorageRule
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/trash/cleanup"):                                                 CleanupTrashRequest{},                    // CleanupTrash
 		routeKey("GET", "/api/admin/apps/{appkey}/users"):                                                                  AdminUserListQuery{},                     // AdminAppUsers
 		routeKey("POST", "/api/admin/apps/{appkey}/users/bans/batch"):                                                      AdminUserBanBatchCreateRequest{},         // BatchCreateAdminAppUserBan
 		routeKey("GET", "/api/admin/apps/{appkey}/users/export"):                                                           AdminUserListQuery{},                     // ExportAdminAppUsers
@@ -626,6 +644,9 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/system/storage/image-rules"):                                                          CreateImageRuleRequest{},                 // CreateImageRule
 		routeKey("GET", "/api/admin/system/storage/objects"):                                                               ListObjectsQuery{},                       // ListStorageObjects
 		routeKey("POST", "/api/admin/system/storage/objects/batch"):                                                        BatchObjectsRequest{},                    // BatchMutateStorageObjects
+		routeKey("POST", "/api/admin/system/storage/objects/batch/delete"):                                                 StorageObjectIDsRequest{},                // BatchTrashStorageObjects
+		routeKey("POST", "/api/admin/system/storage/objects/batch/purge"):                                                  StorageObjectIDsRequest{},                // BatchPurgeStorageObjects
+		routeKey("POST", "/api/admin/system/storage/objects/batch/restore"):                                                StorageObjectIDsRequest{},                // BatchRestoreStorageObjects
 		routeKey("POST", "/api/admin/system/storage/objects/{objectId}/link"):                                              ObjectAccessLinkRequest{},                // CreateStorageObjectLink
 		routeKey("POST", "/api/admin/system/storage/rules"):                                                                CreateRuleRequest{},                      // CreateStorageRule
 		routeKey("PUT", "/api/admin/system/storage/rules/{ruleId}"):                                                        UpdateRuleRequest{},                      // UpdateStorageRule

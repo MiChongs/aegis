@@ -33,6 +33,11 @@ type BatchObjectsRequest struct {
 	Action string  `json:"action" binding:"required"`
 }
 
+// StorageObjectIDsRequest 要批量处理的对象
+type StorageObjectIDsRequest struct {
+	IDs []int64 `json:"ids" binding:"required"`
+}
+
 // ObjectAccessLinkRequest 为单个对象签发访问链接
 type ObjectAccessLinkRequest struct {
 	// Download 为 true 时代理下载会带 Content-Disposition: attachment

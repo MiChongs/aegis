@@ -8,14 +8,30 @@ import (
 	"github.com/gin-gonic/gin"
 
 	storagedomain "aegis/internal/domain/storage"
+	"aegis/internal/middleware"
 	"aegis/internal/service"
 	"aegis/pkg/response"
 )
 
-// 存储中心（平台级）：总览、存储池、运行事件、深度检测、CORS、迁移。
+// 存储中心：总览、存储池、运行事件、深度检测、CORS、迁移、Cloudflare 接入。除存储池外都有平台级与应用级两份路由，
+// 共用同一组处理函数，作用域由 storageScope 从路由取得。
 
-// AdminStorageOverview 总览：全部平台级存储的用量与健康、全部池、最近的迁移。
+// AdminStorageOverview 总览。平台级：全部平台存储源的用量与健康、全部池、最近的迁移；
+// 应用级：自有存储源、可用的平台存储、写入目标与文件汇总。
 func (h *Handler) AdminStorageOverview(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
+	if appID != nil {
+		overview, err := h.storage.AppOverview(c.Request.Context(), *appID)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+		response.Success(c, http.StatusOK, "获取成功", overview)
+		return
+	}
 	overview, err := h.storage.Overview(c.Request.Context())
 	if err != nil {
 		h.writeError(c, err)
@@ -121,7 +137,11 @@ func (h *Handler) AdminSimulateStoragePool(c *gin.Context) {
 
 // AdminStorageEvents 运行事件。?poolId= &configId= &level= &limit=
 func (h *Handler) AdminStorageEvents(c *gin.Context) {
-	query := storagedomain.EventQuery{Level: strings.TrimSpace(c.Query("level"))}
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
+	query := storagedomain.EventQuery{AppID: appID, Level: strings.TrimSpace(c.Query("level"))}
 	if v, err := strconv.ParseInt(c.Query("poolId"), 10, 64); err == nil && v > 0 {
 		query.PoolID = &v
 	}
@@ -141,7 +161,7 @@ func (h *Handler) AdminStorageEvents(c *gin.Context) {
 
 // AdminProbeStorageConfig 深度检测：连通、写入、读回校验、删除。
 func (h *Handler) AdminProbeStorageConfig(c *gin.Context) {
-	id, ok := storagePathID(c, "configId")
+	id, ok := h.storageConfigInScope(c)
 	if !ok {
 		return
 	}
@@ -155,7 +175,7 @@ func (h *Handler) AdminProbeStorageConfig(c *gin.Context) {
 
 // AdminResetStorageHealth 手动清除退避。
 func (h *Handler) AdminResetStorageHealth(c *gin.Context) {
-	id, ok := storagePathID(c, "configId")
+	id, ok := h.storageConfigInScope(c)
 	if !ok {
 		return
 	}
@@ -168,7 +188,7 @@ func (h *Handler) AdminResetStorageHealth(c *gin.Context) {
 
 // AdminStorageCORS 读存储桶的 CORS 规则。
 func (h *Handler) AdminStorageCORS(c *gin.Context) {
-	id, ok := storagePathID(c, "configId")
+	id, ok := h.storageConfigInScope(c)
 	if !ok {
 		return
 	}
@@ -187,7 +207,7 @@ type StorageCORSRequest struct {
 
 // AdminSetStorageCORS 写入允许浏览器直传的 CORS 规则。
 func (h *Handler) AdminSetStorageCORS(c *gin.Context) {
-	id, ok := storagePathID(c, "configId")
+	id, ok := h.storageConfigInScope(c)
 	if !ok {
 		return
 	}
@@ -206,11 +226,15 @@ func (h *Handler) AdminSetStorageCORS(c *gin.Context) {
 
 // AdminClearStorageRedirect 撤销读取转向。
 func (h *Handler) AdminClearStorageRedirect(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	id, ok := storagePathID(c, "configId")
 	if !ok {
 		return
 	}
-	if err := h.storage.ClearRedirect(c.Request.Context(), id); err != nil {
+	if err := h.storage.ClearRedirect(c.Request.Context(), appID, id); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -219,7 +243,11 @@ func (h *Handler) AdminClearStorageRedirect(c *gin.Context) {
 
 // AdminStorageMigrations 最近的迁移任务。
 func (h *Handler) AdminStorageMigrations(c *gin.Context) {
-	items, err := h.storage.ListMigrations(c.Request.Context())
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
+	items, err := h.storage.ListMigrations(c.Request.Context(), appID)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -229,11 +257,15 @@ func (h *Handler) AdminStorageMigrations(c *gin.Context) {
 
 // AdminStorageMigration 一个迁移任务。
 func (h *Handler) AdminStorageMigration(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	id, ok := storagePathID(c, "migrationId")
 	if !ok {
 		return
 	}
-	item, err := h.storage.GetMigration(c.Request.Context(), id)
+	item, err := h.storage.RequireMigration(c.Request.Context(), appID, id)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -243,11 +275,16 @@ func (h *Handler) AdminStorageMigration(c *gin.Context) {
 
 // AdminCreateStorageMigration 新建并启动迁移。
 func (h *Handler) AdminCreateStorageMigration(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	var req storagedomain.MigrationInput
 	if err := bind(c, &req); err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
+	req.AppID = appID
 	_, operator := adminAccount(c)
 	item, err := h.storage.CreateMigration(c.Request.Context(), req, operator)
 	if err != nil {
@@ -271,8 +308,16 @@ func (h *Handler) AdminCancelStorageMigration(c *gin.Context) {
 }
 
 func (h *Handler) controlStorageMigration(c *gin.Context, action, message string) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	id, ok := storagePathID(c, "migrationId")
 	if !ok {
+		return
+	}
+	if _, err := h.storage.RequireMigration(c.Request.Context(), appID, id); err != nil {
+		h.writeError(c, err)
 		return
 	}
 	item, err := h.storage.ControlMigration(c.Request.Context(), id, action)
@@ -292,6 +337,40 @@ func (h *Handler) AdminCollectStorageUsage(c *gin.Context) {
 	response.Success(c, http.StatusOK, "已采集用量快照", nil)
 }
 
+// storageScope 当前路由的作用域：平台级路由返回 nil，应用级路由（/apps/:appkey/storage/…）返回鉴权通过的应用。
+func (h *Handler) storageScope(c *gin.Context) (*int64, bool) {
+	if c.Param("appkey") == "" {
+		return nil, true
+	}
+	appID, ok := resolveAppID(c, h.app)
+	if !ok {
+		return nil, false
+	}
+	// 处理的必须是鉴权通过的那个应用；取不到说明这条路由没按应用作用域鉴权，拒绝执行。
+	if scoped, _ := c.Get(middleware.AdminScopeAppIDKey); scoped != appID {
+		response.Error(c, http.StatusForbidden, 40311, "没有该应用的权限")
+		return nil, false
+	}
+	return &appID, true
+}
+
+// storageConfigInScope 取路径上的 configId，并核对它归当前作用域管。
+func (h *Handler) storageConfigInScope(c *gin.Context) (int64, bool) {
+	id, ok := storagePathID(c, "configId")
+	if !ok {
+		return 0, false
+	}
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return 0, false
+	}
+	if _, err := h.storage.RequireConfig(c.Request.Context(), appID, id); err != nil {
+		h.writeError(c, err)
+		return 0, false
+	}
+	return id, true
+}
+
 func storagePathID(c *gin.Context, name string) (int64, bool) {
 	id, err := pathInt64(c, name)
 	if err != nil || id <= 0 {
@@ -307,11 +386,16 @@ func storagePathID(c *gin.Context, name string) (int64, bool) {
 
 // AdminCloudflareConnect 校验令牌并列出能访问的账户。
 func (h *Handler) AdminCloudflareConnect(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	var req service.CloudflareTokenInput
 	if err := bind(c, &req); err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
+	req.AppID = appID
 	result, err := h.storage.ConnectCloudflare(c.Request.Context(), req.Token)
 	if err != nil {
 		h.writeError(c, err)
@@ -322,11 +406,16 @@ func (h *Handler) AdminCloudflareConnect(c *gin.Context) {
 
 // AdminCloudflareResources 账户下的桶与域名。
 func (h *Handler) AdminCloudflareResources(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	var req service.CloudflareTokenInput
 	if err := bind(c, &req); err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
+	req.AppID = appID
 	result, err := h.storage.CloudflareResources(c.Request.Context(), req)
 	if err != nil {
 		h.writeError(c, err)
@@ -367,11 +456,16 @@ func (h *Handler) AdminCloudflareBucketDetail(c *gin.Context) {
 
 // AdminCloudflareSetup 一键配置 R2 存储源。
 func (h *Handler) AdminCloudflareSetup(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	var req service.CloudflareSetupInput
 	if err := bind(c, &req); err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
+	req.AppID = appID
 	result, err := h.storage.SetupCloudflareR2(c.Request.Context(), req)
 	if err != nil {
 		h.writeError(c, err)

@@ -244,12 +244,16 @@ func (r *Repository) PermanentDeleteStorageObject(ctx context.Context, id int64)
 }
 
 // ListDeletedObjects 查询回收站中的对象
-func (r *Repository) ListDeletedObjects(ctx context.Context, configID *int64, page, limit int) ([]storagedomain.StorageObject, int64, error) {
+func (r *Repository) ListDeletedObjects(ctx context.Context, configID, appID *int64, page, limit int) ([]storagedomain.StorageObject, int64, error) {
 	args := make([]any, 0, 4)
 	where := "status = 'deleted'"
 	if configID != nil {
 		args = append(args, *configID)
 		where += fmt.Sprintf(" AND config_id = $%d", len(args))
+	}
+	if appID != nil {
+		args = append(args, *appID)
+		where += fmt.Sprintf(" AND app_id = $%d", len(args))
 	}
 
 	var total int64
@@ -286,10 +290,11 @@ FROM storage_objects WHERE %s ORDER BY deleted_at DESC LIMIT $%d OFFSET $%d`, wh
 	return items, total, rows.Err()
 }
 
-// CleanupDeletedObjects 清理超过指定时间的已删除对象
-func (r *Repository) CleanupDeletedObjects(ctx context.Context, olderThan time.Duration) (int64, error) {
+// CleanupDeletedObjects 清理超过指定时间的已删除对象；appID 非空时只清该应用的。
+func (r *Repository) CleanupDeletedObjects(ctx context.Context, appID *int64, olderThan time.Duration) (int64, error) {
 	cutoff := time.Now().Add(-olderThan)
-	tag, err := r.pool.Exec(ctx, `DELETE FROM storage_objects WHERE status = 'deleted' AND deleted_at < $1`, cutoff)
+	tag, err := r.pool.Exec(ctx, `DELETE FROM storage_objects
+WHERE status = 'deleted' AND deleted_at < $1 AND ($2::BIGINT IS NULL OR app_id = $2)`, cutoff, appID)
 	if err != nil {
 		return 0, err
 	}
@@ -306,13 +311,17 @@ func (r *Repository) CreateStorageRule(ctx context.Context, input storagedomain.
 	if input.RuleData == nil {
 		ruleRaw = []byte("{}")
 	}
+	scope := input.Scope
+	if scope == "" {
+		scope = storagedomain.RuleScopePlatform
+	}
 	var rule storagedomain.StorageRule
 	var ruleDataRaw []byte
-	err := r.pool.QueryRow(ctx, `INSERT INTO storage_rules (config_id, app_id, name, rule_type, rule_data, is_active, created_at)
-VALUES ($1,$2,$3,$4,$5,TRUE,NOW())
-RETURNING id, config_id, app_id, name, rule_type, COALESCE(rule_data,'{}'::jsonb), is_active, created_at`,
-		input.ConfigID, input.AppID, input.Name, input.RuleType, ruleRaw).
-		Scan(&rule.ID, &rule.ConfigID, &rule.AppID, &rule.Name, &rule.RuleType, &ruleDataRaw, &rule.IsActive, &rule.CreatedAt)
+	err := r.pool.QueryRow(ctx, `INSERT INTO storage_rules (config_id, app_id, name, rule_type, rule_data, scope, is_active, created_at)
+VALUES ($1,$2,$3,$4,$5,$6,TRUE,NOW())
+RETURNING `+storageRuleColumns,
+		input.ConfigID, input.AppID, input.Name, input.RuleType, ruleRaw, scope).
+		Scan(&rule.ID, &rule.Scope, &rule.ConfigID, &rule.AppID, &rule.Name, &rule.RuleType, &ruleDataRaw, &rule.IsActive, &rule.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -323,24 +332,58 @@ RETURNING id, config_id, app_id, name, rule_type, COALESCE(rule_data,'{}'::jsonb
 	return &rule, nil
 }
 
+const storageRuleColumns = `id, scope, config_id, app_id, name, rule_type, COALESCE(rule_data,'{}'::jsonb), is_active, created_at`
+
+// StorageRuleFilter 规则列表的筛选。
+type StorageRuleFilter struct {
+	// Scope platform / app，空为不限。
+	Scope    string
+	ConfigID *int64
+	AppID    *int64
+	// EffectiveForApp 对该应用生效的规则：它自己的，加上作用于它或全部应用的平台规则。
+	EffectiveForApp *int64
+}
+
 // ListStorageRules 查询存储规则
-func (r *Repository) ListStorageRules(ctx context.Context, configID *int64, appID *int64) ([]storagedomain.StorageRule, error) {
-	args := make([]any, 0, 2)
-	where := "1=1"
-	if configID != nil {
-		args = append(args, *configID)
-		where += fmt.Sprintf(" AND config_id = $%d", len(args))
+func (r *Repository) ListStorageRules(ctx context.Context, filter StorageRuleFilter) ([]storagedomain.StorageRule, error) {
+	args := make([]any, 0, 4)
+	where := []string{"TRUE"}
+	add := func(format string, value any) {
+		args = append(args, value)
+		where = append(where, fmt.Sprintf(format, len(args)))
 	}
-	if appID != nil {
-		args = append(args, *appID)
-		where += fmt.Sprintf(" AND app_id = $%d", len(args))
+	if filter.Scope != "" {
+		add("scope = $%d", filter.Scope)
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id, config_id, app_id, name, rule_type, COALESCE(rule_data,'{}'::jsonb), is_active, created_at FROM storage_rules WHERE `+where+` ORDER BY id`, args...)
+	if filter.ConfigID != nil {
+		add("config_id = $%d", *filter.ConfigID)
+	}
+	if filter.AppID != nil {
+		add("app_id = $%d", *filter.AppID)
+	}
+	if filter.EffectiveForApp != nil {
+		add("(app_id = $%d OR (scope = 'platform' AND app_id IS NULL))", *filter.EffectiveForApp)
+	}
+	rows, err := r.pool.Query(ctx, `SELECT `+storageRuleColumns+` FROM storage_rules WHERE `+strings.Join(where, " AND ")+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	return scanStorageRules(rows)
+}
+
+// GetStorageRule 一条规则，不存在返回 nil。
+func (r *Repository) GetStorageRule(ctx context.Context, id int64) (*storagedomain.StorageRule, error) {
+	rows, err := r.pool.Query(ctx, `SELECT `+storageRuleColumns+` FROM storage_rules WHERE id = $1`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items, err := scanStorageRules(rows)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	return &items[0], nil
 }
 
 // UpdateStorageRule 更新存储规则
@@ -379,7 +422,7 @@ func (r *Repository) GetActiveUploadRules(ctx context.Context, configID int64, a
 		args = append(args, *appID)
 		where += fmt.Sprintf(" AND (app_id = $%d OR app_id IS NULL)", len(args))
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id, config_id, app_id, name, rule_type, COALESCE(rule_data,'{}'::jsonb), is_active, created_at FROM storage_rules WHERE `+where+` ORDER BY id`, args...)
+	rows, err := r.pool.Query(ctx, `SELECT `+storageRuleColumns+` FROM storage_rules WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -574,42 +617,48 @@ FROM storage_usage_snapshots WHERE config_id = $1 AND snapshot_at > $2 ORDER BY 
 	return items, rows.Err()
 }
 
-// GetRealtimeUsageStats 从 storage_objects 实时聚合用量（configID=0 时全局汇总）
-func (r *Repository) GetRealtimeUsageStats(ctx context.Context, configID int64) (*storagedomain.UsageStats, error) {
-	args := make([]any, 0, 1)
-	where := ""
-	if configID > 0 {
-		args = append(args, configID)
-		where = fmt.Sprintf(" WHERE config_id = $%d", len(args))
+// usageFilterWhere 用量统计的筛选条件。列名带 o. 前缀，查询里 storage_objects 的别名须是 o。
+func usageFilterWhere(filter storagedomain.UsageFilter, args *[]any) string {
+	where := "TRUE"
+	if filter.ConfigID != nil {
+		*args = append(*args, *filter.ConfigID)
+		where += fmt.Sprintf(" AND o.config_id = $%d", len(*args))
 	}
-	query := `SELECT
-		COUNT(*) AS total_files,
-		COALESCE(SUM(size), 0) AS total_size,
-		COUNT(*) FILTER (WHERE status = 'active') AS active_files,
-		COUNT(*) FILTER (WHERE status = 'deleted') AS deleted_files
-	FROM storage_objects` + where
+	if filter.AppID != nil {
+		*args = append(*args, *filter.AppID)
+		where += fmt.Sprintf(" AND o.app_id = $%d", len(*args))
+	}
+	return where
+}
+
+// GetRealtimeUsageStats 从 storage_objects 实时聚合用量
+func (r *Repository) GetRealtimeUsageStats(ctx context.Context, filter storagedomain.UsageFilter) (*storagedomain.UsageStats, error) {
+	args := make([]any, 0, 2)
 	var stats storagedomain.UsageStats
-	stats.ConfigID = configID
-	if err := r.pool.QueryRow(ctx, query, args...).Scan(&stats.TotalFiles, &stats.TotalSize, &stats.ActiveFiles, &stats.DeletedFiles); err != nil {
+	if filter.ConfigID != nil {
+		stats.ConfigID = *filter.ConfigID
+	}
+	if err := r.pool.QueryRow(ctx, `SELECT
+		COUNT(*), COALESCE(SUM(o.size), 0),
+		COUNT(*) FILTER (WHERE o.status = 'active'),
+		COUNT(*) FILTER (WHERE o.status = 'deleted')
+	FROM storage_objects o WHERE `+usageFilterWhere(filter, &args), args...).
+		Scan(&stats.TotalFiles, &stats.TotalSize, &stats.ActiveFiles, &stats.DeletedFiles); err != nil {
 		return nil, err
 	}
 	return &stats, nil
 }
 
 // GetObjectTypeStats 按文件类型统计对象数量和大小
-func (r *Repository) GetObjectTypeStats(ctx context.Context, configID *int64) ([]storagedomain.TypeStat, error) {
-	args := make([]any, 0, 1)
-	where := "status = 'active'"
-	if configID != nil {
-		args = append(args, *configID)
-		where += fmt.Sprintf(" AND config_id = $%d", len(args))
-	}
-	rows, err := r.pool.Query(ctx, `SELECT content_type, COUNT(*), COALESCE(SUM(size),0) FROM storage_objects WHERE `+where+` GROUP BY content_type ORDER BY COUNT(*) DESC LIMIT 50`, args...)
+func (r *Repository) GetObjectTypeStats(ctx context.Context, filter storagedomain.UsageFilter) ([]storagedomain.TypeStat, error) {
+	args := make([]any, 0, 2)
+	rows, err := r.pool.Query(ctx, `SELECT o.content_type, COUNT(*), COALESCE(SUM(o.size),0) FROM storage_objects o
+WHERE o.status = 'active' AND `+usageFilterWhere(filter, &args)+` GROUP BY o.content_type ORDER BY COUNT(*) DESC LIMIT 50`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []storagedomain.TypeStat
+	items := []storagedomain.TypeStat{}
 	for rows.Next() {
 		var t storagedomain.TypeStat
 		if err := rows.Scan(&t.ContentType, &t.Count, &t.Size); err != nil {
@@ -618,6 +667,74 @@ func (r *Repository) GetObjectTypeStats(ctx context.Context, configID *int64) ([
 		items = append(items, t)
 	}
 	return items, rows.Err()
+}
+
+// GetDailyUploadStats 最近 days 天每天新增的文件，没有上传的日子补 0。
+func (r *Repository) GetDailyUploadStats(ctx context.Context, filter storagedomain.UsageFilter, days int) ([]storagedomain.DailyUploadStat, error) {
+	args := []any{days}
+	rows, err := r.pool.Query(ctx, `SELECT to_char(d.day, 'YYYY-MM-DD'), COALESCE(u.files, 0), COALESCE(u.bytes, 0)
+FROM generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, INTERVAL '1 day') AS d(day)
+LEFT JOIN (
+	SELECT o.created_at::date AS day, COUNT(*) AS files, SUM(o.size) AS bytes FROM storage_objects o
+	WHERE o.created_at >= CURRENT_DATE - ($1::int - 1) AND `+usageFilterWhere(filter, &args)+`
+	GROUP BY 1
+) u ON u.day = d.day::date
+ORDER BY d.day`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]storagedomain.DailyUploadStat, 0, days)
+	for rows.Next() {
+		var item storagedomain.DailyUploadStat
+		if err := rows.Scan(&item.Date, &item.Count, &item.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// GetUsageByConfig 按存储源的占用分布。
+func (r *Repository) GetUsageByConfig(ctx context.Context, filter storagedomain.UsageFilter) ([]storagedomain.UsageShare, error) {
+	args := make([]any, 0, 2)
+	return r.usageShares(ctx, `SELECT o.config_id, COALESCE(MAX(c.config_name), ''), COUNT(*), COALESCE(SUM(o.size), 0)::bigint
+FROM storage_objects o LEFT JOIN storage_configs c ON c.id = o.config_id
+WHERE `+usageFilterWhere(filter, &args)+` GROUP BY o.config_id ORDER BY 4 DESC LIMIT 50`, args)
+}
+
+// GetUsageByApp 按应用的占用分布。
+func (r *Repository) GetUsageByApp(ctx context.Context, filter storagedomain.UsageFilter) ([]storagedomain.UsageShare, error) {
+	args := make([]any, 0, 2)
+	return r.usageShares(ctx, `SELECT COALESCE(o.app_id, 0), COALESCE(MAX(a.name), ''), COUNT(*), COALESCE(SUM(o.size), 0)::bigint
+FROM storage_objects o LEFT JOIN apps a ON a.id = o.app_id
+WHERE `+usageFilterWhere(filter, &args)+` GROUP BY COALESCE(o.app_id, 0) ORDER BY 4 DESC LIMIT 50`, args)
+}
+
+func (r *Repository) usageShares(ctx context.Context, sql string, args []any) ([]storagedomain.UsageShare, error) {
+	rows, err := r.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []storagedomain.UsageShare{}
+	for rows.Next() {
+		var item storagedomain.UsageShare
+		if err := rows.Scan(&item.ID, &item.Name, &item.Count, &item.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// StorageKeySharedWithOtherApp 同一个存储源的同一个键是否还被别的应用（或平台）引用。
+// 应用级彻底删除前核对：引用仍在时只移除本应用的索引，不删实际文件。
+func (r *Repository) StorageKeySharedWithOtherApp(ctx context.Context, configID, appID int64, objectKey string) (bool, error) {
+	var shared bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM storage_objects
+WHERE config_id = $1 AND object_key = $2 AND app_id IS DISTINCT FROM $3)`, configID, objectKey, appID).Scan(&shared)
+	return shared, err
 }
 
 // ════════════════════════════════════════════════════════════
@@ -780,11 +897,11 @@ func scanStorageRules(rows interface {
 	Scan(dest ...any) error
 	Err() error
 }) ([]storagedomain.StorageRule, error) {
-	var items []storagedomain.StorageRule
+	items := []storagedomain.StorageRule{}
 	for rows.Next() {
 		var rule storagedomain.StorageRule
 		var ruleDataRaw []byte
-		if err := rows.Scan(&rule.ID, &rule.ConfigID, &rule.AppID, &rule.Name, &rule.RuleType, &ruleDataRaw, &rule.IsActive, &rule.CreatedAt); err != nil {
+		if err := rows.Scan(&rule.ID, &rule.Scope, &rule.ConfigID, &rule.AppID, &rule.Name, &rule.RuleType, &ruleDataRaw, &rule.IsActive, &rule.CreatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(ruleDataRaw, &rule.RuleData)

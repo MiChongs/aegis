@@ -216,7 +216,7 @@ func (s *StorageService) CollectUsageSnapshots(ctx context.Context) error {
 		return err
 	}
 	for _, cfg := range configs {
-		stats, err := s.pg.GetRealtimeUsageStats(ctx, cfg.ID)
+		stats, err := s.pg.GetRealtimeUsageStats(ctx, storagedomain.UsageFilter{ConfigID: &cfg.ID})
 		if err != nil || stats == nil {
 			continue
 		}
@@ -248,7 +248,7 @@ func (s *StorageService) Overview(ctx context.Context) (*storagedomain.Overview,
 	if err != nil {
 		return nil, err
 	}
-	migrations, err := s.pg.ListStorageMigrations(ctx, 20)
+	migrations, err := s.pg.ListStorageMigrations(ctx, nil, 20)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,18 @@ func (s *StorageService) Overview(ctx context.Context) (*storagedomain.Overview,
 			}
 		}
 	}
-	overview := &storagedomain.Overview{Configs: []storagedomain.ConfigOverview{}, Pools: pools, Migrations: migrations, GeneratedAt: time.Now()}
+	overview := &storagedomain.Overview{Pools: pools, Migrations: migrations, GeneratedAt: time.Now()}
+	overview.Configs, overview.Totals = s.configOverviews(configs, capacity, poolIDs)
+	if target, err := s.DescribeWriteTarget(ctx, 0, ""); err == nil {
+		overview.WriteTarget = target
+	}
+	return overview, nil
+}
+
+// configOverviews 一组存储配置的用量、健康、能力与汇总。
+func (s *StorageService) configOverviews(configs []storagedomain.Config, capacity map[int64]int64, poolIDs map[int64][]int64) ([]storagedomain.ConfigOverview, storagedomain.Totals) {
+	items := make([]storagedomain.ConfigOverview, 0, len(configs))
+	var totals storagedomain.Totals
 	for _, cfg := range configs {
 		usage, _ := s.pools.Usage(cfg.ID)
 		health := s.pools.Health(cfg.ID)
@@ -280,23 +291,20 @@ func (s *StorageService) Overview(ctx context.Context) (*storagedomain.Overview,
 		if item.PoolIDs == nil {
 			item.PoolIDs = []int64{}
 		}
-		overview.Configs = append(overview.Configs, item)
-		overview.Totals.Configs++
-		overview.Totals.UsedBytes += usage.UsedBytes
-		overview.Totals.Objects += usage.Objects
-		overview.Totals.CapacityBytes += capacity[cfg.ID]
+		items = append(items, item)
+		totals.Configs++
+		totals.UsedBytes += usage.UsedBytes
+		totals.Objects += usage.Objects
+		totals.CapacityBytes += capacity[cfg.ID]
 		switch state {
 		case storagedomain.MemberStateBackoff, storagedomain.MemberStateDegraded, storagedomain.MemberStateFull:
-			overview.Totals.Unhealthy++
+			totals.Unhealthy++
 		case storagedomain.MemberStateDisabled:
 		default:
-			overview.Totals.Healthy++
+			totals.Healthy++
 		}
 	}
-	if target, err := s.DescribeWriteTarget(ctx, 0, ""); err == nil {
-		overview.WriteTarget = target
-	}
-	return overview, nil
+	return items, totals
 }
 
 // capabilities 提供商能做什么。

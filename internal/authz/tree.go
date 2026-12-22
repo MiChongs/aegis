@@ -75,6 +75,10 @@ const (
 	pSystem   = "/api/admin/system"
 	pPlatform = "/api/admin/platform"
 	pAdmin    = "/api/admin"
+
+	pAppStorage      = pApp + "/storage"
+	pPlatformStorage = pPlatform + "/storage"
+	pSystemStorage   = pSystem + "/storage"
 )
 
 var (
@@ -136,6 +140,15 @@ const (
 	LegacyVersionWrite      = "version:write"
 	LegacySettingsRead      = "system:settings:read"
 	LegacySettingsWrite     = "system:settings:write"
+
+	// 存储：应用级、平台级存储源，以及平台文件 / 规则 / 分发，各自再细分之前的权限点。
+	LegacyStorageRead          = "storage:read"
+	LegacyStorageWrite         = "storage:write"
+	LegacyPlatformStorageRead  = "platform:storage:read"
+	LegacyPlatformStorageWrite = "platform:storage:write"
+	LegacySystemStorageRead    = "system:storage:read"
+	LegacySystemStorageWrite   = "system:storage:write"
+	LegacySystemStorageDelete  = "system:storage:delete"
 )
 
 // LegacyPermissions 旧权限点的中文名，用于在角色编辑器里展示历史策略。
@@ -149,6 +162,22 @@ var legacyPermissionNames = map[string]string{
 	LegacyVersionWrite:      "版本管理（旧版合并权限）",
 	LegacySettingsRead:      "系统设置查看（旧版，无对应接口）",
 	LegacySettingsWrite:     "系统设置修改（旧版，无对应接口）",
+
+	LegacyStorageRead:          "应用存储查看（旧版合并权限）",
+	LegacyStorageWrite:         "应用存储管理（旧版合并权限）",
+	LegacyPlatformStorageRead:  "平台存储查看（旧版合并权限）",
+	LegacyPlatformStorageWrite: "平台存储管理（旧版合并权限）",
+	LegacySystemStorageRead:    "平台文件与规则查看（旧版合并权限）",
+	LegacySystemStorageWrite:   "平台文件与规则编辑（旧版合并权限）",
+	LegacySystemStorageDelete:  "平台文件与规则删除（旧版合并权限）",
+}
+
+// legacyParents 旧权限点自己的上一级：先从大桶里拆出来、后来又再细分的那几个。
+// 持有大桶（system:admin:manage）的授权沿这条链继续覆盖最细的权限点。
+var legacyParents = map[string]string{
+	LegacySystemStorageRead:   LegacySystemAdminManage,
+	LegacySystemStorageWrite:  LegacySystemAdminManage,
+	LegacySystemStorageDelete: LegacySystemAdminManage,
 }
 
 // 应用模块的标准三件套：查看 / 编辑 / 删除。
@@ -335,14 +364,58 @@ func permissionTree() []PermissionNode {
 				)),
 				act(PermPaymentWrite, "编辑", PermPaymentWrite, routes(under(mAny, "/api/admin/app/payment-config"))),
 			),
-			menu("service.storage", "存储配置与云存储", "cloud", ScopeAppOnly,
-				act(PermStorageRead, "查看", PermStorageRead, routes(
+			menu("service.storage", "应用存储", "hard-drive", ScopeAppOnly,
+				act(PermStorageConfigRead, "查看存储源", LegacyStorageRead, routes(
 					rt(mAny, "/api/admin/app/storage-config/list"), rt(mAny, "/api/admin/app/storage-config/detail"),
-					under(mRead, pApp+"/cloud-storage"),
+					rt(mRead, pAppStorage+"/overview"), rt(mRead, pAppStorage+"/events"), under(mRead, pAppStorage+"/configs"),
+				), desc("存储源、写入目标、运行状态与事件")),
+				act(PermStorageConfigWrite, "新建与编辑存储源", LegacyStorageWrite, routes(
+					rt(mAny, "/api/admin/app/storage-config/create"), rt(mAny, "/api/admin/app/storage-config/update"),
+					rt(mPost, pAppStorage+"/configs"), rt(mPut, pAppStorage+"/configs/:configId"),
+					rt(mPut, pAppStorage+"/configs/:configId/cors"), rt(mDelete, pAppStorage+"/configs/:configId/redirect"),
+					under(mPost, pAppStorage+"/cloudflare"),
+				), desc("含凭据、CORS、读取转向与 Cloudflare 接入")),
+				act(PermStorageConfigDelete, "删除存储源", LegacyStorageWrite, routes(
+					rt(mAny, "/api/admin/app/storage-config/delete"), rt(mDelete, pAppStorage+"/configs/:configId"),
+				), danger()),
+				act(PermStorageConfigProbe, "检测与恢复写入", LegacyStorageWrite, routes(
+					rt(mAny, "/api/admin/app/storage-config/test"),
+					rt(mPost, pAppStorage+"/configs/:configId/test"),
+					rt(mPost, pAppStorage+"/configs/:configId/probe"), rt(mPost, pAppStorage+"/configs/:configId/reset-health"),
 				)),
-				act(PermStorageWrite, "编辑", PermStorageWrite, routes(
-					under(mAny, "/api/admin/app/storage-config"), under(mAny, pApp+"/cloud-storage"),
+				act("storage:migration:read", "查看迁移", LegacyStorageRead, routes(under(mRead, pAppStorage+"/migrations"))),
+				act("storage:migration:write", "新建与控制迁移", LegacyStorageWrite, routes(under(mWrite, pAppStorage+"/migrations")), danger()),
+				act("storage:usage:read", "查看用量", LegacyStorageRead, routes(under(mRead, pAppStorage+"/usage"))),
+			),
+			menu("service.storage_file", "应用文件", "folder-open", ScopeAppOnly,
+				act("storage:file:read", "查看文件", LegacyStorageWrite, routes(under(mRead, pAppStorage+"/objects")),
+					desc("含用户上传的内容，不随「应用存储查看」一并授予")),
+				act("storage:file:download", "预览与下载", LegacyStorageWrite, routes(rt(mPost, pAppStorage+"/objects/:objectId/link"))),
+				act("storage:file:restore", "从回收站恢复", LegacyStorageWrite, routes(
+					rt(mPost, pAppStorage+"/objects/:objectId/restore"), rt(mPost, pAppStorage+"/objects/batch/restore"),
 				)),
+				act("storage:file:delete", "移入回收站", LegacyStorageWrite, routes(
+					rt(mDelete, pAppStorage+"/objects/:objectId"), rt(mPost, pAppStorage+"/objects/batch/delete"),
+				)),
+				act("storage:file:purge", "彻底删除与清空回收站", "storage:file:purge", routes(
+					rt(mDelete, pAppStorage+"/objects/:objectId/permanent"), rt(mPost, pAppStorage+"/objects/batch/purge"),
+					rt(mPost, pAppStorage+"/trash/cleanup"),
+				), danger()),
+			),
+			menu("service.storage_policy", "应用上传规则与分发", "shield", ScopeAppOnly,
+				act("storage:rule:read", "查看上传规则", LegacyStorageRead, routes(under(mRead, pAppStorage+"/rules"))),
+				act("storage:rule:write", "新建与编辑上传规则", LegacyStorageWrite, routes(
+					rt(mPost, pAppStorage+"/rules"), rt(mPut, pAppStorage+"/rules/:ruleId"),
+				)),
+				act("storage:rule:delete", "删除上传规则", LegacyStorageWrite, routes(under(mDelete, pAppStorage+"/rules"))),
+				act("storage:cdn:read", "查看 CDN 与防盗链", LegacyStorageRead, routes(under(mRead, pAppStorage+"/cdn"))),
+				act("storage:cdn:write", "编辑 CDN 与防盗链", LegacyStorageWrite, routes(under(mPut, pAppStorage+"/cdn"))),
+				act("storage:cdn:delete", "删除 CDN 与防盗链", LegacyStorageWrite, routes(under(mDelete, pAppStorage+"/cdn"))),
+			),
+			menu("service.cloud_storage", "用户云存储", "cloud", ScopeAppOnly,
+				act("storage:cloud:read", "查看", LegacyStorageRead, routes(under(mRead, pApp+"/cloud-storage"))),
+				act("storage:cloud:purge", "清理过期回收站", LegacyStorageWrite, routes(rt(mPost, pApp+"/cloud-storage/purge-expired")), danger()),
+				act("storage:cloud:write", "编辑", LegacyStorageWrite, routes(under(mWrite, pApp+"/cloud-storage"))),
 			),
 			menu("app.listen", "一起听", "headphones", ScopeAppOnly,
 				act("app:listen:read", "查看", LegacyAppRead, routes(under(mRead, pApp+"/listen-together"))),
@@ -708,13 +781,63 @@ func permissionTree() []PermissionNode {
 				), desc("受理、对话、要求补充材料与裁决")),
 			),
 			menu("platform.storage", "平台存储", "hard-drive", ScopePlatform,
-				act(PermPlatformStorageRead, "查看", PermPlatformStorageRead, routes(
+				act(PermPlatformStorageConfigRead, "查看存储源", LegacyPlatformStorageRead, routes(
 					rt(mAny, pPlatform+"/storage-config/list"), rt(mAny, pPlatform+"/storage-config/detail"),
-					under(mRead, pPlatform+"/storage"),
+					rt(mRead, pPlatformStorage+"/overview"), rt(mRead, pPlatformStorage+"/events"),
+					under(mRead, pPlatformStorage+"/configs"),
+				), desc("平台级存储源、写入目标、运行状态与事件")),
+				act(PermPlatformStorageConfigWrite, "新建与编辑存储源", LegacyPlatformStorageWrite, routes(
+					rt(mAny, pPlatform+"/storage-config/create"), rt(mAny, pPlatform+"/storage-config/update"),
+					rt(mPut, pPlatformStorage+"/configs/:configId/cors"), rt(mDelete, pPlatformStorage+"/configs/:configId/redirect"),
+					under(mPost, pPlatformStorage+"/cloudflare"),
+				), desc("含凭据、CORS、读取转向与 Cloudflare 接入")),
+				act(PermPlatformStorageConfigDelete, "删除存储源", LegacyPlatformStorageWrite, routes(
+					rt(mAny, pPlatform+"/storage-config/delete"),
+				), danger()),
+				act(PermPlatformStorageConfigProbe, "检测与恢复写入", LegacyPlatformStorageWrite, routes(
+					rt(mAny, pPlatform+"/storage-config/test"),
+					rt(mPost, pPlatformStorage+"/configs/:configId/probe"), rt(mPost, pPlatformStorage+"/configs/:configId/reset-health"),
+					rt(mPost, pPlatformStorage+"/usage/collect"),
 				)),
-				act(PermPlatformStorageWrite, "编辑", PermPlatformStorageWrite, routes(
-					under(mAny, pPlatform+"/storage-config"), under(mAny, pPlatform+"/storage"),
+				act("platform:storage:pool:read", "查看存储池", LegacyPlatformStorageRead, routes(under(mRead, pPlatformStorage+"/pools"))),
+				act("platform:storage:pool:write", "新建、编辑与模拟存储池", LegacyPlatformStorageWrite, routes(
+					under(mPost, pPlatformStorage+"/pools"), under(mPut, pPlatformStorage+"/pools"),
 				)),
+				act("platform:storage:pool:delete", "删除存储池", LegacyPlatformStorageWrite, routes(under(mDelete, pPlatformStorage+"/pools")), danger()),
+				act("platform:storage:migration:read", "查看迁移", LegacyPlatformStorageRead, routes(under(mRead, pPlatformStorage+"/migrations"))),
+				act("platform:storage:migration:write", "新建与控制迁移", LegacyPlatformStorageWrite, routes(under(mWrite, pPlatformStorage+"/migrations")), danger()),
+				act("system:storage:usage:read", "查看用量", LegacySystemStorageRead, routes(under(mRead, pSystemStorage+"/usage"))),
+			),
+			menu("platform.storage_file", "平台文件", "folder-open", ScopePlatform,
+				act("system:storage:file:read", "查看文件", LegacySystemStorageRead, routes(
+					under(mRead, pSystemStorage+"/objects"), rt(mRead, pSystemStorage+"/trash"),
+				), desc("全部应用的文件")),
+				act("system:storage:file:download", "预览与下载", LegacySystemStorageWrite, routes(rt(mPost, pSystemStorage+"/objects/:objectId/link"))),
+				act("system:storage:file:restore", "从回收站恢复", LegacySystemStorageWrite, routes(
+					rt(mPost, pSystemStorage+"/objects/:objectId/restore"), rt(mPost, pSystemStorage+"/objects/batch/restore"),
+					rt(mPost, pSystemStorage+"/objects/batch"),
+				)),
+				act("system:storage:file:delete", "移入回收站", LegacySystemStorageDelete, routes(
+					rt(mDelete, pSystemStorage+"/objects/:objectId"), rt(mPost, pSystemStorage+"/objects/batch/delete"),
+				)),
+				act("system:storage:purge", "彻底删除与清空回收站", sys, routes(
+					rt(mDelete, pSystemStorage+"/objects/:objectId/permanent"), rt(mPost, pSystemStorage+"/objects/batch/purge"),
+					rt(mPost, pSystemStorage+"/trash/cleanup"),
+				), danger()),
+			),
+			menu("platform.storage_policy", "平台上传规则与分发", "shield", ScopePlatform,
+				act("system:storage:rule:read", "查看上传规则", LegacySystemStorageRead, routes(
+					under(mRead, pSystemStorage+"/rules"), under(mRead, pSystemStorage+"/image-rules"),
+				)),
+				act("system:storage:rule:write", "新建与编辑上传规则", LegacySystemStorageWrite, routes(
+					under(mPost, pSystemStorage+"/rules"), under(mPut, pSystemStorage+"/rules"), under(mPost, pSystemStorage+"/image-rules"),
+				)),
+				act("system:storage:rule:delete", "删除上传规则", LegacySystemStorageDelete, routes(
+					under(mDelete, pSystemStorage+"/rules"), under(mDelete, pSystemStorage+"/image-rules"),
+				)),
+				act("system:storage:cdn:read", "查看 CDN 与防盗链", LegacySystemStorageRead, routes(under(mRead, pSystemStorage+"/cdn"))),
+				act("system:storage:cdn:write", "编辑 CDN 与防盗链", LegacySystemStorageWrite, routes(under(mPut, pSystemStorage+"/cdn"))),
+				act("system:storage:cdn:delete", "删除 CDN 与防盗链", LegacySystemStorageDelete, routes(under(mDelete, pSystemStorage+"/cdn"))),
 			),
 		),
 
@@ -887,14 +1010,6 @@ func permissionTree() []PermissionNode {
 		),
 
 		dir("ops", "平台运维", "server-cog", ScopePlatform,
-			menu("ops.storage_center", "存储中心", "database", ScopePlatform,
-				act("system:storage:purge", "彻底删除与清空回收站", sys, routes(
-					rt(mDelete, pSystem+"/storage/objects/:objectId/permanent"), rt(mPost, pSystem+"/storage/trash/cleanup"),
-				), danger()),
-				act("system:storage:read", "查看", sys, routes(under(mRead, pSystem+"/storage"))),
-				act("system:storage:delete", "删除", sys, routes(under(mDelete, pSystem+"/storage"))),
-				act("system:storage:write", "编辑", sys, routes(under(mWrite, pSystem+"/storage"))),
-			),
 			menu("ops.egress", "出海网关", "waves", ScopePlatform,
 				act("system:egress:read", "查看", sys, routes(
 					under(mRead, pSystem+"/egress"), rt(mPost, pSystem+"/egress/explain"),

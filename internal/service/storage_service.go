@@ -207,6 +207,9 @@ func (s *StorageService) Save(ctx context.Context, mutation storagedomain.Config
 	if err != nil {
 		return nil, err
 	}
+	if mutation.ID > 0 && current == nil {
+		return nil, apperrors.New(40480, http.StatusNotFound, "存储配置不存在")
+	}
 	item := storagedomain.Config{
 		ID:            mutation.ID,
 		Scope:         scope,
