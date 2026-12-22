@@ -6,12 +6,20 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"aegis/pkg/egress"
 )
 
-const storageOutboundTimeout = 60 * time.Second
+// storageResponseHeaderTimeout 请求发完后等响应头的上限。
+//
+// 上传时对方要收完整个文件、写入后端才答复（OpenList 还要再转存到网盘），等几分钟是正常的；
+// 普通接口调用的时限由 storageResilienceOptions 按操作给，比这里短得多。
+const storageResponseHeaderTimeout = 30 * time.Minute
+
+// sharedStorageTransport 没有自己的 HTTP 客户端的 SDK 共用一个 transport，连接可以复用。
+var sharedStorageTransport = sync.OnceValue(newStorageOutboundTransport)
 
 func validateStorageEndpoint(raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
@@ -40,7 +48,7 @@ func newStorageOutboundTransport() http.RoundTripper {
 		Name:                  "storage.outbound",
 		DialTimeout:           10 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 15 * time.Second,
+		ResponseHeaderTimeout: storageResponseHeaderTimeout,
 		BlockPrivateTargets:   true,
 	})
 }

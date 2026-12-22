@@ -56,6 +56,10 @@ type StorageService struct {
 	cloudflareBaseURL string
 	cloudflareHTTP    *http.Client
 
+	// credentials 网盘登录凭据的缓存与续期写回；drives 常驻，保留接口限速与账号信息缓存
+	credentials *storageCredentials
+	drives      map[string]storageProvider
+
 	stopOnce sync.Once
 	stop     chan struct{}
 
@@ -91,9 +95,17 @@ func NewStorageService(log *zap.Logger, pg *pgrepo.Repository, redis *redislib.C
 		r2:        newR2Provider(),
 		stop:      make(chan struct{}),
 		httpClient: &http.Client{
-			Timeout:   storageOutboundTimeout,
+			// 不设总时限：安装包的上传下载可能要几十分钟，时限由每次调用的上下文给。
 			Transport: newStorageOutboundTransport(),
 		},
+	}
+	service.credentials = newStorageCredentials(log, pg, redis, keyPrefix)
+	service.credentials.invalidate = service.invalidateResolvedCache
+	service.drives = map[string]storageProvider{
+		storagedomain.ProviderOpenList: newOpenListProvider(service.httpClient, service.credentials),
+		storagedomain.ProviderYun139:   newDriveProvider(newYun139Driver(service.httpClient, service.credentials), service.httpClient, redis, keyPrefix),
+		storagedomain.ProviderPan123:   newDriveProvider(newPan123Driver(service.httpClient, service.credentials), service.httpClient, redis, keyPrefix),
+		storagedomain.ProviderAlipan:   newDriveProvider(newAlipanDriver(service.httpClient, service.credentials), service.httpClient, redis, keyPrefix),
 	}
 	service.migrations = newStorageMigrationRunner(service)
 	return service
@@ -184,6 +196,13 @@ func (s *StorageService) Save(ctx context.Context, mutation storagedomain.Config
 		}
 	}
 
+	if mutation.ID > 0 {
+		// 与网盘凭据的续期互斥，免得把刚换新的凭据改回旧值。
+		lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		unlock := s.credentials.lockConfig(lockCtx, mutation.ID)
+		defer cancel()
+		defer unlock()
+	}
 	current, err := s.pg.GetStorageConfigByScopeID(ctx, scope, mutation.AppID, mutation.ID)
 	if err != nil {
 		return nil, err
@@ -251,8 +270,8 @@ func (s *StorageService) Save(ctx context.Context, mutation storagedomain.Config
 	if !isSupportedAccessMode(item.AccessMode) {
 		return nil, apperrors.New(40082, http.StatusBadRequest, "存储访问模式无效")
 	}
-	if item.ProxyDownload == false && item.AccessMode == storagedomain.AccessPrivate {
-		item.ProxyDownload = true
+	if err := applyDownloadMode(&item, mutation, current == nil); err != nil {
+		return nil, err
 	}
 	if item.ConfigData == nil {
 		item.ConfigData = map[string]any{}
@@ -263,7 +282,7 @@ func (s *StorageService) Save(ctx context.Context, mutation storagedomain.Config
 	if item.Provider == storagedomain.ProviderR2 && item.AccessMode == storagedomain.AccessPublic &&
 		!item.ProxyDownload && strings.TrimSpace(item.BaseURL) == "" {
 		return nil, apperrors.New(42284, http.StatusUnprocessableEntity,
-			"R2 的 S3 端点不对外公开：公开直链需要填写公开访问域名（自定义域名或 r2.dev 子域），否则请开启代理下载")
+			"R2 的 S3 端点不对外公开：公开地址需要填写公开访问域名（自定义域名或 r2.dev 子域），否则请选择直链跳转或代理转发")
 	}
 	saved, err := s.pg.UpsertStorageConfig(ctx, item)
 	if err != nil {
@@ -271,6 +290,29 @@ func (s *StorageService) Save(ctx context.Context, mutation storagedomain.Config
 	}
 	s.invalidateResolvedCache(ctx, saved)
 	return saved, nil
+}
+
+// applyDownloadMode 定下载方式。mutation.DownloadMode 优先；只给了 ProxyDownload 时，
+// true 保留已有的直链跳转，false 表示公开地址；新建且都没给时用提供商的默认方式。
+func applyDownloadMode(item *storagedomain.Config, mutation storagedomain.ConfigMutation, creating bool) error {
+	meta, _ := storagedomain.ProviderByName(item.Provider)
+	switch {
+	case mutation.DownloadMode != nil:
+		if !item.SetDownloadMode(strings.TrimSpace(*mutation.DownloadMode)) {
+			return apperrors.New(42301, http.StatusUnprocessableEntity, "下载方式无效：可选代理转发、直链跳转；公开地址只用于公开访问的存储")
+		}
+	case creating && mutation.ProxyDownload == nil && meta.DefaultDownloadMode != "":
+		item.SetDownloadMode(meta.DefaultDownloadMode)
+	default:
+		item.NormalizeDownload()
+	}
+	if item.DownloadMode == storagedomain.DownloadRedirect && !meta.Capabilities.DirectLink {
+		return apperrors.New(42300, http.StatusUnprocessableEntity, meta.Name+"不支持直链跳转，请选择代理转发")
+	}
+	if item.DownloadMode == storagedomain.DownloadPublic && meta.NoPublicURL {
+		return apperrors.New(42300, http.StatusUnprocessableEntity, meta.Name+"没有公开文件地址，请选择直链跳转或代理转发")
+	}
+	return nil
 }
 
 func (s *StorageService) Delete(ctx context.Context, scope string, appID *int64, id int64) error {
@@ -423,6 +465,7 @@ func (s *StorageService) uploadWithConfig(ctx context.Context, appID int64, cfg 
 
 	started := time.Now()
 	item, err := provider.Upload(ctx, cfg, input)
+	s.forgetDirectLink(ctx, cfg.ID, input.ObjectKey)
 	if err != nil {
 		s.log.Warn("storage upload failed", zap.Int64("appid", appID), zap.Int64("config_id", cfg.ID), zap.String("provider", cfg.Provider), zap.Error(err))
 		s.recordBackendFailure(ctx, cfg, err)
@@ -604,56 +647,64 @@ func StorageProxyPath(token string) string {
 
 // OpenProxyObject 解析代理令牌并打开对象（不做防盗链判定，内部调用用）。
 func (s *StorageService) OpenProxyObject(ctx context.Context, ticketID string) (*storagedomain.ProxyTicket, *storagedomain.Config, *storagedomain.ObjectReader, error) {
-	return s.openProxyObject(ctx, ticketID, nil)
+	ticket, cfg, err := s.resolveProxyTicket(ctx, ticketID, nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	reader, servedBy, err := s.openProxyTicket(ctx, cfg, ticket)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return ticket, servedBy, reader, nil
 }
 
-// OpenProxyObjectFor 代理下载入口：先按 CDN 设置里的 IP / Referer 名单判定，再打开对象。
-func (s *StorageService) OpenProxyObjectFor(ctx context.Context, ticketID string, request ProxyRequest) (*storagedomain.ProxyTicket, *storagedomain.Config, *storagedomain.ObjectReader, error) {
-	return s.openProxyObject(ctx, ticketID, &request)
-}
-
-func (s *StorageService) openProxyObject(ctx context.Context, ticketID string, request *ProxyRequest) (*storagedomain.ProxyTicket, *storagedomain.Config, *storagedomain.ObjectReader, error) {
+// resolveProxyTicket 解出代理地址指向的对象与存储配置；request 非空时执行防盗链判定。
+func (s *StorageService) resolveProxyTicket(ctx context.Context, ticketID string, request *ProxyRequest) (*storagedomain.ProxyTicket, *storagedomain.Config, error) {
 	var ticket *storagedomain.ProxyTicket
 	if isStorageLinkToken(ticketID) {
 		decoded, ok := s.links.Decode(ticketID, time.Now())
 		if !ok {
-			return nil, nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
+			return nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
 		}
 		ticket = decoded
 	} else {
 		legacy, err := s.readProxyTicket(ctx, ticketID)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		ticket = legacy
 	}
 	if err := validateStorageObjectKey(ticket.ObjectKey); err != nil {
-		return nil, nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
+		return nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
 	}
 	cfg, err := s.pg.GetStorageConfigByID(ctx, ticket.ConfigID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	if cfg == nil {
-		return nil, nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
+		return nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
 	}
 	if request != nil {
 		if err := checkProxyAccess(s.cdnConfig(ctx, cfg.ID), *request); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 	}
+	return ticket, cfg, nil
+}
+
+func (s *StorageService) openProxyTicket(ctx context.Context, cfg *storagedomain.Config, ticket *storagedomain.ProxyTicket) (*storagedomain.ObjectReader, *storagedomain.Config, error) {
 	reader, servedBy, err := s.openStoredObject(ctx, cfg, ticket.ObjectKey)
 	if err == nil {
 		cfg = servedBy
 	}
 	if err != nil {
 		s.log.Warn("storage proxy open failed", zap.Int64("config_id", cfg.ID), zap.String("provider", cfg.Provider), zap.String("key", ticket.ObjectKey), zap.Error(err))
-		return nil, nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
+		return nil, nil, apperrors.New(40481, http.StatusNotFound, "资源不可用")
 	}
 	if reader.FileName == "" {
 		reader.FileName = ticket.FileName
 	}
-	return ticket, cfg, reader, nil
+	return reader, cfg, nil
 }
 
 // ReadObjectBytes 直接把对象读进内存，不签票据、不生成任何链接。
@@ -787,6 +838,26 @@ func (s *StorageService) buildProvider(cfg *storagedomain.Config) (storageProvid
 			return nil, err
 		}
 		provider = newAzureBlobProvider()
+	case storagedomain.ProviderOpenList:
+		if _, err := decodeOpenListConfig(cfg.ConfigData); err != nil {
+			return nil, err
+		}
+		provider = s.drives[cfg.Provider]
+	case storagedomain.ProviderYun139:
+		if _, err := decodeYun139Config(cfg.ConfigData); err != nil {
+			return nil, err
+		}
+		provider = s.drives[cfg.Provider]
+	case storagedomain.ProviderPan123:
+		if _, err := decodePan123Config(cfg.ConfigData); err != nil {
+			return nil, err
+		}
+		provider = s.drives[cfg.Provider]
+	case storagedomain.ProviderAlipan:
+		if _, err := decodeAlipanConfig(cfg.ConfigData); err != nil {
+			return nil, err
+		}
+		provider = s.drives[cfg.Provider]
 	case storagedomain.ProviderLocal:
 		if cfg.Scope != storagedomain.ScopeGlobal {
 			return nil, apperrors.New(40382, http.StatusForbidden, "本地文件系统存储仅允许配置为平台级存储")
@@ -963,12 +1034,8 @@ func randomHex(size int) (string, error) {
 }
 
 func isSupportedStorageProvider(value string) bool {
-	switch strings.TrimSpace(value) {
-	case storagedomain.ProviderS3, storagedomain.ProviderR2, storagedomain.ProviderMinIO, storagedomain.ProviderRustFS, storagedomain.ProviderAliyunOSS, storagedomain.ProviderTencentCOS, storagedomain.ProviderQiniuKodo, storagedomain.ProviderWebDAV, storagedomain.ProviderOneDrive, storagedomain.ProviderDropbox, storagedomain.ProviderGoogleDrive, storagedomain.ProviderAzureBlob, storagedomain.ProviderLocal:
-		return true
-	default:
-		return false
-	}
+	_, ok := storagedomain.ProviderByName(strings.TrimSpace(value))
+	return ok
 }
 
 func isSupportedAccessMode(value string) bool {

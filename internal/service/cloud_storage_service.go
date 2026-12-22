@@ -117,24 +117,11 @@ func (s *CloudStorageService) Stop() {
 //  配置
 // ════════════════════════════════════════════════════════════
 
-// CloudStorageOption 控制台下拉框里的一个存储配置。
-type CloudStorageOption struct {
-	ConfigID   int64  `json:"configId"`
-	ConfigName string `json:"configName"`
-	Provider   string `json:"provider"`
-	Scope      string `json:"scope"`
-	AccessMode string `json:"accessMode"`
-	Enabled    bool   `json:"enabled"`
-	IsDefault  bool   `json:"isDefault"`
-	// PoolID 选项是存储池时为池 ID（此时 ConfigID 为 0）。
-	PoolID int64 `json:"poolId,omitempty"`
-}
-
 // CloudStorageAdminConfig 管理端配置视图：配置本身 + 实际写往哪里 + 可选的存储配置。
 type CloudStorageAdminConfig struct {
 	cloudstorage.Config
 	Target         *cloudstorage.StorageTarget `json:"target"`
-	StorageOptions []CloudStorageOption        `json:"storageOptions"`
+	StorageOptions []StorageWriteOption        `json:"storageOptions"`
 	Limits         CloudStorageCaps            `json:"caps"`
 }
 
@@ -206,7 +193,7 @@ func (s *CloudStorageService) adminConfigView(ctx context.Context, cfg cloudstor
 	view := &CloudStorageAdminConfig{
 		Config:         cfg,
 		Target:         s.resolveTarget(ctx, cfg),
-		StorageOptions: []CloudStorageOption{},
+		StorageOptions: []StorageWriteOption{},
 		Limits: CloudStorageCaps{
 			MaxQuotaBytes:         cloudstorage.MaxQuotaBytes,
 			MaxItemBytes:          cloudstorage.MaxItemBytesCap,
@@ -216,33 +203,11 @@ func (s *CloudStorageService) adminConfigView(ctx context.Context, cfg cloudstor
 			MaxNamespaces:         cloudstorage.MaxNamespaces,
 		},
 	}
-	appID := cfg.AppID
-	for _, query := range []storagedomain.ListQuery{
-		{Scope: storagedomain.ScopeApp, AppID: &appID},
-		{Scope: storagedomain.ScopeGlobal},
-	} {
-		items, err := s.pg.ListStorageConfigs(ctx, query)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range items {
-			view.StorageOptions = append(view.StorageOptions, CloudStorageOption{
-				ConfigID: item.ID, ConfigName: item.ConfigName, Provider: item.Provider, Scope: item.Scope,
-				AccessMode: item.AccessMode, Enabled: item.Enabled, IsDefault: item.IsDefault,
-			})
-		}
-	}
-	// 存储池也能作为写入目标：按池名选择。
-	pools, err := s.pg.ListStoragePools(ctx)
+	options, err := s.storage.ListWriteOptions(ctx, cfg.AppID)
 	if err != nil {
 		return nil, err
 	}
-	for _, pool := range pools {
-		view.StorageOptions = append(view.StorageOptions, CloudStorageOption{
-			ConfigName: pool.Name, Provider: "pool", Scope: storagedomain.ScopeGlobal,
-			AccessMode: storagedomain.AccessPrivate, Enabled: pool.Enabled, IsDefault: pool.IsDefault, PoolID: pool.ID,
-		})
-	}
+	view.StorageOptions = options
 	return view, nil
 }
 

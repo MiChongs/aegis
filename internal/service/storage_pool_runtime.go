@@ -312,20 +312,21 @@ func (s *StorageService) capabilities(cfg *storagedomain.Config) storagedomain.C
 	_, direct := asDirectUploader(provider)
 	_, deleter := inner.(storageObjectDeleter)
 	_, cors := inner.(storageCORSConfigurer)
+	_, directLink := asDirectLinkProvider(provider)
 	usage := false
 	if cfg.Provider == storagedomain.ProviderR2 {
 		if raw, err := decodeR2Config(cfg.ConfigData); err == nil && raw.APIToken != "" {
 			usage = true
 		}
 	}
-	return storagedomain.ConfigCapabilities{DirectUpload: direct, Delete: deleter, CORS: cors, BucketUsage: usage}
+	return storagedomain.ConfigCapabilities{DirectUpload: direct, Delete: deleter, CORS: cors, BucketUsage: usage, DirectLink: directLink}
 }
 
 // ════════════════════════════════════════════════════════════
 //  深度检测
 // ════════════════════════════════════════════════════════════
 
-// ProbeConfig 深度检测：连通 → 写入一个探测对象 → 读回比对 → 删除。比「能列出桶」严格：
+// ProbeConfig 深度检测：连通 → 写入一个探测对象 → 读回比对 →（直链跳转时）从真实链接下载比对 → 删除。比「能列出桶」严格：
 // 只读的密钥、写错的桶策略、不支持当前请求格式的兼容端点，在这里都会暴露出来。
 func (s *StorageService) ProbeConfig(ctx context.Context, configID int64) (*storagedomain.ProbeResult, error) {
 	cfg, err := s.pg.GetStorageConfigByID(ctx, configID)
@@ -341,7 +342,7 @@ func (s *StorageService) ProbeConfig(ctx context.Context, configID int64) (*stor
 	}
 	result := &storagedomain.ProbeResult{ConfigID: cfg.ID, Provider: cfg.Provider, OK: true, Steps: []storagedomain.ProbeStep{}}
 	step := func(name string, run func(context.Context) (string, error)) bool {
-		stepCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		stepCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 		started := time.Now()
 		message, err := run(stepCtx)
@@ -400,6 +401,11 @@ func (s *StorageService) ProbeConfig(ctx context.Context, configID int64) (*stor
 			}
 			return fmt.Sprintf("%d 字节一致", len(data)), nil
 		})
+		if cfg.DownloadMode == storagedomain.DownloadRedirect {
+			step("直链", func(c context.Context) (string, error) {
+				return s.probeDirectLink(c, provider, cfg, key, payload)
+			})
+		}
 		if s.capabilities(cfg).Delete {
 			step("删除", func(c context.Context) (string, error) {
 				return "", deleteStoredObject(c, provider, cfg, key)

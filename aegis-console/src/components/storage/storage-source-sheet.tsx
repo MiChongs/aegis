@@ -15,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ApiError } from "@/lib/api/client";
 import type {
   StorageConfigField,
+  StorageDownloadMode,
   StorageProviderMeta,
   StorageScope,
   StorageSource,
@@ -34,7 +35,7 @@ function seedForm(meta: StorageProviderMeta | undefined, source: StorageSource |
       access_mode: source.access_mode,
       enabled: source.enabled,
       is_default: source.is_default,
-      proxy_download: source.proxy_download,
+      download_mode: source.download_mode,
       base_url: source.base_url ?? "",
       root_path: source.root_path ?? "",
       description: source.description ?? "",
@@ -51,12 +52,25 @@ function seedForm(meta: StorageProviderMeta | undefined, source: StorageSource |
     access_mode: "private",
     enabled: true,
     is_default: false,
-    proxy_download: true,
+    download_mode: meta?.defaultDownloadMode ?? "proxy",
     base_url: "",
     root_path: "",
     description: "",
     config_data: data
   };
+}
+
+const DOWNLOAD_MODES: Record<StorageDownloadMode, { label: string; description: string }> = {
+  proxy: { label: "服务器转发", description: "文件内容经 Aegis 转发给用户" },
+  redirect: { label: "直链跳转", description: "跳转到存储的真实下载链接，流量不经过服务器；取不到可用链接时由服务器转发" },
+  public: { label: "公开地址", description: "直接使用公开访问域名下的永久地址" }
+};
+
+function downloadModes(meta: StorageProviderMeta, accessMode: Form["access_mode"]): StorageDownloadMode[] {
+  const modes: StorageDownloadMode[] = ["proxy"];
+  if (meta.capabilities.directLink) modes.push("redirect");
+  if (accessMode === "public" && !meta.noPublicUrl) modes.push("public");
+  return modes;
 }
 
 /**
@@ -105,7 +119,7 @@ export function StorageSourceSheet({
   };
 
   const needsDomain =
-    meta?.publicBaseUrlRequired && form.access_mode === "public" && !form.proxy_download && !form.base_url.trim();
+    meta?.publicBaseUrlRequired && form.access_mode === "public" && form.download_mode === "public" && !form.base_url.trim();
 
   async function submit() {
     if (!meta) return;
@@ -127,7 +141,6 @@ export function StorageSourceSheet({
       const saved = await save.mutateAsync({
         ...form,
         provider: meta.provider,
-        proxy_download: form.access_mode === "private" ? true : form.proxy_download,
         config_id: source?.id,
         appid: scope === "app" ? appid : undefined
       });
@@ -227,7 +240,16 @@ export function StorageSourceSheet({
                   type="single"
                   variant="outline"
                   value={form.access_mode}
-                  onValueChange={(value) => value && patch({ access_mode: value as Form["access_mode"] })}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    const accessMode = value as Form["access_mode"];
+                    // 公开地址只用于公开存储，改成私有时换回能用的方式
+                    const allowed = downloadModes(meta, accessMode).includes(form.download_mode);
+                    patch({
+                      access_mode: accessMode,
+                      download_mode: allowed ? form.download_mode : (meta.defaultDownloadMode ?? "proxy")
+                    });
+                  }}
                   className="w-full"
                 >
                   <ToggleGroupItem value="private" className="flex-1 gap-1.5 text-xs">
@@ -239,13 +261,23 @@ export function StorageSourceSheet({
                     公开
                   </ToggleGroupItem>
                 </ToggleGroup>
-                {form.access_mode === "public" ? (
-                  <ToggleRow
-                    label="经 Aegis 代理下载"
-                    checked={form.proxy_download}
-                    onChange={(value) => patch({ proxy_download: value })}
-                  />
-                ) : null}
+                <FieldShell label="下载方式" help={DOWNLOAD_MODES[form.download_mode].description}>
+                  <Select
+                    value={form.download_mode}
+                    onValueChange={(value) => patch({ download_mode: value as StorageDownloadMode })}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {downloadModes(meta, form.access_mode).map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {DOWNLOAD_MODES[mode].label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FieldShell>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <FieldShell label={meta.baseUrlLabel ?? "公开访问域名"} invalid={Boolean(needsDomain)}>
                     <Input
@@ -262,7 +294,7 @@ export function StorageSourceSheet({
                     />
                   </FieldShell>
                 </div>
-                {needsDomain ? <p className="text-xs text-destructive">公开直链需要公开访问域名，或开启代理下载</p> : null}
+                {needsDomain ? <p className="text-xs text-destructive">公开地址需要填写公开访问域名，或选择其他下载方式</p> : null}
               </section>
 
               <section className="grid gap-2 sm:grid-cols-2">

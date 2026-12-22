@@ -113,7 +113,9 @@
 | `role_application_service.go` | `RoleApplicationService` | 角色申请审批流程 |
 | `signin_service.go` | `SignInService` | 用户签到逻辑、积分结算 |
 | `site_service.go` | `SiteService` | 站点信息管理 |
-| `storage_provider_*.go` | — | 多云存储驱动（Azure/OSS/S3/COS/Qiniu/WebDAV）|
+| `storage_provider_*.go` | — | 多云存储驱动（Azure/OSS/S3/COS/Qiniu/WebDAV、OpenList 与各家网盘）|
+| `storage_drive*.go` | — | 网盘类存储的公共部分：目录、分片上传、凭据续期与写回 |
+| `storage_direct_link.go` | — | 直链跳转：代理地址现取真实下载链接，拿不到时由服务器转发 |
 | `storage_service.go` | `StorageService` | 存储桶管理、文件上传/下载/配额 |
 | `user_service.go` | `UserService` | 用户 CRUD、状态管理 |
 | `user_settings_admin_service.go` | — | 管理员侧用户设置管理 |

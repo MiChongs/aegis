@@ -31,7 +31,12 @@ export type StorageCapabilities = {
   delete: boolean;
   cors: boolean;
   bucketUsage: boolean;
+  /** 能给出真实下载链接，下载方式可选「直链跳转」 */
+  directLink: boolean;
 };
+
+/** 下载方式：经服务器转发 / 跳转到存储的真实链接 / 直接使用公开地址 */
+export type StorageDownloadMode = "proxy" | "redirect" | "public";
 
 export type StorageProviderMeta = {
   provider: string;
@@ -45,6 +50,10 @@ export type StorageProviderMeta = {
   featured?: boolean;
   globalOnly?: boolean;
   capabilities: StorageCapabilities;
+  /** 新建时的下载方式，未给时为 proxy */
+  defaultDownloadMode?: StorageDownloadMode;
+  /** 没有永久公开的文件地址 */
+  noPublicUrl?: boolean;
   publicBaseUrlRequired?: boolean;
   baseUrlLabel?: string;
   baseUrlPlaceholder?: string;
@@ -69,7 +78,7 @@ export type StorageSource = {
   access_mode: "public" | "private";
   enabled: boolean;
   is_default: boolean;
-  proxy_download: boolean;
+  download_mode: StorageDownloadMode;
   base_url?: string;
   root_path?: string;
   description?: string;
@@ -86,7 +95,7 @@ export type StorageSourcePayload = {
   access_mode: "public" | "private";
   enabled: boolean;
   is_default: boolean;
-  proxy_download: boolean;
+  download_mode: StorageDownloadMode;
   base_url: string;
   root_path: string;
   description: string;

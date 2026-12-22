@@ -331,6 +331,8 @@ func (r *storageMigrationRunner) copyObject(ctx context.Context, m *storagedomai
 		return 0, migrationObjectCopied, err
 	}
 	if m.DeleteSource {
+		// 先放开源文件：Windows 上还开着的本地文件删不掉。
+		closeSilently(reader.Body)
 		if err := deleteStoredObject(objectCtx, sourceProvider, source, obj.ObjectKey); err != nil && !errors.Is(err, errStorageDeleteUnsupported) {
 			s.log.Warn("迁移后删除源对象失败", zap.Int64("migration", m.ID), zap.String("key", obj.ObjectKey), zap.Error(err))
 		}

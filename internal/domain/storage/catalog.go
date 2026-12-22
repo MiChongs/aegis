@@ -63,6 +63,10 @@ type ProviderMeta struct {
 	Featured     bool               `json:"featured,omitempty"`
 	GlobalOnly   bool               `json:"globalOnly,omitempty"`
 	Capabilities ConfigCapabilities `json:"capabilities"`
+	// DefaultDownloadMode 新建存储时的下载方式，空即 proxy。
+	DefaultDownloadMode string `json:"defaultDownloadMode,omitempty"`
+	// NoPublicURL 没有可以永久公开的文件地址，下载方式只能选代理转发或直链跳转。
+	NoPublicURL bool `json:"noPublicUrl,omitempty"`
 	// PublicBaseURLRequired 公开直链必须配公开访问域名（S3 端点本身不对外，如 R2）。
 	PublicBaseURLRequired bool          `json:"publicBaseUrlRequired,omitempty"`
 	BaseURLLabel          string        `json:"baseUrlLabel,omitempty"`
@@ -110,7 +114,7 @@ func Catalog() []ProviderMeta {
 		{
 			Provider: ProviderR2, Name: "Cloudflare R2", Category: CategoryS3, Icon: "cloudflare", BrandColor: "#F38020",
 			Description: "S3 兼容，出网流量免费", DocURL: "https://developers.cloudflare.com/r2/", Featured: true,
-			Capabilities:          ConfigCapabilities{DirectUpload: true, Delete: true, CORS: true, BucketUsage: true},
+			Capabilities:          ConfigCapabilities{DirectUpload: true, Delete: true, CORS: true, BucketUsage: true, DirectLink: true},
 			PublicBaseURLRequired: true, BaseURLLabel: "公开访问域名", BaseURLPlaceholder: "https://files.example.com",
 			Fields: []ConfigField{
 				help(text("account_id", "账户 ID", "32 位十六进制", true), "Cloudflare 控制台 R2 概览页"),
@@ -125,7 +129,7 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderS3, Name: "S3 兼容存储", Category: CategoryS3, Description: "Amazon S3 及任意 S3 兼容端点",
-			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true, CORS: true},
+			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true, CORS: true, DirectLink: true},
 			BaseURLLabel: "公开访问域名", BaseURLPlaceholder: "https://cdn.example.com",
 			Fields: []ConfigField{
 				{Key: "endpoint", Label: "Endpoint", Type: FieldURL, Placeholder: "https://s3.amazonaws.com", Required: true},
@@ -141,8 +145,8 @@ func Catalog() []ProviderMeta {
 		{
 			// 统一栈（deploy/swarm）自带的对象存储。Simple Icons 未收录 RustFS，图标走自建类的中性图标
 			Provider: ProviderRustFS, Name: "RustFS", Category: CategorySelfHost, Icon: "rustfs",
-			Description: "自建 S3 兼容对象存储，集群部署自带",
-			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true},
+			Description:  "自建 S3 兼容对象存储，集群部署自带",
+			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true, DirectLink: true},
 			BaseURLLabel: "公开访问域名",
 			Fields: []ConfigField{
 				text("endpoint", "Endpoint", "aegis-rustfs:9000", true),
@@ -156,8 +160,8 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderMinIO, Name: "MinIO", Category: CategorySelfHost, Icon: "minio", BrandColor: "#C72E49",
-			Description: "自建 S3 兼容对象存储",
-			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true},
+			Description:  "自建 S3 兼容对象存储",
+			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true, DirectLink: true},
 			BaseURLLabel: "公开访问域名",
 			Fields: []ConfigField{
 				text("endpoint", "Endpoint", "minio.example.com:9000", true),
@@ -171,7 +175,7 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderAliyunOSS, Name: "阿里云 OSS", Category: CategoryChina, Icon: "alibabacloud", BrandColor: "#FF6A00",
-			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true},
+			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true, DirectLink: true},
 			BaseURLLabel: "公开访问域名",
 			Fields: []ConfigField{
 				text("endpoint", "Endpoint", "oss-cn-hangzhou.aliyuncs.com", true),
@@ -182,7 +186,7 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderTencentCOS, Name: "腾讯云 COS", Category: CategoryChina, BrandColor: "#006EFF",
-			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true},
+			Capabilities: ConfigCapabilities{DirectUpload: true, Delete: true, DirectLink: true},
 			BaseURLLabel: "公开访问域名",
 			Fields: []ConfigField{
 				{Key: "bucket_url", Label: "存储桶地址", Type: FieldURL, Placeholder: "https://bucket-125000.cos.ap-guangzhou.myqcloud.com", Required: true},
@@ -193,7 +197,7 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderQiniuKodo, Name: "七牛云 Kodo", Category: CategoryChina, BrandColor: "#07BEFF",
-			Capabilities: ConfigCapabilities{Delete: true},
+			Capabilities: ConfigCapabilities{Delete: true, DirectLink: true},
 			BaseURLLabel: "公开访问域名",
 			Fields: []ConfigField{
 				{Key: "region", Label: "区域", Type: FieldSelect, Default: "z0", Required: true, Options: []FieldOption{
@@ -209,7 +213,7 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderAzureBlob, Name: "Azure Blob", Category: CategoryS3, BrandColor: "#0078D4",
-			Capabilities: ConfigCapabilities{Delete: true},
+			Capabilities: ConfigCapabilities{Delete: true, DirectLink: true},
 			Fields: []ConfigField{
 				text("container", "容器", "aegis", true),
 				{Key: "account_url", Label: "账户地址", Type: FieldURL, Placeholder: "https://account.blob.core.windows.net"},
@@ -229,7 +233,7 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderOneDrive, Name: "OneDrive", Category: CategoryDrive, BrandColor: "#0078D4",
-			Capabilities: ConfigCapabilities{Delete: true},
+			Capabilities: ConfigCapabilities{Delete: true, DirectLink: true},
 			Fields: []ConfigField{
 				text("drive_id", "Drive ID", "", true),
 				secret("refresh_token", "Refresh Token", "", false),
@@ -241,7 +245,7 @@ func Catalog() []ProviderMeta {
 		},
 		{
 			Provider: ProviderDropbox, Name: "Dropbox", Category: CategoryDrive, Icon: "dropbox", BrandColor: "#0061FF",
-			Capabilities: ConfigCapabilities{Delete: true},
+			Capabilities: ConfigCapabilities{Delete: true, DirectLink: true},
 			Fields: []ConfigField{
 				secret("refresh_token", "Refresh Token", "", false),
 				secret("access_token", "Access Token", "", false),
@@ -260,6 +264,60 @@ func Catalog() []ProviderMeta {
 				advanced(text("drive_id", "共享云端硬盘 ID", "", false)),
 				advanced(text("folder_id", "文件夹 ID", "", false)),
 			},
+		},
+		{
+			Provider: ProviderOpenList, Name: "OpenList / AList", Category: CategorySelfHost, BrandColor: "#1890FF",
+			Description: "经 OpenList 使用它挂载的任意网盘", DocURL: "https://doc.oplist.org/",
+			Capabilities:        ConfigCapabilities{Delete: true, DirectLink: true},
+			DefaultDownloadMode: DownloadRedirect, NoPublicURL: true,
+			Fields: []ConfigField{
+				{Key: "endpoint", Label: "站点地址", Type: FieldURL, Placeholder: "https://openlist.example.com", Required: true},
+				help(text("mount_path", "写入目录", "/移动云盘/aegis", true), "OpenList 里的完整路径，需在某个已挂载的存储之下"),
+				help(secret("token", "令牌", "", false), "管理后台「设置 - 其他」里的令牌；不填则用账号密码登录"),
+				text("username", "用户名", "", false),
+				secret("password", "密码", "", false),
+				advanced(help(secret("path_password", "目录密码", "", false), "写入目录设了访问密码时填写")),
+			},
+		},
+		{
+			Provider: ProviderYun139, Name: "中国移动云盘", Category: CategoryDrive, BrandColor: "#0085D0",
+			Description: "个人云", DocURL: "https://yun.139.com/",
+			Capabilities:        ConfigCapabilities{Delete: true, DirectLink: true},
+			DefaultDownloadMode: DownloadRedirect, NoPublicURL: true,
+			Fields: []ConfigField{
+				help(secret("authorization", "Authorization", "", true), "登录 yun.139.com 后，在开发者工具任一接口的请求头里复制 Authorization 的值"),
+				advanced(text("root_folder_id", "根文件夹 ID", "/", false)),
+			},
+			Notes: []string{"凭据到期前自动续期；在网页版退出登录会让它失效"},
+		},
+		{
+			Provider: ProviderPan123, Name: "123 云盘", Category: CategoryDrive, BrandColor: "#597EF7",
+			Description: "开放平台", DocURL: "https://www.123pan.com/developer",
+			Capabilities:        ConfigCapabilities{Delete: true, DirectLink: true},
+			DefaultDownloadMode: DownloadRedirect, NoPublicURL: true,
+			Fields: []ConfigField{
+				text("client_id", "Client ID", "", true),
+				secret("client_secret", "Client Secret", "", true),
+				help(toggle("direct_link", "使用直链空间", false), "对外分发时开启，根文件夹需先在 123 云盘里启用直链空间"),
+				advanced(help(secret("direct_link_secret", "直链鉴权密钥", "", false), "直链空间开了 URL 鉴权时填写")),
+				advanced(text("root_folder_id", "根文件夹 ID", "0", false)),
+			},
+		},
+		{
+			Provider: ProviderAlipan, Name: "阿里云盘", Category: CategoryDrive, BrandColor: "#637DFF",
+			Description: "开放平台", DocURL: "https://www.alipan.com/developer",
+			Capabilities:        ConfigCapabilities{Delete: true, DirectLink: true},
+			DefaultDownloadMode: DownloadRedirect, NoPublicURL: true,
+			Fields: []ConfigField{
+				secret("refresh_token", "Refresh Token", "", true),
+				text("client_id", "Client ID", "", true),
+				secret("client_secret", "Client Secret", "", true),
+				{Key: "drive_type", Label: "空间", Type: FieldSelect, Default: "resource", Options: []FieldOption{
+					{Value: "resource", Label: "资源库"}, {Value: "backup", Label: "备份盘"}, {Value: "default", Label: "默认"},
+				}},
+				advanced(text("root_folder_id", "根文件夹 ID", "root", false)),
+			},
+			Notes: []string{"Refresh Token 每次续期都会换新并自动写回，每个存储请单独授权"},
 		},
 		{
 			Provider: ProviderLocal, Name: "本地磁盘", Category: CategorySelfHost, Description: "服务器本机目录",

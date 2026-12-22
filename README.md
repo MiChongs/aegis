@@ -99,7 +99,7 @@ and operators get a **console**, rather than a scaffold that every team has to b
 | Domain services | 86 services and 280+ source files under `internal/service/` |
 | Database migrations | Applied in order from `migrations/postgres/`, `000001` through `000150` |
 | Console | 43 page routes, including the public developer portal |
-| Built-in channels | 16 payment, 9 email, 13 OAuth, 12 object storage, 6 captcha types |
+| Built-in channels | 16 payment, 9 email, 13 OAuth, 17 object storage, 6 captcha types |
 | Official clients | `sdk/kotlin` (shared by Android and JVM servers), `mcp/` (an MCP server for AI assistants) |
 
 ---

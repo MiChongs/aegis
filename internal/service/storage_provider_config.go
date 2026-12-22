@@ -130,3 +130,66 @@ func decodeAzureBlobConfig(data map[string]any) (*storagedomain.AzureBlobConfig,
 	}
 	return &cfg, nil
 }
+
+// 网盘类提供商。
+
+func decodeOpenListConfig(data map[string]any) (*storagedomain.OpenListConfig, error) {
+	var cfg storagedomain.OpenListConfig
+	if err := decodeStorageConfigData(data, &cfg); err != nil {
+		return nil, apperrors.New(40132, http.StatusBadRequest, "OpenList 配置解析失败")
+	}
+	cfg.Endpoint = strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
+	cfg.Token, cfg.Username = strings.TrimSpace(cfg.Token), strings.TrimSpace(cfg.Username)
+	cfg.MountPath = "/" + strings.Trim(strings.TrimSpace(cfg.MountPath), "/")
+	if cfg.Endpoint == "" || cfg.MountPath == "/" {
+		return nil, apperrors.New(40134, http.StatusBadRequest, "OpenList 需要填写站点地址与写入目录")
+	}
+	if cfg.Token == "" && (cfg.Username == "" || cfg.Password == "") {
+		return nil, apperrors.New(40134, http.StatusBadRequest, "OpenList 需要填写令牌，或用户名与密码")
+	}
+	if err := validateStorageEndpoint(cfg.Endpoint); err != nil {
+		return nil, apperrors.New(40134, http.StatusBadRequest, err.Error())
+	}
+	return &cfg, nil
+}
+
+func decodeYun139Config(data map[string]any) (*storagedomain.Yun139Config, error) {
+	var cfg storagedomain.Yun139Config
+	if err := decodeStorageConfigData(data, &cfg); err != nil {
+		return nil, apperrors.New(40132, http.StatusBadRequest, "移动云盘配置解析失败")
+	}
+	cfg.RootFolderID = strings.TrimSpace(cfg.RootFolderID)
+	if strings.TrimSpace(cfg.Authorization) == "" {
+		return nil, apperrors.New(40134, http.StatusBadRequest, "移动云盘需要填写 Authorization")
+	}
+	if _, err := parseYun139Authorization(cfg.Authorization); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func decodePan123Config(data map[string]any) (*storagedomain.Pan123Config, error) {
+	var cfg storagedomain.Pan123Config
+	if err := decodeStorageConfigData(data, &cfg); err != nil {
+		return nil, apperrors.New(40132, http.StatusBadRequest, "123 云盘配置解析失败")
+	}
+	cfg.ClientID, cfg.ClientSecret = strings.TrimSpace(cfg.ClientID), strings.TrimSpace(cfg.ClientSecret)
+	cfg.RootFolderID, cfg.DirectLinkSecret = strings.TrimSpace(cfg.RootFolderID), strings.TrimSpace(cfg.DirectLinkSecret)
+	if cfg.ClientID == "" || cfg.ClientSecret == "" {
+		return nil, apperrors.New(40134, http.StatusBadRequest, "123 云盘需要填写 Client ID 与 Client Secret")
+	}
+	return &cfg, nil
+}
+
+func decodeAlipanConfig(data map[string]any) (*storagedomain.AlipanConfig, error) {
+	var cfg storagedomain.AlipanConfig
+	if err := decodeStorageConfigData(data, &cfg); err != nil {
+		return nil, apperrors.New(40132, http.StatusBadRequest, "阿里云盘配置解析失败")
+	}
+	cfg.ClientID, cfg.ClientSecret = strings.TrimSpace(cfg.ClientID), strings.TrimSpace(cfg.ClientSecret)
+	cfg.RefreshToken, cfg.RootFolderID = strings.TrimSpace(cfg.RefreshToken), strings.TrimSpace(cfg.RootFolderID)
+	if cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.RefreshToken == "" {
+		return nil, apperrors.New(40134, http.StatusBadRequest, "阿里云盘需要填写 Client ID、Client Secret 与 Refresh Token")
+	}
+	return &cfg, nil
+}

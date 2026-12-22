@@ -334,10 +334,11 @@ func (p *tencentCOSProvider) Upload(ctx context.Context, cfg *storagedomain.Conf
 		return nil, err
 	}
 	options := &cos.ObjectPutOptions{}
-	if input.ContentType != "" || input.CacheControl != "" {
+	if input.ContentType != "" || input.CacheControl != "" || input.ContentLength > 0 {
 		options.ObjectPutHeaderOptions = &cos.ObjectPutHeaderOptions{
-			ContentType:  input.ContentType,
-			CacheControl: input.CacheControl,
+			ContentType:   input.ContentType,
+			CacheControl:  input.CacheControl,
+			ContentLength: input.ContentLength,
 		}
 	}
 	resp, err := client.Object.Put(ctx, input.ObjectKey, input.Content, options)
@@ -403,9 +404,8 @@ func (p *tencentCOSProvider) client(cfg *storagedomain.Config) (*cos.Client, *st
 		Transport: &cos.AuthorizationTransport{
 			SecretID:  raw.SecretID,
 			SecretKey: raw.SecretKey,
-			Transport: newStorageOutboundTransport(),
+			Transport: sharedStorageTransport(),
 		},
-		Timeout: storageOutboundTimeout,
 	})
 	return client, raw, nil
 }
@@ -480,7 +480,7 @@ func (p *qiniuKodoProvider) Open(ctx context.Context, cfg *storagedomain.Config,
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		closeSilently(resp.Body)
-		return nil, fmt.Errorf("qiniu open status=%d", resp.StatusCode)
+		return nil, storageStatusError("七牛云 Kodo ", "下载", resp.StatusCode)
 	}
 	reader := &storagedomain.ObjectReader{
 		Body:         resp.Body,
@@ -578,7 +578,7 @@ func (p *webDAVProvider) client(cfg *storagedomain.Config) (*gowebdav.Client, *s
 		return nil, nil, err
 	}
 	client := gowebdav.NewClient(raw.Endpoint, raw.Username, raw.Password)
-	client.SetTransport(newStorageOutboundTransport())
+	client.SetTransport(sharedStorageTransport())
 	return client, raw, nil
 }
 
@@ -706,7 +706,7 @@ func (p *oneDriveProvider) Open(ctx context.Context, cfg *storagedomain.Config, 
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		closeSilently(resp.Body)
-		return nil, fmt.Errorf("onedrive open status=%d", resp.StatusCode)
+		return nil, storageStatusError("OneDrive ", "下载", resp.StatusCode)
 	}
 	reader := &storagedomain.ObjectReader{
 		Body:         resp.Body,

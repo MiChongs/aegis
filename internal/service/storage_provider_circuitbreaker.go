@@ -50,8 +50,32 @@ func (p *circuitBreakeredStorageProvider) HealthCheck(ctx context.Context, cfg *
 
 func (p *circuitBreakeredStorageProvider) Upload(ctx context.Context, cfg *storagedomain.Config, input storagedomain.UploadInput) (*storagedomain.StoredObject, error) {
 	breakerName := circuitbreaker.Name(p.name, "upload")
-	value, err := resilience.Execute(ctx, breakerName, storageResilienceOptions("upload"), func(callCtx context.Context) (*storagedomain.StoredObject, error) {
-		return p.upstream.Upload(callCtx, cfg, input)
+	options := storageResilienceOptions("upload")
+	options.Timeout = storageUploadTimeout(input.ContentLength)
+	content, rewindable := input.Content.(io.ReadSeeker)
+	var start int64
+	if rewindable {
+		var err error
+		if start, err = content.Seek(0, io.SeekCurrent); err != nil {
+			rewindable = false
+		}
+	}
+	if !rewindable {
+		// 内容读过一遍就没了，重试只会传出一个残缺的文件。
+		options.MaxRetries = 0
+	}
+	value, err := resilience.Execute(ctx, breakerName, options, func(callCtx context.Context) (*storagedomain.StoredObject, error) {
+		if !rewindable {
+			return p.upstream.Upload(callCtx, cfg, input)
+		}
+		if _, err := content.Seek(start, io.SeekStart); err != nil {
+			return nil, err
+		}
+		attempt := input
+		lease := newSeekableLease(content, start)
+		defer closeSilently(lease)
+		attempt.Content = struct{ io.ReadSeeker }{lease}
+		return p.upstream.Upload(callCtx, cfg, attempt)
 	})
 	if err != nil {
 		return nil, classifyStorageBreakerError(p.upstream.Name(), err)
@@ -85,7 +109,7 @@ func (p *circuitBreakeredStorageProvider) Open(ctx context.Context, cfg *storage
 			}
 			return outcome{}, err
 		}
-		reader.Body = &cancelOnClose{ReadCloser: reader.Body, cancel: cancel}
+		reader.Body = newCancelOnClose(reader.Body, cancel)
 		return outcome{reader: reader}, nil
 	})
 	if err != nil {
@@ -97,13 +121,32 @@ func (p *circuitBreakeredStorageProvider) Open(ctx context.Context, cfg *storage
 	return value.reader, nil
 }
 
-// cancelOnClose 响应体关闭时取消它所属的请求上下文。
+// storageReadIdleTimeout 读响应体时对方多久不给数据算断开。整个下载不限时长，只看有没有进展。
+const storageReadIdleTimeout = 60 * time.Second
+
+// cancelOnClose 响应体关闭、或一次读取等不到数据时，取消它所属的请求上下文。
 type cancelOnClose struct {
 	io.ReadCloser
 	cancel context.CancelFunc
+	idle   *time.Timer
+}
+
+func newCancelOnClose(body io.ReadCloser, cancel context.CancelFunc) *cancelOnClose {
+	idle := time.AfterFunc(storageReadIdleTimeout, cancel)
+	idle.Stop()
+	return &cancelOnClose{ReadCloser: body, cancel: cancel, idle: idle}
+}
+
+func (c *cancelOnClose) Read(p []byte) (int, error) {
+	// 只在等对方数据时计时：下游客户端收得慢不算对方断开。
+	c.idle.Reset(storageReadIdleTimeout)
+	n, err := c.ReadCloser.Read(p)
+	c.idle.Stop()
+	return n, err
 }
 
 func (c *cancelOnClose) Close() error {
+	c.idle.Stop()
 	err := c.ReadCloser.Close()
 	c.cancel()
 	return err
@@ -175,9 +218,26 @@ func storageProviderDisplayName(provider string) string {
 		return "Google Drive"
 	case storagedomain.ProviderAzureBlob:
 		return "Azure Blob"
+	case storagedomain.ProviderOpenList:
+		return "OpenList"
+	case storagedomain.ProviderYun139:
+		return "移动云盘"
+	case storagedomain.ProviderPan123:
+		return "123 云盘"
+	case storagedomain.ProviderAlipan:
+		return "阿里云盘"
 	default:
 		return "对象存储"
 	}
+}
+
+// storageUploadTimeout 按大小给上传时限：30 秒起步，再按每秒 256 KB 的慢速线路估算，最长 3 小时。
+// 大小未知时给 30 分钟。
+func storageUploadTimeout(size int64) time.Duration {
+	if size <= 0 {
+		return 30 * time.Minute
+	}
+	return min(30*time.Second+time.Duration(size/(256<<10))*time.Second, 3*time.Hour)
 }
 
 func storageResilienceOptions(operation string) resilience.Options {
@@ -191,11 +251,11 @@ func storageResilienceOptions(operation string) resilience.Options {
 	}
 	switch operation {
 	case "upload":
-		options.Timeout = timeutil.Seconds(20)
+		// 时限由 storageUploadTimeout 按大小给。
 		options.MaxRetries = 1
 		options.RatePerSec = 8
 		options.Burst = 16
-	case "open":
+	case "open", "direct-link":
 		// 读是代理下载、头像、缩略图的热路径，限得和写一样紧会让一页图片排队。
 		options.Timeout = timeutil.Seconds(20)
 		options.MaxRetries = 1

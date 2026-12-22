@@ -269,6 +269,8 @@ type ConfigCapabilities struct {
 	Delete       bool `json:"delete"`
 	CORS         bool `json:"cors"`
 	BucketUsage  bool `json:"bucketUsage"`
+	// DirectLink 能解析出真实下载链接，可以用「直链跳转」下载。
+	DirectLink bool `json:"directLink"`
 }
 
 // ConfigOverview 存储中心总览里的一个配置：配置本身 + 用量 + 健康 + 能力 + 所在的池。

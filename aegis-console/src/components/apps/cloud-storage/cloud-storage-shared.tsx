@@ -102,6 +102,10 @@ export const PROVIDER_LABELS: Record<string, string> = {
   dropbox: "Dropbox",
   google_drive: "Google Drive",
   azure_blob: "Azure Blob",
+  openlist: "OpenList / AList",
+  yun139: "移动云盘",
+  pan123: "123 云盘",
+  alipan: "阿里云盘",
   local: "本地存储"
 };
 

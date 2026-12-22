@@ -89,7 +89,7 @@ base64 膨胀三分之一），更大的走 multipart 上传（上限 25 MiB）�
 
 存储中心原本只删索引不删对象（人工管理的文件这样更安全）。云存储每次写入都产生新对象，
 只删索引等于让存储桶随写入次数无限增长，所以给提供商补了一个**可选**的 `Delete`
-（`storage_provider_delete.go`），十一家全部实现、全部幂等（对象本来不在算成功），
+（`storage_provider_delete.go`），全部提供商都实现、全部幂等（对象本来不在算成功），
 熔断包装同样转发。`TestEveryStorageProviderImplementsDelete` 钉住「每一家都有」。
 
 `StorageService.DeleteObject` 删对象的同时移除存储中心的索引行，存储中心的文件列表与用量统计因此不会一直算着已清除的修订。

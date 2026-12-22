@@ -15,7 +15,11 @@
 | `minio` | minio-go | ✓ | ✓ | | |
 | `rustfs` | minio-go（与 `minio` 同一实现，统一栈自带的 aegis-rustfs） | ✓ | ✓ | | |
 | `aliyun_oss` / `tencent_cos` / `qiniu_kodo` | 各家官方 SDK | OSS、COS ✓ | ✓ | | |
-| `webdav` / `onedrive` / `dropbox` / `google_drive` / `azure_blob` | | | ✓ | | |
+| `webdav` / `onedrive` / `dropbox` / `google_drive` / `azure_blob` | | | ✓ | | Dropbox 超过 150 MB 自动走上传会话 |
+| `openlist` | OpenList / AList v3 接口 | | ✓ | | 经 OpenList 使用它挂载的任意网盘 |
+| `yun139` | 中国移动云盘个人云（网页版协议） | | ✓ | | 填网页版登录后的 Authorization，到期前自动续期 |
+| `pan123` | 123 云盘开放平台 | | ✓ | | 可选直链空间；按接口限速 |
+| `alipan` | 阿里云盘开放平台 | | ✓ | | Refresh Token 每次续期都会换新并自动写回 |
 | `local` | 本地磁盘 | | ✓ | | 只能是平台级；放在容器里**必须挂持久卷** |
 
 S3 与 R2 共用 `s3StorageProvider` 内核（`storage_provider_impl.go`），差异由构造时注入：端点解析、
@@ -59,6 +63,52 @@ SDK 选项、HTTP 客户端。两者都在 `StorageService` 上常驻，按配�
 
 测试：`TestCloudflareQuickSetupIntegration` 用假 Cloudflare API（httptest）与内存 S3（RoundTripper）走完全程，
 断言令牌策略、CORS 合并、派生凭据、r2.dev、加入池、经池写入落到 R2。
+
+## 下载方式（`download_mode`）
+
+| 取值 | 交出去的地址 | 访问时 |
+|---|---|---|
+| `proxy` | `/api/storage/proxy/{token}` | Aegis 读出内容再转发 |
+| `redirect` | 同上 | 现取一个真实下载链接，302 过去，流量不经过 Aegis |
+| `public` | 存储的公开地址（自定义域名、CDN） | 与 Aegis 无关；只有公开访问的存储可选 |
+
+`redirect`（`storage_direct_link.go`）交出去的仍是代理地址：它可以永久有效，IP / Referer 名单照常判定，
+迁移之后也不用改。各家的真实链接都是短时的，过期后再访问一次代理地址就有新的。
+
+| 提供商 | 真实链接的来源 |
+|---|---|
+| `r2` / `s3` / `minio` / `rustfs` / `aliyun_oss` / `tencent_cos` / `qiniu_kodo` / `azure_blob` | 本地签名的限时下载地址；配了 CDN（私有存储须开签名）或公开域名时走域名 |
+| `onedrive` / `dropbox` | 对方接口给的临时下载地址 |
+| `openlist` | `/api/fs/get` 的 `raw_url`，请求时带上访问者的 IP 与 User-Agent |
+| `yun139` / `pan123` / `alipan` | 各自的下载地址接口；`pan123` 开了直链空间时用直链 |
+
+`local`、`webdav`、`google_drive` 的下载地址离不开凭据，只能选 `proxy`（保存时返回 42300）。
+
+出现下面的情况时，这一次下载由服务器转发，日志记「取直链失败，改由服务器转发」：对方接口报错；链接指向内网地址或只在内网有效的主机名；
+客户端走 HTTPS 而链接是 HTTP。深度检测的「直链」一步会从真实链接下载探测文件，并说明是否会退回转发。
+
+找对象的顺序与读取相同（原处 → 转向 → 池内其他成员），用的是对象所在那个存储的下载方式。需要请求对方接口才能拿到的链接在 Redis 里缓存到
+临近过期；与访问者绑定的（`PerClient`）不缓存；对象删除或覆盖时清掉。跳转响应带 `Cache-Control: no-store` 与 `Referrer-Policy: no-referrer`。
+
+`proxy_download` 由 `download_mode` 推出（`public` 为假，其余为真），只传 `proxy_download` 的旧调用照常可用。
+新建时没有指定下载方式：四家网盘类用 `redirect`，其余用 `proxy`。
+
+## 网盘类存储
+
+`yun139`、`pan123`、`alipan` 共用一套驱动（`storage_drive.go`）：对象键的每一级目录对应网盘里的文件夹，文件夹 ID 有缓存；
+上传按对方要求先算摘要（SHA-256 / MD5），内容不能回退时先写临时文件；分片上传；覆盖写在新文件传完之后再删旧文件。
+
+凭据（`storage_drive_auth.go`）：访问令牌存 Redis，多个实例共用一次换取（按配置加锁）。会轮换的凭据写回数据库时比较旧值
+（`PatchStorageConfigData`），管理员刚改过的凭据不会被覆盖。凭据失效时检测会报出原因，更新配置即可恢复。
+
+协议参考 OpenList 的公开行为与各家开放平台文档，代码独立编写。`yun139` 使用网页版接口，移动云盘调整接口后可能需要更新。
+
+自建 OpenList 要让 Aegis 能访问到：出站请求拒绝本机与私有网段，请给它一个公网域名。
+
+## 时限
+
+- 上传：30 秒起步，按每秒 256 KB 估算，最长 3 小时；内容能回退才重试，重试从头传。
+- 下载转发：不限总时长，对方 60 秒没有数据即断开。
 
 ## 写入目标解析（`resolveWriteTarget`）
 
@@ -163,7 +213,7 @@ S3 的 `NoSuchKey` / `NotFound`、OSS / COS / Azure 各自的不存在错误）�
 | GET / POST | `/pools` | 列表 / 新建 |
 | GET / PUT / DELETE | `/pools/:poolId` | 详情 / 整体替换（含成员）/ 删除 |
 | POST | `/pools/:poolId/simulate` | `{size}` → 成员顺序与每个成员会不会被尝试 |
-| POST | `/configs/:configId/probe` | 深度检测：连通 → 写入探测对象 → 读回比对 → 删除 |
+| POST | `/configs/:configId/probe` | 深度检测：连通 → 写入探测对象 → 读回比对 → 直链（下载方式为 `redirect` 时）→ 删除 |
 | POST | `/configs/:configId/reset-health` | 清除退避 |
 | GET / PUT | `/configs/:configId/cors` | 读 / 写桶 CORS（`{origins}`） |
 | DELETE | `/configs/:configId/redirect` | 撤销读取转向 |
@@ -176,8 +226,16 @@ S3 的 `NoSuchKey` / `NotFound`、OSS / COS / Azure 各自的不存在错误）�
 | GET | `/migrations/:migrationId` | 进度 |
 | POST | `/migrations/:migrationId/{pause,resume,cancel}` | 控制 |
 
+存储配置的增删改查在 `/api/admin/platform/storage-config/{list,detail,create,update,delete,test}`（平台级）与
+`/api/admin/app/storage-config/…`（应用级，另有 `GET providers` 返回提供商目录）；`config_data` 整份保存，密钥留空表示不改。
+
+MCP 的 `storage_` 工具覆盖本页全部接口，清单见 [mcp/TOOLS.md](../mcp/TOOLS.md)。
+
 ## 测试
 
+- 网盘与直链（本机模拟各家协议，不出网）：
+  `go test ./internal/service -run 'TestOpenList|TestYun139|TestPan123|TestAlipan|TestDropbox|TestStorageCredentials|TestDirectLink|TestClientReachable|TestApplyDownloadMode'`
+- 直链跳转集成（真实 PG）：`… -run TestStorageDirectLinkIntegration`，覆盖跳转、链接打不开时转发、切换下载方式、删除后失效、凭据写回。
 - 单元：`go test ./internal/service -run 'TestBackoff|TestPlan|TestR2|TestDecodeR2|TestCDN|TestNormalizeAndEnforce|TestRewindable'`
 - 集成（真实 PG + 三个本地存储，一个故意坏掉）：
   `AEGIS_TEST_PG_DSN=postgres://postgres@127.0.0.1:55432/postgres go test ./internal/service -run TestStoragePoolIntegration`

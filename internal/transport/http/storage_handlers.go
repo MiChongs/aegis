@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -112,6 +111,7 @@ func (h *Handler) adminStorageConfigSaveWithReq(c *gin.Context, scope string, re
 		Enabled:       req.Enabled,
 		IsDefault:     req.IsDefault,
 		ProxyDownload: req.ProxyDownload,
+		DownloadMode:  maybeString(req.DownloadMode),
 		BaseURL:       maybeString(req.BaseURL),
 		RootPath:      maybeString(req.RootPath),
 		Description:   maybeString(req.Description),
@@ -244,15 +244,27 @@ func (h *Handler) StorageObjectLink(c *gin.Context) {
 }
 
 func (h *Handler) StorageProxyDownload(c *gin.Context) {
-	ticket, cfg, reader, err := h.storage.OpenProxyObjectFor(c.Request.Context(), c.Param("ticket"), service.ProxyRequest{
-		ClientIP: c.ClientIP(),
-		Referer:  c.GetHeader("Referer"),
+	download, err := h.storage.ServeProxyObject(c.Request.Context(), c.Param("ticket"), service.ProxyRequest{
+		ClientIP:  c.ClientIP(),
+		Referer:   c.GetHeader("Referer"),
+		UserAgent: c.GetHeader("User-Agent"),
+		Secure:    strings.HasPrefix(absoluteURLFromRequest(c.Request, "/"), "https://"),
 	})
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
+	if download.RedirectURL != "" {
+		// 真实链接是短时的，跳转本身不能被缓存；也不把本站地址带给提供商。
+		c.Header("Cache-Control", "no-store")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Redirect(http.StatusFound, download.RedirectURL)
+		return
+	}
+	ticket, cfg, reader := download.Ticket, download.Config, download.Reader
 	defer reader.Body.Close()
+	// 转发大文件要多久由客户端的网速决定，不受全局写时限约束。
+	_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
 	contentType := reader.ContentType
 	if contentType == "" {
 		contentType = mime.TypeByExtension(strings.ToLower(filepath.Ext(reader.FileName)))
@@ -297,7 +309,7 @@ func (h *Handler) StorageProxyDownload(c *gin.Context) {
 		if fileName == "" {
 			fileName = "download"
 		}
-		c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(fileName))
+		c.Header("Content-Disposition", service.AttachmentDisposition(fileName))
 	}
 	c.Status(http.StatusOK)
 	if _, err := io.Copy(c.Writer, reader.Body); err != nil {

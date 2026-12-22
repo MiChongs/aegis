@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	storagedomain "aegis/internal/domain/storage"
 	apperrors "aegis/pkg/errors"
@@ -55,33 +56,18 @@ func (p *dropboxProvider) Upload(ctx context.Context, cfg *storagedomain.Config,
 	if err != nil {
 		return nil, err
 	}
-	arg := map[string]any{
-		"path":       "/" + strings.Trim(strings.TrimSpace(input.ObjectKey), "/"),
-		"mode":       "overwrite",
-		"autorename": false,
-		"mute":       true,
-	}
-	raw, _ := json.Marshal(arg)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://content.dropboxapi.com/2/files/upload", input.Content)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Dropbox-API-Arg", string(raw))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := p.httpClient.Do(req)
+	resp, err := p.send(ctx, token, input)
 	if err != nil {
 		return nil, err
 	}
 	defer closeSilently(resp.Body)
-	if resp.StatusCode >= http.StatusBadRequest {
-		return nil, fmt.Errorf("dropbox upload status=%d", resp.StatusCode)
-	}
 	var payload struct {
 		PathDisplay string `json:"path_display"`
 		ID          string `json:"id"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&payload)
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, fmt.Errorf("dropbox upload response: %w", err)
+	}
 	return &storagedomain.StoredObject{
 		Bucket:      "dropbox",
 		Key:         strings.TrimPrefix(payload.PathDisplay, "/"),
@@ -93,26 +79,111 @@ func (p *dropboxProvider) Upload(ctx context.Context, cfg *storagedomain.Config,
 	}, nil
 }
 
+const (
+	// dropboxSingleUploadLimit 单次请求上传的上限，更大的文件要走上传会话
+	dropboxSingleUploadLimit = 150 << 20
+	// dropboxSessionChunk 上传会话每次追加的大小，须为 4 MiB 的整数倍
+	dropboxSessionChunk = 48 << 20
+)
+
+// send 把内容传到 Dropbox，返回最后一步的响应（文件信息）。
+func (p *dropboxProvider) send(ctx context.Context, token string, input storagedomain.UploadInput) (*http.Response, error) {
+	commit := map[string]any{
+		"path":       "/" + strings.Trim(strings.TrimSpace(input.ObjectKey), "/"),
+		"mode":       "overwrite",
+		"autorename": false,
+		"mute":       true,
+	}
+	total := input.ContentLength
+	if total <= dropboxSingleUploadLimit {
+		return p.contentCall(ctx, token, "upload", commit, input.Content, total)
+	}
+
+	resp, err := p.contentCall(ctx, token, "upload_session/start", map[string]any{"close": false}, http.NoBody, 0)
+	if err != nil {
+		return nil, err
+	}
+	var session struct {
+		ID string `json:"session_id"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&session)
+	closeSilently(resp.Body)
+	if err != nil || session.ID == "" {
+		return nil, apperrors.New(40113, http.StatusBadGateway, "Dropbox 上传会话创建失败")
+	}
+	for offset := int64(0); ; offset += dropboxSessionChunk {
+		cursor := map[string]any{"session_id": session.ID, "offset": offset}
+		if remain := total - offset; remain <= dropboxSessionChunk {
+			arg := map[string]any{"cursor": cursor, "commit": commit}
+			return p.contentCall(ctx, token, "upload_session/finish", arg, io.LimitReader(input.Content, remain), remain)
+		}
+		resp, err := p.contentCall(ctx, token, "upload_session/append_v2", map[string]any{"cursor": cursor, "close": false},
+			io.LimitReader(input.Content, dropboxSessionChunk), dropboxSessionChunk)
+		if err != nil {
+			return nil, err
+		}
+		closeSilently(resp.Body)
+	}
+}
+
+// contentCall 调用内容接口：参数放在请求头，正文是文件内容。length 为 0 且正文非空表示长度未知。
+func (p *dropboxProvider) contentCall(ctx context.Context, token, endpoint string, arg any, body io.Reader, length int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://content.dropboxapi.com/2/files/"+endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	if length > 0 {
+		req.ContentLength = length
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Dropbox-API-Arg", dropboxHeaderArg(arg))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		defer closeSilently(resp.Body)
+		return nil, dropboxStatusError(resp, "上传")
+	}
+	return resp, nil
+}
+
+// dropboxHeaderArg 请求头里的 JSON 参数：非 ASCII 字符写成 \uXXXX，中文文件名才能放进请求头。
+func dropboxHeaderArg(arg any) string {
+	raw, _ := json.Marshal(arg)
+	var out strings.Builder
+	for _, r := range string(raw) {
+		if r < 0x7f {
+			out.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&out, "\\u%04x", unit)
+		}
+	}
+	return out.String()
+}
+
 func (p *dropboxProvider) Open(ctx context.Context, cfg *storagedomain.Config, objectKey string) (*storagedomain.ObjectReader, error) {
 	token, err := p.resolveToken(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
 	arg := map[string]any{"path": "/" + strings.Trim(strings.TrimSpace(objectKey), "/")}
-	raw, _ := json.Marshal(arg)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://content.dropboxapi.com/2/files/download", nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Dropbox-API-Arg", string(raw))
+	req.Header.Set("Dropbox-API-Arg", dropboxHeaderArg(arg))
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		closeSilently(resp.Body)
-		return nil, fmt.Errorf("dropbox open status=%d", resp.StatusCode)
+		defer closeSilently(resp.Body)
+		return nil, dropboxStatusError(resp, "下载")
 	}
 	reader := &storagedomain.ObjectReader{
 		Body:        resp.Body,

@@ -18,6 +18,56 @@ import (
 // 上传仍走 UploadForApp（治理闸门、魔数识别、索引都在那条路径上），
 // 这里补的是那条路径之外缺的两块。
 
+// StorageWriteOption 应用可以选来写入的一个存储配置或存储池，按 ConfigName 指定。
+type StorageWriteOption struct {
+	ConfigID     int64  `json:"configId"`
+	ConfigName   string `json:"configName"`
+	Provider     string `json:"provider"`
+	Scope        string `json:"scope"`
+	AccessMode   string `json:"accessMode"`
+	DownloadMode string `json:"downloadMode,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	IsDefault    bool   `json:"isDefault"`
+	// DirectUpload 浏览器能把文件直接传过去，不经过服务器
+	DirectUpload bool `json:"directUpload,omitempty"`
+	// PoolID 选项是存储池时为池 ID（此时 ConfigID 为 0）
+	PoolID int64 `json:"poolId,omitempty"`
+}
+
+// ListWriteOptions 应用级配置、平台级配置与存储池，顺序与按名称解析时的优先级一致：
+// 同名时排在前面的生效。
+func (s *StorageService) ListWriteOptions(ctx context.Context, appID int64) ([]StorageWriteOption, error) {
+	options := []StorageWriteOption{}
+	for _, query := range []storagedomain.ListQuery{
+		{Scope: storagedomain.ScopeApp, AppID: &appID},
+		{Scope: storagedomain.ScopeGlobal},
+	} {
+		items, err := s.pg.ListStorageConfigs(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			meta, _ := storagedomain.ProviderByName(item.Provider)
+			options = append(options, StorageWriteOption{
+				ConfigID: item.ID, ConfigName: item.ConfigName, Provider: item.Provider, Scope: item.Scope,
+				AccessMode: item.AccessMode, DownloadMode: item.DownloadMode, Enabled: item.Enabled, IsDefault: item.IsDefault,
+				DirectUpload: meta.Capabilities.DirectUpload,
+			})
+		}
+	}
+	pools, err := s.pg.ListStoragePools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, pool := range pools {
+		options = append(options, StorageWriteOption{
+			ConfigName: pool.Name, Provider: "pool", Scope: storagedomain.ScopeGlobal,
+			AccessMode: storagedomain.AccessPrivate, Enabled: pool.Enabled, IsDefault: pool.IsDefault, PoolID: pool.ID,
+		})
+	}
+	return options, nil
+}
+
 // DescribeWriteTarget 应用按 name 写入时会落到哪里（存储配置或存储池，不出网）。
 // 空 name 与 /storage/upload 不带 config_name 时的解析完全一致。
 func (s *StorageService) DescribeWriteTarget(ctx context.Context, appID int64, name string) (*storagedomain.WriteTargetInfo, error) {
@@ -63,6 +113,7 @@ func (s *StorageService) DeleteObject(ctx context.Context, configID int64, objec
 		s.log.Warn("存储配置已不存在，仅移除对象索引",
 			zap.Int64("config_id", configID), zap.String("key", objectKey))
 	}
+	s.forgetDirectLink(ctx, configID, objectKey)
 	if err := s.pg.DeleteStorageObjectIndex(ctx, configID, objectKey); err != nil {
 		return err
 	}

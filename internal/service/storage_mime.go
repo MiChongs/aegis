@@ -25,8 +25,7 @@ const mimeSniffLimit = 3072
 //   - 代理下载按这一列回 Content-Type，谎报的类型会一路传到浏览器。
 //
 // 现在改成魔数优先：只有魔数识别不出来（application/octet-stream）时，
-// 才回落到声明值与扩展名。返回的 reader 是带缓冲的包装 —— 嗅探读掉的头部
-// 仍在缓冲里，上传链路拿到的依旧是完整内容。
+// 才回落到声明值与扩展名。返回的 reader 从头开始，上传链路拿到的依旧是完整内容。
 func resolveUploadContentType(content io.Reader, declared string, fileName string) (io.Reader, string, string) {
 	fallback := normalizeContentType(declared)
 	if fallback == "" || isGenericContentType(fallback) {
@@ -38,10 +37,7 @@ func resolveUploadContentType(content io.Reader, declared string, fileName strin
 		return content, fallback, ""
 	}
 
-	// Peek 不消费数据：嗅探完之后把这个 bufio.Reader 交给上传链路即可，
-	// 不需要把整个文件读进内存再回放（大文件上传会因此爆内存）。
-	buffered := bufio.NewReaderSize(content, mimeSniffLimit+512)
-	head, err := buffered.Peek(mimeSniffLimit)
+	buffered, head, err := peekContent(content)
 	if err != nil && !errors.Is(err, io.EOF) {
 		// 读不出头部就不改判，让真正的读取错误在上传阶段如实抛出
 		return buffered, fallback, ""
@@ -61,6 +57,29 @@ func resolveUploadContentType(content io.Reader, declared string, fileName strin
 		masquerade = fallback
 	}
 	return buffered, detected, masquerade
+}
+
+// peekContent 读出开头一段用于识别类型，返回仍从头开始的内容。
+//
+// 能回退的内容读完就回到起点并保持可回退 —— 上传失败要重试、网盘要先算摘要都靠它；
+// 不能回退的套一层缓冲，读掉的部分仍在缓冲里。
+func peekContent(content io.Reader) (io.Reader, []byte, error) {
+	if seeker, ok := content.(io.ReadSeeker); ok {
+		if start, err := seeker.Seek(0, io.SeekCurrent); err == nil {
+			head := make([]byte, mimeSniffLimit)
+			n, readErr := io.ReadFull(seeker, head)
+			if _, err := seeker.Seek(start, io.SeekStart); err != nil {
+				return content, nil, err
+			}
+			if errors.Is(readErr, io.ErrUnexpectedEOF) {
+				readErr = io.EOF
+			}
+			return content, head[:n], readErr
+		}
+	}
+	buffered := bufio.NewReaderSize(content, mimeSniffLimit+512)
+	head, err := buffered.Peek(mimeSniffLimit)
+	return buffered, head, err
 }
 
 // normalizeContentType 去掉参数与大小写差异，保留完整类型串。

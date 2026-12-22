@@ -109,8 +109,8 @@ graph TD
 | **会员与试用** | 会员判定收成一个入口（是不是会员 / 还剩多久 / 是不是**试用** / 试用还能不能领）；试用是套餐的一种，一人一次由唯一约束保证。功能权益**跟随套餐当前配置**（改套餐即对在期会员生效，含降级），退款冲正与扣减会让对应那段会员期不再算数 | [service](internal/service/CLAUDE.md#权益跟随套餐会员段segmentgo--vip_segment_repositorygo) |
 | **会员权益折算** | 「已拥有」只有一个判据（`vip.Holdings`）。永久会员收到已包含的会员 / 功能时按应用策略折成积分、不记会员段；**开通永久时**被覆盖的限时会员、限时功能解锁、功能时长、免广告时长按剩余时间折成积分并结束（后面没被覆盖的段前移）；取消永久 / 退款时还回并收回积分。策略、记录、发放预览都有接口 | [docs](docs/vip-conversion.md) |
 | **会员档位** | 权益只属于档位，套餐只是售卖规格；每段会员期记档位、按档位当前功能算，删套餐 / 重新上架不影响会员。不挂套餐的永久会员归入应用的永久档位；删档位须指定迁往。解析唯一入口 `resolveGrantTierTx` | [docs](docs/vip-tiers.md) |
-| **存储中心** | 十二家提供商（含 Cloudflare R2，S3 与 R2 共用 aws-sdk-go-v2 内核）；**存储池**按优先级 / 轮询 / 权重 / 最少占用选成员，满了或出错自动换成员，失败指数退避 + 后台探活恢复；读取支持迁移后的转向与池内回退；跨存储迁移断点续传；上传规则、CDN 防盗链、永久删除真删对象 | [docs](docs/storage.md) |
-| **用户云存储** | 每个用户一块私有空间，按「命名空间 / 键」存任意文档；内容走应用的存储配置（十一家提供商通用），库里只存索引与账目。修订号乐观并发、修订可回滚、删除先进回收站；配额计入全部留存修订，管理员可逐人覆盖与冻结 | [docs](docs/cloud-storage.md) |
+| **存储中心** | 十七家提供商（含 Cloudflare R2，S3 与 R2 共用 aws-sdk-go-v2 内核；OpenList、中国移动云盘、123 云盘、阿里云盘等网盘）；下载可代理转发、302 跳转到真实链接或直接用公开地址；**存储池**按优先级 / 轮询 / 权重 / 最少占用选成员，满了或出错自动换成员，失败指数退避 + 后台探活恢复；读取支持迁移后的转向与池内回退；跨存储迁移断点续传；上传规则、CDN 防盗链、永久删除真删对象 | [docs](docs/storage.md) |
+| **用户云存储** | 每个用户一块私有空间，按「命名空间 / 键」存任意文档；内容走应用的存储配置（各家提供商通用），库里只存索引与账目。修订号乐观并发、修订可回滚、删除先进回收站；配额计入全部留存修订，管理员可逐人覆盖与冻结 | [docs](docs/cloud-storage.md) |
 | **激励广告** | 看完激励视频按场景发会员 / 积分 / 经验 / 抽奖次数。平台回调验签（`sha256(securityKey:transId)`）与客户端上报靠 `transId` 对上，默认**两方到齐才发**；限额与冷却在锁住用户行后判定，`UNIQUE(appid, trans_id)` 兜底一次一发。送出的会员带场景的**会员权益**（功能、是否免广告），跟随场景当前配置 | [docs](docs/rewarded-ads.md) |
 | **广告服务策略** | 是否同意广告服务记在**账号**上：拒绝或未选择的用户只有应用配置的**基础服务**，有效会员可免除；条款版本只升不降，调高即全员重新选择。未登录时客户端记本机、登录后 `ifAbsent` 同步；开屏广告逐次记录并挂到账号上，`eventId` 去重、按账号/设备频控 | [docs](docs/ad-policy.md) |
 | **广告数据** | 开屏与激励视频的每一次尝试一条事件（`app_ad_events`）：客户端只报事实（填充 / 展示 / 点击 / 播完 / 奖励 / 失败阶段 / 耗时 / 网络与 eCPM），结局由 `adevent.Classify` 一处判定；记录按自带的带签名广告用户标识挂到**发生时**的账号上。看板给填充率、展示率、点击率、正常播放率、跳过率、奖励达成率、到账率（按 `transId` 对上观看记录）、失败原因、时长分布、预估收益、环比与九个维度的分组 | [docs](docs/ad-metrics.md) |
@@ -437,7 +437,7 @@ docker build -f deploy/docker/console.Dockerfile \
 | 权限控制 | Casbin v2 (RBAC) |
 | 密码强度 | zxcvbn（trustelem 端口，猜测次数估算）+ PRECIS RFC 8265 OpaqueString（x/text，归一化与合法性）+ 自带中文语境弱口令补充表，详见 [internal/service](internal/service/CLAUDE.md#密码强度评估--zxcvbn不是字符类规则) |
 | 富文本净化 | bluemonday（公告正文写入时净化，白名单放行 tiptap 的排版标签与 class，拒绝 style 与事件属性）+ html2text（提取纯文本摘要），详见 [internal/service](internal/service/CLAUDE.md#应用级内容中心app_contentgo) |
-| 多云存储 | Cloudflare R2 / AWS S3（aws-sdk-go-v2）/ MinIO / RustFS / Azure Blob / Aliyun OSS / Tencent COS / Qiniu / WebDAV / OneDrive / Dropbox / Google Drive / 本地磁盘，经存储池统一调度，详见 [docs/storage.md](docs/storage.md) |
+| 多云存储 | Cloudflare R2 / AWS S3（aws-sdk-go-v2）/ MinIO / RustFS / Azure Blob / Aliyun OSS / Tencent COS / Qiniu / WebDAV / OneDrive / Dropbox / Google Drive / OpenList / 中国移动云盘 / 123 云盘 / 阿里云盘 / 本地磁盘，经存储池统一调度，详见 [docs/storage.md](docs/storage.md) |
 | OAuth2 | QQ / 微信 / GitHub / Google / Microsoft / 微博 |
 | 支付渠道 | 17 个内置渠道，均由 `Provider.Describe()` 自描述（详见 [internal/service/CLAUDE.md](internal/service/CLAUDE.md#支付网关)）：<br>内部钱包 / 支付宝 (smartwalle) / 微信支付 (官方 wechatpay-go) / 易支付系聚合（易支付·彩虹·虎皮椒·PAYJS·码支付·V免签）/ 爱发电 / Stripe (stripe-go) / PayPal (plutov) / Paddle / Lemon Squeezy / Square / Razorpay / Coinbase Commerce |
 | 邮件出口 | 十档可插拔 provider，一律优先官方 SDK：`smtp` 直连（go-mail）/ `skymail` Cloud Mail 自建邮局（REST，令牌缓存 + 发件箱对账回填状态）/ `zeabur` REST / `ses`（aws-sdk-go-v2 sesv2，Raw MIME 带附件）/ `resend`（resend-go）/ `sendgrid`（sendgrid-go）/ `mailgun`（mailgun-go v5）/ `postmark`（REST，无官方 Go SDK）/ `aliyun`（dm-20151123）/ `tencent`（tencentcloud-sdk-go ses）。配置全部落库、控制台动态表单由服务商自述驱动，详见 [docs/email.md](docs/email.md)<br>**Zeabur 平台封禁出站 SMTP 端口**，部署在其上时不能用 `smtp` 档 |

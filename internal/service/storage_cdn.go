@@ -107,10 +107,13 @@ func signCDNTypeA(link, secret string, now time.Time) string {
 	return parsed.String()
 }
 
-// ProxyRequest 代理下载请求的来源信息（防盗链用）。
+// ProxyRequest 代理下载请求的来源信息，用于防盗链与解析直链。
 type ProxyRequest struct {
-	ClientIP string
-	Referer  string
+	ClientIP  string
+	Referer   string
+	UserAgent string
+	// Secure 客户端经 HTTPS 访问
+	Secure bool
 }
 
 // checkProxyAccess 按 CDN 设置里的 IP 白名单与 Referer 名单判定能不能下载。
