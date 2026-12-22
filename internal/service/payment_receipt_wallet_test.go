@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -128,6 +129,9 @@ func TestEveryWalletTypeHasLabel(t *testing.T) {
 	types := []string{
 		walletdomain.TxnTypeRecharge, walletdomain.TxnTypeConsume, walletdomain.TxnTypeRefund,
 		walletdomain.TxnTypeAdminAdjust, walletdomain.TxnTypeVipPurchase, walletdomain.TxnTypeOrderPay,
+		walletdomain.TxnTypeCardKey, walletdomain.TxnTypePointsExchange, walletdomain.TxnTypeInvite,
+		walletdomain.TxnTypeLeaderboard, walletdomain.TxnTypeItemGrant, walletdomain.TxnTypeAIRefund,
+		walletdomain.TxnTypeAIPackage, walletdomain.TxnTypeRechargeBonus, walletdomain.TxnTypeIntegralExchange,
 	}
 	bundle, err := receipt.Bundle()
 	if err != nil {
@@ -143,7 +147,7 @@ func TestEveryWalletTypeHasLabel(t *testing.T) {
 		for _, key := range []string{
 			"wallet.direction.in", "wallet.direction.out",
 			"meta.walletTxnNo", "meta.walletType", "meta.direction",
-			"meta.balanceBefore", "meta.balanceAfter", "meta.relatedOrder", "meta.operator",
+			"meta.relatedOrder",
 			"notes.walletDebit", "notes.walletCredit",
 		} {
 			if !loc.Has(key) {
@@ -153,39 +157,28 @@ func TestEveryWalletTypeHasLabel(t *testing.T) {
 	}
 }
 
-// 变动前后余额必须印在凭证上，且带币种代码。
-// 只写「扣了 50」的凭证无法自证；不写币种的金额没法拿去报销。
-func TestWalletReceiptMetadataCarriesBalanceTrail(t *testing.T) {
-	txn := walletTxn(walletdomain.TxnTypeConsume, "-50.00")
-	txn.RelatedOrderNo = ""
-	txn.Operator = "admin@example.com"
-	pairs := buildWalletReceiptMetadata(txn, "CNY")
+// 钱包凭证上不能出现账户余额、经办人、主键、应用编号、IP 与后台备注。
+func TestWalletReceiptDisclosesNoInternalData(t *testing.T) {
+	txn := walletTxn(walletdomain.TxnTypeAdminAdjust, "-50.00")
+	txn.ID, txn.UserID, txn.AppID = 770001, 770002, 770003
+	txn.BalanceBefore, txn.BalanceAfter = decimal.RequireFromString("6543.21"), decimal.RequireFromString("6493.21")
+	txn.Operator, txn.Remark, txn.ClientIP = "root-operator", "internal-memo", "203.0.113.42"
+	user := &userdomain.User{ID: txn.UserID, PublicID: 8421907356120934, Account: "zhangsan"}
+	doc := assembleWalletReceiptDocument(txn, user, &userdomain.Profile{Email: "zhangsan@example.com"},
+		paymentdomain.ReceiptOptions{}, walletEnv())
 
-	got := map[string]receipt.KeyValue{}
-	for _, kv := range pairs {
-		got[kv.Key] = kv
+	// 文档是渲染器唯一的输入，逐字段展开即可覆盖画得到的一切
+	dump := fmt.Sprintf("%+v", doc)
+	for _, secret := range []string{
+		"770001", "770002", "770003", "6543.21", "6493.21", "root-operator", "internal-memo",
+		"203.0.113.42", "zhangsan", "Aegis",
+	} {
+		if strings.Contains(dump, secret) {
+			t.Errorf("凭证里出现了 %q", secret)
+		}
 	}
-	if v := got["meta.balanceBefore"].Value; v != "200.00 CNY" {
-		t.Errorf("变动前余额 = %q，期望 \"200.00 CNY\"", v)
-	}
-	if v := got["meta.balanceAfter"].Value; v != "150.00 CNY" {
-		t.Errorf("变动后余额 = %q，期望 \"150.00 CNY\"", v)
-	}
-	if v := got["meta.walletTxnNo"].Value; v != txn.TransactionNo {
-		t.Errorf("流水号 = %q", v)
-	}
-	// 枚举值走译文键，不是字面值 —— 否则中文凭证上会出现 "consume"
-	if key := got["meta.walletType"].ValueKey; key != "wallet.type.consume" {
-		t.Errorf("流水类型应走译文键，实得 %q", key)
-	}
-	if key := got["meta.direction"].ValueKey; key != "wallet.direction.out" {
-		t.Errorf("资金方向应走译文键，实得 %q", key)
-	}
-	if v := got["meta.operator"].Value; v != "admin@example.com" {
-		t.Errorf("经办人 = %q", v)
-	}
-	if _, exists := got["meta.relatedOrder"]; exists {
-		t.Error("没有关联订单时不该出现关联订单行")
+	if !strings.Contains(dump, "8421907356120934") || !strings.Contains(dump, txn.TransactionNo) {
+		t.Error("对外 ID 与流水号是对账要用的，不能一起去掉")
 	}
 }
 
@@ -230,24 +223,6 @@ func TestReceiptSubjectNoPrefersOrderNo(t *testing.T) {
 	doc := receipt.Document{Number: "RCP-P1220260321100000123456", OrderNo: "P1220260321100000123456"}
 	if got := receiptSubjectNo(doc); got != "P1220260321100000123456" {
 		t.Fatalf("得到 %q", got)
-	}
-}
-
-// 客户信息优先昵称，退回账号；两者都没有时不该在凭证上留下一个空的抬头。
-func TestWalletReceiptCustomerFallsBackToAccount(t *testing.T) {
-	txn := walletTxn(walletdomain.TxnTypeConsume, "-10.00")
-	user := &userdomain.User{Account: "zhangsan", AppID: 12}
-
-	withNickname := buildWalletReceiptCustomer(txn, user, &userdomain.Profile{Nickname: "张三", Email: "a@b.c"})
-	if withNickname.Name != "张三" || withNickname.Email != "a@b.c" {
-		t.Fatalf("带昵称时 = %+v", withNickname)
-	}
-	withoutNickname := buildWalletReceiptCustomer(txn, user, nil)
-	if withoutNickname.Name != "zhangsan" {
-		t.Fatalf("无昵称时应退回账号，实得 %q", withoutNickname.Name)
-	}
-	if withoutNickname.Reference != "UID-88" {
-		t.Fatalf("客户号 = %q", withoutNickname.Reference)
 	}
 }
 

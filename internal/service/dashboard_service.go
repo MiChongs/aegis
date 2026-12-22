@@ -90,7 +90,7 @@ func (s *DashboardService) GetDashboard(ctx context.Context, adminID int64, isSu
 	dash := &AdminDashboard{}
 
 	// 待处理邀请
-	if count, err := s.pg.CountPendingInvitations(ctx, adminID); err == nil {
+	if count, err := s.pg.Org().CountMyInvitations(ctx, adminID); err == nil {
 		dash.PendingInvitations = count
 	}
 

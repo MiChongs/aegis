@@ -17,7 +17,7 @@
 | Zustand | ^5.1.0 |
 | next-themes | ^0.4.6 |
 | Zod | ^4.6.7（表单校验） |
-| @xyflow/react | ^13.0.3（工作流画布、组织架构图、风控决策流示意；13 的改动见下方「依赖升级记录」） |
+| @xyflow/react | ^13.0.3（组织架构图、风控决策流示意；13 的改动见下方「依赖升级记录」） |
 | react-resizable-panels | ^4.27.1（可拖拽分栏，远程函数工作台用；**v4 是新 API**，见下） |
 | sigma + graphology | 4.0.6 / 0.26.0（风控关系图，WebGL；@sigma/node-image、@sigma/node-border、@sigma/export-image，布局用 graphology-layout-forceatlas2 / noverlap，见「关系图画布」） |
 | Recharts | ^3.11.3（图表） |
@@ -147,9 +147,8 @@ src/
 │   │   ├── content/            # 内容中心（Banner / 应用公告 / 系统公告）
 │   │   ├── commerce/           # 交易中心（订单 / 退款 / 钱包流水 / 会员 / 凭证）
 │   │   ├── storage/            # 存储管理
-│   │   ├── workflows/          # 工作流（含画布编辑器）
 │   │   ├── functions/          # 远程函数（函数版本 + 调用密钥）
-│   │   ├── releases/           # 版本发布
+│   │   ├── releases/           # 发布中心（版本、渠道、人群、灰度）
 │   │   ├── organization/       # 组织中心（组织 / 部门 / 成员 / 角色 / 审批）
 │   │   ├── reviews/            # 角色申请审批
 │   │   ├── security/           # 账户安全
@@ -186,7 +185,6 @@ src/
     │   ├── configuration.ts    # 平台配置 API
     │   ├── egress.ts           # 出海代理网关 API
     │   ├── storage.ts          # 存储 API
-    │   ├── workflow.ts         # 工作流 API
     │   └── types.ts            # 共享类型
     ├── auth-store.ts           # Zustand 认证状态（token、admin info）
     ├── sidebar-store.ts        # Zustand 侧边栏状态（折叠 / 宽度 / 分组 / 子树 / 收藏 / 最近访问）
@@ -975,33 +973,42 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 
 ## 组织中心（/organization）
 
-租户边界的管理界面，Tab 同步到 URL（`?org=<uuid>&tab=...`）：
+| 路由 | 内容 |
+|---|---|
+| `/organization` | 组织目录：统计、卡片 / 表格 / 层级三种视图、批量改状态、新建向导。旧深链 `?org=` 与 `?tab=` 在服务端转到新地址（`org-sections.ts` 的 `legacyOrgHref`） |
+| `/organization/inbox` | 我的邀请、我的审批（`tab=invitations|approvals`） |
+| `/organization/[orgId]/<分区>` | 组织详情，分区目录是 `org-sections.ts` 的 `ORG_SECTIONS`，key 就是子路由名 |
+
+`src/components/organization/` 按分区分目录，公共件在根上：
 
 | 文件 | 职责 |
 |---|---|
-| `(console)/organization/page.tsx` | 页面骨架、组织切换、Tab 路由 |
-| `components/organization/org-shared.tsx` | 权限闸门 `useOrgCan`、成员选择器、权限勾选树、徽标 |
-| `components/organization/org-structure.tsx` | 部门树（拖拽移动）+ 部门详情与成员 |
-| `components/organization/org-members.tsx` | 组织成员管理、邀请中心 |
-| `components/organization/org-chart.tsx` | 架构图（@xyflow/react）：部门架构 + 汇报关系 |
-| `components/organization/org-governance.tsx` | 组织角色、岗位、审批、权限模板、协作组、应用绑定 |
-| `components/organization/org-settings.tsx` | 组织资料、转让、删除、导入导出、操作日志 |
-| `lib/api/organization.ts` | 组织域 API（全部用 UUID） |
-| `lib/org-hooks.ts` | 组织域 React Query hooks |
+| `org-kit.tsx` | 出口：徽标、头像、卡片、空状态、确认弹窗、`AdminPicker` / `MemberPicker` / `DeptPicker`、权限树 |
+| `section-kit.tsx` | 分区页外壳 `SectionPage`（自带 nuqs 适配器）、工具条、分页、加载与失败、批量结果弹窗、`useOrgMeta` |
+| `org-tree.ts` | 部门树纯函数：索引、拍平、筛选、移动、大纲解析 |
+| `org-shell.tsx`、`org-switcher.tsx`、`org-section-nav.tsx` | 详情外壳；切换组织时停在同一分区 |
+| `lifecycle/` | 对组织本身的操作（状态、移动、删除、配额、资料表单），目录与设置共用 `OrgActionHost` |
+| `directory/`、`overview/` | 目录、概览 |
+| `structure/` | 部门树（虚拟列表 + dnd-kit，落点判定在 `drop-target.ts`）、架构图与汇报线（`org-canvas.tsx`：xyflow + 线性树布局，收起与定位在 `forest.ts`）、部门详情与任职编辑 |
+| `members/`、`positions/`、`roles/`、`approvals/`、`apps/`、`collab/`、`activity/`、`inbox/` | 同名分区 |
+| `settings/` | 资料、规则、配额与有效期、导入导出、危险操作（`?section=`） |
 
-四条硬约束：
+数据层是 `lib/api/organization{,-types}.ts`、`lib/org-hooks.ts`、`lib/org-context.tsx`。
 
-1. **实体 id 是 UUID 字符串，不是数字**。后端 `Organization.ID`（自增）带 `json:"-"`，
-   序列化出来的 `id` 是 `uuid`。把它当 number 用会在拼 URL 时静默出错。
-2. **按钮显隐一律读 `access.permissions`**（`GET /organizations/{orgId}` 随详情下发），
-   不要在前端按 `orgRole` 推断 —— 自定义角色与部门范围限定都会让前端算错。
-3. **当前组织由 URL 单一驱动**，不要用 `useEffect` 把 `?org=` 同步进本地 state
-   （与工单中心同一约束：既触发 `react-hooks/set-state-in-effect`，也让深链与页面内点击走两条路径）。
-4. **枚举与权限目录来自 `/org-metadata`**，不要在前端硬编码角色名、部门类型、审批场景 ——
-   后端新增权限点时前端应当零改动。
+硬约束：
 
-Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization 头里，
-裸 `<a href>` 直链拿不到身份，后端会 401。
+1. **实体 id 是 UUID 字符串**，只有 `adminId` / `appId` 是数字。
+2. **按钮显隐只读 `useOrg()`**，不按 `orgRole` 推断：`can` 决定入口出不出现，对具体部门的操作用
+   `canInDept`，对整个组织的用 `canWide`，配额与跨组织操作用 `canPlatform`，写操作再与上 `writable`。
+3. **当前组织由路由单一驱动**，`[orgId]/layout.tsx` 以 orgId 为 key 挂外壳，切换组织时本地状态全部重来。
+   视图、筛选、选中项放地址栏，不用 `useEffect` 同步到 state。
+4. **枚举、权限目录与角色名来自 `/org-metadata`**，不在前端硬编码。
+5. **可能触发审批的写操作返回 `Gated<T>`**：`approval` 非空表示尚未生效，统一用 `gatedToast` 提示。
+6. **代码与工号由系统生成**，不做录入入口。
+7. 部门树与画布按上千个部门设计：树只渲染可见行，画布默认只展开到约 60 个节点。新增视图不要整树渲染。
+
+导出与模板走 `useOrgDownloads`（令牌只在 Authorization 头里，裸 `<a href>` 会 401）。
+导入先预检，有 `fatal` 问题时整份不导入。
 
 ## 平台治理（/platform）
 
@@ -1881,6 +1888,29 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 收件箱勾选：行首单独一条复选框槽，头像始终不动（不要再做「悬停时头像变复选框」）。槽宽常驻，复选框悬停 / 键盘聚焦时显出，
 勾了任意一条即进入多选、所有行常显；多选时单击整行即勾选。
 
+## 发布中心（/releases）
+
+七个页签（`?tab=versions|channels|audiences|clients|simulate|history|tools`）加两个整页：版本详情（`id`，`view=analytics|audience|packages|notes|history`）与编辑器（`edit`）。后端见 [docs/releases.md](../docs/releases.md)。
+
+| 文件（`components/releases/`） | 职责 |
+|---|---|
+| `release-state.ts` | 地址栏状态（nuqs）与页签、视图的取值 |
+| `release-board.tsx` | 当前下发、近 14 天趋势、版本列表与批量操作 |
+| `release-workspace.tsx` | 版本详情：放量进度、数据、定向与受众预估、安装包、说明、发布检查 |
+| `release-actions.tsx` | 版本能做哪些操作（`availableActions`）与全部操作弹窗，列表、详情、编辑器共用 |
+| `release-editor.tsx` + `use-release-draft.ts` | 整页编辑器与草稿（取值、校验、载荷） |
+| `release-assets.tsx` | 安装包上传与解析结果（浏览器端解析在 `lib/package-inspector/`） |
+| `release-audience.tsx`、`release-rule-builder.tsx`、`release-audiences.tsx` | 基本条件选择器、规则树、可复用人群 |
+| `release-rollout.tsx` | 放量进度条、比例输入、阶段计划与熔断 |
+| `release-charts.tsx`、`release-checklist.tsx`、`release-history.tsx`、`release-clients.tsx`、`release-simulator.tsx` | 图表、检查与受众预估、操作历史、客户端分布、模拟检测 |
+| `release-shared.tsx` | 状态、平台、格式化与分段单选 `Segmented` |
+
+1. **命中与否只由后端判定。** 受众预估与模拟检测都调接口，前端不重算规则。
+2. **规则字段与运算符来自 `/releases/catalog`**，不在前端另抄。
+3. **两个管理员同时编辑同一版本时，后保存的覆盖先保存的。** 后端的 40938 只防保存与自动放量撞车，不比对打开编辑器时的版本。
+4. **手动改比例会停用放量计划**，由后端处理，界面按返回的版本显示。
+5. **`Segmented` 用于卡片、弹窗与页面底上的二三选一**：`ToggleGroup` 的选中底色在浅色页面底上看不出来。
+
 ## 图片查看器（components/ui/image-lightbox.tsx）
 
 底座是 react-photo-view（从缩略图原位放大展开、手势缩放拖动、下拉关闭、旋转），其余全部在 `overlayRender` 里自己画：
@@ -2374,14 +2404,6 @@ Monaco 产物**自托管**在 `public/monaco/vs`，由 `scripts/sync-monaco-asse
 `lib/monaco/aegis-sdk-types.ts` 按函数已声明的 capabilities 生成的 `.d.ts`
 注入 TS 语言服务：补全里出现什么，运行时就绑定了什么；
 `lib` 只给 `es2020`（不含 DOM），于是 `document` / `setTimeout` 会如实标红，与 goja 沙箱一致。
-
-## 工作流画布
-
-`(console)/workflows/` 目录含完整的节点编辑器实现：
-- `workflow-canvas.tsx` — @xyflow/react 画布
-- `workflow-studio.tsx` — 编辑器主面板
-- `workflow-dialogs.tsx` — 节点配置弹窗
-- `workflow-helpers.ts` — dagre 自动布局工具函数
 
 <!-- BEGIN:nextjs-agent-rules -->
 

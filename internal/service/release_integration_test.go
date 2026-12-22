@@ -120,7 +120,7 @@ func TestReleaseCenterIntegration(t *testing.T) {
 	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventInstalled, 0, client, nil); err != nil {
 		t.Fatal(err)
 	}
-	stats, err := svc.Stats(ctx, appID, created.ID)
+	stats, err := svc.Stats(ctx, appID, created.ID, 0)
 	if err != nil || stats.Total.Offered != 1 || stats.Total.Downloaded != 1 || stats.Total.Installed != 1 || len(stats.Daily) != 1 {
 		t.Fatalf("unexpected stats: %+v %v", stats, err)
 	}
@@ -140,7 +140,7 @@ func TestReleaseCenterIntegration(t *testing.T) {
 	if err := svc.RecordEvent(ctx, appID, created.ID, appdomain.ReleaseEventInstallIssue, 0, client, &appdomain.ReleaseInstallDetail{Method: "magic", Stage: "commit"}); err == nil {
 		t.Fatal("unknown install method should be rejected")
 	}
-	stats, err = svc.Stats(ctx, appID, created.ID)
+	stats, err = svc.Stats(ctx, appID, created.ID, 0)
 	if err != nil || stats.Total.Failed != 1 || len(stats.Issues) != 2 {
 		t.Fatalf("unexpected install issues: %+v %v", stats, err)
 	}
@@ -180,7 +180,7 @@ func TestReleaseCenterIntegration(t *testing.T) {
 	if result, _ := svc.Check(ctx, appID, client, base); result.HasUpdate && result.Release.ID == created.ID {
 		t.Fatal("0% rollout must not offer the release")
 	}
-	_, _ = svc.SetRollout(ctx, appID, created.ID, 100, base)
+	_, _ = svc.SetRollout(ctx, appID, created.ID, 10000, base)
 
 	// 定时发布：未到点不下发
 	code2 := int64(1100)
@@ -201,7 +201,7 @@ func TestReleaseCenterIntegration(t *testing.T) {
 		t.Fatal("live release must not be deletable")
 	}
 	for _, action := range []string{"pause", "resume", "revoke"} {
-		if _, err := svc.Transition(ctx, appID, created.ID, action, base); err != nil {
+		if _, err := svc.Transition(ctx, appID, created.ID, action, "", base); err != nil {
 			t.Fatalf("%s: %v", action, err)
 		}
 	}

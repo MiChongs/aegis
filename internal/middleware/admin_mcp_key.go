@@ -52,7 +52,7 @@ func mcpKeySessionRouteAllowed(c *gin.Context) bool {
 
 // mcpImplicitPermissions 路由规则表里「不要权限点、细粒度下沉到 service 层」的模块。
 //
-// 这些模块的 service 层对超管直接短路（工单可见范围、组织架构），密钥范围在那里没有落点。
+// 工单的 service 层对超管直接短路（可见范围），密钥范围在那里没有落点。
 // 因此在入口处要求密钥至少覆盖该模块的读权限，否则一把只给了「用户查看」的超管密钥
 // 就能读全站工单。
 //
@@ -61,10 +61,19 @@ func mcpKeySessionRouteAllowed(c *gin.Context) bool {
 var mcpImplicitPermissions = []struct {
 	prefix     string
 	permission string
-	group      string
+	// write 写操作另外要求的权限点：个人维度的接口（答复邀请、处理审批）按身份判定，
+	// service 层没有权限点可查，密钥范围只能在入口落地
+	write string
+	// group 非空时，超管的密钥写该模块要覆盖整组
+	group string
+	// platform 平台级模块：限定了应用的密钥不能写
+	platform bool
 }{
 	{prefix: "/api/admin/tickets", permission: "ticket:read", group: "ticket:"},
-	{prefix: "/api/admin/system/organizations", permission: "org:dept:read", group: "org:"},
+	// 组织架构的 service 层对超管同样叠加密钥范围，不需要整组要求
+	{prefix: "/api/admin/system/organizations", permission: "org:read", platform: true},
+	{prefix: "/api/admin/system/org-invitations", permission: "org:member:read", write: "org:member:invite", platform: true},
+	{prefix: "/api/admin/system/org-approvals", permission: "org:approval:read", write: "org:approval:manage", platform: true},
 }
 
 // enforceMCPKeyRoute AdminAccess 在 Authorize 之前对 MCP 密钥的额外约束。
@@ -86,7 +95,15 @@ func enforceMCPKeyRoute(c *gin.Context, access *admindomain.AccessContext, permi
 					return apperrors.New(40164, http.StatusForbidden,
 						"MCP 密钥「"+key.Name+"」的权限范围不包含「"+item.permission+"」，不能进入该模块")
 				}
-				if write && access.IsSuperAdmin && !mcpKeyCoversGroup(key, item.group) {
+				if write && item.write != "" && !key.AllowsPermission(item.write) {
+					return apperrors.New(40164, http.StatusForbidden,
+						"MCP 密钥「"+key.Name+"」的权限范围不包含「"+item.write+"」，不能执行该操作")
+				}
+				if write && item.platform && key.RestrictsApps() {
+					return apperrors.New(40165, http.StatusForbidden,
+						"MCP 密钥「"+key.Name+"」限定了应用，不能调用平台级写接口")
+				}
+				if write && item.group != "" && access.IsSuperAdmin && !mcpKeyCoversGroup(key, item.group) {
 					return apperrors.New(40164, http.StatusForbidden,
 						"超级管理员的 MCP 密钥写该模块需覆盖「"+item.group+"*」的全部权限点")
 				}

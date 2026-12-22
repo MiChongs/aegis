@@ -30,7 +30,6 @@
 | `storage` | 存储桶、文件元数据 |
 | `system` | `settings.go` — 平台设置（防火墙规则、CORS、全局配置） |
 | `user` | 用户基本信息、用户设置、等级信息 |
-| `workflow` | Temporal 工作流定义、节点类型 |
 
 ## 使用约定
 

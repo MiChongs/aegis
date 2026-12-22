@@ -20,23 +20,20 @@ func newPermissionTestContext(method, path string) *gin.Context {
 	return c
 }
 
-// 平台级静态目录（"平台支持哪些渠道 / 有哪些节点类型"）绝不能按 appScoped 判定。
+// 平台级静态目录（"平台支持哪些渠道"）绝不能按 appScoped 判定。
 //
 // 这类接口控制台是**不带 appid** 调用的：
 //   - appScoped=true  → extractAdminAppID 找不到应用标识，40058 直接拦掉
 //   - appScoped=false 但要权限点 → scopeMatches 在 requestAppID 为 nil 时只认全局授权，
 //     应用级管理员转而拿到 403
 //
-// 两种都会让页面静默空掉（渠道市场显示「平台支持 0 种支付方式」、
-// 工作流节点面板整个是空的），且只有打开对应页面才看得出来 —— 所以在这里钉住。
+// 两种都会让页面静默空掉（渠道市场显示「平台支持 0 种支付方式」），且只有打开对应页面才看得出来 —— 所以在这里钉住。
 func TestStaticCatalogsAreNotAppScoped(t *testing.T) {
 	catalogs := []struct {
 		method string
 		path   string
 	}{
 		{http.MethodPost, "/api/admin/app/payment-config/methods"},
-		{http.MethodPost, "/api/app/workflow/node-types"},
-		{http.MethodPost, "/api/app/workflow/engine/status"},
 		{http.MethodGet, "/api/admin/oauth-providers/templates"},
 	}
 	for _, tc := range catalogs {
@@ -68,8 +65,6 @@ func TestAppResourcesStayAppScoped(t *testing.T) {
 		{http.MethodPost, "/api/admin/app/payment-config/create", "payment:write"},
 		{http.MethodPost, "/api/admin/app/email-config/list", "email:read"},
 		{http.MethodPost, "/api/admin/app/email-config/deliveries", "email:read"},
-		{http.MethodPost, "/api/app/workflow/list", "workflow:read"},
-		{http.MethodPost, "/api/app/workflow/create", "workflow:write"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {

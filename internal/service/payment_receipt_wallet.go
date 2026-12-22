@@ -64,20 +64,18 @@ func (s *PaymentService) CreateUserWalletReceipt(ctx context.Context, session *a
 
 	now := time.Now().UTC()
 	export := paymentdomain.ReceiptExport{
-		BillID:          randomReceiptID(16),
-		OrderNo:         doc.OrderNo,
-		TransactionNo:   txn.TransactionNo,
-		FileName:        receiptFileName(doc.Type, receiptSubjectNo(doc), result.Locale),
-		DocumentType:    string(doc.Type),
-		Locale:          result.Locale,
-		RequestedLocale: result.RequestedLocale,
-		LocaleFallback:  result.LocaleFallback,
-		DegradedGlyphs:  string(result.MissingGlyphs),
-		Currency:        doc.Currency,
-		Pages:           result.Pages,
-		Size:            len(result.PDF),
-		CreatedAt:       now,
-		ExpiresAt:       now.Add(s.resolveReceiptTTL(opts.TTL)),
+		BillID:         randomReceiptID(16),
+		OrderNo:        doc.OrderNo,
+		TransactionNo:  txn.TransactionNo,
+		FileName:       receiptFileName(doc.Type, receiptSubjectNo(doc), result.Locale),
+		DocumentType:   string(doc.Type),
+		Locale:         result.Locale,
+		DegradedGlyphs: string(result.MissingGlyphs),
+		Currency:       doc.Currency,
+		Pages:          result.Pages,
+		Size:           len(result.PDF),
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(s.resolveReceiptTTL(opts.TTL)),
 	}
 	// 下载走与订单凭证同一条路由：那条路由校验的是 (appid, userId, billId)，
 	// 与凭证主体无关，另开一条只会多一处要同步的权限判定。
@@ -212,7 +210,7 @@ func (s *PaymentService) autoEmailWalletReceipt(appID int64, transactionNo strin
 // 而下载入口恒指向钱包这条路由，因此即便关联订单被清理了按钮也不会失效。
 func (s *PaymentService) BuildWalletTransactionReceipt(txn *walletdomain.Transaction, info orderReceiptContext) walletdomain.TransactionReceipt {
 	if s.receipts == nil || txn == nil {
-		return walletdomain.TransactionReceipt{Available: false, EmailHint: "凭证渲染器不可用"}
+		return walletdomain.TransactionReceipt{Available: false, EmailHint: "暂时无法开具凭证"}
 	}
 	entry := walletdomain.TransactionReceipt{
 		Available:    true,
@@ -444,24 +442,19 @@ func assembleWalletReceiptDocument(
 		Status:   receipt.StatusPaid,
 		Number:   receiptNumberFor(docType, txn.TransactionNo),
 		IssuedAt: time.Now().UTC(),
-		Brand:    pickString(env.Brand, "Aegis"),
-		Issuer: receipt.Party{
-			Name:      pickString(env.AppName, fmt.Sprintf("App #%d", txn.AppID)),
-			Reference: fmt.Sprintf("APP-%d", txn.AppID),
-		},
-		Customer: buildWalletReceiptCustomer(txn, user, profile),
+		Brand:    receiptBrand(env.Brand, env.AppName),
+		Issuer:   receipt.Party{Name: strings.TrimSpace(env.AppName)},
+		Customer: buildReceiptCustomer(user, profile),
 		Currency: env.Currency,
 		Items:    []receipt.LineItem{buildWalletLineItem(txn, amount)},
 		Total:    amount,
 		Payment: receipt.PaymentInfo{
-			MethodKey:   paymentdomain.MethodBalance,
-			MethodLabel: paymentdomain.MethodBalance,
+			MethodKey: paymentdomain.MethodBalance,
 			// 内部账本没有上游交易号，流水号走附加信息区。
 			// 把它塞进「交易流水号」会让人以为存在一个可以拿去找渠道对账的号。
-			PaidAt:   &txn.CreatedAt,
-			ClientIP: txn.ClientIP,
+			PaidAt: &txn.CreatedAt,
 		},
-		Metadata: buildWalletReceiptMetadata(txn, env.Currency),
+		Metadata: buildWalletReceiptMetadata(txn),
 		Notes:    walletReceiptNotes(txn.Amount.IsPositive()),
 	}
 }
@@ -484,31 +477,18 @@ func buildWalletLineItem(txn *walletdomain.Transaction, amount decimal.Decimal) 
 	if txn.Type != walletdomain.TxnTypeConsume {
 		item.NameKey = "wallet.type." + txn.Type
 	}
+	// 管理员调账的备注是后台填的内部说明，不是写给用户的
+	if txn.Type == walletdomain.TxnTypeAdminAdjust {
+		item.Description = ""
+	}
 	return item
-}
-
-func buildWalletReceiptCustomer(txn *walletdomain.Transaction, user *userdomain.User, profile *userdomain.Profile) receipt.Party {
-	var party receipt.Party
-	if profile != nil && strings.TrimSpace(profile.Nickname) != "" {
-		party.Name = strings.TrimSpace(profile.Nickname)
-	} else if user != nil && strings.TrimSpace(user.Account) != "" {
-		party.Name = strings.TrimSpace(user.Account)
-	}
-	if user != nil {
-		party.Subtitle = strings.TrimSpace(user.Account)
-	}
-	if profile != nil {
-		party.Email = strings.TrimSpace(profile.Email)
-	}
-	party.Reference = fmt.Sprintf("UID-%d", txn.UserID)
-	return party
 }
 
 // buildWalletReceiptMetadata 附加信息区。
 //
-// 变动前后余额一定要印：一份只写「扣了 50」的凭证无法自证，
-// 而「变动前 200 → 变动后 150」是可以与对账单逐行核对的。
-func buildWalletReceiptMetadata(txn *walletdomain.Transaction, currency string) []receipt.KeyValue {
+// 不印变动前后余额与经办人：凭证是给第三方看的，账户里还剩多少钱是用户的隐私，
+// 谁在后台操作的是平台内部信息。核对余额走应用内的流水明细。
+func buildWalletReceiptMetadata(txn *walletdomain.Transaction) []receipt.KeyValue {
 	direction := "wallet.direction.out"
 	if txn.Amount.IsPositive() {
 		direction = "wallet.direction.in"
@@ -517,16 +497,9 @@ func buildWalletReceiptMetadata(txn *walletdomain.Transaction, currency string) 
 		{Key: "meta.walletTxnNo", Value: txn.TransactionNo},
 		{Key: "meta.walletType", ValueKey: "wallet.type." + txn.Type},
 		{Key: "meta.direction", ValueKey: direction},
-		{Key: "meta.balanceBefore", Value: moneyWithCode(txn.BalanceBefore, currency)},
-		{Key: "meta.balanceAfter", Value: moneyWithCode(txn.BalanceAfter, currency)},
-		{Key: "meta.appId", Value: fmt.Sprintf("%d", txn.AppID)},
-		{Key: "meta.userId", Value: fmt.Sprintf("%d", txn.UserID)},
 	}
 	if orderNo := strings.TrimSpace(txn.RelatedOrderNo); orderNo != "" {
 		pairs = append(pairs, receipt.KeyValue{Key: "meta.relatedOrder", Value: orderNo})
-	}
-	if operator := strings.TrimSpace(txn.Operator); operator != "" {
-		pairs = append(pairs, receipt.KeyValue{Key: "meta.operator", Value: operator})
 	}
 	// VIP 直购的套餐快照就在流水 metadata 里，印上去凭证才说得清买的是什么
 	if name := metaString(txn.Metadata, "planName"); name != "" {
@@ -535,21 +508,9 @@ func buildWalletReceiptMetadata(txn *walletdomain.Transaction, currency string) 
 	if metaBool(txn.Metadata, "lifetime") {
 		pairs = append(pairs, receipt.KeyValue{Key: "meta.duration", ValueKey: "meta.durationLifetime"})
 	} else if days := metaInt64(txn.Metadata, "durationDays"); days > 0 {
-		pairs = append(pairs, receipt.KeyValue{Key: "meta.duration", Value: fmt.Sprintf("%d", days)})
+		pairs = append(pairs, receipt.KeyValue{Key: "meta.duration", CountKey: "meta.days", Count: days})
 	}
 	return pairs
-}
-
-// moneyWithCode 金额 + 币种代码。
-//
-// 不走本地化的货币格式：这里是在文档装配阶段，还没协商出语言。
-// 「150.00 CNY」在任何语言下都读得懂，也不会因为语言变化而对不上账。
-func moneyWithCode(amount decimal.Decimal, currency string) string {
-	value := amount.StringFixed(2)
-	if currency = strings.TrimSpace(currency); currency == "" {
-		return value
-	}
-	return value + " " + currency
 }
 
 // resolveWalletReceiptDocType 钱包凭证类型。

@@ -64,11 +64,11 @@ gin 只在 debug 档打路由，生产部署里「这个二进制暴露了哪些
 ## 依赖装配顺序（APIApp）
 
 ```
-Config → Logger → Tracing → Postgres → Redis → NATS → Temporal
+Config → Logger → Tracing → Postgres → Redis → NATS
 → Repositories (pg, sessions, realtime)
 → Services (app, auth, admin, user, signin, points, realtime,
             notification, site, version, roleApp, email, payment,
-            workflow, storage, avatar, monitor, location, system)
+            storage, avatar, monitor, location, system)
 → Firewall Middleware
 → EnsureBootstrapSuperAdmin
 → SystemService.Initialize
@@ -78,7 +78,7 @@ Config → Logger → Tracing → Postgres → Redis → NATS → Temporal
 
 ## 关闭顺序（逆序释放）
 
-Server → Realtime → Location → Redis → NATS → Temporal → Postgres → Tracing → Logger.Sync
+Server → Realtime → Location → Redis → NATS → Postgres → Tracing → Logger.Sync
 
 ## Worker 事件队列
 

@@ -12,7 +12,6 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20PostGIS-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/Redis-8-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
 [![NATS](https://img.shields.io/badge/NATS-JetStream-27AAE1?style=for-the-badge&logo=natsdotio&logoColor=white)](https://nats.io/)
-[![Temporal](https://img.shields.io/badge/Temporal-Workflow-111827?style=for-the-badge&logo=temporal&logoColor=white)](https://temporal.io/)
 <br/>
 [![NebulaGraph](https://img.shields.io/badge/NebulaGraph-Graph-6C47FF?style=for-the-badge)](https://www.nebula-graph.io/)
 [![Milvus](https://img.shields.io/badge/Milvus-Vector-00A1EA?style=for-the-badge&logo=milvus&logoColor=white)](https://milvus.io/)
@@ -126,7 +125,7 @@ flowchart TB
         FN["Remote function sandbox<br/>goja, WASM, HTTP"]
         AI["AI relay gateway<br/>OpenAI and Anthropic compatible"]
         WS["Realtime center<br/>WebSocket Hub"]
-        WK["Worker<br/>NATS consumers and Temporal Activities"]
+        WK["Worker<br/>NATS consumers"]
         REPO["repository<br/>Data access layer"]
     end
 
@@ -140,7 +139,6 @@ flowchart TB
         PG[("PostgreSQL 17<br/>PostGIS, pgvector")]
         RDS[("Redis 8")]
         MQ[("NATS JetStream")]
-        TP[("Temporal")]
         GEO[("GeoIP2 mmdb")]
     end
 
@@ -159,13 +157,11 @@ flowchart TB
     SVC --> REPO
     SVC -- "Guard: Kitex RPC" --> RISK
     SVC -- "Business events" --> MQ
-    SVC --> TP
     SVC --> GEO
     SVC -- "Login and consent" --> HY
     LT -- "Ticket public keys and revocation" --> SVC
     MQ --> RISK
     MQ --> WK
-    TP --> WK
     WS --> RDS
     WS --> MQ
     WK --> REPO
@@ -227,7 +223,7 @@ See [docs/client-ip.md](docs/client-ip.md) and [docs/traffic-management.md](docs
 | --- | --- | --- |
 | `cmd/server` | API and Worker in one process, plus all operational subcommands | Default mode, for single-node and small to medium deployments |
 | `cmd/api` | HTTP and WebSocket only | When the access layer needs to scale independently |
-| `cmd/worker` | NATS consumers and Temporal Worker only | Scaling background jobs and workflows independently |
+| `cmd/worker` | NATS consumers only | Scaling background jobs independently |
 | `services/risk/cmd/*` | `risk-decision`, `risk-admin`, `risk-ingest` | Risk platform, started with the compose `risk` profile |
 | `services/listentogether` | Listen Together room service (WebSocket and Connect RPC) | Multi-user sync for online music listening |
 
@@ -259,7 +255,6 @@ Four hard constraints apply across the whole repository:
 | PostgreSQL 17 + PostGIS + pgvector | All transactional data, auditing, geofencing, and analytics | High-frequency counters and online presence |
 | Redis 8 | Session indexes, caching, rate limiting, online presence, idempotency and replay protection, leaderboards, cluster quotas for traffic management | Source of truth for transactions |
 | NATS JetStream | Event fan-out, cross-instance realtime delivery, Worker decoupling, risk event bus | Long-running transaction orchestration |
-| Temporal | Workflow orchestration and retry semantics | Millisecond-level request paths |
 | GeoIP2 mmdb | IP geolocation and ASN, auto-updated | Precise positioning |
 | Legacy MySQL | Read-only migration source for the old Node.js system | Any online writes |
 
@@ -462,7 +457,6 @@ See [docs/app-integration.md](docs/app-integration.md) for the full specificatio
 | Release gate | Static checks pinpoint "which line is missing which capability" |
 | AI gateway | App users call OpenAI- and Anthropic-compatible APIs with their own keys, billed at model prices against quota, points, or balance; failed calls are not charged |
 | MCP | Administrators issue MCP keys to AI assistants; permissions are the intersection of the holder's own permissions and the key's scope |
-| Workflows | Temporal orchestration with a canvas editor in the console |
 | Storage | 13 drivers: S3-compatible, Cloudflare R2, MinIO, RustFS, Alibaba Cloud OSS, Tencent COS, Qiniu, Azure Blob, WebDAV, OneDrive, Google Drive, Dropbox, local |
 
 </td>
@@ -500,7 +494,7 @@ See [docs/app-integration.md](docs/app-integration.md) for the full specificatio
 | `/organization` | Organizations, departments, members, positions, approvals |
 | `/content`, `/releases`, `/client-control` | Content placement, version releases, client version control |
 | `/commerce` | Orders, refunds, wallet transactions, memberships, receipts, manual review |
-| `/functions`, `/workflows` | Remote function workbench (edit, check, dry run, publish, roll back) and the workflow canvas |
+| `/functions` | Remote function workbench (edit, check, dry run, publish, roll back) |
 | `/storage`, `/templates`, `/plugins` | Storage management, message templates, plugin system |
 | `/tickets`, `/feedback` | Ticket center, notification outlets, feedback |
 | `/risk-control` | Risk platform: overview, decision log, reviews, lists, scenario workbench, features, behavior patterns, models, system |
@@ -522,7 +516,7 @@ Configuration has only two scopes, each with a single home page: app-level setti
 | Risk microservices | CloudWeGo Kitex, CloudWeGo Hertz, etcd |
 | Primary database | PostgreSQL 17 + PostGIS 3 + pgvector (pgx/v5 connection pool), with sqlc progressively taking over queries |
 | Cache and sessions | Redis 8 (go-redis v9); Redis Cluster on the risk side |
-| Messaging and workflows | NATS JetStream, Temporal |
+| Messaging | NATS JetStream |
 | Risk data | NebulaGraph, Milvus, ClickHouse, RisingWave, Apache Flink CEP, RustFS |
 | Rules and policies | expr-lang/expr, gorules/zen-go, Open Policy Agent, dmitryikh/leaves |
 | Authorization and identity | Casbin v2, Ory Hydra, go-webauthn, go-oidc, crewjam/saml, go-ldap |
@@ -625,7 +619,6 @@ Optional settings worth confirming separately (see `.env.example` for the full l
 | `RISK_ETCD_ENDPOINTS`, `RISK_TIMEOUT` | Discovery address and timeout for the risk decision service; the risk platform's trusted proxy ranges must match `TRUSTED_PROXIES` |
 | `TLS_ENABLED`, `TLS_*` | Terminate TLS yourself and enable HTTP/3; usually unnecessary behind a CDN |
 | `EGRESS_*` | Egress gateway; when off, everything connects directly |
-| `TEMPORAL_*` | Workflow engine address and timeouts |
 
 ---
 
@@ -678,7 +671,6 @@ python3 scripts/banner/generate.py        # Regenerate the README banners
 
 ```bash
 docker build -f deploy/docker/Dockerfile -t aegis-server .
-docker build -f deploy/docker/Dockerfile --build-arg WITH_CJK_FONTS=0 -t aegis-server .   # Without CJK fonts, for a smaller image
 
 docker build -f deploy/docker/console.Dockerfile \
   --build-arg AEGIS_API_BACKEND=http://aegis-server:8088 \
@@ -699,7 +691,7 @@ internal/
   authz/                        Authorization engine: Casbin model, permission vocabulary, built-in roles, policy storage
   bootstrap/                    App assembly (Uber Fx), lifecycle, CLI commands, HTTPS and HTTP/3
   config/                       Configuration structs and loading
-  db/                           postgres, redis, nats, temporal, legacy mysql clients
+  db/                           postgres, redis, nats, legacy mysql clients
   domain/                       Domain types and self-describing catalogs
   event/                        NATS event subjects and publishers
   middleware/                   Client IP, firewall, integration gateway, authentication, encryption, auditing

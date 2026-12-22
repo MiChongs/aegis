@@ -12,7 +12,6 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20PostGIS-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/Redis-8-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
 [![NATS](https://img.shields.io/badge/NATS-JetStream-27AAE1?style=for-the-badge&logo=natsdotio&logoColor=white)](https://nats.io/)
-[![Temporal](https://img.shields.io/badge/Temporal-Workflow-111827?style=for-the-badge&logo=temporal&logoColor=white)](https://temporal.io/)
 <br/>
 [![NebulaGraph](https://img.shields.io/badge/NebulaGraph-Graph-6C47FF?style=for-the-badge)](https://www.nebula-graph.io/)
 [![Milvus](https://img.shields.io/badge/Milvus-Vector-00A1EA?style=for-the-badge&logo=milvus&logoColor=white)](https://milvus.io/)
@@ -125,7 +124,7 @@ flowchart TB
         FN["远程函数沙箱<br/>goja、WASM、HTTP"]
         AI["AI 中转网关<br/>OpenAI 与 Anthropic 兼容"]
         WS["实时中心<br/>WebSocket Hub"]
-        WK["Worker<br/>NATS 消费与 Temporal Activity"]
+        WK["Worker<br/>NATS 消费"]
         REPO["repository<br/>数据访问层"]
     end
 
@@ -139,7 +138,6 @@ flowchart TB
         PG[("PostgreSQL 17<br/>PostGIS、pgvector")]
         RDS[("Redis 8")]
         MQ[("NATS JetStream")]
-        TP[("Temporal")]
         GEO[("GeoIP2 mmdb")]
     end
 
@@ -158,13 +156,11 @@ flowchart TB
     SVC --> REPO
     SVC -- "Guard：Kitex RPC" --> RISK
     SVC -- "业务事件" --> MQ
-    SVC --> TP
     SVC --> GEO
     SVC -- "登录与授权确认" --> HY
     LT -- "票据公钥与吊销" --> SVC
     MQ --> RISK
     MQ --> WK
-    TP --> WK
     WS --> RDS
     WS --> MQ
     WK --> REPO
@@ -226,7 +222,7 @@ ReplayGuard 之前：先拒绝恶意流量，再整形合法流量，被拒的�
 | --- | --- | --- |
 | `cmd/server` | API 与 Worker 同进程，另含全部运维子命令 | 默认形态，单机与中小规模部署 |
 | `cmd/api` | 只跑 HTTP 与 WebSocket | 需要独立伸缩接入层时 |
-| `cmd/worker` | 只跑 NATS 消费与 Temporal Worker | 后台任务与工作流独立扩容 |
+| `cmd/worker` | 只跑 NATS 消费 | 后台任务独立扩容 |
 | `services/risk/cmd/*` | `risk-decision`、`risk-admin`、`risk-ingest` | 风控平台，按 compose `risk` profile 启动 |
 | `services/listentogether` | 一起听房间服务（WebSocket 与 Connect RPC） | 在线听歌的多人同步 |
 
@@ -258,7 +254,6 @@ flowchart LR
 | PostgreSQL 17 + PostGIS + pgvector | 全部事务数据、审计（PostGIS 只有历史迁移 000054 用到） | 高频计数与在线状态 |
 | Redis 8 | 会话索引、缓存、限流、在线状态、幂等与防重放、排行榜、流量管理的集群配额 | 事务的真实来源 |
 | NATS JetStream | 事件扇出、跨实例实时投递、Worker 解耦、风控事件总线 | 长事务编排 |
-| Temporal | 工作流编排与重试语义 | 毫秒级请求路径 |
 | GeoIP2 mmdb | IP 归属与 ASN，自动更新 | 精确定位 |
 | 遗留 MySQL | 旧 Node.js 系统的只读迁移源 | 任何在线写入 |
 
@@ -461,7 +456,6 @@ flowchart LR
 | 发布门禁 | 静态检查指出「第几行缺哪项能力」 |
 | AI 网关 | 应用用户凭自己的密钥调用 OpenAI 与 Anthropic 兼容接口，按模型价格从额度、积分、余额扣费，失败不扣费 |
 | MCP | 管理员给 AI 助手签发 MCP 密钥，权限取本人权限与密钥范围的交集 |
-| 工作流 | Temporal 编排与控制台画布编辑器 |
 | 存储 | 13 种驱动：S3 兼容、Cloudflare R2、MinIO、RustFS、阿里云 OSS、腾讯 COS、七牛、Azure Blob、WebDAV、OneDrive、Google Drive、Dropbox、本地 |
 
 </td>
@@ -499,7 +493,7 @@ flowchart LR
 | `/organization` | 组织、部门、成员、岗位、审批 |
 | `/content`、`/releases`、`/client-control` | 内容投放、版本发布、客户端版本管控 |
 | `/commerce` | 订单、退款、钱包流水、会员、凭证、人工审核 |
-| `/functions`、`/workflows` | 远程函数工作台（编辑、检查、试跑、发布、回滚）与工作流画布 |
+| `/functions` | 远程函数工作台（编辑、检查、试跑、发布、回滚） |
 | `/storage`、`/templates`、`/plugins` | 存储管理、消息模板、插件系统 |
 | `/tickets`、`/feedback` | 工单中心、通知出口、意见反馈 |
 | `/risk-control` | 风控平台：总览、决策流水、复核、名单、场景工作台、特征、行为模式、模型、系统 |
@@ -521,7 +515,7 @@ flowchart LR
 | 风控微服务 | CloudWeGo Kitex、CloudWeGo Hertz、etcd |
 | 主数据库 | PostgreSQL 17 + PostGIS 3 + pgvector（pgx/v5 连接池），sqlc 渐进接管查询 |
 | 缓存与会话 | Redis 8（go-redis v9）；风控侧 Redis Cluster |
-| 消息与工作流 | NATS JetStream、Temporal |
+| 消息 | NATS JetStream |
 | 风控数据 | NebulaGraph、Milvus、ClickHouse、RisingWave、Apache Flink CEP、RustFS |
 | 规则与策略 | expr-lang/expr、gorules/zen-go、Open Policy Agent、dmitryikh/leaves |
 | 授权与身份 | Casbin v2、Ory Hydra、go-webauthn、go-oidc、crewjam/saml、go-ldap |
@@ -624,7 +618,6 @@ bun run build    # 生产构建：tsc --noEmit 后 next build
 | `RISK_ETCD_ENDPOINTS`、`RISK_TIMEOUT` | 风控决策服务的发现地址与超时；风控平台的受信代理段要与 `TRUSTED_PROXIES` 保持一致 |
 | `TLS_ENABLED`、`TLS_*` | 自行终止 TLS 并开启 HTTP/3；前面有 CDN 时通常不需要 |
 | `EGRESS_*` | 出网网关；关闭时全部直连 |
-| `TEMPORAL_*` | 工作流引擎地址与超时 |
 
 ---
 
@@ -677,7 +670,6 @@ python3 scripts/banner/generate.py        # 重新生成 README 头图
 
 ```bash
 docker build -f deploy/docker/Dockerfile -t aegis-server .
-docker build -f deploy/docker/Dockerfile --build-arg WITH_CJK_FONTS=0 -t aegis-server .   # 不带中日韩字体，镜像更小
 
 docker build -f deploy/docker/console.Dockerfile \
   --build-arg AEGIS_API_BACKEND=http://aegis-server:8088 \
@@ -698,7 +690,7 @@ internal/
   authz/                        授权引擎：Casbin 模型、权限词汇、内置角色、策略存储
   bootstrap/                    应用装配（Uber Fx）、生命周期、CLI 命令、HTTPS 与 HTTP/3
   config/                       配置结构与加载
-  db/                           postgres、redis、nats、temporal、legacy mysql 客户端
+  db/                           postgres、redis、nats、legacy mysql 客户端
   domain/                       领域类型与自述目录
   event/                        NATS 事件主题与发布者
   middleware/                   客户端 IP、防火墙、接入网关、认证、加密、审计

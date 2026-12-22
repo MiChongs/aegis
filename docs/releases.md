@@ -1,6 +1,7 @@
 # 发布中心
 
-应用的版本发布：多安装包、富文本与 Markdown 更新说明、定时发布、渠道、可见范围、定向、灰度与更新漏斗统计。
+应用的版本发布：多安装包、富文本与 Markdown 更新说明、定时发布、渠道、可见范围、定向规则与人群、万分位灰度与分阶段放量、
+失败率熔断、发布前检查、操作历史、受众预估与更新漏斗统计。
 与旧的 `/versions` 接口共用 `app_versions` 表；旧接口原样保留，旧的检测接口改走同一套检测引擎。
 
 ## 概念
@@ -14,9 +15,10 @@
 | 最低支持版本码 | `minSupportedCode`：低于它的客户端必须更新 |
 | 渠道 | 版本挂在某个渠道上时，只有该渠道成员能收到；默认渠道 = 所有人；不挂渠道 = 所有渠道。渠道可开放「自助加入」（如 Beta 体验计划） |
 | 可见范围 | `public` 任何人（含未登录与官网） / `signed_in` 仅登录用户 / `testers` 仅内测名单 |
-| 定向 | 地区、语言（前缀匹配）、机型（包含匹配）、ABI、系统版本范围、来源版本范围、排除名单，同时设置时取交集 |
-| 内测名单 | 用户 ID 或设备 ID；命中即收到，跳过定向与灰度（排除名单仍然优先） |
-| 灰度 | `rolloutPct` 0–100，按「版本 ID + 用户（未登录时为设备）」稳定哈希分桶：放量变大时已进入的人不会被踢出。未登录又没有设备 ID 的请求不参与非全量灰度 |
+| 定向 | 基本条件、规则树与人群，取交集，见「定向」 |
+| 内测名单 | 用户 ID 或设备 ID；命中即收到，跳过可见范围、定向与灰度（排除名单仍然优先，平台、版本码与渠道仍然要符合） |
+| 灰度 | `rolloutBps` 0–10000（万分位），稳定分桶，可手动调整或按计划分阶段放量，见「灰度」 |
+| 熔断 | 失败率越线时自动暂停下发，见「熔断」 |
 
 ### 更新说明
 
@@ -94,14 +96,205 @@ draft ──发布──▶ published ⇄ paused（暂停）
 
 `effectiveStatus` 是计入定时发布之后的实际状态。
 
+暂停与撤回可以带原因 `reason`（≤200 字），存进 `statusReason` 并写入历史；熔断暂停时由服务端写入。恢复或重新发布后清空。
+
 ### 检测规则
 
-1. 候选：下发中的版本、平台匹配（`all` 匹配一切）、版本码高于当前、渠道 / 可见范围 / 定向 / 灰度全部通过
+1. 候选：下发中的版本，依次判：平台匹配（`all` 匹配一切）→ 版本码高于当前 → 渠道 → 排除名单 → 内测名单（命中即收到）→
+   可见范围 → 定向 → 灰度，全部通过才算
 2. 目标：候选中版本码最高的那个；按客户端 `abis` 的偏好顺序选包，没有匹配时用 `universal`，再没有用第一个
 3. 更新类型取跨越的全部版本中最重的一档：中间任何一个是强制，结果就是强制（`forceReason=skipped`）；
    目标本身强制为 `release`；当前版本低于任一跨越版本的 `minSupportedCode` 为 `unsupported`
 4. `changelog` 列出跨越的全部版本（最多 20 个，倒序）
 5. 有更新时计一次「下发」；漏斗事件按「主体 + 版本 + 事件 + 天」去重
+
+检测、最新版本、版本历史、模拟检测与受众预估走同一份判定（`internal/service/release_engine.go`）。
+
+## 定向
+
+`targeting` 由三部分组成，全部取交集：基本条件、人群、规则树。空字段表示不限；更新版本时 `targeting` 整份替换。
+
+### 基本条件
+
+| 字段 | 匹配方式 |
+|---|---|
+| `testerUserIds` / `testerDeviceIds` | 内测名单 |
+| `excludeUserIds` / `excludeDeviceIds` | 排除名单，优先于内测名单。四份名单合计不超过 5000 条 |
+| `regions` | 地区码，相等，不分大小写。客户端没报时用请求 IP 查到的国家代码 |
+| `locales` | 语言标签前缀：`zh` 命中 `zh-CN` 与 `zh-TW`；`_` 与 `-` 等价 |
+| `brands` | 品牌，相等，不分大小写 |
+| `deviceModels` | 机型关键字，包含，不分大小写 |
+| `abis` | 客户端支持的架构里至少有一个在列表里 |
+| `minOsVersion` / `maxOsVersion` | 整数系统版本（Android 为 API Level），0 = 不限；客户端没报时不拦 |
+| `minOsVersionName` / `maxOsVersionName` | 系统版本号文字（`17.4`、`10.0.22631`），按段比较；客户端没报 `osVersionName` 时用 `osVersion`，都没报则不下发 |
+| `minSourceVersionCode` / `maxSourceVersionCode` | 只给从这些版本升级的客户端，0 = 不限；`latest` 与版本历史不看它 |
+| `audienceIds` | 命中**任一**人群才下发 |
+| `excludeAudienceIds` | 命中任一人群就不下发。两项合计不超过 20 个 |
+| `rule` | 规则树 |
+
+### 规则树
+
+```json
+{
+  "match": "all",
+  "conditions": [
+    {"field": "country", "op": "in", "values": ["CN"]},
+    {"field": "osVersion", "op": "gte", "values": ["14"]}
+  ],
+  "groups": [
+    {"match": "any", "not": false, "conditions": [
+      {"field": "vip", "op": "is", "values": ["true"]},
+      {"field": "attr.store", "op": "in", "values": ["official"]}
+    ]}
+  ]
+}
+```
+
+- `match`：`all` 全部满足 / `any` 任一满足；`not` 为真时整组取反；`groups` 嵌套，最多 4 层。整棵树最多 60 个条件，
+  一个条件最多 500 个取值，每个不超过 200 字节。取值一律写成字符串。空组在保存时去掉。
+- 字段、各字段可用的运算符与枚举取值以 `GET /releases/catalog` 为准（`internal/domain/app/release_rule.go`，保存校验、
+  判定与控制台编辑器共用），不合规的条件保存时返回 40045。
+
+| 分组 | 字段 | 事实来源 |
+|---|---|---|
+| 设备 | `platform`、`osName`、`osVersion`（版本号）、`osApi`（整数）、`brand`、`model`、`abi`、`deviceId`、`locale` | 客户端上报 |
+| 应用 | `versionCode`、`versionName` | 客户端上报 |
+| 地理 | `region` | 客户端上报，没报时用 IP 查到的国家 |
+| 地理 | `country`、`province`、`city`、`isp` | 只按请求 IP 查离线库，客户端报了也不认 |
+| 用户 | `signedIn`、`userId` | 登录态 |
+| 用户 | `vip`、`vipTier`（档位 ID）、`level`、`registeredDays` | 服务端查登录用户，只有下发中的版本用到时才查 |
+| 自定义 | `attr.<名>` | 客户端以 `attr.<名>` 查询参数上报 |
+
+运算符：`in`、`not_in`、`contains`、`not_contains`、`prefix`、`eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`between`（两个取值，含两端）、
+`is`（`true` / `false`）、`exists`、`not_exists`。文本不分大小写。
+
+- **取不到值时**：肯定式（属于、大于……）判不符合，否定式（不属于、不等于、不包含、无值）判符合。未登录用户的 `vip` 视为 `false`。
+- 版本号按段比较，数字段按数值、缺的段补 0；带预发布后缀的更小（`2.0.0-beta` < `2.0.0`），`+` 后的构建号忽略。
+- `attr.*` 的大小比较：两边都是数字按数值，都像版本号按版本号，否则按文本。
+
+### 人群
+
+人群（`app_release_audiences`）是起了名字、可以复用的一棵规则树：名称 1–60 字、同一应用内不重复，备注 ≤200 字，至少一个条件。
+
+- 修改人群立即作用于引用它的下发中版本。
+- 还有未撤回的版本引用时不能删除（40938），`usedBy` 是引用数。
+- 人群若已不存在，引用它的条件按「谁都不在里面」处理：`audienceIds` 只剩它时没有人能收到，不会变成全量。检查清单会报错。
+
+### 受众预估
+
+`POST /releases/audience-estimate` 拿最近 `days` 天（默认 30，最多 90）检测过更新的客户端，逐个走一遍真实判定：
+
+- `total` 活跃客户端数，`sampled` 实际参与计算的数量：最多取最近活跃的 20000 个，条件用到会员档位时最多 500 个，不按比例放大；
+- `targeted` 符合渠道、可见范围与定向，`reached` 再叠加灰度，`reasons` 是没命中的原因与数量；
+- `versionCode` 大于 0 时只有版本低于它的客户端才可能命中；`rolloutBps` 要显式给出，省略即 0；
+- 灰度分桶与版本 ID 有关：已保存的版本传 `releaseId`，未保存的草稿算出来的 `reached` 只是量级参考。
+
+数据来自 `app_release_clients`：调用过 `/releases/check`（含旧检测接口）的客户端，一个用户（未登录时为一台设备）一行，
+只留最近一次的环境；环境没变时最多 6 小时更新一次最近出现时间，90 天没出现的由后台清理。既没登录也没报设备标识的不记录。
+`GET /releases/clients/stats` 的客户端分布用的是同一份数据。
+
+## 灰度
+
+### 比例与分桶
+
+- 比例的唯一依据是 `rolloutBps`（万分位，1 = 0.01%，10000 = 全量）。旧字段 `rolloutPct` 是取整后的只读投影：非零不显示成 0，
+  未满不显示成 100。写接口两个都收，同时给出时以 `rolloutBps` 为准；保存版本时回传没变的 `rolloutPct` 不会改动比例。
+- 分桶是「版本 ID + 用户（未登录时为设备）」的稳定哈希，取值 0–9999，小于 `rolloutBps` 即进入灰度。放量变大时已进入的人不会被踢出；
+  版本 ID 参与哈希，每个版本先收到的是不同的一批人。桶的高两位沿用百分位时代的算法，升级到万分位时原有灰度名单不变。
+- 同一个人登录前后的主体不同（设备 / 用户），会落在不同的桶里。
+- 未登录又没有设备标识的请求不参与灰度，只能收到全量版本。
+
+### 分阶段放量
+
+```json
+{
+  "enabled": true,
+  "stages": [
+    {"bps": 50, "holdMinutes": 1440},
+    {"bps": 1000, "holdMinutes": 1440},
+    {"bps": 5000, "holdMinutes": 0},
+    {"bps": 10000, "holdMinutes": 0}
+  ],
+  "guard": {"enabled": true, "minSamples": 100, "maxFailurePct": 5, "windowDays": 2}
+}
+```
+
+- 1–12 个阶段，`bps` 逐级递增；`holdMinutes` 是停留时间（最长 30 天），`0` 表示停在这一阶段等手动推进；最后一个阶段的停留时间不起作用。
+- 计划从发布时开始计时；定时发布的到点后由后台开始计时。后台每 30 秒检查一轮，到点进入下一阶段。
+- **手动推进**：`POST /releases/{rid}/advance` 不等停留时间，立即进入下一阶段。只对下发中、计划启用且还有下一阶段的版本有效，否则 40938。
+- **手动调整比例即停用计划**：`PUT /releases/{rid}/rollout`，或保存版本时给了不同的比例，计划变为 `enabled=false`，
+  否则下次到点会把手动值盖掉；熔断保留。要继续按计划走就重新启用。
+- 暂停、撤回与改成定时发布时停表；恢复或立即发布后留在原来的阶段，停留时间重新计算。
+- 给已经发布过的版本设置或修改计划时，从不低于当前比例的第一个阶段接着走，不会把已经收到的人撤回去；各阶段都低于当前比例时落在最后一个阶段，
+  比例会降到它的值。阶段没变时（编辑表单整份回传）不重置进度。
+- 停用计划后比例停在当前值；计划与熔断都关闭且没有阶段时，计划清除。
+
+版本视图里的进度：`rolloutPlan`、`rolloutStage`（当前阶段下标，从 0 起）、`rolloutStageAt`（进入时间，空表示没在计时）、
+`rolloutNextAt`（下次自动推进的时间，空表示不会自动推进）。
+
+## 熔断
+
+`guard` 在计划里，但由 `guard.enabled` 单独决定，手动放量的版本也能用。
+
+| 字段 | 说明 |
+|---|---|
+| `minSamples` | 最低样本数，1–1000000。样本 = 安装成功 + 失败，不足时不判 |
+| `maxFailurePct` | 失败率上限（百分数，大于 0 且小于 100）。失败率 = 失败 ÷ 样本，**超过**它才触发 |
+| `windowDays` | 统计窗口，1–14 天，含当天，按自然日 |
+
+- 后台每 30 秒对下发中的版本判一次，先判熔断再推进阶段。触发时版本变为 `paused`，原因写进 `statusReason`，
+  历史记一条 `guard_paused`，在线客户端收到 `paused` 事件。
+- 恢复或立即发布时**重新计数**：记下当天已有的成功与失败数，之后只算新增的，避免窗口里的旧失败让版本刚恢复就再次暂停。
+- 失败指客户端上报的 `failed`（下载、校验或安装失败），`install_issue` 不计。客户端不上报 `installed` / `failed` 时熔断不会触发。
+
+## 发布前检查
+
+`GET /releases/{rid}/checklist` 返回 `{items: [{key, title, level, message}], errors, warnings}`，`level` 为 `ok` / `warning` / `error`。
+只提示，不拦发布；`publish` 自己的硬性要求只有「非 `web` 平台必须有安装包」。
+
+| `key` | 检查 |
+|---|---|
+| `assets` | 没有安装包：错误 |
+| `sha256` | 安装包缺少 SHA-256：警告 |
+| `version` | 安装包里的版本码与版本不符：错误；版本名不符：警告 |
+| `package` / `signer` | 包名、签名证书：各安装包不一致，或与同平台上一个发布过且带元信息的版本不同（无法覆盖安装）：错误 |
+| `notes` | 没有更新说明：警告 |
+| `force` | 强制更新：警告 |
+| `audience` | 引用的人群已删除：错误 |
+| `rollout` | 比例为 0，或首次发布即对全部用户下发：警告 |
+| `superseded` | 同平台同渠道已有更高版本在下发：警告 |
+
+`version`、`package`、`signer` 用的是安装包的 `meta`（解析安装包得到的事实），没有元信息的不检查。`meta` 只在管理端可见，不参与下发判定。
+
+## 历史
+
+`app_release_history` 记录每次操作：谁（`adminId`、`adminName`）、何时、对哪个版本做了什么（`action`）以及细节（`detail`）。
+没有 `adminId` 的由放量计划或熔断自动执行。版本删除后历史仍在。
+
+`action`：`created`、`updated`（`detail.fields` 列出改动的字段）、`duplicated`、`imported`、`published`、`scheduled`、`paused`、`resumed`、
+`revoked`、`rollout`、`plan`、`stage_advanced`（手动推进时 `detail.manual` 为真）、`guard_paused`、`deleted`。
+
+按 ID 倒序翻页：`cursor` 传上一页的 `nextCursor`，`nextCursor` 为 0 表示没有更多；`limit` 默认 30，最多 100。旧 `/versions` 接口的操作不进这份历史。
+
+## 复制与批量
+
+- `POST /releases/{rid}/duplicate`：复制成草稿。说明、工具变更、渠道、可见范围、定向与放量计划照搬，安装包不带过去；
+  计划从头开始，没有启用计划的比例为全量。`version`、`versionCode`、`platform` 省略时沿用来源，但同平台同渠道下未撤回的版本码不能重复，
+  所以至少要改版本码或平台（来源已撤回的除外）。
+- `POST /releases/bulk`：`{ids, action, reason?}`，1–50 个版本，`action` 为 `publish`（立即发布）/ `pause` / `resume` / `revoke`。
+  逐个执行，返回 `{results: [{id, ok, message}]}`，部分失败不影响其余。
+
+## 检测快照与计数聚合
+
+**快照**（`release_snapshot.go`）：每个应用此刻可下发的版本、人群与默认渠道在内存里留一份，定向条件预先编译。
+命中快照的检测不查库；只有「有版本放在非默认渠道」或「规则用到会员、等级、注册天数」时，才按登录用户各查一次。
+版本、渠道、渠道成员或人群改动（含旧 `/versions` 接口）后，本实例立即丢弃，其余实例经 Redis 频道 `aegis:release:invalidate` 收到通知后丢弃；
+没有 Redis 或消息丢失时由 30 秒有效期兜底。
+
+**计数**（`release_counter.go`）：漏斗、下载数、安装问题明细与活跃客户端先在内存里合并，约每 5 秒成批写库，积压过多时提前写。
+
+- 进程正常退出时写完剩余计数；被强制结束时最多丢失最近几秒。写库失败的计数放回内存，下一轮再写。
+- 读总览、统计、受众预估与客户端分布之前先写掉本实例的积压；多实例部署时，其余实例的最近几秒还看不到。
 
 ## 网关接口（`/api/v1/apps/{appKey}`）
 
@@ -115,9 +308,16 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 | `versionCode` | 必填，当前版本码 |
 | `platform` | 默认 `android`。取值：`android`、`android_tv`、`ios`、`harmony`、`windows`、`macos`、`linux`、`web`；版本的平台为 `all` 时各平台都收。电视版（另一个安装包）报 `android_tv`，与手机版的 `android` 互不下发 |
 | `abis` | 逗号分隔，按偏好排序（Android：`Build.SUPPORTED_ABIS`） |
-| `osVersion` | 系统版本（Android：API Level） |
+| `osVersion` | 整数系统版本（Android：API Level） |
+| `osVersionName` | 系统版本号文字，如 `17.4.1`、`10.0.22631` |
+| `osName` | 系统名，如 `iOS`、`HarmonyOS`、`Windows` |
+| `versionName` | 当前版本名 |
+| `brand` | 设备品牌 |
 | `deviceId` | 设备标识，同一设备保持不变；用于灰度与内测名单 |
-| `model` / `locale` / `region` | 机型、语言标签（`zh-CN`）、地区码（`CN`） |
+| `model` / `locale` / `region` | 机型、语言标签（`zh-CN`）、地区码（`CN`）。没报 `region` 时用请求 IP 查到的国家代码 |
+| `attr.<名>` | 自定义属性，如 `attr.store=official`，规则里用同名字段引用。最多 20 个；名称为 1–32 位字母、数字、`_`、`-`，值不超过 200 字节，不合规的忽略 |
+
+除 `versionCode` 外都可以不传，老客户端不必改；但按某一项定向时，没报这一项的客户端一般收不到（见「定向」）。
 
 响应 `data`：
 
@@ -142,17 +342,20 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 }
 ```
 
+`nextCheckAfter` 是建议的下次自动检测间隔（秒）：强制更新时 3600，其余 21600。
+
 没有更新时只有 `hasUpdate=false`、`currentVersionCode`、`checkedAt`、`nextCheckAfter`。
 `downloadUrl` 对存储中的安装包是永久代理地址（签名令牌，不依赖 Redis），安装包被删除后才会失效。
 
 ### `GET /releases/latest`
 
-参数：`platform`、`deviceId`。返回这个人此刻能拿到的最新版本（不比较版本码，结构同 `release`）；没有时 `data` 为 `null`。
-**未登录时只返回公开且已全量的版本**；登录后按用户的渠道、定向与灰度返回。官网下载区用它。
+参数：除 `versionCode` 外与 `check` 相同，都可省略。返回这个人此刻能拿到的最新版本（不比较版本码，结构同 `release`）；没有时 `data` 为 `null`。
+**未登录又没带 `deviceId` 时只返回公开且已全量的版本**（设了定向的还要符合定向）；带 `deviceId` 时参与灰度与内测名单，
+登录后按用户的渠道、定向与灰度返回。官网下载区用它。
 
 ### `GET /releases`
 
-参数：`page`、`limit`（≤50）、`platform`、`deviceId`。可见的版本历史，可见性规则同 `latest`。
+参数：`page`、`limit`（≤50），其余与 `latest` 相同。可见的版本历史，可见性规则同 `latest`。
 `data`：`{items, page, limit, total, totalPages}`。
 
 ### `POST /releases/events`
@@ -163,6 +366,10 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 
 `event`：`downloaded`（开始下载）/ `installed`（新版本首次启动）/ `failed`（下载、校验或安装失败）/ `dismissed`（用户跳过此版本）/
 `install_issue`（安装没有失败、但走了退路，例如确认页没弹出、改交系统安装器；不计漏斗）。
+
+选填 `versionCode`（更新前的版本码）、`osName`、`osVersion`、`osVersionName`、`brand`，供按来源版本、系统与品牌看漏斗；
+缺的项用这个用户（未登录时为设备）最近一次检测时的环境补齐，所以只报版本与事件的老客户端也有分维度统计。
+`versionCode` 不低于目标版本时不计来源版本：那是装完之后的版本。
 
 #### 安装问题明细
 
@@ -193,7 +400,7 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 
 ### 实时事件
 
-版本发布、修改（下发中）、暂停、恢复、撤回、调整灰度时，向该应用的全部在线连接推送 `release.changed`：
+版本发布、修改（下发中）、暂停、恢复、撤回、调整灰度、放量计划推进、熔断暂停时，向该应用的全部在线连接推送 `release.changed`：
 `data = {action, releaseId, version, versionCode, updateType, platform}`，`action` 为 `published` / `updated` / `paused` / `revoked`。
 客户端收到后重新检测即可，事件本身不携带安装包地址。
 
@@ -201,9 +408,18 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/releases` | 列表：`status`、`platform`、`channelId`、`keyword`、`page`、`limit` |
+| `GET` | `/releases` | 列表：`status`、`platform`、`channelId`、`keyword`、`sort`、`page`、`limit`。`sort`：省略按版本码倒序，`updated` 最近更新，`published` 最近发布，`downloads` 下载最多 |
 | `POST` | `/releases` | 新建（落在草稿） |
-| `GET` | `/releases/overview` | 总览：各状态计数、灰度中数量、各渠道最新下发版本、近 14 天漏斗 |
+| `GET` | `/releases/overview` | 总览：各状态计数、灰度中数量、各渠道最新下发版本、近 14 天漏斗（合计 `last14d` 与逐日 `daily`） |
+| `GET` | `/releases/catalog` | 定向规则的字段、运算符、取值与上限 |
+| `GET` | `/releases/history` | 整个应用的操作历史：`cursor`、`limit` → `{items, nextCursor}` |
+| `GET` | `/releases/clients/stats` | 客户端分布：`days`（默认 30，≤90）、`platform` → 总数、已登录数，按平台、版本、系统、品牌、地区、语言各取前 30 |
+| `GET` | `/releases/audiences` | 人群列表 `{items}`，带 `usedBy` |
+| `POST` | `/releases/audiences` | 新建人群：`{name, description?, rule}` |
+| `PUT` | `/releases/audiences/{aid}` | 修改人群（整份替换） |
+| `DELETE` | `/releases/audiences/{aid}` | 删除人群 |
+| `POST` | `/releases/audience-estimate` | 受众预估：`{releaseId?, platform, versionCode?, visibility?, channelId?, targeting?, rolloutBps, days?}` → `{days, total, sampled, targeted, reached, reasons}` |
+| `POST` | `/releases/bulk` | 批量操作，见「复制与批量」 |
 | `GET` | `/releases/storage-targets` | 上传安装包可选的存储：`{options, default, defaultError}`，`options` 含应用级与平台级存储配置、存储池，`default` 是不指定时的去向 |
 | `POST` | `/releases/assets` | 上传安装包（multipart，`file` 字段，≤2 GB；`config_name` 指定存储配置或存储池的名称，省略为默认），返回 `{reference, downloadUrl, fileName, fileSize, sha256, abi, storageName, storageProvider}`；`reference` 填进安装包的 `url`，`abi` 由文件名猜出 |
 | `POST` | `/releases/assets/presign` | 申请浏览器直传：`{fileName, fileSize, contentType?, configName?}` → `{mode, method, uploadUrl, headers, token, expiresAt, provider, reason}`。`mode=direct` 时浏览器带 `headers` 直接 `PUT` 到 `uploadUrl`（1 小时内有效）；`mode=server` 表示当前存储不支持直传，改用上面的 multipart 接口 |
@@ -212,17 +428,25 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 | `POST` | `/releases/notes/preview` | 更新说明预览：`{format, markdown, notes, toolChanges?}` → `{format, html, summary}`，与保存走同一条渲染与净化（含生成的「工具更新」一节），不落库 |
 | `GET` | `/releases/tool-catalog` | 工具目录（见上文「工具变更」），还没推送过时 `tools` 为空 |
 | `PUT` | `/releases/tool-catalog` | 整份替换工具目录：`{tools: [{id, title, category}], source}`；权限点 `version:release:catalog` |
-| `POST` | `/releases/simulate` | 模拟检测：`{versionCode, platform, userId, deviceId, abis, osVersion, deviceModel, locale, region}` → `{result, decisions}`，`decisions` 给出每个候选版本能否收到与原因 |
+| `POST` | `/releases/simulate` | 模拟检测：`{versionCode, platform, userId, deviceId, abis, osVersion, deviceModel, locale, region, versionName, osName, osVersionName, brand, country, province, city, isp, attributes}` → `{result, decisions}`，`decisions` 给出每个候选版本能否收到、原因与灰度分桶 `bucket`（0–9999）。属地直接用给定的值，不查 IP |
 | `POST` | `/releases/import` | 导入历史版本，保留原始发布时间（见下文「导入历史版本」）；权限同发布（`version:release:publish`） |
 | `GET` | `/releases/{rid}` | 详情 |
-| `PUT` | `/releases/{rid}` | 更新（字段缺省不修改；`assets` 提交即整组替换，带 `id` 的保留下载计数；`channelId` 为 `null` 或 `0` 表示不限渠道） |
+| `PUT` | `/releases/{rid}` | 更新（字段缺省不修改；`assets` 提交即整组替换，带 `id` 的保留下载计数；`channelId` 为 `null` 或 `0` 表示不限渠道；`rolloutPlan` 整份替换） |
 | `DELETE` | `/releases/{rid}` | 删除（下发中的不能删） |
 | `POST` | `/releases/{rid}/publish` | `{publishAt?}`：省略或已过去为立即发布，否则定时发布；没有安装包不能发布 |
-| `POST` | `/releases/{rid}/pause` | 暂停下发 |
+| `POST` | `/releases/{rid}/pause` | 暂停下发，可带 `{reason}` |
 | `POST` | `/releases/{rid}/resume` | 恢复下发 |
-| `POST` | `/releases/{rid}/revoke` | 撤回 |
-| `PUT` | `/releases/{rid}/rollout` | `{rolloutPct}` 调整灰度 |
-| `GET` | `/releases/{rid}/stats` | 漏斗与安装问题明细：`{total, daily[], issues[]}`，近 14 天 |
+| `POST` | `/releases/{rid}/revoke` | 撤回，可带 `{reason}` |
+| `PUT` | `/releases/{rid}/rollout` | `{rolloutBps}`（万分位）或旧的 `{rolloutPct}`，调整灰度并停用进行中的计划 |
+| `PUT` | `/releases/{rid}/rollout-plan` | 设置、修改或停用放量计划与熔断，见「灰度」「熔断」 |
+| `POST` | `/releases/{rid}/advance` | 立即进入下一阶段 |
+| `GET` | `/releases/{rid}/stats` | `days`（默认 14，≤180）→ `{total, days, window, daily[], dimensions, issues[]}`：`total` 累计，`window` 窗口内合计，`dimensions` 按 `source`（来源版本码）/ `os` / `brand` / `region` 各取前 20，`issues` 恒为近 14 天 |
+| `GET` | `/releases/{rid}/history` | 这个版本的操作历史，参数同 `/releases/history` |
+| `GET` | `/releases/{rid}/checklist` | 发布前检查 |
+| `POST` | `/releases/{rid}/duplicate` | 复制成草稿：`{version?, versionCode?, platform?}`（都不改时传 `{}`） |
+
+权限点：读取、模拟、受众预估与说明预览为 `version:release:read`；发布、暂停、恢复、撤回、调整灰度、放量计划、推进、批量与导入为
+`version:release:publish`；删除（含人群）为 `version:release:delete`；其余写操作为 `version:release:write`。
 
 新建 / 更新的请求体：
 
@@ -232,18 +456,25 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
   "notesFormat": "markdown", "notesMarkdown": "## 新增\n- **钢琴**\n- <span style=\"color:#D32F2F\">重要</span>",
   "toolChanges": [{"toolId": "piano", "type": "new", "notes": ["88 键与节拍器"]}],
   "platform": "android", "minOsVersion": "7.0", "updateType": "recommended", "minSupportedCode": 1000099,
-  "visibility": "public", "rolloutPct": 20, "channelId": null,
+  "visibility": "public", "rolloutBps": 2000, "channelId": null,
+  "rolloutPlan": {"enabled": false, "stages": [], "guard": {"enabled": true, "minSamples": 100, "maxFailurePct": 5, "windowDays": 2}},
   "targeting": {
     "testerUserIds": [1], "testerDeviceIds": [], "excludeUserIds": [], "excludeDeviceIds": [],
-    "regions": ["CN"], "locales": ["zh"], "deviceModels": [], "abis": [],
-    "minOsVersion": 24, "maxOsVersion": 0, "minSourceVersionCode": 0, "maxSourceVersionCode": 0
+    "regions": ["CN"], "locales": ["zh"], "brands": [], "deviceModels": [], "abis": [],
+    "minOsVersion": 24, "maxOsVersion": 0, "minOsVersionName": "", "maxOsVersionName": "",
+    "minSourceVersionCode": 0, "maxSourceVersionCode": 0,
+    "audienceIds": [], "excludeAudienceIds": [], "rule": {"match": "all", "conditions": []}
   },
-  "assets": [{"id": 0, "abi": "arm64-v8a", "label": "", "url": "storage://1/apps%2F10000%2Freleases%2F…", "fileSize": 52428800, "sha256": "…"}]
+  "assets": [{"id": 0, "abi": "arm64-v8a", "label": "", "url": "storage://1/apps%2F10000%2Freleases%2F…", "fileSize": 52428800, "sha256": "…",
+    "meta": {"kind": "apk", "packageName": "com.example", "versionName": "1.1.0", "versionCode": 1010099, "signerSha256": "…"}}]
 }
 ```
 
-管理端视图在公开视图之外还有：`status`、`effectiveStatus`、`visibility`、`targeting`、`rolloutPct`、`minSupportedCode`、
-`publishAt`、`downloadCount`、`createdBy`、`createdAt`、`updatedAt`，以及安装包的落库地址 `url`。
+安装包的 `meta` 供发布前检查使用；带 `id` 且省略 `meta` 时保留原值。
+
+管理端视图在公开视图之外还有：`status`、`effectiveStatus`、`visibility`、`targeting`、`rolloutBps`、`rolloutPct`、`minSupportedCode`、
+`rolloutPlan`、`rolloutStage`、`rolloutStageAt`、`rolloutNextAt`、`statusReason`、
+`publishAt`、`downloadCount`、`createdBy`、`createdAt`、`updatedAt`，以及安装包的落库地址 `url` 与元信息 `meta`。
 
 ### 导入历史版本
 
@@ -274,7 +505,36 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 - 返回 `{imported: [管理端视图...], skipped: [{index, version, versionCode, platform, reason}]}`，HTTP 201。
 
 渠道沿用 `/channels` 接口，新增字段 `self_join`（允许用户自助加入）。渠道上旧的 `rollout_pct`、`rules`、
-`platforms`、`min/max_version_code` 不参与新的检测，灰度与定向一律设在版本上。
+`platforms`、`min_version_code` / `max_version_code` **不参与下发判定**，只为旧控制台保留；灰度与定向一律设在版本上。
+停用的渠道上的版本不下发。
+
+## 安装包解析
+
+控制台（浏览器内解析本地文件，`aegis-console/src/lib/package-inspector`）与服务端（`pkg/pkginspect`，读取外部下载地址时）按同一套规则解析：
+
+| 格式 | 平台 | 包名 / 应用名 | 版本名 / 版本码 | 架构 | 图标 | 其他 |
+|---|---|---|---|---|---|---|
+| APK | `android`，电视专用包为 `android_tv` | 清单、资源表 | 清单 | `lib/` | 位图图标 | SDK、权限、特性、v2 / v3 签名证书 |
+| AAB | 同上 | protobuf 清单；名称是资源引用时取不到 | 清单 | `base/lib/` | — | SDK、权限、特性；只能交应用商店 |
+| APKS / XAPK / APKM | 同上 | 主包按 APK 解析，`manifest.json` / `info.json` 补缺 | 同左 | 主包与各分包合并 | 主包或 `icon.png` | 不能直接安装 |
+| HAP | `harmony` | `module.json` / `config.json` | 同左 | `libs/` | — | API 版本 |
+| HarmonyOS `.app` | `harmony` | `pack.info`，入口模块补缺 | 同左 | 各模块合并 | — | API 版本；只能上架应用市场 |
+| IPA | `ios` | Info.plist | `CFBundleShortVersionString` / 整数的 `CFBundleVersion` | — | AppIcon（还原 CgBI） | 最低系统、`buildNumber` |
+| EXE | `windows` | 版本资源 | 见「Windows 安装包」 | 文件头 | 有 | Authenticode 签名证书 |
+| MSI | `windows` | `ProductName` | `ProductVersion` / 自定义属性 `VersionCode` | 摘要信息 | — | `publisher`、`productCode` |
+| MSIX / APPX 与合包（`.msixbundle`、`.appxbundle`） | `windows` | 清单 | 清单版本，末尾的 0 段去掉 | 清单，合包合并 | 有 | `publisher`、最低系统 |
+| macOS `.pkg` | `macos` | Distribution / PackageInfo | 同左 / 整数构建号 | `hostArchitectures` | — | 最低系统、`buildNumber`、`installedSize` |
+| macOS `.zip`（内含 `.app`） | `macos` | Info.plist | 同 IPA | Mach-O 文件头 | icns | 最低系统、`buildNumber` |
+| DMG | `macos` | — | 文件名 | 文件名 | — | 只核对格式 |
+| deb | `linux` | control 的 `Package`；没有应用名 | `Version`（去掉 epoch） | `Architecture` | — | `publisher`、`installedSize` |
+| rpm | `linux` | 头部的 `NAME`；没有应用名 | `VERSION` | `ARCH` | — | `publisher`、`buildNumber`（RELEASE）、`installedSize` |
+| AppImage | `linux` | — | 文件名 | ELF 头 | — | |
+| wgt（uni-app 热更新包） | `all` | `manifest.json` | 同左 | 通用 | — | |
+| 其他 | `all` | — | 文件名 | 文件名 | — | 只记录文件 |
+
+- 桌面格式的版本名带「+构建号」后缀时，后缀作为版本码（与 exe 同一规则）。读不到版本码、版本取自文件名、包不能直接安装等情况列在 `warnings`。
+- `buildNumber` 原始构建号，`publisher` 发布者，`productCode` MSI 产品代码，`installedSize` 安装后占用的字节数。
+- 只有一种架构时填进安装包的 `abi`，没有原生库或多种架构时为 `universal`。桌面架构统一写作 `x64`、`x86`、`arm64`、`arm`。
 
 ## Windows 安装包
 
@@ -302,8 +562,7 @@ VALUE "VersionCode", "1010599"
 
 ## 浏览器直传与本地解析
 
-控制台发布编辑器在浏览器里解析安装包（APK 的清单、资源表、v2/v3 签名证书，AAB 的 protobuf 清单，
-IPA 的 Info.plist，HAP 的 module.json，exe 的版本资源、图标与 Authenticode 签名），自动填写版本名、版本码、平台与最低系统要求，
+控制台发布编辑器在浏览器里解析安装包（支持的格式见「安装包解析」），自动填写版本名、版本码、平台与最低系统要求，
 并在本地计算 SHA-256。文件随后直接 `PUT` 到对象存储，不经过 Next.js 代理与 Aegis 进程。
 
 - 存到哪里：编辑器「安装包」里的「上传到」选择存储配置或存储池，默认用应用的默认存储。选择只影响之后上传的文件，已上传的留在原处；
@@ -330,13 +589,20 @@ IPA 的 Info.plist，HAP 的 module.json，exe 的版本资源、图标与 Authe
   线路，直连时拒绝解析到本机与内网的目标（`BlockPrivateTargets`），最多跟随 10 次重定向。
   文件边下载边算 SHA-256，写进临时文件后解析，结束即删除；上限 2 GB，总时长 30 分钟，连续 60 秒收不到数据即放弃，
   同一进程最多同时读取 3 个（超出返回 42950）。返回网页（`text/html`）且无法解析时提示链接可能需要登录或已经过期。
-- 安装包解析在 `pkg/pkginspect`，字段与浏览器端解析器一致：APK 的清单与资源表用 `shogo82148/androidbinary`（MIT）解码，
+- 安装包解析在 `pkg/pkginspect`，支持的格式见「安装包解析」：APK 的清单与资源表用 `shogo82148/androidbinary`（MIT）解码，
   位图图标以 data URL 返回（只有矢量自适应图标的应用不返回图标）；v2 / v3 / v3.1 签名块按 Android 官方块结构读取第一张证书
-  （宽松许可的 Go 库没有读签名块的实现），证书用 `crypto/x509` 解析；IPA 的 Info.plist 用 `howett.net/plist`；
-  HAP 读 `module.json`；AAB 只记录文件与架构；Windows 的 exe 见「Windows 安装包」一节。
+  （宽松许可的 Go 库没有读签名块的实现），证书用 `crypto/x509` 解析；苹果平台的 Info.plist 用 `howett.net/plist`；
+  Windows 的 exe 见「Windows 安装包」一节。所有读取都有上限，结构异常的文件按「读不出」处理，能读多少返回多少。
 - 响应是一行一个 JSON 的事件流：`progress`（`received`、`total`，`total` 为 0 表示对方没有给出长度）至少每 15 秒一行，
   避免 Cloudflare 等反向代理因长时间没有数据断开连接；客户端断开即取消下载。
 - MCP：`releases_inspect_asset` 读取单个地址；`releases_save` 默认先读取缺少 `fileSize` 或 `sha256` 的外部地址并补齐。
+
+## MCP 工具
+
+`releases_*`：列表与详情、保存、`releases_control`（发布、暂停、恢复、撤回、调整灰度、推进阶段、删除）、`releases_set_rollout_plan`、
+`releases_bulk`、`releases_duplicate`、`releases_checklist`、`releases_history`、`releases_rule_catalog`、`releases_audiences` /
+`releases_save_audience` / `releases_delete_audience`、`releases_estimate_audience`、`releases_client_stats`、`releases_simulate`，
+以及上传、渠道与旧版本记录。完整清单见 [mcp/TOOLS.md](../mcp/TOOLS.md)。
 
 ## 旧接口
 

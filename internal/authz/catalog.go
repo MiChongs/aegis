@@ -95,9 +95,6 @@ const (
 	PermStorageConfigDelete = "storage:config:delete"
 	PermStorageConfigProbe  = "storage:config:probe"
 
-	PermWorkflowRead  = "workflow:read"
-	PermWorkflowWrite = "workflow:write"
-
 	PermVersionRead  = LegacyVersionRead
 	PermVersionWrite = LegacyVersionWrite
 
@@ -135,32 +132,35 @@ const (
 	PermNotifyDeliveryRead = "notify:delivery:read"
 	PermNotifyTest         = "notify:test"
 
-	PermOrgCreate       = "org:create"
-	PermOrgWrite        = "org:write"
+	// 组织：这里只列内置角色要引用的几个，全表在 internal/domain/organization/roles.go，
+	// 两边由 TestOrgPermissionsMatchDomainCatalog 核对。
+	PermOrgRead         = "org:read"
 	PermOrgDeptRead     = "org:dept:read"
-	PermOrgDeptWrite    = "org:dept:write"
 	PermOrgMemberRead   = "org:member:read"
-	PermOrgMemberWrite  = "org:member:write"
 	PermOrgMemberInvite = "org:member:invite"
 )
 
 // serviceLevelPermissions 没有路由、只在 service 层判定的权限点（工单动作、组织成员等）。
 // 目录测试据此区分「故意没有路由」与「忘了登记路由」。
 var serviceLevelPermissions = map[string]bool{
-	PermAppCreate:       true,
-	PermTicketRead:      true,
-	PermTicketWrite:     true,
-	PermTicketReply:     true,
-	PermTicketInternal:  true,
-	PermTicketAssign:    true,
-	PermTicketClose:     true,
-	PermTicketDelete:    true,
-	PermOrgDeptRead:     true,
-	PermOrgDeptWrite:    true,
-	PermOrgMemberRead:   true,
-	PermOrgMemberWrite:  true,
-	PermOrgMemberInvite: true,
-	PermNotifyTest:      true,
+	PermAppCreate:      true,
+	PermTicketRead:     true,
+	PermTicketWrite:    true,
+	PermTicketReply:    true,
+	PermTicketInternal: true,
+	PermTicketAssign:   true,
+	PermTicketClose:    true,
+	PermTicketDelete:   true,
+	PermNotifyTest:     true,
+}
+
+func init() {
+	// 组织接口全部开放到 service 层：同一个动作既可能由平台权限放行，也可能由组织内的角色放行
+	for _, node := range orgPermissionTree().Children {
+		for _, item := range node.Children {
+			serviceLevelPermissions[item.Code] = true
+		}
+	}
 }
 
 // catalogIndex 树的派生索引，首次使用时构造一次（树是编译期常量）。

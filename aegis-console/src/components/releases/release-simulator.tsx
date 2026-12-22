@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, FlaskConical, XCircle } from "lucide-react";
-import { ApiError } from "@/lib/api-client";
+import { CheckCircle2, FlaskConical, Plus, X, XCircle } from "lucide-react";
 import type { ReleaseSimulation } from "@/lib/api/types";
 import { useSimulateReleaseMutation } from "@/lib/release-hooks";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +13,8 @@ import { RichContent } from "@/components/ui/rich-editor";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { COMMON_ABIS, DATA_FONT, RELEASE_PLATFORMS, UpdateTypeBadge, formatBytes, parseList } from "./release-shared";
+import { UserPicker } from "./release-audience";
+import { COMMON_ABIS, DATA_FONT, errorText, formatBytes, RELEASE_PLATFORMS, UpdateTypeBadge } from "./release-shared";
 
 const FORCE_REASONS: Record<string, string> = {
   release: "目标版本为强制更新",
@@ -22,58 +22,87 @@ const FORCE_REASONS: Record<string, string> = {
   unsupported: "当前版本低于最低支持版本"
 };
 
+const EMPTY = {
+  versionCode: "",
+  versionName: "",
+  platform: "android",
+  userId: "",
+  deviceId: "",
+  osVersion: "",
+  osName: "",
+  osVersionName: "",
+  brand: "",
+  deviceModel: "",
+  locale: "zh-CN",
+  region: "CN",
+  country: "",
+  province: "",
+  city: "",
+  isp: ""
+};
+
 /**
  * 模拟检测：以指定的客户端身份跑一遍真实的检测引擎，并列出每个候选版本的判定理由。
- * 「为什么这台手机收不到」是灰度期间最常被问的问题，答案应当一眼可见。
  */
 export function ReleaseSimulator({ appKey }: { appKey: string }) {
   const simulate = useSimulateReleaseMutation(appKey);
-  const [form, setForm] = useState({
-    versionCode: "",
-    platform: "android",
-    userId: "",
-    deviceId: "",
-    abis: "arm64-v8a, armeabi-v7a",
-    osVersion: "",
-    deviceModel: "",
-    locale: "zh-CN",
-    region: "CN"
-  });
+  const [form, setForm] = useState(EMPTY);
+  const [abis, setAbis] = useState<string[]>(["arm64-v8a"]);
+  const [users, setUsers] = useState<number[]>([]);
+  const [attributes, setAttributes] = useState<Array<{ key: string; value: string }>>([]);
   const [result, setResult] = useState<ReleaseSimulation | null>(null);
 
   const patch = (key: keyof typeof form, value: string) => setForm((state) => ({ ...state, [key]: value }));
+  const text = (key: keyof typeof form, label: string, placeholder = "选填") => (
+    <SimField label={label}>
+      <Input aria-label={label} value={form[key]} placeholder={placeholder} onChange={(event) => patch(key, event.target.value)} />
+    </SimField>
+  );
 
   async function run() {
     try {
-      const data = await simulate.mutateAsync({
-        versionCode: Number(form.versionCode) || 0,
-        platform: form.platform,
-        userId: Number(form.userId) || 0,
-        deviceId: form.deviceId.trim(),
-        abis: parseList(form.abis),
-        osVersion: Number(form.osVersion) || 0,
-        deviceModel: form.deviceModel.trim(),
-        locale: form.locale.trim(),
-        region: form.region.trim().toUpperCase()
-      });
-      setResult(data);
+      setResult(
+        await simulate.mutateAsync({
+          versionCode: Number(form.versionCode) || 0,
+          versionName: form.versionName.trim(),
+          platform: form.platform,
+          userId: users[0] ?? 0,
+          deviceId: form.deviceId.trim(),
+          abis,
+          osVersion: Number(form.osVersion) || 0,
+          osName: form.osName.trim(),
+          osVersionName: form.osVersionName.trim(),
+          brand: form.brand.trim(),
+          deviceModel: form.deviceModel.trim(),
+          locale: form.locale.trim(),
+          region: form.region.trim().toUpperCase(),
+          country: form.country.trim(),
+          province: form.province.trim(),
+          city: form.city.trim(),
+          isp: form.isp.trim(),
+          attributes: Object.fromEntries(attributes.filter((item) => item.key.trim()).map((item) => [item.key.trim(), item.value.trim()]))
+        })
+      );
     } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "模拟失败");
+      toast.error(errorText(error, "模拟失败"));
     }
   }
 
   const check = result?.result;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
-      <div className="space-y-3 rounded-xl border bg-card p-4">
-        <div className="grid grid-cols-2 gap-3">
-          <SimField label="当前版本码">
-            <Input className={DATA_FONT} inputMode="numeric" value={form.versionCode} placeholder="0" onChange={(e) => patch("versionCode", e.target.value.replace(/\D/g, ""))} />
-          </SimField>
+    <div className="grid items-start gap-4 lg:grid-cols-[24rem_minmax(0,1fr)]">
+      <form
+        className="space-y-5 rounded-xl border bg-card p-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run();
+        }}
+      >
+        <SimGroup title="客户端">
           <SimField label="平台">
             <Select value={form.platform} onValueChange={(value) => patch("platform", value)}>
-              <SelectTrigger className="h-9">
+              <SelectTrigger className="w-full" aria-label="平台">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -85,35 +114,81 @@ export function ReleaseSimulator({ appKey }: { appKey: string }) {
               </SelectContent>
             </Select>
           </SimField>
-          <SimField label="用户 ID">
-            <Input className={DATA_FONT} inputMode="numeric" value={form.userId} placeholder="未登录" onChange={(e) => patch("userId", e.target.value.replace(/\D/g, ""))} />
+          <SimField label="当前版本码">
+            <Input aria-label="当前版本码" className={cn(DATA_FONT, "placeholder:font-sans")} inputMode="numeric" value={form.versionCode} placeholder="0" onChange={(event) => patch("versionCode", event.target.value.replace(/\D/g, ""))} />
           </SimField>
-          <SimField label="系统版本（API）">
-            <Input className={DATA_FONT} inputMode="numeric" value={form.osVersion} placeholder="不限" onChange={(e) => patch("osVersion", e.target.value.replace(/\D/g, ""))} />
+          {text("versionName", "当前版本名")}
+          {text("deviceId", "设备 ID")}
+          <div className="col-span-2">
+            <SimField label="用户">
+              <UserPicker appKey={appKey} tone="include" value={users} onChange={(value) => setUsers(value.slice(-1))} />
+            </SimField>
+          </div>
+        </SimGroup>
+        <SimGroup title="设备">
+          {text("brand", "品牌")}
+          {text("deviceModel", "机型")}
+          {text("osName", "系统名称")}
+          {text("osVersionName", "系统版本", "如 15")}
+          <SimField label="系统 API">
+            <Input aria-label="系统 API" className={cn(DATA_FONT, "placeholder:font-sans")} inputMode="numeric" value={form.osVersion} placeholder="选填" onChange={(event) => patch("osVersion", event.target.value.replace(/\D/g, ""))} />
           </SimField>
+          <div className="col-span-2">
+            <SimField label="架构">
+              <div className="flex flex-wrap gap-1.5">
+                {COMMON_ABIS.filter((abi) => abi !== "universal").map((abi) => (
+                  <button
+                    key={abi}
+                    type="button"
+                    aria-pressed={abis.includes(abi)}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      DATA_FONT,
+                      abis.includes(abi) ? "border-foreground bg-foreground text-background" : "hover:bg-foreground/[0.05]"
+                    )}
+                    onClick={() => setAbis((list) => (list.includes(abi) ? list.filter((item) => item !== abi) : [...list, abi]))}
+                  >
+                    {abi}
+                  </button>
+                ))}
+              </div>
+            </SimField>
+          </div>
+        </SimGroup>
+        <SimGroup title="地区">
+          {text("locale", "语言")}
+          {text("region", "地区码")}
+          {text("country", "国家")}
+          {text("province", "省份")}
+          {text("city", "城市")}
+          {text("isp", "运营商")}
+        </SimGroup>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-medium">自定义属性</h3>
+            <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setAttributes((list) => [...list, { key: "", value: "" }])}>
+              <Plus className="size-3.5" />
+              添加
+            </Button>
+          </div>
+          {attributes.map((item, index) => {
+            const update = (next: Partial<typeof item>) => setAttributes((list) => list.map((row, i) => (i === index ? { ...row, ...next } : row)));
+            return (
+              <div key={index} className="flex gap-2">
+                <Input aria-label="属性名" className={cn(DATA_FONT, "placeholder:font-sans")} placeholder="属性名" value={item.key} onChange={(event) => update({ key: event.target.value })} />
+                <Input aria-label="属性值" placeholder="值" value={item.value} onChange={(event) => update({ value: event.target.value })} />
+                <Button type="button" size="icon" variant="ghost" className="shrink-0" aria-label="移除属性" onClick={() => setAttributes((list) => list.filter((_, i) => i !== index))}>
+                  <X className="size-4" />
+                </Button>
+              </div>
+            );
+          })}
         </div>
-        <SimField label="设备 ID">
-          <Input className={DATA_FONT} value={form.deviceId} placeholder="可留空" onChange={(e) => patch("deviceId", e.target.value)} />
-        </SimField>
-        <SimField label="ABI（按偏好排序）">
-          <Input className={DATA_FONT} value={form.abis} placeholder={COMMON_ABIS.slice(0, 2).join(", ")} onChange={(e) => patch("abis", e.target.value)} />
-        </SimField>
-        <SimField label="机型">
-          <Input value={form.deviceModel} placeholder="Pixel 9" onChange={(e) => patch("deviceModel", e.target.value)} />
-        </SimField>
-        <div className="grid grid-cols-2 gap-3">
-          <SimField label="语言">
-            <Input value={form.locale} onChange={(e) => patch("locale", e.target.value)} />
-          </SimField>
-          <SimField label="地区码">
-            <Input value={form.region} onChange={(e) => patch("region", e.target.value)} />
-          </SimField>
-        </div>
-        <Button className="w-full" size="sm" disabled={simulate.isPending} onClick={() => void run()}>
-          <FlaskConical className="size-3.5" />
+        <Button type="submit" className="w-full" disabled={simulate.isPending}>
+          <FlaskConical className="size-4" />
           {simulate.isPending ? "检测中" : "模拟检测"}
         </Button>
-      </div>
+      </form>
 
       <div className="space-y-4">
         {simulate.isPending ? (
@@ -123,7 +198,7 @@ export function ReleaseSimulator({ appKey }: { appKey: string }) {
           </div>
         ) : !check ? (
           <div className="flex h-full min-h-48 items-center justify-center rounded-xl border border-dashed text-sm text-muted-foreground">
-            填写客户端信息后开始模拟
+            暂无检测结果
           </div>
         ) : (
           <>
@@ -197,10 +272,19 @@ export function ReleaseSimulator({ appKey }: { appKey: string }) {
   );
 }
 
+function SimGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <fieldset>
+      <legend className="mb-2 text-sm font-medium">{title}</legend>
+      <div className="grid grid-cols-2 gap-3">{children}</div>
+    </fieldset>
+  );
+}
+
 function SimField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <Label className="text-xs">{label}</Label>
+    <div className="min-w-0 space-y-1.5">
+      <Label className="text-xs text-muted-foreground">{label}</Label>
       {children}
     </div>
   );

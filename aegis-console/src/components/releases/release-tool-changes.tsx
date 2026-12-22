@@ -118,9 +118,7 @@ export function ReleaseToolChangesEditor({
   if (!catalog.length) {
     return (
       <div className="rounded-xl border border-dashed px-4 py-6 text-center text-xs leading-5 text-muted-foreground">
-        这个应用还没有同步工具目录，暂时不能记录工具变更。
-        <br />
-        工具目录由应用仓库的 CI 推送，见「发布中心 → 工具目录」。
+        暂无工具目录
       </div>
     );
   }

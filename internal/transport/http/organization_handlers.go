@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	admindomain "aegis/internal/domain/admin"
 	orgdomain "aegis/internal/domain/organization"
 	"aegis/pkg/response"
 
@@ -15,1074 +16,1068 @@ import (
 
 // 组织 Handler 只做三件事：取参数、调服务、写响应。
 //
-// 权限判定全部在 OrganizationService 内完成（每个方法第一步都是 orgContext）。
-// 旧实现把判定散在 handler 里，结果 UpdateDepartment / MoveDepartment /
-// DeleteDepartment 三个写接口一个检查都没有 —— 任何登录管理员都能改别家组织的部门。
+// 权限判定全部在 OrganizationService 内完成。操作审计由审计中间件按 auditcatalog 记录，
+// 组织自己的操作日志由服务层在同一个事务里写。
 
 func orgUUIDParam(c *gin.Context) string  { return strings.TrimSpace(c.Param("orgId")) }
 func deptUUIDParam(c *gin.Context) string { return strings.TrimSpace(c.Param("deptId")) }
 
-// ── 元数据 ──
+// orgAdmin 当前管理员；未登录时已写好响应
+func orgAdmin(c *gin.Context) (*admindomain.AccessContext, bool) {
+	access, ok := adminAccessSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
+	}
+	return access, ok
+}
 
-// OrgMetadata 组织元数据：角色、权限目录、枚举。
-// 前端据此渲染权限勾选树与下拉框，新增权限点后端改一处即可。
-func (h *Handler) OrgMetadata(c *gin.Context) {
-	if _, ok := adminAccessSession(c); !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
+// orgIDParam 路径里的数字标识（adminId / appId）
+func orgIDParam(c *gin.Context, name string) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param(name), 10, 64)
+	if err != nil || id <= 0 {
+		response.Error(c, http.StatusBadRequest, 40000, "标识无效")
+		return 0, false
+	}
+	return id, true
+}
+
+func orgBadBody(c *gin.Context) {
+	response.Error(c, http.StatusBadRequest, 40000, "请求参数格式不正确")
+}
+
+func orgPageQuery(c *gin.Context) (page, limit int) {
+	return queryInt(c, "page", 1), queryInt(c, "limit", 20)
+}
+
+func (h *Handler) orgReply(c *gin.Context, message string, data any, err error) {
+	if err != nil {
+		h.writeError(c, err)
 		return
 	}
-	response.OK(c, gin.H{
-		"builtinRoles":       orgdomain.BuiltinRoles(),
-		"permissionCatalog":  orgdomain.PermissionCatalog(),
-		"rolePermissions":    orgdomain.BuiltinRolePermissions(),
-		"orgKinds":           []gin.H{{"value": "enterprise", "label": "企业"}, {"value": "subsidiary", "label": "子公司"}, {"value": "branch", "label": "分支机构"}, {"value": "team", "label": "团队"}, {"value": "partner", "label": "合作方"}},
-		"deptKinds":          []gin.H{{"value": "department", "label": "部门"}, {"value": "team", "label": "小组"}, {"value": "group", "label": "群组"}, {"value": "virtual", "label": "虚拟组织"}},
-		"orgStatuses":        []gin.H{{"value": "active", "label": "正常"}, {"value": "suspended", "label": "停用"}, {"value": "archived", "label": "已归档"}},
-		"memberStatuses":     []gin.H{{"value": "active", "label": "在职"}, {"value": "suspended", "label": "停用"}, {"value": "left", "label": "已离开"}},
-		"approvalTriggers":   []gin.H{{"value": orgdomain.TriggerMemberJoin, "label": "成员加入"}, {"value": orgdomain.TriggerMemberLeave, "label": "成员离开"}, {"value": orgdomain.TriggerDeptCreate, "label": "部门创建"}, {"value": orgdomain.TriggerDeptDelete, "label": "部门删除"}, {"value": orgdomain.TriggerRoleChange, "label": "角色变更"}, {"value": orgdomain.TriggerAppBind, "label": "应用绑定"}},
-		"approverTypes":      []gin.H{{"value": orgdomain.ApproverLeader, "label": "部门负责人"}, {"value": orgdomain.ApproverOrgRole, "label": "组织角色"}, {"value": orgdomain.ApproverAdmin, "label": "指定管理员"}, {"value": orgdomain.ApproverPosition, "label": "岗位持有者"}},
-		"deleteStrategies":   []gin.H{{"value": "restrict", "label": "仅删除空部门"}, {"value": "reparent", "label": "子部门上移一层"}, {"value": "cascade", "label": "连同子部门一并删除"}},
-	})
+	response.OKWithMessage(c, message, data)
+}
+
+// orgGated 可能触发审批的写操作：approval 非空表示已提交审批、尚未生效
+func (h *Handler) orgGated(c *gin.Context, message string, approval *orgdomain.ApprovalInstance, data gin.H, err error) {
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	if data == nil {
+		data = gin.H{}
+	}
+	data["approval"] = approval
+	if approval != nil {
+		message = "已提交审批"
+	}
+	response.OKWithMessage(c, message, data)
+}
+
+// ── 跨组织 ──
+
+// OrgMetadata 角色、权限目录与各项枚举，前端据此渲染
+func (h *Handler) OrgMetadata(c *gin.Context) {
+	if _, ok := orgAdmin(c); !ok {
+		return
+	}
+	response.OK(c, h.org.Metadata())
+}
+
+// OrganizationSummary 可见组织的统计
+func (h *Handler) OrganizationSummary(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.Summary(c.Request.Context(), access)
+	h.orgReply(c, "ok", data, err)
+}
+
+// ListOrganizations 组织列表
+func (h *Handler) ListOrganizations(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	page, limit := orgPageQuery(c)
+	q := orgdomain.OrgListQuery{Keyword: c.Query("keyword"), Status: c.Query("status"), Kind: c.Query("kind"), ParentUUID: c.Query("parentId"),
+		RootOnly: c.Query("rootOnly") == "true", OnlyMine: c.Query("onlyMine") == "true", Sort: c.Query("sort"), Page: page, Limit: limit}
+	data, err := h.org.ListOrganizations(c.Request.Context(), access, q)
+	h.orgReply(c, "ok", data, err)
+}
+
+// OrganizationTree 组织层级
+func (h *Handler) OrganizationTree(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.OrganizationTree(c.Request.Context(), access)
+	h.orgReply(c, "ok", data, err)
+}
+
+// BatchOrganizationStatus 批量启用、停用或归档
+func (h *Handler) BatchOrganizationStatus(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req OrgBatchStatusRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.BatchStatus(c.Request.Context(), access, req.OrgIDs, req.Status, req.Reason)
+	h.orgReply(c, "处理完成", data, err)
+}
+
+// CreateOrganization 创建组织，代码由系统生成
+func (h *Handler) CreateOrganization(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req orgdomain.CreateOrgInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.CreateOrganization(c.Request.Context(), access, req)
+	h.orgReply(c, "创建成功", data, err)
 }
 
 // ── 组织 ──
 
-// ListOrganizations 组织列表
-func (h *Handler) ListOrganizations(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	var q OrgListQueryParams
-	_ = c.ShouldBindQuery(&q)
-	page, err := h.org.ListOrganizations(c.Request.Context(), session, orgdomain.OrgListQuery{
-		Keyword: q.Keyword, Status: q.Status, Kind: q.Kind, ParentUUID: q.ParentID,
-		OnlyMine: q.OnlyMine, Page: q.Page, Limit: q.Limit,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, page)
-}
-
-// OrganizationTree 组织层级树
-func (h *Handler) OrganizationTree(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	tree, err := h.org.OrganizationTree(c.Request.Context(), session)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, tree)
-}
-
-// GetOrganization 组织详情。响应里带 permissions —— 前端按钮显隐读它，
-// 与服务端判定同源，不会出现「点了才 403」。
+// GetOrganization 组织详情与当前管理员在其中的权限
 func (h *Handler) GetOrganization(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	org, access, err := h.org.GetOrganization(c.Request.Context(), session, orgUUIDParam(c))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, gin.H{"organization": org, "access": access})
+	org, can, err := h.org.GetOrganization(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", gin.H{"organization": org, "access": can}, err)
 }
 
-// GetOrgOverview 组织概览
-func (h *Handler) GetOrgOverview(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	overview, err := h.org.GetOverview(c.Request.Context(), session, orgUUIDParam(c))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, overview)
-}
-
-// CreateOrganization 创建组织
-func (h *Handler) CreateOrganization(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	var req CreateOrgRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	expiresAt, err := parseOptionalDateTime(req.ExpiresAt)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "expiresAt 需为 RFC3339 格式")
-		return
-	}
-	org, err := h.org.CreateOrganization(c.Request.Context(), session, orgdomain.CreateOrgInput{
-		Name: req.Name, Code: req.Code, Kind: req.Kind, ParentUUID: req.ParentID,
-		Description: req.Description, LogoURL: req.LogoURL,
-		Contact:  orgdomain.Contact{Name: req.ContactName, Email: req.ContactEmail, Phone: req.ContactPhone},
-		Industry: req.Industry, Region: req.Region,
-		Quota:     orgdomain.Quota{MemberLimit: req.MemberLimit, DeptLimit: req.DeptLimit, AppLimit: req.AppLimit},
-		ExpiresAt: expiresAt, Settings: req.Settings, OwnerAdminID: req.OwnerAdminID,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, http.StatusCreated, "组织已创建", org)
-	h.recordAudit(c, "org.create", "organization", org.UUID, "创建组织 "+org.Name)
-}
-
-// UpdateOrganization 更新组织
+// UpdateOrganization 修改资料
 func (h *Handler) UpdateOrganization(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req UpdateOrgRequest
+	var req orgdomain.UpdateOrgInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	input := orgdomain.UpdateOrgInput{
-		Name: req.Name, Code: req.Code, Kind: req.Kind, Description: req.Description,
-		LogoURL: req.LogoURL, Status: req.Status, Industry: req.Industry, Region: req.Region,
-		Settings: req.Settings, ClearExpiry: req.ClearExpiry,
-	}
-	if req.ContactName != nil || req.ContactEmail != nil || req.ContactPhone != nil {
-		input.Contact = &orgdomain.Contact{
-			Name: derefString(req.ContactName), Email: derefString(req.ContactEmail), Phone: derefString(req.ContactPhone),
-		}
-	}
-	if req.MemberLimit != nil || req.DeptLimit != nil || req.AppLimit != nil {
-		input.Quota = &orgdomain.Quota{
-			MemberLimit: derefInt(req.MemberLimit), DeptLimit: derefInt(req.DeptLimit), AppLimit: derefInt(req.AppLimit),
-		}
-	}
-	if req.ExpiresAt != nil {
-		expiresAt, err := parseOptionalDateTime(*req.ExpiresAt)
-		if err != nil {
-			response.Error(c, http.StatusBadRequest, 40000, "expiresAt 需为 RFC3339 格式")
-			return
-		}
-		input.ExpiresAt = expiresAt
-	}
-
-	org, err := h.org.UpdateOrganization(c.Request.Context(), session, orgUUIDParam(c), input)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "组织已更新", org)
-	h.recordAudit(c, "org.update", "organization", org.UUID, "更新组织 "+org.Name)
-}
-
-// TransferOrganization 转让所有权
-func (h *Handler) TransferOrganization(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	var req TransferOrgRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	orgUUID := orgUUIDParam(c)
-	if err := h.org.TransferOwnership(c.Request.Context(), session, orgUUID, req.NewOwnerAdminID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "所有权已转让", nil)
-	h.recordAudit(c, "org.transfer", "organization", orgUUID,
-		"转让所有权给管理员 #"+strconv.FormatInt(req.NewOwnerAdminID, 10))
+	data, err := h.org.UpdateOrganization(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "已保存", data, err)
 }
 
 // DeleteOrganization 删除组织
 func (h *Handler) DeleteOrganization(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	orgUUID := orgUUIDParam(c)
-	if err := h.org.DeleteOrganization(c.Request.Context(), session, orgUUID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "组织已删除", nil)
-	h.recordAudit(c, "org.delete", "organization", orgUUID, "删除组织")
+	err := h.org.DeleteOrganization(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "已删除", nil, err)
 }
 
-// ListOrgActivity 组织操作日志
-func (h *Handler) ListOrgActivity(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+// SetOrganizationStatus 启用、停用或归档
+func (h *Handler) SetOrganizationStatus(c *gin.Context) {
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	page, _ := strconv.Atoi(c.Query("page"))
-	limit, _ := strconv.Atoi(c.Query("limit"))
-	result, err := h.org.ListActivity(c.Request.Context(), session, orgUUIDParam(c), c.Query("action"), page, limit)
-	if err != nil {
-		h.writeError(c, err)
+	var req OrgStatusRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
 		return
 	}
-	response.OK(c, result)
+	data, err := h.org.SetStatus(c.Request.Context(), access, orgUUIDParam(c), req.Status, req.Reason)
+	h.orgReply(c, "状态已更新", data, err)
+}
+
+// MoveOrganization 调整上级组织
+func (h *Handler) MoveOrganization(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req OrgMoveRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.MoveOrganization(c.Request.Context(), access, orgUUIDParam(c), req.ParentID)
+	h.orgReply(c, "已移动", data, err)
+}
+
+// TransferOrganization 转让所有权
+func (h *Handler) TransferOrganization(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req OrgTransferRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.TransferOwnership(c.Request.Context(), access, orgUUIDParam(c), req.NewOwnerAdminID)
+	h.orgReply(c, "已转让", data, err)
+}
+
+// UpdateOrganizationQuota 配额与有效期
+func (h *Handler) UpdateOrganizationQuota(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req orgdomain.QuotaInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.UpdateQuota(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "已保存", data, err)
+}
+
+// UpdateOrganizationRules 组织规则
+func (h *Handler) UpdateOrganizationRules(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req orgdomain.Rules
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.UpdateRules(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "已保存", data, err)
+}
+
+// LeaveOrganization 退出组织
+func (h *Handler) LeaveOrganization(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	approval, err := h.org.Leave(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgGated(c, "已退出组织", approval, nil, err)
+}
+
+// GetOrgOverview 组织概览
+func (h *Handler) GetOrgOverview(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.Overview(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
+}
+
+// ListOrgActivity 操作日志
+func (h *Handler) ListOrgActivity(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	page, limit := orgPageQuery(c)
+	q := orgdomain.ActivityQuery{Action: c.Query("action"), ActorID: queryInt64(c, "actorId"), Keyword: c.Query("keyword"),
+		From: queryTime(c, "from"), To: queryTime(c, "to"), Page: page, Limit: limit}
+	data, err := h.org.ListActivity(c.Request.Context(), access, orgUUIDParam(c), q)
+	h.orgReply(c, "ok", data, err)
 }
 
 // ── 部门 ──
 
 // GetDepartmentTree 部门树
 func (h *Handler) GetDepartmentTree(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	tree, err := h.org.DepartmentTree(c.Request.Context(), session, orgUUIDParam(c), c.Query("status"))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, tree)
+	data, err := h.org.DepartmentTree(c.Request.Context(), access, orgUUIDParam(c), c.Query("status"))
+	h.orgReply(c, "ok", data, err)
 }
 
 // GetDepartment 部门详情
 func (h *Handler) GetDepartment(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	dept, err := h.org.GetDepartment(c.Request.Context(), session, orgUUIDParam(c), deptUUIDParam(c))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	if dept == nil {
-		response.Error(c, http.StatusNotFound, 40472, "部门不存在")
-		return
-	}
-	response.OK(c, dept)
+	data, err := h.org.GetDepartment(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
 }
 
-// CreateDepartment 创建部门
+// CreateDepartment 新建部门
 func (h *Handler) CreateDepartment(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req CreateDeptRequest
+	var req orgdomain.CreateDeptInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	dept, err := h.org.CreateDepartment(c.Request.Context(), session, orgUUIDParam(c), orgdomain.CreateDeptInput{
-		ParentUUID: req.ParentID, Name: req.Name, Code: req.Code, Kind: req.Kind,
-		Description: req.Description, SortOrder: req.SortOrder,
-		LeaderAdmin: req.LeaderAdminID, MemberLimit: req.MemberLimit, Settings: req.Settings,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, http.StatusCreated, "部门已创建", dept)
-	h.recordAudit(c, "dept.create", "department", dept.UUID, "创建部门 "+dept.Name)
+	dept, approval, err := h.org.CreateDepartment(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgGated(c, "创建成功", approval, gin.H{"department": dept}, err)
 }
 
-// UpdateDepartment 更新部门
+// CreateDepartments 按大纲批量建部门
+func (h *Handler) CreateDepartments(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req OrgDeptBatchRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	created, approval, err := h.org.CreateDepartments(c.Request.Context(), access, orgUUIDParam(c), req.ParentID, req.Items)
+	h.orgGated(c, "创建成功", approval, gin.H{"created": created}, err)
+}
+
+// UpdateDepartment 修改部门
 func (h *Handler) UpdateDepartment(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req UpdateDeptRequest
+	var req orgdomain.UpdateDeptInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	dept, err := h.org.UpdateDepartment(c.Request.Context(), session, orgUUIDParam(c), deptUUIDParam(c),
-		orgdomain.UpdateDeptInput{
-			Name: req.Name, Code: req.Code, Kind: req.Kind, Description: req.Description,
-			SortOrder: req.SortOrder, LeaderAdmin: req.LeaderAdminID, ClearLeader: req.ClearLeader,
-			Status: req.Status, MemberLimit: req.MemberLimit, Settings: req.Settings,
-		})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "部门已更新", dept)
-	h.recordAudit(c, "dept.update", "department", dept.UUID, "更新部门 "+dept.Name)
+	data, err := h.org.UpdateDepartment(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c), req)
+	h.orgReply(c, "已保存", data, err)
 }
 
-// MoveDepartment 移动部门
+// MoveDepartment 移动部门或调整同级顺序
 func (h *Handler) MoveDepartment(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req MoveDeptRequest
+	var req orgdomain.MoveDeptInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	deptUUID := deptUUIDParam(c)
-	if err := h.org.MoveDepartment(c.Request.Context(), session, orgUUIDParam(c), deptUUID,
-		orgdomain.MoveDeptInput{ParentUUID: req.ParentID, SortOrder: req.SortOrder}); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "部门已移动", nil)
-	h.recordAudit(c, "dept.move", "department", deptUUID, "移动部门")
+	data, err := h.org.MoveDepartment(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c), req)
+	h.orgReply(c, "已移动", data, err)
 }
 
-// ReorderDepartments 批量调整同级顺序
-func (h *Handler) ReorderDepartments(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+// MergeDepartment 并入另一个部门
+func (h *Handler) MergeDepartment(c *gin.Context) {
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req ReorderDeptRequest
+	var req OrgDeptMergeRequest
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	if err := h.org.ReorderDepartments(c.Request.Context(), session, orgUUIDParam(c), req.Order); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "排序已更新", nil)
+	err := h.org.MergeDepartment(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c), req.TargetID)
+	h.orgReply(c, "已合并", nil, err)
 }
 
-// DeleteDepartment 删除部门，strategy 决定子部门与成员的处置方式
+// DeleteDepartment 删除部门；strategy = restrict / reparent / cascade
 func (h *Handler) DeleteDepartment(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	strategy := orgdomain.DeleteDeptStrategy(strings.TrimSpace(c.Query("strategy")))
-	switch strategy {
-	case orgdomain.DeleteCascade, orgdomain.DeleteReparent, orgdomain.DeleteRestrict:
-	case "":
-		strategy = orgdomain.DeleteRestrict
-	default:
-		response.Error(c, http.StatusBadRequest, 40000, "strategy 只能是 restrict / reparent / cascade")
-		return
-	}
-	deptUUID := deptUUIDParam(c)
-	if err := h.org.DeleteDepartment(c.Request.Context(), session, orgUUIDParam(c), deptUUID, strategy); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "部门已删除", nil)
-	h.recordAudit(c, "dept.delete", "department", deptUUID, "删除部门（策略："+string(strategy)+"）")
+	approval, err := h.org.DeleteDepartment(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c), c.Query("strategy"))
+	h.orgGated(c, "已删除", approval, nil, err)
 }
 
-// ── 组织成员 ──
+// ListDepartmentMembers 部门直属成员
+func (h *Handler) ListDepartmentMembers(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.DepartmentMembers(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
+}
 
-// ListOrgMembers 组织成员列表
+// AddDepartmentMembers 把组织成员加进部门
+func (h *Handler) AddDepartmentMembers(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req OrgAdminIDsRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.AddDepartmentMembers(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c), req.AdminIDs)
+	h.orgReply(c, "处理完成", data, err)
+}
+
+// SetDepartmentMember 部门内的岗位、负责人、汇报与代理
+func (h *Handler) SetDepartmentMember(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
+		return
+	}
+	var req orgdomain.SetDeptMemberInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	err := h.org.UpdateDepartmentMember(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c), adminID, req)
+	h.orgReply(c, "已保存", nil, err)
+}
+
+// RemoveDepartmentMember 移出部门，仍留在组织
+func (h *Handler) RemoveDepartmentMember(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
+		return
+	}
+	err := h.org.RemoveDepartmentMember(c.Request.Context(), access, orgUUIDParam(c), deptUUIDParam(c), adminID)
+	h.orgReply(c, "已移出", nil, err)
+}
+
+// ListReportingLines 全组织的汇报关系
+func (h *Handler) ListReportingLines(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.ReportingLines(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
+}
+
+// ── 成员 ──
+
+// ListOrgMembers 成员列表
 func (h *Handler) ListOrgMembers(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var q MemberListQueryParams
-	_ = c.ShouldBindQuery(&q)
-	page, err := h.org.ListMembers(c.Request.Context(), session, orgUUIDParam(c), orgdomain.MemberListQuery{
-		Keyword: q.Keyword, OrgRole: q.OrgRole, Status: q.Status,
-		DeptUUID: q.DeptID, IncludeSubDept: q.IncludeSubDepts, Unassigned: q.Unassigned,
-		Page: q.Page, Limit: q.Limit,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, page)
+	page, limit := orgPageQuery(c)
+	q := orgdomain.MemberListQuery{Keyword: c.Query("keyword"), OrgRole: c.Query("orgRole"), Status: c.Query("status"), RoleUUID: c.Query("roleId"),
+		PositionUUID: c.Query("positionId"), DeptUUID: c.Query("deptId"), IncludeSubDept: c.Query("includeSubDepts") == "true",
+		Unassigned: c.Query("unassigned") == "true", Sort: c.Query("sort"), Page: page, Limit: limit}
+	data, err := h.org.ListMembers(c.Request.Context(), access, orgUUIDParam(c), q)
+	h.orgReply(c, "ok", data, err)
 }
 
-// GetOrgMember 组织成员详情
-func (h *Handler) GetOrgMember(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
-		return
-	}
-	member, err := h.org.GetMember(c.Request.Context(), session, orgUUIDParam(c), adminID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, member)
-}
-
-// AddOrgMember 直接把管理员加入组织
+// AddOrgMember 直接加入一名管理员
 func (h *Handler) AddOrgMember(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req AddOrgMemberRequest
+	var req orgdomain.AddMemberInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	orgUUID := orgUUIDParam(c)
-	member, err := h.org.AddMember(c.Request.Context(), session, orgUUID, orgdomain.AddMemberInput{
-		AdminID: req.AdminID, OrgRole: req.OrgRole, EmployeeNo: req.EmployeeNo, Title: req.Title,
-		DeptUUIDs: req.DeptIDs, PrimaryDept: req.PrimaryDeptID,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, http.StatusCreated, "成员已加入组织", member)
-	h.recordAudit(c, "org.member_add", "organization", orgUUID,
-		"加入成员 #"+strconv.FormatInt(req.AdminID, 10))
+	member, approval, err := h.org.AddMember(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgGated(c, "已加入", approval, gin.H{"member": member}, err)
 }
 
-// UpdateOrgMember 更新成员档案
-func (h *Handler) UpdateOrgMember(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+// BatchOrgMembers 批量加入、移出、改状态、改角色或改部门
+func (h *Handler) BatchOrgMembers(c *gin.Context) {
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
-		return
-	}
-	var req UpdateOrgMemberRequest
+	var req orgdomain.BatchMemberInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	orgUUID := orgUUIDParam(c)
-	member, err := h.org.UpdateMember(c.Request.Context(), session, orgUUID, adminID, orgdomain.UpdateMemberInput{
-		OrgRole: req.OrgRole, EmployeeNo: req.EmployeeNo, Title: req.Title,
-		Status: req.Status, PrimaryDept: req.PrimaryDeptID,
-	})
-	if err != nil {
-		h.writeError(c, err)
+	data, err := h.org.BatchMembers(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "处理完成", data, err)
+}
+
+// GetOrgMember 成员档案
+func (h *Handler) GetOrgMember(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
 		return
 	}
-	response.OKWithMessage(c, "成员已更新", member)
-	h.recordAudit(c, "org.member_update", "organization", orgUUID,
-		"更新成员 #"+strconv.FormatInt(adminID, 10))
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
+		return
+	}
+	data, err := h.org.GetMember(c.Request.Context(), access, orgUUIDParam(c), adminID)
+	h.orgReply(c, "ok", data, err)
+}
+
+// UpdateOrgMember 修改成员
+func (h *Handler) UpdateOrgMember(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
+		return
+	}
+	var req orgdomain.UpdateMemberInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	member, approval, err := h.org.UpdateMember(c.Request.Context(), access, orgUUIDParam(c), adminID, req)
+	h.orgGated(c, "已保存", approval, gin.H{"member": member}, err)
 }
 
 // RemoveOrgMember 移出组织
 func (h *Handler) RemoveOrgMember(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
 		return
 	}
-	orgUUID := orgUUIDParam(c)
-	if err := h.org.RemoveMember(c.Request.Context(), session, orgUUID, adminID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "成员已移出组织", nil)
-	h.recordAudit(c, "org.member_remove", "organization", orgUUID,
-		"移出成员 #"+strconv.FormatInt(adminID, 10))
+	approval, err := h.org.RemoveMember(c.Request.Context(), access, orgUUIDParam(c), adminID)
+	h.orgGated(c, "已移出", approval, nil, err)
 }
 
-// AssignMemberDepartments 调整成员的部门归属
+// GetOrgMemberAccess 成员的有效权限与来源
+func (h *Handler) GetOrgMemberAccess(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
+		return
+	}
+	data, err := h.org.MemberAccess(c.Request.Context(), access, orgUUIDParam(c), adminID)
+	h.orgReply(c, "ok", data, err)
+}
+
+// AssignMemberDepartments 调整成员所在部门
 func (h *Handler) AssignMemberDepartments(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
 		return
 	}
-	var req AssignDeptRequest
+	var req orgdomain.AssignDeptInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	if err := h.org.AssignMemberDepartments(c.Request.Context(), session, orgUUIDParam(c), adminID,
-		orgdomain.AssignDeptInput{DeptUUIDs: req.DeptIDs, PrimaryDept: req.PrimaryDeptID, Replace: req.Replace}); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "部门归属已更新", nil)
+	data, err := h.org.SetMemberDepartments(c.Request.Context(), access, orgUUIDParam(c), adminID, req)
+	h.orgReply(c, "已保存", data, err)
 }
 
-// SearchAssignableAdmins 成员选择器：搜索可加入组织的管理员
+// SearchAssignableAdmins 可加入组织的管理员
 func (h *Handler) SearchAssignableAdmins(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	limit, _ := strconv.Atoi(c.Query("limit"))
-	items, err := h.org.SearchAssignableAdmins(c.Request.Context(), session, orgUUIDParam(c),
-		c.Query("keyword"), c.Query("exclude") != "false", limit)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, items)
-}
-
-// ── 部门成员 ──
-
-// ListDepartmentMembers 部门内成员
-func (h *Handler) ListDepartmentMembers(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	items, err := h.org.ListDepartmentMembers(c.Request.Context(), session, orgUUIDParam(c), deptUUIDParam(c))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, items)
-}
-
-// SetDepartmentMember 设置部门内成员属性
-func (h *Handler) SetDepartmentMember(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
-		return
-	}
-	var req SetDeptMemberRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	input := orgdomain.SetDeptMemberInput{
-		IsLeader: req.IsLeader, PositionUUID: req.PositionID, JobTitle: req.JobTitle,
-		ReportingTo: req.ReportingTo, ClearReport: req.ClearReporting,
-		DelegateTo: req.DelegateTo, ClearDeleg: req.ClearDelegate,
-	}
-	if req.DelegateExpiresAt != nil {
-		expiresAt, err := parseOptionalDateTime(*req.DelegateExpiresAt)
-		if err != nil {
-			response.Error(c, http.StatusBadRequest, 40000, "delegateExpiresAt 需为 RFC3339 格式")
-			return
-		}
-		input.DelegateTill = expiresAt
-	}
-	if err := h.org.SetDepartmentMember(c.Request.Context(), session, orgUUIDParam(c), deptUUIDParam(c), adminID, input); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "成员信息已更新", nil)
-}
-
-// RemoveDepartmentMember 把成员移出部门
-func (h *Handler) RemoveDepartmentMember(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
-		return
-	}
-	deptUUID := deptUUIDParam(c)
-	if err := h.org.RemoveDepartmentMember(c.Request.Context(), session, orgUUIDParam(c), deptUUID, adminID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "成员已移出部门", nil)
-	h.recordAudit(c, "dept.member_remove", "department", deptUUID,
-		"移出成员 #"+strconv.FormatInt(adminID, 10))
-}
-
-// GetReportingChain 汇报链
-func (h *Handler) GetReportingChain(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
-		return
-	}
-	chain, err := h.org.ReportingChain(c.Request.Context(), session, orgUUIDParam(c), deptUUIDParam(c), adminID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, chain)
-}
-
-// GetDirectReports 直接下属
-func (h *Handler) GetDirectReports(c *gin.Context) {
-	session, ok := adminAccessSession(c)
-	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
-		return
-	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
-		return
-	}
-	reports, err := h.org.DirectReports(c.Request.Context(), session, orgUUIDParam(c), deptUUIDParam(c), adminID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, reports)
+	data, err := h.org.AssignableAdmins(c.Request.Context(), access, orgUUIDParam(c), c.Query("keyword"), c.Query("excludeExisting") != "false", queryInt(c, "limit", 20))
+	h.orgReply(c, "ok", data, err)
 }
 
 // ── 邀请 ──
 
-// InviteOrgMembers 发起邀请
+// InviteOrgMembers 邀请管理员加入
 func (h *Handler) InviteOrgMembers(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req InviteMembersRequest
+	var req orgdomain.InviteInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	orgUUID := orgUUIDParam(c)
-	invitations, err := h.org.InviteMembers(c.Request.Context(), session, orgUUID, orgdomain.InviteInput{
-		AdminIDs: req.AdminIDs, DeptUUID: req.DeptID, OrgRole: req.OrgRole,
-		IsLeader: req.IsLeader, Message: req.Message,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, http.StatusCreated, "邀请已发送", gin.H{
-		"created": len(invitations), "requested": len(req.AdminIDs), "invitations": invitations,
-	})
-	h.recordAudit(c, "org.invite", "organization", orgUUID,
-		"发出 "+strconv.Itoa(len(invitations))+" 份邀请")
+	data, err := h.org.Invite(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "邀请已发出", data, err)
 }
 
-// ListMyInvitations 我收到 / 发出的邀请
+// ListOrgInvitations 组织发出的邀请
+func (h *Handler) ListOrgInvitations(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	page, limit := orgPageQuery(c)
+	q := orgdomain.InvitationQuery{Role: c.Query("role"), Status: c.Query("status"), Keyword: c.Query("keyword"), Page: page, Limit: limit}
+	data, err := h.org.ListInvitations(c.Request.Context(), access, orgUUIDParam(c), q)
+	h.orgReply(c, "ok", data, err)
+}
+
+// ManageOrgInvitation 撤回或重发邀请
+func (h *Handler) ManageOrgInvitation(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.ManageInvitation(c.Request.Context(), access, orgUUIDParam(c), c.Param("inviteId"), c.Param("action"))
+	h.orgReply(c, "已处理", data, err)
+}
+
+// ListMyInvitations 我收到或发出的邀请
 func (h *Handler) ListMyInvitations(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var q InvitationListQueryParams
-	_ = c.ShouldBindQuery(&q)
-	if q.Role == "" {
-		q.Role = "received"
-	}
-	result, err := h.org.ListMyInvitations(c.Request.Context(), session, orgdomain.InvitationQuery{
-		Role: q.Role, Status: q.Status, OrgUUID: q.OrgID, Page: q.Page, Limit: q.Limit,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, result)
+	page, limit := orgPageQuery(c)
+	q := orgdomain.InvitationQuery{Role: c.Query("role"), Status: c.Query("status"), Keyword: c.Query("keyword"), Page: page, Limit: limit}
+	data, err := h.org.MyInvitations(c.Request.Context(), access, q)
+	h.orgReply(c, "ok", data, err)
 }
 
-// CountPendingInvitations 待处理邀请数
+// CountPendingInvitations 待我答复的邀请数
 func (h *Handler) CountPendingInvitations(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	count, err := h.org.CountPendingInvitations(c.Request.Context(), session)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, gin.H{"count": count})
+	count, err := h.org.CountMyInvitations(c.Request.Context(), access)
+	h.orgReply(c, "ok", gin.H{"count": count}, err)
 }
 
-// RespondInvitation 接受 / 拒绝 / 取消邀请
+// RespondInvitation 接受、拒绝或撤回邀请
 func (h *Handler) RespondInvitation(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	inviteUUID := strings.TrimSpace(c.Param("inviteId"))
-	action := ""
-	switch strings.TrimSpace(c.Param("action")) {
-	case "accept":
-		action = "accepted"
-	case "reject":
-		action = "rejected"
-	case "cancel":
-		action = "cancelled"
-	default:
-		response.Error(c, http.StatusBadRequest, 40000, "action 只能是 accept / reject / cancel")
-		return
-	}
-	inv, err := h.org.RespondInvitation(c.Request.Context(), session, inviteUUID, action)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "操作成功", inv)
-	h.recordAudit(c, "org.invite_"+action, "invitation", inviteUUID, "处理组织邀请")
+	invitation, approval, err := h.org.RespondInvitation(c.Request.Context(), access, c.Param("inviteId"), c.Param("action"))
+	h.orgGated(c, "已处理", approval, gin.H{"invitation": invitation}, err)
 }
 
 // ── 岗位 ──
 
 // ListPositions 岗位列表
 func (h *Handler) ListPositions(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	items, err := h.org.ListPositions(c.Request.Context(), session, orgUUIDParam(c))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, items)
+	data, err := h.org.ListPositions(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
 }
 
-// CreatePosition 创建岗位
+// CreatePosition 新建岗位
 func (h *Handler) CreatePosition(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req PositionRequest
+	var req orgdomain.CreatePositionInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	pos, err := h.org.CreatePosition(c.Request.Context(), session, orgUUIDParam(c), orgdomain.PositionInput{
-		Name: req.Name, Code: req.Code, Level: req.Level, Description: req.Description,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, http.StatusCreated, "岗位已创建", pos)
-	h.recordAudit(c, "position.create", "position", pos.UUID, "创建岗位 "+pos.Name)
+	data, err := h.org.CreatePosition(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "创建成功", data, err)
 }
 
-// UpdatePosition 更新岗位
+// UpdatePosition 修改岗位
 func (h *Handler) UpdatePosition(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req PositionRequest
+	var req orgdomain.UpdatePositionInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	pos, err := h.org.UpdatePosition(c.Request.Context(), session, orgUUIDParam(c),
-		strings.TrimSpace(c.Param("posId")), orgdomain.PositionInput{
-			Name: req.Name, Code: req.Code, Level: req.Level, Description: req.Description,
-		})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "岗位已更新", pos)
-	h.recordAudit(c, "position.update", "position", pos.UUID, "更新岗位 "+pos.Name)
+	data, err := h.org.UpdatePosition(c.Request.Context(), access, orgUUIDParam(c), c.Param("posId"), req)
+	h.orgReply(c, "已保存", data, err)
 }
 
 // DeletePosition 删除岗位
 func (h *Handler) DeletePosition(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	posUUID := strings.TrimSpace(c.Param("posId"))
-	if err := h.org.DeletePosition(c.Request.Context(), session, orgUUIDParam(c), posUUID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "岗位已删除", nil)
-	h.recordAudit(c, "position.delete", "position", posUUID, "删除岗位")
+	err := h.org.DeletePosition(c.Request.Context(), access, orgUUIDParam(c), c.Param("posId"))
+	h.orgReply(c, "已删除", nil, err)
 }
 
-// ── 组织角色 ──
+// ── 角色 ──
 
-// ListOrgRoles 组织角色（自定义 + 内置）
+// ListOrgRoles 自定义角色与内置角色人数
 func (h *Handler) ListOrgRoles(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	roles, builtins, err := h.org.ListRoles(c.Request.Context(), session, orgUUIDParam(c))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, gin.H{"roles": roles, "builtinRoles": builtins, "catalog": orgdomain.PermissionCatalog()})
+	roles, counts, err := h.org.ListRoles(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", gin.H{"roles": roles, "builtinCounts": counts}, err)
 }
 
-// CreateOrgRole 创建组织角色
+// CreateOrgRole 新建角色
 func (h *Handler) CreateOrgRole(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req OrgRoleRequest
+	var req orgdomain.CreateRoleInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	role, err := h.org.CreateRole(c.Request.Context(), session, orgUUIDParam(c), orgdomain.RoleInput{
-		RoleKey: req.RoleKey, Name: req.Name, Description: req.Description, Permissions: req.Permissions,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, http.StatusCreated, "角色已创建", role)
-	h.recordAudit(c, "org.role_create", "org_role", role.UUID, "创建组织角色 "+role.Name)
+	data, err := h.org.CreateRole(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "创建成功", data, err)
 }
 
-// UpdateOrgRole 更新组织角色
+// UpdateOrgRole 修改角色
 func (h *Handler) UpdateOrgRole(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req OrgRoleRequest
+	var req orgdomain.UpdateRoleInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	role, err := h.org.UpdateRole(c.Request.Context(), session, orgUUIDParam(c),
-		strings.TrimSpace(c.Param("roleId")), orgdomain.RoleInput{
-			RoleKey: req.RoleKey, Name: req.Name, Description: req.Description, Permissions: req.Permissions,
-		})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "角色已更新", role)
-	h.recordAudit(c, "org.role_update", "org_role", role.UUID, "更新组织角色 "+role.Name)
+	data, err := h.org.UpdateRole(c.Request.Context(), access, orgUUIDParam(c), c.Param("roleId"), req)
+	h.orgReply(c, "已保存", data, err)
 }
 
-// DeleteOrgRole 删除组织角色
+// DeleteOrgRole 删除角色
 func (h *Handler) DeleteOrgRole(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	roleUUID := strings.TrimSpace(c.Param("roleId"))
-	if err := h.org.DeleteRole(c.Request.Context(), session, orgUUIDParam(c), roleUUID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "角色已删除", nil)
-	h.recordAudit(c, "org.role_delete", "org_role", roleUUID, "删除组织角色")
+	err := h.org.DeleteRole(c.Request.Context(), access, orgUUIDParam(c), c.Param("roleId"))
+	h.orgReply(c, "已删除", nil, err)
 }
 
-// ListOrgRoleGrants 角色授予记录
+// ListOrgRoleGrants 角色授予名单
 func (h *Handler) ListOrgRoleGrants(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	grants, err := h.org.ListRoleGrants(c.Request.Context(), session, orgUUIDParam(c), strings.TrimSpace(c.Param("roleId")))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, grants)
+	data, err := h.org.RoleGrants(c.Request.Context(), access, orgUUIDParam(c), c.Param("roleId"))
+	h.orgReply(c, "ok", data, err)
 }
 
-// GrantOrgRole 授予组织角色
+// GrantOrgRole 授予角色，可限定部门
 func (h *Handler) GrantOrgRole(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req GrantOrgRoleRequest
+	var req orgdomain.GrantRoleInput
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	roleUUID := strings.TrimSpace(c.Param("roleId"))
-	granted, err := h.org.GrantRole(c.Request.Context(), session, orgUUIDParam(c), roleUUID,
-		orgdomain.GrantRoleInput{AdminIDs: req.AdminIDs, ScopeDeptUUID: req.ScopeDeptID})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "角色已授予", gin.H{"granted": granted})
-	h.recordAudit(c, "org.role_grant", "org_role", roleUUID,
-		"授予角色给 "+strconv.Itoa(granted)+" 位成员")
+	granted, approval, err := h.org.GrantRole(c.Request.Context(), access, orgUUIDParam(c), c.Param("roleId"), req)
+	h.orgGated(c, "已授予", approval, gin.H{"granted": granted}, err)
 }
 
-// RevokeOrgRole 撤销组织角色
+// RevokeOrgRole 收回角色；scopeDeptId 缺省收回全部，org 只收全组织那条
 func (h *Handler) RevokeOrgRole(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	adminID, err := pathInt64(c, "adminId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的管理员 ID")
+	adminID, ok := orgIDParam(c, "adminId")
+	if !ok {
 		return
 	}
-	roleUUID := strings.TrimSpace(c.Param("roleId"))
-	if err := h.org.RevokeRole(c.Request.Context(), session, orgUUIDParam(c), roleUUID, adminID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "角色已撤销", nil)
-	h.recordAudit(c, "org.role_revoke", "org_role", roleUUID,
-		"撤销管理员 #"+strconv.FormatInt(adminID, 10)+" 的角色")
+	err := h.org.RevokeRole(c.Request.Context(), access, orgUUIDParam(c), c.Param("roleId"), adminID, c.Query("scopeDeptId"))
+	h.orgReply(c, "已收回", nil, err)
 }
 
-// ── 应用绑定 ──
+// ── 审批 ──
 
-// ListOrgApps 组织绑定的应用
-func (h *Handler) ListOrgApps(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+// ListApprovalChains 审批流程
+func (h *Handler) ListApprovalChains(c *gin.Context) {
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	items, err := h.org.ListOrgApps(c.Request.Context(), session, orgUUIDParam(c))
-	if err != nil {
-		h.writeError(c, err)
+	data, err := h.org.ListChains(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
+}
+
+// CreateApprovalChain 新建审批流程
+func (h *Handler) CreateApprovalChain(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
 		return
 	}
-	response.OK(c, items)
+	var req orgdomain.ApprovalChainInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.CreateChain(c.Request.Context(), access, orgUUIDParam(c), req)
+	h.orgReply(c, "创建成功", data, err)
+}
+
+// UpdateApprovalChain 修改审批流程
+func (h *Handler) UpdateApprovalChain(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req orgdomain.UpdateApprovalChainInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.UpdateChain(c.Request.Context(), access, orgUUIDParam(c), c.Param("chainId"), req)
+	h.orgReply(c, "已保存", data, err)
+}
+
+// DeleteApprovalChain 删除审批流程
+func (h *Handler) DeleteApprovalChain(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	err := h.org.DeleteChain(c.Request.Context(), access, orgUUIDParam(c), c.Param("chainId"))
+	h.orgReply(c, "已删除", nil, err)
+}
+
+// ListApprovalInstances 组织内的审批
+func (h *Handler) ListApprovalInstances(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	page, limit := orgPageQuery(c)
+	q := orgdomain.ApprovalQuery{Box: c.Query("box"), Status: c.Query("status"), TriggerType: c.Query("triggerType"), Page: page, Limit: limit}
+	data, err := h.org.ListApprovals(c.Request.Context(), access, orgUUIDParam(c), q)
+	h.orgReply(c, "ok", data, err)
+}
+
+// GetApprovalInstance 审批详情
+func (h *Handler) GetApprovalInstance(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.GetApproval(c.Request.Context(), access, orgUUIDParam(c), c.Param("instanceId"))
+	h.orgReply(c, "ok", data, err)
+}
+
+// ReassignApproval 转交当前步骤
+func (h *Handler) ReassignApproval(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req OrgApprovalReassignRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.Reassign(c.Request.Context(), access, orgUUIDParam(c), c.Param("instanceId"), req.AdminID, req.Comment)
+	h.orgReply(c, "已转交", data, err)
+}
+
+// RetryApproval 重新执行未生效的审批
+func (h *Handler) RetryApproval(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.RetryApproval(c.Request.Context(), access, orgUUIDParam(c), c.Param("instanceId"))
+	h.orgReply(c, "已重新执行", data, err)
+}
+
+// ListMyApprovals 与我相关的审批；box = pending / submitted / handled
+func (h *Handler) ListMyApprovals(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	page, limit := orgPageQuery(c)
+	q := orgdomain.ApprovalQuery{Box: c.Query("box"), Status: c.Query("status"), TriggerType: c.Query("triggerType"), Page: page, Limit: limit}
+	data, err := h.org.MyApprovals(c.Request.Context(), access, q)
+	h.orgReply(c, "ok", data, err)
+}
+
+// DecideApproval 通过或驳回
+func (h *Handler) DecideApproval(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req OrgApprovalDecisionRequest
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.Decide(c.Request.Context(), access, c.Param("instanceId"), req.Action, req.Comment)
+	h.orgReply(c, "已处理", data, err)
+}
+
+// WithdrawApproval 撤回我发起的审批
+func (h *Handler) WithdrawApproval(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.Withdraw(c.Request.Context(), access, c.Param("instanceId"))
+	h.orgReply(c, "已撤回", data, err)
+}
+
+// ── 应用 ──
+
+// ListOrgApps 已绑定的应用
+func (h *Handler) ListOrgApps(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.ListApps(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
+}
+
+// ListBindableApps 可绑定的应用
+func (h *Handler) ListBindableApps(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	data, err := h.org.BindableApps(c.Request.Context(), access, orgUUIDParam(c), c.Query("keyword"))
+	h.orgReply(c, "ok", data, err)
 }
 
 // BindOrgApp 绑定应用
 func (h *Handler) BindOrgApp(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	var req BindOrgAppRequest
+	var req OrgBindAppRequest
 	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		orgBadBody(c)
 		return
 	}
-	orgUUID := orgUUIDParam(c)
-	if err := h.org.BindOrgApp(c.Request.Context(), session, orgUUID, req.AppID, req.Owned); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OKWithMessage(c, "应用已绑定", nil)
-	h.recordAudit(c, "org.app_bind", "organization", orgUUID,
-		"绑定应用 #"+strconv.FormatInt(req.AppID, 10))
+	approval, err := h.org.BindApp(c.Request.Context(), access, orgUUIDParam(c), req.AppID, req.Owned)
+	h.orgGated(c, "已绑定", approval, nil, err)
 }
 
-// UnbindOrgApp 解绑应用
+// UnbindOrgApp 解除绑定
 func (h *Handler) UnbindOrgApp(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	appID, err := pathInt64(c, "appId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的应用 ID")
+	appID, ok := orgIDParam(c, "appId")
+	if !ok {
 		return
 	}
-	orgUUID := orgUUIDParam(c)
-	if err := h.org.UnbindOrgApp(c.Request.Context(), session, orgUUID, appID); err != nil {
-		h.writeError(c, err)
+	err := h.org.UnbindApp(c.Request.Context(), access, orgUUIDParam(c), appID)
+	h.orgReply(c, "已解除绑定", nil, err)
+}
+
+// ── 协作组 ──
+
+// ListCollabGroups 协作组
+func (h *Handler) ListCollabGroups(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
 		return
 	}
-	response.OKWithMessage(c, "应用已解绑", nil)
-	h.recordAudit(c, "org.app_unbind", "organization", orgUUID,
-		"解绑应用 #"+strconv.FormatInt(appID, 10))
+	data, err := h.org.ListCollabGroups(c.Request.Context(), access, orgUUIDParam(c))
+	h.orgReply(c, "ok", data, err)
+}
+
+// CreateCollabGroup 新建协作组
+func (h *Handler) CreateCollabGroup(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req orgdomain.CollabGroupInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.SaveCollabGroup(c.Request.Context(), access, orgUUIDParam(c), "", req)
+	h.orgReply(c, "创建成功", data, err)
+}
+
+// UpdateCollabGroup 修改协作组
+func (h *Handler) UpdateCollabGroup(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	var req orgdomain.CollabGroupInput
+	if err := bind(c, &req); err != nil {
+		orgBadBody(c)
+		return
+	}
+	data, err := h.org.SaveCollabGroup(c.Request.Context(), access, orgUUIDParam(c), c.Param("groupId"), req)
+	h.orgReply(c, "已保存", data, err)
+}
+
+// DeleteCollabGroup 删除协作组
+func (h *Handler) DeleteCollabGroup(c *gin.Context) {
+	access, ok := orgAdmin(c)
+	if !ok {
+		return
+	}
+	err := h.org.DeleteCollabGroup(c.Request.Context(), access, orgUUIDParam(c), c.Param("groupId"))
+	h.orgReply(c, "已删除", nil, err)
 }
 
 // ── 导入导出 ──
 
-// ExportOrganization 导出组织架构 Excel
+// ExportOrganization 导出组织架构
 func (h *Handler) ExportOrganization(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	data, filename, err := h.org.ExportOrganization(c.Request.Context(), session, orgUUIDParam(c))
+	data, filename, err := h.org.ExportOrganization(c.Request.Context(), access, orgUUIDParam(c))
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
 	writeXLSX(c, filename, data)
-	h.recordAudit(c, "org.export", "organization", orgUUIDParam(c), "导出组织架构")
 }
 
 // DownloadImportTemplate 下载导入模板
 func (h *Handler) DownloadImportTemplate(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
-	data, filename, err := h.org.ExportTemplate(c.Request.Context(), session, orgUUIDParam(c))
+	data, filename, err := h.org.ExportTemplate(c.Request.Context(), access, orgUUIDParam(c))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -1090,16 +1085,15 @@ func (h *Handler) DownloadImportTemplate(c *gin.Context) {
 	writeXLSX(c, filename, data)
 }
 
-// ImportOrganization 导入组织架构。dryRun=true 时只校验不落库。
+// ImportOrganization 导入组织架构；dryRun=true 只预检
 func (h *Handler) ImportOrganization(c *gin.Context) {
-	session, ok := adminAccessSession(c)
+	access, ok := orgAdmin(c)
 	if !ok {
-		response.Error(c, http.StatusUnauthorized, 40100, "未登录")
 		return
 	}
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "请上传 Excel 文件（字段名 file）")
+		response.Error(c, http.StatusBadRequest, 40000, "请选择要导入的 Excel 文件")
 		return
 	}
 	if fileHeader.Size > 10<<20 {
@@ -1112,50 +1106,23 @@ func (h *Handler) ImportOrganization(c *gin.Context) {
 		return
 	}
 	defer file.Close()
-
-	data := make([]byte, fileHeader.Size)
-	if _, err := io.ReadFull(file, data); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "读取文件失败")
-		return
-	}
-
-	dryRun := c.PostForm("dryRun") == "true" || c.Query("dryRun") == "true"
-	orgUUID := orgUUIDParam(c)
-	result, err := h.org.ImportOrganization(c.Request.Context(), session, orgUUID, data, dryRun)
+	data, err := io.ReadAll(file)
 	if err != nil {
-		h.writeError(c, err)
+		response.Error(c, http.StatusBadRequest, 40000, "无法读取上传的文件")
 		return
 	}
+	dryRun := c.PostForm("dryRun") == "true" || c.Query("dryRun") == "true"
 	message := "导入完成"
 	if dryRun {
 		message = "校验完成"
 	}
-	response.OKWithMessage(c, message, result)
-	if !dryRun {
-		h.recordAudit(c, "org.import", "organization", orgUUID, "导入组织架构")
-	}
+	result, err := h.org.ImportOrganization(c.Request.Context(), access, orgUUIDParam(c), data, dryRun)
+	h.orgReply(c, message, result, err)
 }
 
-// ── 内部辅助 ──
-
 func writeXLSX(c *gin.Context, filename string, data []byte) {
-	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	// 文件名含中文，必须走 RFC 5987 的 filename*，否则下载下来会是乱码
 	c.Header("Content-Disposition", "attachment; filename=export.xlsx; filename*=UTF-8''"+url.PathEscape(filename))
 	c.Header("Cache-Control", "no-store")
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", data)
-}
-
-func derefString(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
-}
-
-func derefInt(v *int) int {
-	if v == nil {
-		return 0
-	}
-	return *v
 }

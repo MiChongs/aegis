@@ -41,7 +41,7 @@ MCP 服务端再按 [MCP Events 扩展](https://github.com/modelcontextprotocol/
 | `governance.notice_received` | 平台向应用发出整改通知 | `app:governance:appeal` | 按应用 |
 | `role_application.created` | 新角色申请 | `role_application:review` | 按应用 |
 | `site.audit_pending` | 站点提交或修改后待审核 | `site:audit` | 按应用 |
-| `org.invitation_received` | 收到部门邀请 | 无 | 只给被邀请人 |
+| `org.invitation_received` | 收到组织或部门邀请 | 无 | 只给被邀请人 |
 
 每类事件 `data` 的字段见目录接口返回的 `payloadSchema`（`internal/service/admin_event_catalog.go`），与触发器里 `jsonb_build_object` 的键一致。
 风控复核单（在风控服务里）与组织审批（审批人按步骤解析）不产生事件。

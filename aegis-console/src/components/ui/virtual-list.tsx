@@ -99,6 +99,8 @@ export function VirtualList<T>({
   initialScrollToBottom = false,
   ref
 }: VirtualListProps<T>) {
+  "use no memo";
+  // TanStack Virtual 的实例是可变对象，React Compiler 记忆化后滚动时列表不更新
   const viewportRef = React.useRef<HTMLDivElement>(null);
 
   const stickySet = React.useMemo(() => new Set(stickyIndices ?? []), [stickyIndices]);

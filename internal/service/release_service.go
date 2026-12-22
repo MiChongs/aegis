@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,9 +25,9 @@ import (
 	"aegis/pkg/timeutil"
 
 	"github.com/inbucket/html2text"
-	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 )
 
 // ReleaseService 发布中心：版本的定向、灰度、定时发布、多安装包与漏斗统计。
@@ -42,20 +43,22 @@ type ReleaseService struct {
 	events   AppEventPublisher
 	location *time.Location
 
-	cacheMu sync.Mutex
-	cache   map[int64]releaseCacheEntry
+	// 检测快照（release_snapshot.go）
+	cacheMu     sync.RWMutex
+	cache       map[int64]*releaseSnapshot
+	generations map[int64]uint64
+	loads       singleflight.Group
+
+	// 漏斗计数与活跃客户端（release_counter.go）
+	counter    *releaseCounter
+	background sync.WaitGroup
+	stop       context.CancelFunc
 
 	// assetFetcher 读取外部下载地址（release_asset_inspect.go）
 	assetFetcher releaseAssetFetcher
 }
 
-type releaseCacheEntry struct {
-	items     []appdomain.Release
-	fetchedAt time.Time
-}
-
 const (
-	releaseCacheTTL       = 30 * time.Second
 	releaseAssetMaxSize   = 2 << 30 // 2 GB
 	releaseAssetMaxCount  = 12
 	releaseEventDedupeTTL = 36 * time.Hour
@@ -67,7 +70,7 @@ var (
 	releaseAbiPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
 	// android_tv 与 android 分开：电视版是另一个安装包（包名、清单、原生库都不同），检测时报 platform=android_tv，
 	// 只收平台为 android_tv（或 all）的版本，手机版的升级包不会发到电视上，反之亦然。
-	releasePlatforms     = map[string]struct{}{"all": {}, "android": {}, "android_tv": {}, "ios": {}, "harmony": {}, "windows": {}, "macos": {}, "linux": {}, "web": {}}
+	releasePlatforms = map[string]struct{}{"all": {}, "android": {}, "android_tv": {}, "ios": {}, "harmony": {}, "windows": {}, "macos": {}, "linux": {}, "web": {}}
 )
 
 func NewReleaseService(log *zap.Logger, pg *pgrepo.Repository, redisClient *redis.Client, location *time.Location) *ReleaseService {
@@ -77,7 +80,8 @@ func NewReleaseService(log *zap.Logger, pg *pgrepo.Repository, redisClient *redi
 	if location == nil {
 		location = timeutil.DefaultLocation()
 	}
-	return &ReleaseService{log: log, pg: pg, redis: redisClient, location: location, cache: map[int64]releaseCacheEntry{}}
+	return &ReleaseService{log: log, pg: pg, redis: redisClient, location: location,
+		cache: map[int64]*releaseSnapshot{}, generations: map[int64]uint64{}, counter: newReleaseCounter()}
 }
 
 func (s *ReleaseService) SetStorageService(st *StorageService)     { s.storage = st }
@@ -120,28 +124,59 @@ func (s *ReleaseService) Detail(ctx context.Context, appID int64, releaseID int6
 
 // Save 新建或更新。新建一律落在草稿，发布走 Publish。
 func (s *ReleaseService) Save(ctx context.Context, mutation appdomain.ReleaseMutation, baseURL string) (*appdomain.Release, error) {
-	prepared, err := s.prepareRelease(ctx, mutation)
-	if err != nil {
-		return nil, err
-	}
-	item, assets := prepared.item, prepared.assets
-	taken, err := s.pg.ReleaseVersionCodeTaken(ctx, item.AppID, item.Platform, releaseChannelID(item), item.VersionCode, item.ID)
-	if err != nil {
-		return nil, err
-	}
-	if taken {
-		return nil, apperrors.New(40936, http.StatusConflict, fmt.Sprintf("同平台同渠道下已有版本码 %d 的版本", item.VersionCode))
-	}
+	return s.save(ctx, mutation, baseURL, "", nil)
+}
 
-	id, err := s.pg.SaveRelease(ctx, item, assets)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, releaseNotFound()
+// save action 为空时按新建或更新留历史。
+func (s *ReleaseService) save(ctx context.Context, mutation appdomain.ReleaseMutation, baseURL, action string, detail map[string]any) (*appdomain.Release, error) {
+	var before *appdomain.Release
+	if mutation.ID > 0 {
+		var err error
+		if before, err = s.pg.GetRelease(ctx, mutation.AppID, mutation.ID); err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, err
+	var item appdomain.Release
+	var id int64
+	// 与后台推进或熔断撞上时按最新的行重做一遍，不把旧的状态与进度写回去
+	for attempt := 1; ; attempt++ {
+		prepared, err := s.prepareRelease(ctx, mutation)
+		if err != nil {
+			return nil, err
+		}
+		item = prepared.item
+		taken, err := s.pg.ReleaseVersionCodeTaken(ctx, item.AppID, item.Platform, releaseChannelID(item), item.VersionCode, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		if taken {
+			return nil, apperrors.New(40936, http.StatusConflict, fmt.Sprintf("同平台同渠道下已有版本码 %d 的版本", item.VersionCode))
+		}
+		id, err = s.pg.SaveRelease(ctx, item, prepared.assets)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, pgrepo.ErrReleaseChanged) {
+			return nil, err
+		}
+		if attempt == 3 {
+			return nil, apperrors.New(40938, http.StatusConflict, "版本刚被更新，请重试")
+		}
 	}
-	s.invalidate(item.AppID)
+	s.Invalidate(item.AppID)
 	saved, err := s.Detail(ctx, item.AppID, id, baseURL)
+	if err == nil {
+		switch {
+		case action != "":
+			s.history(ctx, saved, action, detail)
+		case before == nil:
+			s.history(ctx, saved, appdomain.ReleaseActionCreated, nil)
+		default:
+			if fields := changedReleaseFields(before, saved); len(fields) > 0 {
+				s.history(ctx, saved, appdomain.ReleaseActionUpdated, map[string]any{"fields": fields})
+			}
+		}
+	}
 	if err == nil && saved.IsLive(time.Now()) {
 		s.publishEvent(ctx, saved, "updated")
 	}
@@ -227,12 +262,13 @@ func (s *ReleaseService) Import(ctx context.Context, appID int64, items []appdom
 	if err != nil {
 		return nil, err
 	}
-	s.invalidate(appID)
+	s.Invalidate(appID)
 	for _, id := range ids {
 		saved, err := s.Detail(ctx, appID, id, baseURL)
 		if err != nil {
 			return nil, err
 		}
+		s.history(ctx, saved, appdomain.ReleaseActionImported, map[string]any{"status": saved.Status})
 		result.Imported = append(result.Imported, *saved)
 	}
 	return result, nil
@@ -271,6 +307,7 @@ func (s *ReleaseService) prepareRelease(ctx context.Context, mutation appdomain.
 		Status:     appdomain.ReleaseStatusDraft,
 		Visibility: appdomain.ReleaseVisibilityPublic,
 		RolloutPct: 100,
+		RolloutBps: appdomain.ReleaseRolloutFull,
 		CreatedBy:  mutation.CreatedBy,
 	}
 	if mutation.ID > 0 {
@@ -344,16 +381,33 @@ func (s *ReleaseService) prepareRelease(ctx context.Context, mutation appdomain.
 		return nil, apperrors.New(40045, http.StatusBadRequest, "可见范围只能是 public、signed_in 或 testers")
 	}
 	if mutation.Targeting != nil {
-		item.Targeting = normalizeTargeting(*mutation.Targeting)
+		targeting, err := prepareTargeting(*mutation.Targeting)
+		if err != nil {
+			return nil, err
+		}
+		item.Targeting = targeting
 	}
-	if err := validateTargeting(item.Targeting); err != nil {
-		return nil, err
+	switch {
+	case mutation.RolloutBps != nil:
+		if *mutation.RolloutBps < 0 || *mutation.RolloutBps > appdomain.ReleaseRolloutFull {
+			return nil, apperrors.New(40045, http.StatusBadRequest, "灰度比例应在 0% 到 100% 之间")
+		}
+		if *mutation.RolloutBps != item.RolloutBps {
+			setManualBps(&item, *mutation.RolloutBps)
+		}
+	case mutation.RolloutPct != nil:
+		if *mutation.RolloutPct < 0 || *mutation.RolloutPct > 100 {
+			return nil, apperrors.New(40045, http.StatusBadRequest, "灰度比例应在 0 到 100 之间")
+		}
+		// 旧调用方整份回传的百分比是取整后的值，没改就不动，免得把 0.5% 变成 1%
+		if *mutation.RolloutPct != item.RolloutPct {
+			setManualBps(&item, *mutation.RolloutPct*100)
+		}
 	}
-	if mutation.RolloutPct != nil {
-		item.RolloutPct = *mutation.RolloutPct
-	}
-	if item.RolloutPct < 0 || item.RolloutPct > 100 {
-		return nil, apperrors.New(40045, http.StatusBadRequest, "灰度比例应在 0 到 100 之间")
+	if mutation.RolloutPlan != nil {
+		if err := applyReleasePlan(&item, *mutation.RolloutPlan, time.Now()); err != nil {
+			return nil, err
+		}
 	}
 
 	switch {
@@ -408,10 +462,21 @@ func (s *ReleaseService) Publish(ctx context.Context, appID int64, releaseID int
 		at = publishAt
 		publishedAt = publishAt
 	}
-	if _, err := s.pg.SetReleaseStatus(ctx, appID, releaseID, status, at, publishedAt); err != nil {
+	if _, err := s.pg.SetReleaseStatus(ctx, appID, releaseID, status, "", at, publishedAt); err != nil {
 		return nil, err
 	}
-	s.invalidate(appID)
+	action, detail := appdomain.ReleaseActionPublished, map[string]any{"bps": item.RolloutBps}
+	if status == appdomain.ReleaseStatusScheduled {
+		action, detail["publishAt"] = appdomain.ReleaseActionScheduled, at.Format(time.RFC3339)
+		err = s.scheduleRollout(ctx, item, now)
+	} else {
+		err = s.resumeRollout(ctx, item, now)
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.history(ctx, item, action, detail)
+	s.Invalidate(appID)
 	saved, err := s.Detail(ctx, appID, releaseID, baseURL)
 	if err == nil && status == appdomain.ReleaseStatusPublished {
 		s.publishEvent(ctx, saved, "published")
@@ -419,8 +484,8 @@ func (s *ReleaseService) Publish(ctx context.Context, appID int64, releaseID int
 	return saved, err
 }
 
-// Transition 暂停 / 恢复 / 撤回。
-func (s *ReleaseService) Transition(ctx context.Context, appID int64, releaseID int64, action string, baseURL string) (*appdomain.Release, error) {
+// Transition 暂停 / 恢复 / 撤回。reason 选填，写进历史并显示在版本上。
+func (s *ReleaseService) Transition(ctx context.Context, appID int64, releaseID int64, action, reason, baseURL string) (*appdomain.Release, error) {
 	item, err := s.pg.GetRelease(ctx, appID, releaseID)
 	if err != nil {
 		return nil, err
@@ -450,33 +515,31 @@ func (s *ReleaseService) Transition(ctx context.Context, appID int64, releaseID 
 	if status == appdomain.ReleaseStatusPublished {
 		publishedAt = &now
 	}
-	if _, err := s.pg.SetReleaseStatus(ctx, appID, releaseID, status, nil, publishedAt); err != nil {
+	reason = truncateRunes(strings.TrimSpace(reason), 200)
+	if status == appdomain.ReleaseStatusPublished {
+		reason = ""
+	}
+	if _, err := s.pg.SetReleaseStatus(ctx, appID, releaseID, status, reason, nil, publishedAt); err != nil {
 		return nil, err
 	}
-	s.invalidate(appID)
+	if status == appdomain.ReleaseStatusPublished {
+		err = s.resumeRollout(ctx, item, now)
+	} else {
+		err = s.holdRollout(ctx, item)
+	}
+	if err != nil {
+		return nil, err
+	}
+	detail := map[string]any{}
+	if reason != "" {
+		detail["reason"] = reason
+	}
+	s.history(ctx, item, map[string]string{"pause": appdomain.ReleaseActionPaused, "resume": appdomain.ReleaseActionResumed, "revoke": appdomain.ReleaseActionRevoked}[action], detail)
+	s.Invalidate(appID)
 	saved, err := s.Detail(ctx, appID, releaseID, baseURL)
 	if err == nil {
 		eventAction := map[string]string{"pause": "paused", "resume": "published", "revoke": "revoked"}[action]
 		s.publishEvent(ctx, saved, eventAction)
-	}
-	return saved, err
-}
-
-func (s *ReleaseService) SetRollout(ctx context.Context, appID int64, releaseID int64, pct int, baseURL string) (*appdomain.Release, error) {
-	if pct < 0 || pct > 100 {
-		return nil, apperrors.New(40045, http.StatusBadRequest, "灰度比例应在 0 到 100 之间")
-	}
-	ok, err := s.pg.SetReleaseRollout(ctx, appID, releaseID, pct)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, releaseNotFound()
-	}
-	s.invalidate(appID)
-	saved, err := s.Detail(ctx, appID, releaseID, baseURL)
-	if err == nil && saved.IsLive(time.Now()) {
-		s.publishEvent(ctx, saved, "updated")
 	}
 	return saved, err
 }
@@ -495,11 +558,13 @@ func (s *ReleaseService) Delete(ctx context.Context, appID int64, releaseID int6
 	if _, err := s.pg.DeleteRelease(ctx, appID, releaseID); err != nil {
 		return err
 	}
-	s.invalidate(appID)
+	s.history(ctx, item, appdomain.ReleaseActionDeleted, map[string]any{"status": item.Status})
+	s.Invalidate(appID)
 	return nil
 }
 
-func (s *ReleaseService) Stats(ctx context.Context, appID int64, releaseID int64) (*appdomain.ReleaseStats, error) {
+// Stats 漏斗统计；days 为 0 取默认窗口。
+func (s *ReleaseService) Stats(ctx context.Context, appID int64, releaseID int64, days int) (*appdomain.ReleaseStats, error) {
 	item, err := s.pg.GetRelease(ctx, appID, releaseID)
 	if err != nil {
 		return nil, err
@@ -507,23 +572,39 @@ func (s *ReleaseService) Stats(ctx context.Context, appID int64, releaseID int64
 	if item == nil {
 		return nil, releaseNotFound()
 	}
-	since := time.Now().In(s.location).AddDate(0, 0, -(releaseStatsDays - 1))
-	return s.pg.ReleaseStats(ctx, releaseID, since)
+	if days <= 0 || days > 180 {
+		days = releaseStatsDays
+	}
+	s.flush(ctx)
+	stats, err := s.pg.ReleaseStats(ctx, releaseID, time.Now().In(s.location).AddDate(0, 0, 1-days))
+	if err != nil {
+		return nil, err
+	}
+	stats.Days = days
+	for _, day := range stats.Daily {
+		stats.Window.Offered += day.Offered
+		stats.Window.Downloaded += day.Downloaded
+		stats.Window.Installed += day.Installed
+		stats.Window.Failed += day.Failed
+		stats.Window.Dismissed += day.Dismissed
+	}
+	return stats, nil
 }
 
 func (s *ReleaseService) Overview(ctx context.Context, appID int64, baseURL string) (*appdomain.ReleaseOverview, error) {
 	now := time.Now()
-	overview, err := s.pg.ReleaseOverviewCounts(ctx, appID, now)
+	s.flush(ctx)
+	overview, err := s.pg.ReleaseOverviewCounts(ctx, appID, now.In(s.location))
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := s.candidates(ctx, appID)
+	snap, err := s.snapshot(ctx, appID)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	for i := range candidates {
-		rel := candidates[i]
+	for _, candidate := range snap.releases {
+		rel := *candidate.rel
 		if !rel.IsLive(now) {
 			continue
 		}
@@ -535,6 +616,8 @@ func (s *ReleaseService) Overview(ctx context.Context, appID int64, baseURL stri
 			continue
 		}
 		seen[key] = true
+		// 快照是共享的，补下载地址前先复制安装包
+		rel.Assets = slices.Clone(rel.Assets)
 		s.decorate(ctx, &rel, baseURL, now)
 		overview.Latest = append(overview.Latest, rel)
 	}
@@ -543,15 +626,15 @@ func (s *ReleaseService) Overview(ctx context.Context, appID int64, baseURL stri
 
 // Simulate 以给定的客户端身份跑一遍检测，并给出每个候选版本的判定理由。
 func (s *ReleaseService) Simulate(ctx context.Context, appID int64, client appdomain.ReleaseClient, baseURL string) (*appdomain.ReleaseSimulation, error) {
-	viewer, err := s.viewer(ctx, appID, client)
+	snap, err := s.snapshot(ctx, appID)
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := s.candidates(ctx, appID)
+	viewer, err := s.viewer(ctx, appID, client, snap)
 	if err != nil {
 		return nil, err
 	}
-	result, decisions := checkReleases(candidates, viewer, time.Now())
+	result, decisions := checkCompiled(snap.releases, viewer, time.Now())
 	s.resolvePublic(ctx, &result, baseURL)
 	return &appdomain.ReleaseSimulation{Result: result, Decisions: decisions}, nil
 }
@@ -763,19 +846,22 @@ func (s *ReleaseService) Check(ctx context.Context, appID int64, client appdomai
 	if client.VersionCode < 0 {
 		return nil, apperrors.New(40000, http.StatusBadRequest, "versionCode 无效")
 	}
-	viewer, err := s.viewer(ctx, appID, client)
+	snap, err := s.snapshot(ctx, appID)
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := s.candidates(ctx, appID)
+	viewer, err := s.viewer(ctx, appID, client, snap)
 	if err != nil {
 		return nil, err
 	}
-	result, _ := checkReleases(candidates, viewer, time.Now())
+	now := time.Now()
+	result, _ := checkCompiled(snap.releases, viewer, now)
+	s.counter.sight(appID, viewer.Client, now)
 	if result.HasUpdate {
 		s.resolvePublic(ctx, &result, baseURL)
-		s.record(ctx, result.Release.ID, appdomain.ReleaseEventOffered, 0, releaseSubject(client))
+		s.record(ctx, result.Release.ID, appdomain.ReleaseEventOffered, 0, releaseSubject(client), releaseDimensionsOf(viewer.Client, result.Release.VersionCode))
 	}
+	s.flushWhenFull(ctx)
 	return &result, nil
 }
 
@@ -838,20 +924,23 @@ func (s *ReleaseService) RecordEvent(ctx context.Context, appID int64, releaseID
 	} else if event == appdomain.ReleaseEventInstallIssue {
 		return apperrors.New(40045, http.StatusBadRequest, "install_issue 必须附带 install")
 	}
-	candidates, err := s.candidates(ctx, appID)
+	snap, err := s.snapshot(ctx, appID)
 	if err != nil {
 		return err
 	}
-	known := slices.ContainsFunc(candidates, func(rel appdomain.Release) bool { return rel.ID == releaseID })
-	if !known {
+	var targetCode int64
+	if index := slices.IndexFunc(snap.releases, func(c *compiledRelease) bool { return c.rel.ID == releaseID }); index >= 0 {
+		targetCode = snap.releases[index].rel.VersionCode
+	} else {
 		item, err := s.pg.GetRelease(ctx, appID, releaseID)
 		if err != nil || item == nil {
 			return err
 		}
+		targetCode = item.VersionCode
 	}
 	subject := releaseSubject(client)
 	if event != appdomain.ReleaseEventInstallIssue {
-		s.record(ctx, releaseID, event, assetID, subject)
+		s.record(ctx, releaseID, event, assetID, subject, s.eventDimensions(ctx, appID, client, detail, targetCode))
 	}
 	if detail != nil {
 		s.recordInstallIssue(ctx, releaseID, event, *detail, subject)
@@ -889,9 +978,34 @@ func (s *ReleaseService) recordInstallIssue(ctx context.Context, releaseID int64
 			return
 		}
 	}
-	if err := s.pg.RecordReleaseInstallIssue(ctx, releaseID, event, detail, day); err != nil {
-		s.log.Warn("record release install issue failed", zap.Int64("release_id", releaseID), zap.String("stage", detail.Stage), zap.Error(err))
+	s.counter.issue(releaseID, event, day.Format(time.DateOnly), detail)
+}
+
+// eventDimensions 上报里没带环境的（老客户端只报版本与事件），用这个主体最近一次检测时的环境补齐。
+func (s *ReleaseService) eventDimensions(ctx context.Context, appID int64, client appdomain.ReleaseClient, detail *appdomain.ReleaseInstallDetail, targetCode int64) map[string]string {
+	client = enrichReleaseClient(client)
+	if detail != nil {
+		client.Brand = cmp.Or(client.Brand, detail.Brand)
+		client.OSVersion = cmp.Or(client.OSVersion, detail.SDK)
 	}
+	subject := releaseSubject(client)
+	if subject != "" && (client.VersionCode == 0 || client.Brand == "" || clientOSVersion(&client) == "") {
+		known, ok := s.counter.pending(appID, subject)
+		if !ok {
+			row, err := s.pg.ReleaseClientBySubject(ctx, appID, subject)
+			if err == nil && row != nil {
+				known = *row
+			}
+		}
+		client.VersionCode = cmp.Or(client.VersionCode, known.VersionCode)
+		client.Brand = cmp.Or(client.Brand, known.Brand)
+		client.OSName = cmp.Or(client.OSName, known.OSName)
+		if clientOSVersion(&client) == "" || client.OSVersionName == "" {
+			client.OSVersionName, client.OSVersion = known.OSVersionName, cmp.Or(client.OSVersion, known.OSVersion)
+		}
+		client.Region = cmp.Or(known.Region, client.Region)
+	}
+	return releaseDimensionsOf(client, targetCode)
 }
 
 // Channels 客户端可见的渠道：开放自助加入的，以及他已经在的。
@@ -949,67 +1063,31 @@ func (s *ReleaseService) SetChannelMembership(ctx context.Context, appID int64, 
 
 /* ───────────────────── 内部 ───────────────────── */
 
-func (s *ReleaseService) candidates(ctx context.Context, appID int64) ([]appdomain.Release, error) {
-	s.cacheMu.Lock()
-	entry, ok := s.cache[appID]
-	s.cacheMu.Unlock()
-	if ok && time.Since(entry.fetchedAt) < releaseCacheTTL {
-		return slices.Clone(entry.items), nil
-	}
-	items, err := s.pg.ListDeliverableReleases(ctx, appID)
-	if err != nil {
-		return nil, err
-	}
-	s.cacheMu.Lock()
-	s.cache[appID] = releaseCacheEntry{items: items, fetchedAt: time.Now()}
-	s.cacheMu.Unlock()
-	return slices.Clone(items), nil
-}
-
-func (s *ReleaseService) invalidate(appID int64) {
-	s.cacheMu.Lock()
-	delete(s.cache, appID)
-	s.cacheMu.Unlock()
-}
-
-func (s *ReleaseService) viewer(ctx context.Context, appID int64, client appdomain.ReleaseClient) (releaseViewer, error) {
-	if strings.TrimSpace(client.Platform) == "" {
-		client.Platform = "android"
-	}
-	viewer := releaseViewer{Client: client, ChannelIDs: map[int64]bool{}}
-	channel, err := s.pg.EnsureDefaultVersionChannel(ctx, appID)
-	if err != nil {
-		return viewer, err
-	}
-	if channel != nil {
-		viewer.DefaultChannelID = channel.ID
-	}
-	if client.UserID > 0 {
-		ids, err := s.pg.ReleaseUserChannelIDs(ctx, appID, client.UserID)
-		if err != nil {
-			return viewer, err
-		}
-		for _, id := range ids {
-			viewer.ChannelIDs[id] = true
-		}
-	}
-	return viewer, nil
-}
-
 func (s *ReleaseService) visible(ctx context.Context, appID int64, client appdomain.ReleaseClient) ([]appdomain.Release, error) {
-	viewer, err := s.viewer(ctx, appID, client)
+	snap, err := s.snapshot(ctx, appID)
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := s.candidates(ctx, appID)
+	viewer, err := s.viewer(ctx, appID, client, snap)
 	if err != nil {
 		return nil, err
 	}
-	return visibleReleases(candidates, viewer, time.Now()), nil
+	return visibleCompiled(snap.releases, viewer, time.Now()), nil
+}
+
+// flushWhenFull 积压过多时不等定时器，由后台立刻落库；没有后台循环（测试）时当场写。
+func (s *ReleaseService) flushWhenFull(ctx context.Context) {
+	if !s.counter.full() {
+		return
+	}
+	if s.counter.flushMu.TryLock() {
+		s.counter.flushMu.Unlock()
+		go s.flush(context.WithoutCancel(ctx))
+	}
 }
 
 // record 计一次漏斗事件；有主体时同一主体同一天同一事件只计一次。
-func (s *ReleaseService) record(ctx context.Context, releaseID int64, event string, assetID int64, subject string) {
+func (s *ReleaseService) record(ctx context.Context, releaseID int64, event string, assetID int64, subject string, dimensions map[string]string) {
 	day := time.Now().In(s.location)
 	if subject != "" && s.redis != nil {
 		key := fmt.Sprintf("release:event:%d:%s:%s:%s", releaseID, event, day.Format("20060102"), subject)
@@ -1018,9 +1096,7 @@ func (s *ReleaseService) record(ctx context.Context, releaseID int64, event stri
 			return
 		}
 	}
-	if err := s.pg.RecordReleaseEvent(ctx, releaseID, event, assetID, day); err != nil {
-		s.log.Warn("record release event failed", zap.Int64("release_id", releaseID), zap.String("event", event), zap.Error(err))
-	}
+	s.counter.event(releaseID, assetID, event, day.Format(time.DateOnly), dimensions)
 }
 
 func (s *ReleaseService) publishEvent(ctx context.Context, rel *appdomain.Release, action string) {
@@ -1081,6 +1157,18 @@ func (s *ReleaseService) resolveAssetURL(ctx context.Context, appID int64, store
 	return link
 }
 
+// prepareTargeting 归一并校验一份定向条件。
+func prepareTargeting(t appdomain.ReleaseTargeting) (appdomain.ReleaseTargeting, error) {
+	t = normalizeTargeting(t)
+	if msg := appdomain.NormalizeReleaseRule(t.Rule); msg != "" {
+		return t, apperrors.New(40045, http.StatusBadRequest, msg)
+	}
+	if t.Rule.IsEmpty() {
+		t.Rule = nil
+	}
+	return t, validateTargeting(t)
+}
+
 func normalizeTargeting(t appdomain.ReleaseTargeting) appdomain.ReleaseTargeting {
 	clean := func(values []string, upper bool) []string {
 		out := make([]string, 0, len(values))
@@ -1111,6 +1199,11 @@ func normalizeTargeting(t appdomain.ReleaseTargeting) appdomain.ReleaseTargeting
 	t.Regions = clean(t.Regions, true)
 	t.Locales = clean(t.Locales, false)
 	t.DeviceModels = clean(t.DeviceModels, false)
+	t.Brands = clean(t.Brands, false)
+	t.AudienceIDs = ids(t.AudienceIDs)
+	t.ExcludeAudienceIDs = ids(t.ExcludeAudienceIDs)
+	t.MinOSVersionName = strings.TrimSpace(t.MinOSVersionName)
+	t.MaxOSVersionName = strings.TrimSpace(t.MaxOSVersionName)
 	t.Abis = clean(t.Abis, false)
 	for i := range t.Abis {
 		t.Abis[i] = strings.ToLower(t.Abis[i])
@@ -1121,6 +1214,17 @@ func normalizeTargeting(t appdomain.ReleaseTargeting) appdomain.ReleaseTargeting
 func validateTargeting(t appdomain.ReleaseTargeting) error {
 	if t.MinOSVersion < 0 || t.MaxOSVersion < 0 || (t.MaxOSVersion > 0 && t.MinOSVersion > t.MaxOSVersion) {
 		return apperrors.New(40045, http.StatusBadRequest, "系统版本范围无效")
+	}
+	for _, version := range []string{t.MinOSVersionName, t.MaxOSVersionName} {
+		if version != "" && !appdomain.ValidVersionText(version) {
+			return apperrors.New(40045, http.StatusBadRequest, "系统版本格式不正确："+version)
+		}
+	}
+	if t.MinOSVersionName != "" && t.MaxOSVersionName != "" && appdomain.CompareVersionText(t.MinOSVersionName, t.MaxOSVersionName) > 0 {
+		return apperrors.New(40045, http.StatusBadRequest, "系统版本范围无效")
+	}
+	if len(t.AudienceIDs)+len(t.ExcludeAudienceIDs) > 20 {
+		return apperrors.New(40045, http.StatusBadRequest, "引用的人群不超过 20 个")
 	}
 	if t.MinSourceVersionCode < 0 || t.MaxSourceVersionCode < 0 ||
 		(t.MaxSourceVersionCode > 0 && t.MinSourceVersionCode > t.MaxSourceVersionCode) {
@@ -1165,9 +1269,27 @@ func normalizeReleaseAssets(inputs []appdomain.ReleaseAssetInput) ([]appdomain.R
 		if asset.FileSize < 0 {
 			asset.FileSize = 0
 		}
+		normalizeAssetMeta(asset.Meta)
 		out = append(out, asset)
 	}
 	return out, nil
+}
+
+// normalizeAssetMeta 元信息来自安装包本身，长度不可控，逐项截断。
+func normalizeAssetMeta(meta *appdomain.ReleaseAssetMeta) {
+	if meta == nil {
+		return
+	}
+	for value, limit := range map[*string]int{&meta.Kind: 20, &meta.FileName: 200, &meta.AppName: 120, &meta.PackageName: 200,
+		&meta.VersionName: 64, &meta.MinOSLabel: 60, &meta.SignerSHA256: 64} {
+		*value = truncateRunes(strings.TrimSpace(*value), limit)
+	}
+	if len(meta.NativeAbis) > 16 {
+		meta.NativeAbis = meta.NativeAbis[:16]
+	}
+	for i := range meta.NativeAbis {
+		meta.NativeAbis[i] = truncateRunes(meta.NativeAbis[i], 32)
+	}
 }
 
 // releaseSummary 更新说明的纯文本摘要：客户端通知栏与列表用，不带 html2text 默认的 * 与 --- 修饰。

@@ -153,11 +153,11 @@ export const ATTENTION_QUEUES: Record<AttentionQueueKey, QueueMeta> = {
   },
   org_invitation: {
     label: "部门邀请",
-    href: () => "/organization?tab=invitations"
+    href: () => "/organization/inbox?tab=invitations"
   },
   org_approval: {
     label: "组织审批",
-    href: () => "/organization?tab=approvals"
+    href: () => "/organization/inbox?tab=approvals"
   }
 };
 

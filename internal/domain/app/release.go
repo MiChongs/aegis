@@ -86,6 +86,16 @@ type ReleaseTargeting struct {
 	// 来源版本范围：只给从这些版本升级的客户端，0 = 不限
 	MinSourceVersionCode int64 `json:"minSourceVersionCode,omitempty"`
 	MaxSourceVersionCode int64 `json:"maxSourceVersionCode,omitempty"`
+	// 品牌（Xiaomi、HUAWEI……），相等匹配、大小写不敏感
+	Brands []string `json:"brands,omitempty"`
+	// 语义化系统版本范围（17.4、10.0.22631），与 MinOSVersion 的整数口径并存；空 = 不限
+	MinOSVersionName string `json:"minOsVersionName,omitempty"`
+	MaxOSVersionName string `json:"maxOsVersionName,omitempty"`
+	// 人群：命中任一 AudienceIDs 才可能收到，命中任一 ExcludeAudienceIDs 不收到
+	AudienceIDs        []int64 `json:"audienceIds,omitempty"`
+	ExcludeAudienceIDs []int64 `json:"excludeAudienceIds,omitempty"`
+	// 自定义规则，与上面各项取交集
+	Rule *ReleaseRule `json:"rule,omitempty"`
 }
 
 // ReleaseAsset 一个安装包。
@@ -100,6 +110,8 @@ type ReleaseAsset struct {
 	SHA256        string `json:"sha256,omitempty"`
 	Position      int    `json:"position"`
 	DownloadCount int64  `json:"downloadCount"`
+	// Meta 安装包里读出来的事实，仅管理端可见
+	Meta *ReleaseAssetMeta `json:"meta,omitempty"`
 }
 
 // 工具变更的类型：新上架 / 功能更新 / 问题修复。
@@ -150,35 +162,44 @@ type ReleaseChannelRef struct {
 
 // Release 管理端视图：全部字段。
 type Release struct {
-	ID               int64  `json:"id"`
-	AppID            int64  `json:"appid"`
-	Version          string `json:"version"`
-	VersionCode      int64  `json:"versionCode"`
-	Title            string `json:"title,omitempty"`
-	Notes            string `json:"notes"`
-	NotesFormat      string `json:"notesFormat"`
-	NotesMarkdown    string `json:"notesMarkdown,omitempty"`
-	Summary          string `json:"summary,omitempty"`
+	ID            int64  `json:"id"`
+	AppID         int64  `json:"appid"`
+	Version       string `json:"version"`
+	VersionCode   int64  `json:"versionCode"`
+	Title         string `json:"title,omitempty"`
+	Notes         string `json:"notes"`
+	NotesFormat   string `json:"notesFormat"`
+	NotesMarkdown string `json:"notesMarkdown,omitempty"`
+	Summary       string `json:"summary,omitempty"`
 	// ToolChanges 按工具的变更；NotesMarkdown 只是作者写的原文，不含由它生成的「工具更新」一节
 	ToolChanges      []ReleaseToolChange `json:"toolChanges"`
 	Platform         string              `json:"platform"`
 	MinOSVersion     string              `json:"minOsVersion,omitempty"`
 	UpdateType       string              `json:"updateType"`
 	MinSupportedCode int64               `json:"minSupportedCode"`
-	Status           string `json:"status"`
+	Status           string              `json:"status"`
 	// EffectiveStatus 计入定时发布之后的实际状态：到点的 scheduled 即 published
-	EffectiveStatus string             `json:"effectiveStatus"`
-	Visibility      string             `json:"visibility"`
-	Targeting       ReleaseTargeting   `json:"targeting"`
-	RolloutPct      int                `json:"rolloutPct"`
-	Channel         *ReleaseChannelRef `json:"channel,omitempty"`
-	Assets          []ReleaseAsset     `json:"assets"`
-	PublishAt       *time.Time         `json:"publishAt,omitempty"`
-	PublishedAt     *time.Time         `json:"publishedAt,omitempty"`
-	DownloadCount   int64              `json:"downloadCount"`
-	CreatedBy       *int64             `json:"createdBy,omitempty"`
-	CreatedAt       time.Time          `json:"createdAt"`
-	UpdatedAt       time.Time          `json:"updatedAt"`
+	EffectiveStatus string           `json:"effectiveStatus"`
+	Visibility      string           `json:"visibility"`
+	Targeting       ReleaseTargeting `json:"targeting"`
+	// RolloutPct 取整后的百分比，旧字段；比例的唯一依据是 RolloutBps（万分位）
+	RolloutPct int `json:"rolloutPct"`
+	RolloutBps int `json:"rolloutBps"`
+	// RolloutPlan 放量计划；RolloutStage 当前阶段下标，RolloutStageAt 为空表示计划还没开始
+	RolloutPlan    *ReleaseRolloutPlan `json:"rolloutPlan,omitempty"`
+	RolloutStage   int                 `json:"rolloutStage"`
+	RolloutStageAt *time.Time          `json:"rolloutStageAt,omitempty"`
+	RolloutNextAt  *time.Time          `json:"rolloutNextAt,omitempty"`
+	// StatusReason 暂停或撤回的原因（管理员填写，或熔断写入）
+	StatusReason  string             `json:"statusReason,omitempty"`
+	Channel       *ReleaseChannelRef `json:"channel,omitempty"`
+	Assets        []ReleaseAsset     `json:"assets"`
+	PublishAt     *time.Time         `json:"publishAt,omitempty"`
+	PublishedAt   *time.Time         `json:"publishedAt,omitempty"`
+	DownloadCount int64              `json:"downloadCount"`
+	CreatedBy     *int64             `json:"createdBy,omitempty"`
+	CreatedAt     time.Time          `json:"createdAt"`
+	UpdatedAt     time.Time          `json:"updatedAt"`
 }
 
 // IsLive 此刻是否处于下发状态。
@@ -195,12 +216,12 @@ func (r *Release) IsLive(now time.Time) bool {
 
 // PublicRelease 客户端与官网视图：不含定向条件、内测名单与落库的存储引用。
 type PublicRelease struct {
-	ID            int64              `json:"id"`
-	Version       string             `json:"version"`
-	VersionCode   int64              `json:"versionCode"`
-	Title         string             `json:"title,omitempty"`
-	Notes         string             `json:"notes"`
-	NotesFormat   string             `json:"notesFormat"`
+	ID          int64  `json:"id"`
+	Version     string `json:"version"`
+	VersionCode int64  `json:"versionCode"`
+	Title       string `json:"title,omitempty"`
+	Notes       string `json:"notes"`
+	NotesFormat string `json:"notesFormat"`
 	// NotesMarkdown 与 Notes 都已含由 ToolChanges 生成的「工具更新」一节
 	NotesMarkdown string              `json:"notesMarkdown,omitempty"`
 	Summary       string              `json:"summary,omitempty"`
@@ -221,20 +242,22 @@ type ReleaseAssetInput struct {
 	URL      string `json:"url"`
 	FileSize int64  `json:"fileSize,omitempty"`
 	SHA256   string `json:"sha256,omitempty"`
+	// Meta 为 nil 且带 ID 时保留原值
+	Meta *ReleaseAssetMeta `json:"meta,omitempty"`
 }
 
 // ReleaseMutation 创建 / 更新。指针为 nil 表示不修改；Assets 为 nil 表示不动安装包。
 type ReleaseMutation struct {
-	ID               int64
-	AppID            int64
-	ChannelID        *int64
-	ClearChannel     bool
-	Version          *string
-	VersionCode      *int64
-	Title            *string
-	Notes            *string
-	NotesFormat      *string
-	NotesMarkdown    *string
+	ID            int64
+	AppID         int64
+	ChannelID     *int64
+	ClearChannel  bool
+	Version       *string
+	VersionCode   *int64
+	Title         *string
+	Notes         *string
+	NotesFormat   *string
+	NotesMarkdown *string
 	// ToolChanges 为 nil 表示不修改；空切片表示清空
 	ToolChanges      []ReleaseToolChange
 	Platform         *string
@@ -244,8 +267,11 @@ type ReleaseMutation struct {
 	Visibility       *string
 	Targeting        *ReleaseTargeting
 	RolloutPct       *int
-	Assets           []ReleaseAssetInput
-	CreatedBy        *int64
+	// RolloutBps 优先于 RolloutPct
+	RolloutBps  *int
+	RolloutPlan *ReleaseRolloutPlan
+	Assets      []ReleaseAssetInput
+	CreatedBy   *int64
 }
 
 // ReleaseImportItem 导入的一个历史版本：字段同新建（[Mutation]），另带原始发布时间与导入后的状态
@@ -277,8 +303,10 @@ type ReleaseListQuery struct {
 	Platform  string
 	ChannelID int64
 	Keyword   string
-	Page      int
-	Limit     int
+	// Sort 留空按版本码倒序；updated 最近更新、published 最近发布、downloads 下载最多
+	Sort  string
+	Page  int
+	Limit int
 }
 
 type ReleaseListResult struct {
@@ -301,16 +329,31 @@ type ReleaseClient struct {
 	Region      string   `json:"region,omitempty"`
 	// 登录用户；0 表示未登录
 	UserID int64 `json:"userId,omitempty"`
+
+	VersionName string `json:"versionName,omitempty"`
+	OSName      string `json:"osName,omitempty"`
+	// OSVersionName 语义化系统版本；没报时用 OSVersion
+	OSVersionName string `json:"osVersionName,omitempty"`
+	Brand         string `json:"brand,omitempty"`
+	// Attributes 应用自定义的属性，规则里用 attr.<名> 引用
+	Attributes map[string]string `json:"attributes,omitempty"`
+	// 以下按请求 IP 查得，客户端报了也不认
+	Country  string `json:"country,omitempty"`
+	Province string `json:"province,omitempty"`
+	City     string `json:"city,omitempty"`
+	ISP      string `json:"isp,omitempty"`
+	// IP 请求来源，只用来查上面几项，不出网
+	IP string `json:"-"`
 }
 
 // ReleaseChangelogEntry 跨版本更新时，中间每个版本的说明。
 type ReleaseChangelogEntry struct {
-	Version       string     `json:"version"`
-	VersionCode   int64      `json:"versionCode"`
-	Title         string     `json:"title,omitempty"`
-	Summary       string     `json:"summary,omitempty"`
-	Notes         string     `json:"notes"`
-	NotesFormat   string     `json:"notesFormat"`
+	Version       string              `json:"version"`
+	VersionCode   int64               `json:"versionCode"`
+	Title         string              `json:"title,omitempty"`
+	Summary       string              `json:"summary,omitempty"`
+	Notes         string              `json:"notes"`
+	NotesFormat   string              `json:"notesFormat"`
 	NotesMarkdown string              `json:"notesMarkdown,omitempty"`
 	ToolChanges   []ReleaseToolChange `json:"toolChanges"`
 	UpdateType    string              `json:"updateType"`
@@ -340,7 +383,8 @@ type ReleaseDecision struct {
 	VersionCode int64  `json:"versionCode"`
 	Eligible    bool   `json:"eligible"`
 	Reason      string `json:"reason"`
-	Bucket      int    `json:"bucket,omitempty"`
+	// Bucket 灰度分桶（0–9999）
+	Bucket int `json:"bucket,omitempty"`
 }
 
 type ReleaseSimulation struct {
@@ -411,6 +455,10 @@ type ReleaseStats struct {
 	ReleaseID int64              `json:"releaseId"`
 	Total     ReleaseFunnel      `json:"total"`
 	Daily     []ReleaseDailyStat `json:"daily"`
+	// Days 统计窗口；Total 是累计值，Window 是窗口内合计
+	Days       int                               `json:"days"`
+	Window     ReleaseFunnel                     `json:"window"`
+	Dimensions map[string][]ReleaseDimensionStat `json:"dimensions"`
 	// Issues 近 14 天的安装问题明细，按次数从多到少，最多 50 组。
 	Issues []ReleaseInstallIssue `json:"issues"`
 }
@@ -427,6 +475,8 @@ type ReleaseOverview struct {
 	// Latest 每个渠道（含不限渠道）当前最新的下发版本
 	Latest  []Release     `json:"latest"`
 	Last14d ReleaseFunnel `json:"last14d"`
+	// Daily 近 14 天逐日漏斗，只有有数据的日子
+	Daily []ReleaseDailyStat `json:"daily"`
 }
 
 // ReleaseChannelView 客户端可见的渠道（自助加入用）。

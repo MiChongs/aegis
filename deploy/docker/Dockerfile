@@ -34,26 +34,16 @@ RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
 
 # ── 运行阶段 ──
 FROM alpine:3.22
-# 中日韩字形，让中文/日文/韩文的支付凭证开箱即用。它是这个镜像里最大的一块，
-# 实测占近一半体积（370MB → 197MB），因此做成开关而不是写死：
-#
-#   docker build --build-arg WITH_CJK_FONTS=0 ...
-#
-# 关掉之后中日韩凭证**自动降级成英文，不会报错** —— 拉丁字形内嵌在二进制里，不依赖此包。
-# 也就是说这个开关只有出海外文凭证的部署才该动，判断依据是"要不要出中日韩凭证"，
-# 而不是"镜像大不大"。
-# 也可以改为挂载自备字体并配 PAYMENT_RECEIPT_FONT_PATH（须是 .ttf/.ttc，不支持 .otf）。
-ARG WITH_CJK_FONTS=1
 # Alpine 软件源镜像（如 mirrors.aliyun.com）：境内节点连官方 CDN 很慢，留空用官方源
 ARG ALPINE_MIRROR=
 # ca-certificates: 出站 TLS（支付/OAuth 上游）；tzdata: 本地化时区（支付凭证按用户时区打印时间）
+# 不需要装字体：支付凭证用到的中日韩字形随二进制内嵌（发行版的 font-noto-cjk 是 CFF 轮廓，PDF 引擎用不了）
 # wget 由 busybox 提供（健康检查用）
 #
 # 建账号与建目录并进这一层：放在 COPY 之后再 `chown -R /app` 会多走一遍全部迁移文件，
 # 且多产生一个与上一层等大的镜像层。下面的 COPY 直接带 --chown，落地即是终态属主。
 RUN if [ -n "${ALPINE_MIRROR}" ]; then sed -i "s#dl-cdn.alpinelinux.org#${ALPINE_MIRROR}#g" /etc/apk/repositories; fi \
     && apk add --no-cache ca-certificates tzdata \
-    && if [ "${WITH_CJK_FONTS}" = "1" ]; then apk add --no-cache font-noto-cjk; fi \
     && addgroup -S aegis && adduser -S aegis -G aegis \
     && mkdir -p /app/data /app/.runtime/autocert \
     && chown -R aegis:aegis /app

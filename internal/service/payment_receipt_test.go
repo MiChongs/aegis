@@ -6,6 +6,7 @@ import (
 	"time"
 
 	paymentdomain "aegis/internal/domain/payment"
+	userdomain "aegis/internal/domain/user"
 	"aegis/pkg/receipt"
 
 	"github.com/shopspring/decimal"
@@ -256,11 +257,8 @@ func TestReceiptMetadataSeparatesKeysFromUserData(t *testing.T) {
 	if plan.ValueKey != "" || plan.Value != "purpose.wallet_recharge" {
 		t.Errorf("套餐名是用户数据，必须原样保留：ValueKey=%q Value=%q", plan.ValueKey, plan.Value)
 	}
-	if index["meta.duration"].Value != "365" {
-		t.Errorf("时长解析异常：%q", index["meta.duration"].Value)
-	}
-	if index["meta.userId"].Value != "90210" {
-		t.Errorf("用户编号缺失：%+v", index["meta.userId"])
+	if got := index["meta.duration"]; got.CountKey != "meta.days" || got.Count != 365 {
+		t.Errorf("时长解析异常：%+v", got)
 	}
 }
 
@@ -277,5 +275,87 @@ func TestReceiptNotesFollowOrderState(t *testing.T) {
 	order.RefundStatus = paymentdomain.OrderRefundFull
 	if notes := receiptNotes(order); len(notes) != 1 || notes[0].Key != "notes.refunded" {
 		t.Errorf("全额退款应提示：%+v", notes)
+	}
+}
+
+// 聚合渠道是平台的接入细节，凭证上只写付款人当时看到的支付方式。
+func TestReceiptMethodHidesAggregators(t *testing.T) {
+	cases := []struct{ method, providerType, want string }{
+		{paymentdomain.MethodEpay, "alipay", paymentdomain.MethodAlipayNative},
+		{paymentdomain.MethodRainbowEpay, "wxpay", paymentdomain.MethodWechatNative},
+		{paymentdomain.MethodQRPay, "qqpay", "qqpay"},
+		{paymentdomain.MethodVMQPay, "", "online"},
+		{paymentdomain.MethodXunhupay, "something_new", "online"},
+		{paymentdomain.MethodPayjs, "", paymentdomain.MethodWechatNative},
+		{paymentdomain.MethodStripe, "stripe_checkout", paymentdomain.MethodStripe},
+	}
+	for _, tc := range cases {
+		if got := receiptMethodKey(tc.method, tc.providerType); got != tc.want {
+			t.Errorf("%s/%s → %s，期望 %s", tc.method, tc.providerType, got, tc.want)
+		}
+	}
+	// 每个内置渠道换算之后都必须有译名，否则凭证上会笼统地显示成「在线支付」
+	bundle, err := receipt.Bundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, meta := range newTestPaymentGateway().AvailableMethods() {
+		for _, info := range bundle.Locales() {
+			if key := "method." + receiptMethodKey(meta.Method, "alipay"); !bundle.For(info.Tag).Has(key) {
+				t.Errorf("%s 缺少 %s", info.Tag, key)
+			}
+		}
+	}
+}
+
+// 付款方：账号与邮箱脱敏，编号只用对外 ID。
+func TestReceiptCustomerIsMasked(t *testing.T) {
+	user := &userdomain.User{ID: 88, PublicID: 8421907356120934, Account: "13812345678", AppID: 12}
+	party := buildReceiptCustomer(user, &userdomain.Profile{Nickname: "张三", Email: "zhangsan@example.com"})
+	if party.Name != "张三" || party.CustomerID != "8421907356120934" {
+		t.Fatalf("付款方 = %+v", party)
+	}
+	if party.Subtitle != "138****5678" || party.Email != "z***n@example.com" {
+		t.Errorf("账号或邮箱未脱敏：%+v", party)
+	}
+	// 昵称就是手机号的用户很常见；没有昵称时退回脱敏账号，且不重复印两遍
+	if got := buildReceiptCustomer(user, &userdomain.Profile{Nickname: "13812345678"}); got.Name != "138****5678" {
+		t.Errorf("手机号昵称未脱敏：%q", got.Name)
+	}
+	if got := buildReceiptCustomer(user, nil); got.Name != "138****5678" || got.Subtitle != "" {
+		t.Errorf("无昵称时 = %+v", got)
+	}
+	if got := buildReceiptCustomer(nil, nil); got.Name != "" || got.CustomerID != "" {
+		t.Errorf("没有用户时不该编造信息：%+v", got)
+	}
+}
+
+// 平台没有设置自己的品牌名时，凭证抬头用应用名，不印底层系统的名字。
+func TestReceiptBrandPrefersAppOverDefaultPlatform(t *testing.T) {
+	for _, tc := range []struct{ platform, app, want string }{
+		{"Aegis", "星河音乐", "星河音乐"},
+		{"", "星河音乐", "星河音乐"},
+		{"星河科技", "星河音乐", "星河科技"},
+	} {
+		if got := receiptBrand(tc.platform, tc.app); got != tc.want {
+			t.Errorf("平台 %q 应用 %q → %q，期望 %q", tc.platform, tc.app, got, tc.want)
+		}
+	}
+}
+
+// 用户侧的能力自述不含服务端环境信息。
+func TestPublicReceiptCapabilityOmitsServerDetails(t *testing.T) {
+	s := newReceiptEmailService(t)
+	public := s.PublicReceiptCapability()
+	if public.FontStatus != "" {
+		t.Errorf("用户侧下发了字体诊断：%q", public.FontStatus)
+	}
+	if len(public.Locales) != 10 {
+		t.Errorf("语言数 = %d", len(public.Locales))
+	}
+	for _, locale := range public.Locales {
+		if !locale.Available {
+			t.Errorf("%s 不可用", locale.Tag)
+		}
 	}
 }

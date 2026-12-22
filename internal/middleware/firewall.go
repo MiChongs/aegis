@@ -980,8 +980,7 @@ func (f *Firewall) rateLimit(state *firewallState, c *gin.Context, ip string) (b
 	}
 	if strings.HasPrefix(requestPath, "/api/admin/") ||
 		strings.HasPrefix(requestPath, "/api/app/password-policy") ||
-		strings.HasPrefix(requestPath, "/api/app/points") ||
-		strings.HasPrefix(requestPath, "/api/app/workflow") {
+		strings.HasPrefix(requestPath, "/api/app/points") {
 		checks = append(checks, check{limiter: state.adminLimiter, key: "admin:" + ip})
 	}
 	for _, item := range checks {

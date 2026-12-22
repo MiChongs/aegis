@@ -12,7 +12,6 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20PostGIS-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/Redis-8-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
 [![NATS](https://img.shields.io/badge/NATS-JetStream-27AAE1?style=for-the-badge&logo=natsdotio&logoColor=white)](https://nats.io/)
-[![Temporal](https://img.shields.io/badge/Temporal-Workflow-111827?style=for-the-badge&logo=temporal&logoColor=white)](https://temporal.io/)
 <br/>
 [![NebulaGraph](https://img.shields.io/badge/NebulaGraph-Graph-6C47FF?style=for-the-badge)](https://www.nebula-graph.io/)
 [![Milvus](https://img.shields.io/badge/Milvus-Vector-00A1EA?style=for-the-badge&logo=milvus&logoColor=white)](https://milvus.io/)
@@ -125,7 +124,7 @@ flowchart TB
         FN["リモート関数サンドボックス<br/>goja、WASM、HTTP"]
         AI["AI 中継ゲートウェイ<br/>OpenAI と Anthropic 互換"]
         WS["リアルタイムハブ<br/>WebSocket Hub"]
-        WK["Worker<br/>NATS コンシューマーと Temporal Activity"]
+        WK["Worker<br/>NATS コンシューマー"]
         REPO["repository<br/>データアクセス層"]
     end
 
@@ -139,7 +138,6 @@ flowchart TB
         PG[("PostgreSQL 17<br/>PostGIS、pgvector")]
         RDS[("Redis 8")]
         MQ[("NATS JetStream")]
-        TP[("Temporal")]
         GEO[("GeoIP2 mmdb")]
     end
 
@@ -158,13 +156,11 @@ flowchart TB
     SVC --> REPO
     SVC -- "Guard：Kitex RPC" --> RISK
     SVC -- "業務イベント" --> MQ
-    SVC --> TP
     SVC --> GEO
     SVC -- "ログインと認可同意" --> HY
     LT -- "参加チケットの公開鍵と失効" --> SVC
     MQ --> RISK
     MQ --> WK
-    TP --> WK
     WS --> RDS
     WS --> MQ
     WK --> REPO
@@ -226,7 +222,7 @@ ReplayGuard の前に置く。まず悪意あるトラフィックを拒否し�
 | --- | --- | --- |
 | `cmd/server` | API と Worker を同一プロセスで実行、全運用サブコマンドも含む | デフォルトの形態、単一マシンと中小規模のデプロイ |
 | `cmd/api` | HTTP と WebSocket のみ | 接続層を独立してスケールしたいとき |
-| `cmd/worker` | NATS コンシューマーと Temporal Worker のみ | バックグラウンドタスクとワークフローを独立して拡張 |
+| `cmd/worker` | NATS コンシューマーのみ | バックグラウンドタスクを独立して拡張 |
 | `services/risk/cmd/*` | `risk-decision`、`risk-admin`、`risk-ingest` | リスク管理プラットフォーム、compose の `risk` profile で起動 |
 | `services/listentogether` | 一緒に聴くのルームサービス（WebSocket と Connect RPC） | オンライン音楽再生の複数人同期 |
 
@@ -258,7 +254,6 @@ flowchart LR
 | PostgreSQL 17 + PostGIS + pgvector | すべてのトランザクションデータ、監査、ジオフェンスと分析 | 高頻度のカウントとオンライン状態 |
 | Redis 8 | セッションインデックス、キャッシュ、レート制限、オンライン状態、冪等性とリプレイ防止、ランキング、トラフィック管理のクラスタクォータ | トランザクションの信頼できる情報源 |
 | NATS JetStream | イベントのファンアウト、インスタンス間のリアルタイム配信、Worker の疎結合化、リスク管理イベントバス | 長いトランザクションのオーケストレーション |
-| Temporal | ワークフローのオーケストレーションとリトライのセマンティクス | ミリ秒単位のリクエスト経路 |
 | GeoIP2 mmdb | IP の帰属と ASN、自動更新 | 精密な位置特定 |
 | レガシー MySQL | 旧 Node.js システムの読み取り専用の移行元 | あらゆるオンライン書き込み |
 
@@ -461,7 +456,6 @@ API カタログは `internal/service/auth_protocol_catalog.go` に記述され�
 | 公開ゲート | 静的チェックで「何行目にどの機能が欠けているか」を指摘 |
 | AI ゲートウェイ | アプリのユーザーが自分のキーで OpenAI と Anthropic 互換 API を呼び出し、モデルの価格に応じてクォータ、ポイント、残高から課金。失敗時は課金しない |
 | MCP | 管理者が AI アシスタントに MCP キーを発行。権限は本人の権限とキーのスコープの積集合 |
-| ワークフロー | Temporal によるオーケストレーションとコンソールのキャンバスエディター |
 | ストレージ | 13 種類のドライバー：S3 互換、Cloudflare R2、MinIO、RustFS、Alibaba Cloud OSS、Tencent COS、Qiniu、Azure Blob、WebDAV、OneDrive、Google Drive、Dropbox、ローカル |
 
 </td>
@@ -499,7 +493,7 @@ API カタログは `internal/service/auth_protocol_catalog.go` に記述され�
 | `/organization` | 組織、部署、メンバー、役職、承認 |
 | `/content`、`/releases`、`/client-control` | コンテンツ配信、バージョン公開、クライアントバージョン管理 |
 | `/commerce` | 注文、返金、ウォレット取引履歴、会員、証憑、手動審査 |
-| `/functions`、`/workflows` | リモート関数ワークベンチ（編集、チェック、ドライラン、公開、ロールバック）とワークフローキャンバス |
+| `/functions` | リモート関数ワークベンチ（編集、チェック、ドライラン、公開、ロールバック） |
 | `/storage`、`/templates`、`/plugins` | ストレージ管理、メッセージテンプレート、プラグインシステム |
 | `/tickets`、`/feedback` | サポートチケットセンター、通知アウトレット、フィードバック |
 | `/risk-control` | リスク管理プラットフォーム：概要、判定ログ、レビュー、リスト、シナリオワークベンチ、特徴量、行動パターン、モデル、システム |
@@ -521,7 +515,7 @@ API カタログは `internal/service/auth_protocol_catalog.go` に記述され�
 | リスク管理マイクロサービス | CloudWeGo Kitex、CloudWeGo Hertz、etcd |
 | メインデータベース | PostgreSQL 17 + PostGIS 3 + pgvector（pgx/v5 コネクションプール）、sqlc が段階的にクエリを引き継ぐ |
 | キャッシュとセッション | Redis 8（go-redis v9）。リスク管理側は Redis Cluster |
-| メッセージングとワークフロー | NATS JetStream、Temporal |
+| メッセージング | NATS JetStream |
 | リスク管理データ | NebulaGraph、Milvus、ClickHouse、RisingWave、Apache Flink CEP、RustFS |
 | ルールとポリシー | expr-lang/expr、gorules/zen-go、Open Policy Agent、dmitryikh/leaves |
 | 認可とアイデンティティ | Casbin v2、Ory Hydra、go-webauthn、go-oidc、crewjam/saml、go-ldap |
@@ -624,7 +618,6 @@ bun run build    # 本番ビルド：tsc --noEmit の後に next build
 | `RISK_ETCD_ENDPOINTS`、`RISK_TIMEOUT` | リスク判定サービスの検出アドレスとタイムアウト。リスク管理プラットフォームの信頼済みプロキシ範囲は `TRUSTED_PROXIES` と一致させる |
 | `TLS_ENABLED`、`TLS_*` | TLS を自前で終端し HTTP/3 を有効化。前段に CDN がある場合は通常不要 |
 | `EGRESS_*` | アウトバウンドゲートウェイ。無効時はすべて直接接続 |
-| `TEMPORAL_*` | ワークフローエンジンのアドレスとタイムアウト |
 
 ---
 
@@ -677,7 +670,6 @@ python3 scripts/banner/generate.py        # README のバナー画像を再生�
 
 ```bash
 docker build -f deploy/docker/Dockerfile -t aegis-server .
-docker build -f deploy/docker/Dockerfile --build-arg WITH_CJK_FONTS=0 -t aegis-server .   # 日中韓フォントを含めず、イメージを小さくする
 
 docker build -f deploy/docker/console.Dockerfile \
   --build-arg AEGIS_API_BACKEND=http://aegis-server:8088 \
@@ -698,7 +690,7 @@ internal/
   authz/                        認可エンジン：Casbin モデル、権限語彙、組み込みロール、ポリシーストレージ
   bootstrap/                    アプリの組み立て（Uber Fx）、ライフサイクル、CLI コマンド、HTTPS と HTTP/3
   config/                       設定の構造と読み込み
-  db/                           postgres、redis、nats、temporal、legacy mysql クライアント
+  db/                           postgres、redis、nats、legacy mysql クライアント
   domain/                       ドメイン型と自己記述カタログ
   event/                        NATS イベントサブジェクトとパブリッシャー
   middleware/                   クライアント IP、ファイアウォール、接続ゲートウェイ、認証、暗号化、監査

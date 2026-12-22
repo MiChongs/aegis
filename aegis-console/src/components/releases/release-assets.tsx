@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PackageIcon, PackageInfo } from "@/lib/package-inspector/inspect";
+import type { ReleaseAssetMeta } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 import { COMMON_ABIS, DATA_FONT, formatBytes } from "./release-shared";
 
@@ -43,7 +44,7 @@ import { COMMON_ABIS, DATA_FONT, formatBytes } from "./release-shared";
  * 多个安装包之间版本、包名、签名不一致时就地标出 —— 签名不同的包互相无法覆盖安装。
  */
 
-export const PACKAGE_ACCEPT = ".apk,.aab,.ipa,.hap,.exe,.msi,.msix,.dmg,.pkg,.appimage,.AppImage,.deb,.rpm,.zip";
+export const PACKAGE_ACCEPT = ".apk,.aab,.apks,.xapk,.apkm,.ipa,.hap,.app,.exe,.msi,.msix,.appx,.msixbundle,.appxbundle,.dmg,.pkg,.appimage,.AppImage,.deb,.rpm,.wgt,.zip";
 
 export type AssetPhase = "idle" | "parsing" | "hashing" | "uploading" | "fetching" | "done" | "error";
 
@@ -60,6 +61,8 @@ export type AssetItem = {
   /** 本地文件（刚拖进来的） */
   file?: File;
   info?: PackageInfo;
+  /** 上次保存时记下的安装包自述 */
+  meta?: ReleaseAssetMeta;
   phase: AssetPhase;
   progress: number;
   mode?: "direct" | "server";

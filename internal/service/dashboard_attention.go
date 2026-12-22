@@ -290,10 +290,10 @@ FROM app_crash_reports WHERE resolved_at IS NULL {app} GROUP BY appid, kind, tit
 		{key: "org_invitation", group: AttentionGroupPlatform, scope: attentionScopePersonal,
 			source: func(access *admindomain.AccessContext) pgrepo.AttentionSource {
 				return pgrepo.AttentionSource{
-					From:  "department_invitations i JOIN departments d ON d.id = i.department_id LEFT JOIN admin_accounts a ON a.id = i.inviter_id",
+					From:  "department_invitations i JOIN organizations o ON o.id = i.org_id LEFT JOIN departments d ON d.id = i.department_id LEFT JOIN admin_accounts a ON a.id = i.inviter_id",
 					Where: "i.invitee_id = $1 AND i.status = 'pending' AND i.expires_at > NOW()", Args: []any{access.AdminID},
 					At: "i.created_at", Due: "i.expires_at",
-					ID: "i.id", Title: "d.name", Subtitle: "COALESCE(NULLIF(a.display_name, ''), a.account, '')",
+					ID: "i.id", Title: "COALESCE(d.name, o.name)", Subtitle: "COALESCE(NULLIF(a.display_name, ''), a.account, '')",
 				}
 			}},
 	}
@@ -397,8 +397,8 @@ func (s *DashboardService) buildAttention(ctx context.Context, access *admindoma
 			return s.collectRiskCases(ctx, narrow, q)
 		})
 	}
-	// 组织审批：待我审批的实例（审批人在 SQL 里按步骤解析）
-	if !narrowed && (snapshot.All || slices.Contains(snapshot.Global, "system:org_flow:handle")) {
+	// 组织审批：轮到我处理的，审批人由组织自己的流程指定，与平台权限无关
+	if !narrowed {
 		add("org_approval", AttentionGroupPlatform, func(ctx context.Context, q *AttentionQueue) error {
 			return s.collectApprovals(ctx, access.AdminID, q)
 		})
@@ -580,18 +580,15 @@ func ticketOverdue(item ticketdomain.Ticket, now time.Time) bool {
 
 // collectApprovals 待我审批的组织审批实例。
 func (s *DashboardService) collectApprovals(ctx context.Context, adminID int64, q *AttentionQueue) error {
-	items, err := s.pg.ListPendingApprovalsFor(ctx, adminID)
+	total, items, err := s.pg.MyPendingApprovals(ctx, adminID, attentionItemLimit)
 	if err != nil {
 		return err
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt.Before(items[j].CreatedAt) })
-	q.Count = int64(len(items))
-	for i, item := range items {
+	q.Count = total
+	for _, item := range items {
 		at := item.CreatedAt
 		q.OldestAt = earlier(q.OldestAt, &at)
-		if i < attentionItemLimit {
-			q.Items = append(q.Items, AttentionItem{ID: item.UUID, Title: item.ChainName, Subtitle: item.RequesterName, At: item.CreatedAt})
-		}
+		q.Items = append(q.Items, AttentionItem{ID: item.UUID, Title: item.Summary, Subtitle: item.RequesterName, At: item.CreatedAt})
 	}
 	return nil
 }

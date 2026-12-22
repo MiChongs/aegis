@@ -577,7 +577,6 @@ func translateTagCN(tag string) string {
 		"Email":               "邮件系统",
 		"Payment":             "支付系统",
 		"Public Payment":      "公开支付",
-		"Workflow":            "工作流",
 		"App Compat":          "兼容接口",
 		"API":                 "通用接口",
 	}[tag]; ok {
@@ -767,7 +766,6 @@ func translatedPathSegments(path string) []string {
 		"policy":                  "策略",
 		"password-policy":         "密码策略",
 		"points":                  "积分",
-		"workflow":                "工作流",
 		"auto-sign":               "自动签到",
 		"email":                   "邮件",
 		"email-config":            "邮件配置",

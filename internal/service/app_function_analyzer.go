@@ -44,7 +44,7 @@ var forbiddenGlobals = map[string]string{
 	"require":        "沙箱没有模块系统；需要的工具在 aegis.crypto / aegis.encoding / aegis.text 下",
 	"process":        "沙箱不暴露进程与环境变量；配置请放函数配置（aegis.config）",
 	"setTimeout":     "沙箱没有事件循环，handle 必须同步返回",
-	"setInterval":    "沙箱没有事件循环，周期任务请用工作流或定时调度",
+	"setInterval":    "沙箱没有事件循环，周期任务请用定时调度",
 	"setImmediate":   "沙箱没有事件循环，handle 必须同步返回",
 	"XMLHttpRequest": "出站请求请用 aegis.fetch（需声明 http.fetch）",
 	"document":       "沙箱在服务端运行，没有 DOM",

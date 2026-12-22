@@ -25,25 +25,23 @@ import (
 type textRun struct {
 	x, y float64
 	size float64
+	bold bool
 	text string
 }
 
 var (
 	// gopdf 每次落笔都自开 BT/ET，因此 TD 里的位移就是绝对坐标
-	textBlockPattern = regexp.MustCompile(`(?s)BT\n(-?[\d.]+) (-?[\d.]+) TD\n/F\d+ ([\d.]+) Tf.*?\[(.*?)\] TJ`)
+	textBlockPattern = regexp.MustCompile(`(?s)BT\n(-?[\d.]+) (-?[\d.]+) TD\n/F(\d+) ([\d.]+) Tf.*?\[(.*?)\] TJ`)
 	bfRangePattern   = regexp.MustCompile(`<([0-9A-Fa-f]+)><([0-9A-Fa-f]+)><([0-9A-Fa-f]+)>`)
 	hexRunPattern    = regexp.MustCompile(`<([0-9A-Fa-f]+)>`)
 )
 
 // extractPages 还原每一页上的全部文字，按阅读顺序（自上而下、自左而右）排列。
 func extractPages(pdf []byte) [][]textRun {
-	toUnicode := map[uint16]rune{}
+	fonts := pdfFonts(pdf)
 	var contents []string
 	for _, stream := range pdfStreams(pdf) {
-		switch {
-		case strings.Contains(stream, "beginbfrange"):
-			parseToUnicode(stream, toUnicode)
-		case strings.Contains(stream, " TJ"):
+		if strings.Contains(stream, " TJ") {
 			contents = append(contents, stream)
 		}
 	}
@@ -53,9 +51,10 @@ func extractPages(pdf []byte) [][]textRun {
 		for _, match := range textBlockPattern.FindAllStringSubmatch(content, -1) {
 			x, _ := strconv.ParseFloat(match[1], 64)
 			y, _ := strconv.ParseFloat(match[2], 64)
-			size, _ := strconv.ParseFloat(match[3], 64)
-			if text := decodeGlyphs(match[4], toUnicode); text != "" {
-				runs = append(runs, textRun{x: x, y: y, size: size, text: text})
+			size, _ := strconv.ParseFloat(match[4], 64)
+			font := fonts[match[3]]
+			if text := decodeGlyphs(match[5], font.toUnicode); text != "" {
+				runs = append(runs, textRun{x: x, y: y, size: size, bold: font.bold, text: text})
 			}
 		}
 		slices.SortStableFunc(runs, func(a, b textRun) int {
@@ -75,6 +74,42 @@ func extractPages(pdf []byte) [][]textRun {
 		pages = append(pages, runs)
 	}
 	return pages
+}
+
+// pdfFont 内容流里一个 /Fn 对应的字型。一份凭证会混用多个字型，字形编号各自独立，
+// 必须按字型分别查 /ToUnicode。
+type pdfFont struct {
+	bold      bool
+	toUnicode map[uint16]rune
+}
+
+var (
+	fontRefPattern   = regexp.MustCompile(`/F(\d+) (\d+) 0 R`)
+	baseFontPattern  = regexp.MustCompile(`/BaseFont /(\S+)`)
+	toUnicodePattern = regexp.MustCompile(`/ToUnicode (\d+) 0 R`)
+)
+
+func pdfFonts(pdf []byte) map[string]pdfFont {
+	object := func(id string) string {
+		_, rest, ok := bytes.Cut(pdf, []byte("\n"+id+" 0 obj"))
+		if !ok {
+			return ""
+		}
+		body, _, _ := bytes.Cut(rest, []byte("endobj"))
+		return string(body)
+	}
+	out := map[string]pdfFont{}
+	for _, ref := range fontRefPattern.FindAllSubmatch(pdf, -1) {
+		dict := object(string(ref[2]))
+		name, cmap := baseFontPattern.FindStringSubmatch(dict), toUnicodePattern.FindStringSubmatch(dict)
+		if name == nil || cmap == nil {
+			continue
+		}
+		font := pdfFont{bold: strings.Contains(name[1], "bold"), toUnicode: map[uint16]rune{}}
+		parseToUnicode(object(cmap[1]), font.toUnicode)
+		out[string(ref[1])] = font
+	}
+	return out
 }
 
 // parseToUnicode 解析 /ToUnicode CMap 的 bfrange 段：<起><止><目标>。
@@ -174,42 +209,4 @@ func pageText(runs []textRun) string {
 		lines = append(lines, strings.Join(current, " "))
 	}
 	return strings.Join(lines, "\n")
-}
-
-// asciiPage 把一页渲染成等宽字符画，用来在终端里核对版式。
-// 不追求像素级还原，只要「哪一列、哪一行、有没有互相压住」看得出来即可。
-func asciiPage(runs []textRun, cols int) string {
-	th := defaultTheme()
-	const rows = 78
-	scaleX := float64(cols) / th.pageW
-	scaleY := float64(rows) / th.pageH
-
-	grid := make([][]rune, rows)
-	for i := range grid {
-		grid[i] = []rune(strings.Repeat(" ", cols))
-	}
-	for _, run := range runs {
-		row := int((th.pageH - run.y) * scaleY)
-		col := int(run.x * scaleX)
-		if row < 0 || row >= rows {
-			continue
-		}
-		for _, r := range run.text {
-			if col < 0 || col >= cols {
-				col++
-				continue
-			}
-			// 已有字符的位置不覆盖：留着才能看出两段文字是不是叠在一起了
-			if grid[row][col] == ' ' {
-				grid[row][col] = r
-			}
-			col++
-		}
-	}
-	var b strings.Builder
-	for _, line := range grid {
-		b.WriteString(strings.TrimRight(string(line), " "))
-		b.WriteByte('\n')
-	}
-	return b.String()
 }

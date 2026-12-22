@@ -261,6 +261,34 @@ check.membership.features         // 当前生效的全部功能标识
 拼错一个字母（`exprot`）和"他没有这项权益"是完全不同的两件事，
 而后者在自由字符串方案里永远查不出来。
 
+## 检测更新（client.releases）
+
+```kotlin
+val result = client.releases.check(
+    versionCode = BuildConfig.VERSION_CODE.toLong(),
+    abis = Build.SUPPORTED_ABIS.toList(),
+    osVersion = Build.VERSION.SDK_INT,
+    deviceId = stableDeviceId,
+    model = Build.MODEL,
+    locale = Locale.getDefault().toLanguageTag(),
+    versionName = BuildConfig.VERSION_NAME,
+    osName = "Android",
+    osVersionName = Build.VERSION.RELEASE,
+    brand = Build.BRAND,
+    attributes = mapOf("store" to "official"),
+)
+```
+
+- 免登录；已登录时自动带令牌，按用户的渠道、内测名单、定向与灰度判定。
+- 除 `versionCode` 外都可以不传，但控制台按某一项定向时，没报这一项的客户端一般收不到。
+- `deviceId` 必须在同一台设备上保持不变：未登录时灰度按它分桶。既没登录又没有 `deviceId` 的客户端只收得到全量版本。
+- `attributes` 是应用自定义的属性，控制台的规则里写作 `attr.store`。最多 20 个，名称为 1–32 位字母、数字、下划线或连字符。
+- `latest`、`history` 的同类信息放在 `AegisReleaseEnvironment` 里传。
+- 下载、安装的结果用 `reportEvent` 上报（`downloaded` / `installed` / `failed` / `dismissed` / `install_issue`），
+  控制台的更新漏斗与失败率熔断都靠它；`versionCode` 传更新前的版本码，其余环境不传时服务端用最近一次检测时的。
+
+完整字段见 [docs/releases.md](../../docs/releases.md)。
+
 ## 目录里没封的接口
 
 类型化门面覆盖了 `/config` 目录里的全部接口。要调新增的（或自定义的）接口：

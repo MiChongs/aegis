@@ -2833,6 +2833,11 @@ class AegisReleaseApi internal constructor(private val client: AegisClient) {
      *
      * [abis] 按偏好顺序传设备支持的 ABI（Android 为 `Build.SUPPORTED_ABIS`），服务端据此挑安装包；
      * [deviceId] 用于未登录时的灰度分桶与内测名单，应在同一台设备上保持不变。
+     *
+     * 其余参数供定向规则使用，也进客户端分布统计，能报则报：[osVersion] 是整数系统版本（Android 为 API Level），
+     * [osVersionName] 是系统版本号文字（`17.4.1`），[versionName] 是当前版本名，[osName] 是系统名（`iOS`、`HarmonyOS`），
+     * [brand] 是设备品牌。[attributes] 是应用自定义的属性，规则里以 `attr.<名>` 引用：最多 20 个，
+     * 名称为 1–32 位字母、数字、下划线或连字符，值不超过 200 字节，不合规的服务端会忽略。
      */
     @Throws(IOException::class)
     @JvmOverloads
@@ -2845,6 +2850,11 @@ class AegisReleaseApi internal constructor(private val client: AegisClient) {
         model: String? = null,
         locale: String? = null,
         region: String? = null,
+        versionName: String? = null,
+        osName: String? = null,
+        osVersionName: String? = null,
+        brand: String? = null,
+        attributes: Map<String, String> = emptyMap(),
     ): JsonElement = client.call(
         "GET", "/releases/check",
         query = buildQuery(
@@ -2856,26 +2866,45 @@ class AegisReleaseApi internal constructor(private val client: AegisClient) {
             "model" to model,
             "locale" to locale,
             "region" to region,
-        ),
+            "versionName" to versionName,
+            "osName" to osName,
+            "osVersionName" to osVersionName,
+            "brand" to brand,
+        ) + attributeQuery(attributes),
         optionalAuth = true,
     )
 
-    /** 当前可获取的最新版本；没有时 data 为 null。未登录只看得到公开且已全量的版本。 */
+    /**
+     * 当前可获取的最新版本；没有时 data 为 null。未登录又没带 [deviceId] 时只看得到公开且已全量的版本。
+     *
+     * 版本设了定向时按 [environment] 判定，没带的条件一般按不符合处理。
+     */
     @Throws(IOException::class)
     @JvmOverloads
-    fun latest(platform: String = "android", deviceId: String? = null): JsonElement = client.call(
+    fun latest(
+        platform: String = "android",
+        deviceId: String? = null,
+        environment: AegisReleaseEnvironment? = null,
+    ): JsonElement = client.call(
         "GET", "/releases/latest",
-        query = buildQuery("platform" to platform, "deviceId" to deviceId),
+        query = buildQuery("platform" to platform, "deviceId" to deviceId) + environmentQuery(environment),
         optionalAuth = true,
     )
 
-    /** 可见的版本历史，按版本码倒序。 */
+    /** 可见的版本历史，按版本码倒序。可见性规则与 [latest] 相同。 */
     @Throws(IOException::class)
     @JvmOverloads
-    fun history(page: Int = 1, limit: Int = 10, platform: String = "android", deviceId: String? = null): JsonElement =
+    fun history(
+        page: Int = 1,
+        limit: Int = 10,
+        platform: String = "android",
+        deviceId: String? = null,
+        environment: AegisReleaseEnvironment? = null,
+    ): JsonElement =
         client.call(
             "GET", "/releases",
-            query = pageQuery(page, limit) + buildQuery("platform" to platform, "deviceId" to deviceId),
+            query = pageQuery(page, limit) +
+                buildQuery("platform" to platform, "deviceId" to deviceId) + environmentQuery(environment),
             optionalAuth = true,
         )
 
@@ -2885,6 +2914,9 @@ class AegisReleaseApi internal constructor(private val client: AegisClient) {
      *
      * [install] 是安装现场，随 `failed` 与 `install_issue` 上报（`install_issue` 必带），进发布中心的安装问题明细：
      * `method`（session / system / chooser / download）、`stage`、`status`、`message`、`sdk`、`brand`，见服务端 docs/releases.md。
+     *
+     * [versionCode] 是更新前的版本码，与系统、品牌一起用于按来源版本、系统与品牌看漏斗；
+     * 不传时服务端用这台设备最近一次检测时的环境。
      */
     @Throws(IOException::class)
     @JvmOverloads
@@ -2894,10 +2926,19 @@ class AegisReleaseApi internal constructor(private val client: AegisClient) {
         assetId: Long? = null,
         deviceId: String? = null,
         install: Map<String, Any?>? = null,
+        versionCode: Long? = null,
+        osName: String? = null,
+        osVersion: Int? = null,
+        osVersionName: String? = null,
+        brand: String? = null,
     ): JsonElement =
         client.call(
             "POST", "/releases/events",
-            buildBody("releaseId" to releaseId, "event" to event, "assetId" to assetId, "deviceId" to deviceId, "install" to install),
+            buildBody(
+                "releaseId" to releaseId, "event" to event, "assetId" to assetId, "deviceId" to deviceId, "install" to install,
+                "versionCode" to versionCode, "osName" to osName, "osVersion" to osVersion,
+                "osVersionName" to osVersionName, "brand" to brand,
+            ),
             optionalAuth = true,
         )
 
@@ -2912,7 +2953,43 @@ class AegisReleaseApi internal constructor(private val client: AegisClient) {
     @Throws(IOException::class)
     fun leaveChannel(code: String): JsonElement =
         client.call("POST", "/releases/channels/$code/leave", requireAuth = true)
+
+    private fun attributeQuery(attributes: Map<String, String>): Map<String, String> =
+        attributes.mapKeys { "attr.${it.key}" }
+
+    private fun environmentQuery(environment: AegisReleaseEnvironment?): Map<String, String> {
+        if (environment == null) return emptyMap()
+        return buildQuery(
+            "versionCode" to environment.versionCode?.toString(),
+            "versionName" to environment.versionName,
+            "abis" to environment.abis.takeIf { it.isNotEmpty() }?.joinToString(","),
+            "osName" to environment.osName,
+            "osVersion" to environment.osVersion?.toString(),
+            "osVersionName" to environment.osVersionName,
+            "brand" to environment.brand,
+            "model" to environment.model,
+            "locale" to environment.locale,
+            "region" to environment.region,
+        ) + attributeQuery(environment.attributes)
+    }
 }
+
+/**
+ * 取最新版本与版本历史时的客户端环境，供定向条件与规则判定；字段含义同 [AegisReleaseApi.check] 的同名参数，全部可选。
+ */
+data class AegisReleaseEnvironment @JvmOverloads constructor(
+    val versionCode: Long? = null,
+    val versionName: String? = null,
+    val abis: List<String> = emptyList(),
+    val osName: String? = null,
+    val osVersion: Int? = null,
+    val osVersionName: String? = null,
+    val brand: String? = null,
+    val model: String? = null,
+    val locale: String? = null,
+    val region: String? = null,
+    val attributes: Map<String, String> = emptyMap(),
+)
 
 /**
  * AI 中转网关的账户侧（docs/ai-gateway.md）。

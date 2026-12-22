@@ -3,12 +3,15 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	admindomain "aegis/internal/domain/admin"
 	orgdomain "aegis/internal/domain/organization"
+	pgrepo "aegis/internal/repository/postgres"
 	apperrors "aegis/pkg/errors"
 
 	"github.com/xuri/excelize/v2"
@@ -16,9 +19,8 @@ import (
 
 // 组织架构的 Excel 导入导出。
 //
-// 导入永远是「先预检、再落库」两段式：DryRun 把全部问题一次性列给用户，
-// 而不是导到第 37 行才失败并留下半个组织。真正落库时整批走一个事务级流程，
-// 任一致命问题就整体放弃。
+// 预检与正式导入跑的是同一段代码、同一个事务，预检最后回滚：预检给出的数字就是导入会得到的数字。
+// 有任何致命问题时整份不导入。
 
 const (
 	importSheetName = "组织架构"
@@ -31,139 +33,99 @@ var importColumns = []struct {
 	Width  float64
 	Hint   string
 }{
-	{"部门路径", 28, "多级用 / 分隔，如：技术中心/平台组。留空表示只加入组织不进部门"},
-	{"部门代码", 16, "新建部门时使用；已存在的部门按路径匹配，此列可留空"},
-	{"登录账号", 18, "必填，必须是平台已存在的管理员账号"},
-	{"工号", 14, "选填"},
+	{"部门路径", 32, "多级用 / 分隔，如：技术中心/平台组。留空表示只加入组织不进部门"},
+	{"登录账号", 20, "必填，必须是平台已存在的管理员账号"},
 	{"职位", 18, "选填，如：高级工程师"},
-	{"组织角色", 12, "owner / admin / manager / member / viewer，留空默认 member"},
-	{"岗位代码", 16, "选填，必须是本组织已有的岗位代码"},
+	{"组织角色", 12, "管理员 / 主管 / 成员 / 访客，留空时新成员为成员、已有成员不变"},
+	{"岗位名称", 18, "选填，必须是本组织已有的岗位"},
 	{"是否负责人", 12, "是 / 否，留空默认否"},
-	{"汇报给", 18, "选填，填上级的登录账号，必须与本人同部门"},
+	{"汇报给", 20, "选填，填上级的登录账号，必须与本人同部门"},
 }
 
-// ── 导出 ──
+// importRole 认角色名与英文标识两种写法
+func importRole(value string) string {
+	value = strings.TrimSpace(value)
+	for _, role := range orgdomain.BuiltinRoles() {
+		if value == role.Name || strings.EqualFold(value, role.Key) {
+			return role.Key
+		}
+	}
+	return value
+}
 
-// ExportOrganization 导出组织架构为 Excel
+// ExportOrganization 导出组织架构
 func (s *OrganizationService) ExportOrganization(ctx context.Context, access *admindomain.AccessContext, orgUUID string) ([]byte, string, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermExport)
+	sess, err := s.read(ctx, access, orgUUID, orgdomain.PermExport)
 	if err != nil {
 		return nil, "", err
 	}
-
-	depts, err := s.pg.ListDepartments(ctx, oc.OrgID, "")
+	store := s.pg.Org()
+	members, err := store.AllMembers(ctx, sess.org.ID)
 	if err != nil {
 		return nil, "", err
 	}
-	deptFullName := map[string]string{}
-	deptIDByUUID := map[string]int64{}
-	for _, d := range depts {
-		deptIDByUUID[d.UUID] = d.ID
-	}
-	ids := make([]int64, 0, len(depts))
-	for _, d := range depts {
-		ids = append(ids, d.ID)
-	}
-	fullNames, err := s.pg.DeptFullNames(ctx, ids)
+	posts, err := store.AllDepartmentPosts(ctx, sess.org.ID)
 	if err != nil {
 		return nil, "", err
 	}
-	for _, d := range depts {
-		deptFullName[d.UUID] = fullNames[d.ID]
+	accounts := make(map[int64]string, len(members))
+	for _, m := range members {
+		accounts[m.AdminID] = m.Account
 	}
-
 	f := excelize.NewFile()
 	defer f.Close()
-
-	if err := writeImportSheet(f, oc.Org.Name); err != nil {
+	if err := writeImportSheet(f, sess.org.Name); err != nil {
 		return nil, "", err
 	}
-
-	// 全量成员（分页拉满，组织成员数远小于这个量级）
-	members, err := s.pg.ListOrgMembers(ctx, oc.OrgID, orgdomain.MemberListQuery{Page: 1, Limit: 200})
-	if err != nil {
-		return nil, "", err
-	}
-	all := members.Items
-	for page := 2; page <= members.TotalPages; page++ {
-		next, err := s.pg.ListOrgMembers(ctx, oc.OrgID, orgdomain.MemberListQuery{Page: page, Limit: 200})
-		if err != nil {
-			return nil, "", err
-		}
-		all = append(all, next.Items...)
-	}
-
-	// 部门内属性（岗位 / 汇报线）按部门取一次，避免逐人查
-	type deptDetail struct {
-		position string
-		leader   bool
-		reportTo string
-	}
-	detailByKey := map[string]deptDetail{}
-	positions, err := s.pg.ListPositions(ctx, oc.OrgID)
-	if err != nil {
-		return nil, "", err
-	}
-	posCodeByUUID := map[string]string{}
-	for _, p := range positions {
-		posCodeByUUID[p.UUID] = p.Code
-	}
-	accountByAdminID := map[int64]string{}
-	for _, m := range all {
-		accountByAdminID[m.AdminID] = m.Account
-	}
-	for _, d := range depts {
-		dms, err := s.pg.ListDepartmentMembers(ctx, oc.OrgID, d.ID)
-		if err != nil {
-			return nil, "", err
-		}
-		for _, dm := range dms {
-			key := d.UUID + "|" + fmt.Sprint(dm.AdminID)
-			detail := deptDetail{position: posCodeByUUID[dm.PositionUUID], leader: dm.IsLeader}
-			if dm.ReportingTo != nil {
-				detail.reportTo = accountByAdminID[*dm.ReportingTo]
-			}
-			detailByKey[key] = detail
-		}
-	}
-
 	row := 2
-	for _, m := range all {
-		if len(m.Departments) == 0 {
-			// 没有部门归属的成员也要导出，否则导出再导入会把他们丢掉
-			if err := writeMemberRow(f, row, "", "", m, deptDetail{}.position, false, ""); err != nil {
-				return nil, "", err
-			}
-			row++
-			continue
+	write := func(values ...any) error {
+		cell, err := excelize.CoordinatesToCellName(1, row)
+		if err != nil {
+			return err
 		}
-		for _, dept := range m.Departments {
-			detail := detailByKey[dept.UUID+"|"+fmt.Sprint(m.AdminID)]
-			if err := writeMemberRow(f, row, deptFullName[dept.UUID], "", m,
-				detail.position, detail.leader, detail.reportTo); err != nil {
+		row++
+		return f.SetSheetRow(importSheetName, cell, &values)
+	}
+	for _, m := range members {
+		role := orgdomain.RoleName(m.OrgRole)
+		if len(m.Departments) == 0 { // 没有部门的成员也要导出，否则导回去会丢人
+			if err := write("", m.Account, m.Title, role, "", "否", ""); err != nil {
 				return nil, "", err
 			}
-			row++
+		}
+		for _, d := range m.Departments {
+			post := posts[pgrepo.OrgPostKey{DeptID: d.ID, AdminID: m.AdminID}]
+			leader, path := "否", d.FullName
+			if d.IsLeader {
+				leader = "是"
+			}
+			if path == "" {
+				path = d.Name
+			}
+			if err := write(strings.ReplaceAll(path, " / ", "/"), m.Account, m.Title, role, post.Position, leader, accounts[post.ReportingTo]); err != nil {
+				return nil, "", err
+			}
 		}
 	}
-
 	buf, err := f.WriteToBuffer()
 	if err != nil {
 		return nil, "", err
 	}
-	filename := fmt.Sprintf("%s-组织架构.xlsx", oc.Org.Name)
-	return buf.Bytes(), filename, nil
+	if err := store.Log(ctx, sess.org.ID, sess.log(orgdomain.ActDataExport, "organization", sess.org.UUID, fmt.Sprintf("导出 %d 名成员", len(members)))); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), fmt.Sprintf("%s-组织架构-%s.xlsx", sess.org.Name, time.Now().Format("20060102")), nil
 }
 
-// ExportTemplate 导出空白导入模板（只有表头与填写说明）
+// ExportTemplate 空白导入模板
 func (s *OrganizationService) ExportTemplate(ctx context.Context, access *admindomain.AccessContext, orgUUID string) ([]byte, string, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermImport)
+	sess, err := s.read(ctx, access, orgUUID, orgdomain.PermImport)
 	if err != nil {
 		return nil, "", err
 	}
 	f := excelize.NewFile()
 	defer f.Close()
-	if err := writeImportSheet(f, oc.Org.Name); err != nil {
+	if err := writeImportSheet(f, sess.org.Name); err != nil {
 		return nil, "", err
 	}
 	if err := writeHintSheet(f); err != nil {
@@ -174,6 +136,348 @@ func (s *OrganizationService) ExportTemplate(ctx context.Context, access *admind
 		return nil, "", err
 	}
 	return buf.Bytes(), "组织架构导入模板.xlsx", nil
+}
+
+// orgImport 一次导入的中间状态
+type orgImport struct {
+	s        *OrganizationService
+	sess     *orgSession
+	tx       *pgrepo.OrgStore
+	rows     []orgdomain.ImportRow
+	accounts map[string]int64
+	depts    map[string]int64 // 部门路径 → ID
+	result   *orgdomain.ImportResult
+}
+
+func (i *orgImport) issue(row orgdomain.ImportRow, field, value, message string, fatal bool) {
+	i.result.Issues = append(i.result.Issues, orgdomain.ImportIssue{RowNo: row.RowNo, Field: field, Value: value, Message: message, Fatal: fatal})
+}
+
+// soft 业务错误记成问题并继续，内部错误中止
+func (i *orgImport) soft(err error, row orgdomain.ImportRow, field, value string, fatal bool) error {
+	var appErr *apperrors.AppError
+	if err == nil || !errors.As(err, &appErr) {
+		return err
+	}
+	i.issue(row, field, value, appErr.Message, fatal)
+	return nil
+}
+
+func (i *orgImport) admin(account string) int64 { return i.accounts[strings.ToLower(account)] }
+
+// ImportOrganization 导入组织架构；dryRun 只给出结果不落库
+func (s *OrganizationService) ImportOrganization(ctx context.Context, access *admindomain.AccessContext, orgUUID string, data []byte, dryRun bool) (*orgdomain.ImportResult, error) {
+	sess, err := s.writeWide(ctx, access, orgUUID, orgdomain.PermImport)
+	if err != nil {
+		return nil, err
+	}
+	if !sess.can.CanWide(orgdomain.PermMemberWrite) {
+		return nil, denyOrg(sess.can, orgdomain.PermMemberWrite)
+	}
+	rows, err := parseImportRows(data)
+	if err != nil {
+		return nil, err
+	}
+	result := &orgdomain.ImportResult{DryRun: dryRun, TotalRows: len(rows), Issues: []orgdomain.ImportIssue{}}
+	if len(rows) == 0 {
+		result.Issues = append(result.Issues, orgdomain.ImportIssue{Message: "表格中没有可导入的数据行", Fatal: true})
+		return result, nil
+	}
+	job := &orgImport{s: s, sess: sess, rows: rows, result: result, depts: map[string]int64{}}
+	err = s.pg.OrgTx(ctx, sess.org.ID, func(tx *pgrepo.OrgStore) error {
+		job.tx = tx
+		for _, step := range []func(context.Context) error{job.check, job.departments, job.members, job.posts} {
+			if err := step(ctx); err != nil {
+				return err
+			}
+			if hasFatal(result.Issues) {
+				return errOrgDryRun
+			}
+		}
+		if dryRun {
+			return errOrgDryRun
+		}
+		return tx.Log(ctx, sess.org.ID, sess.log(orgdomain.ActDataImport, "organization", sess.org.UUID,
+			fmt.Sprintf("导入：新增 %d 人，更新 %d 人，新建 %d 个部门", result.MemberAdded, result.MemberUpdate, result.DeptCreated)))
+	})
+	if err != nil && !errors.Is(err, errOrgDryRun) {
+		return nil, err
+	}
+	if hasFatal(result.Issues) {
+		result.Skipped, result.DeptCreated, result.MemberAdded, result.MemberUpdate = len(rows), 0, 0, 0
+	}
+	return result, nil
+}
+
+// check 不碰数据就能判定的问题，一次列全
+func (i *orgImport) check(ctx context.Context) error {
+	names := make([]string, 0, len(i.rows))
+	for _, row := range i.rows {
+		names = append(names, row.Account)
+		if row.ReportTo != "" {
+			names = append(names, row.ReportTo)
+		}
+	}
+	var err error
+	if i.accounts, err = i.tx.AdminIDsByAccount(ctx, names); err != nil {
+		return err
+	}
+	for _, row := range i.rows {
+		if row.Account == "" {
+			i.issue(row, "登录账号", "", "登录账号不能为空", true)
+		} else if i.admin(row.Account) == 0 {
+			i.issue(row, "登录账号", row.Account, "平台中不存在该管理员账号", true)
+		}
+		if row.OrgRole != "" && row.OrgRole != orgdomain.RoleOwner {
+			if err := i.soft(checkAssignRole(i.sess.can, row.OrgRole), row, "组织角色", row.OrgRole, true); err != nil {
+				return err
+			}
+		}
+		if err := i.soft(orgText(&row.Title, "职位", 64, false, 0), row, "职位", row.Title, true); err != nil {
+			return err
+		}
+		if row.ReportTo != "" && i.admin(row.ReportTo) == 0 {
+			i.issue(row, "汇报给", row.ReportTo, "上级账号不在平台中，将忽略", false)
+		}
+		if row.DeptPath == "" && (row.IsLeader || row.Position != "" || row.ReportTo != "") {
+			i.issue(row, "部门路径", "", "没有填部门，岗位、负责人与汇报关系将忽略", false)
+		}
+	}
+	return nil
+}
+
+// blocked 非平台侧且该场景要审批时不能走导入，否则导入就成了绕开审批的口子
+func (i *orgImport) blocked(ctx context.Context, permission, trigger string) (bool, error) {
+	if i.sess.can.CanPlatform(permission) {
+		return false, nil
+	}
+	chain, err := i.tx.ActiveChain(ctx, i.sess.org.ID, trigger)
+	return chain != nil, err
+}
+
+// departments 按路径逐级找到或新建部门
+func (i *orgImport) departments(ctx context.Context) error {
+	existing, err := i.tx.ListDepartments(ctx, i.sess.org.ID, "", nil)
+	if err != nil {
+		return err
+	}
+	type key struct {
+		parent int64
+		name   string
+	}
+	index := make(map[key]pgrepo.OrgDept, len(existing))
+	for _, d := range existing {
+		var parent int64
+		if d.ParentID != nil {
+			parent = *d.ParentID
+		}
+		index[key{parent, d.Name}] = pgrepo.OrgDept{ID: d.ID, UUID: d.UUID, Name: d.Name, ParentID: d.ParentID, Path: d.Path, Depth: d.Depth, Status: d.Status}
+	}
+	for _, row := range i.rows {
+		if row.DeptPath == "" || i.depts[row.DeptPath] != 0 {
+			continue
+		}
+		var parent *pgrepo.OrgDept
+		var parentID int64
+		for _, name := range strings.Split(row.DeptPath, "/") {
+			d, ok := index[key{parentID, name}]
+			if !ok {
+				if !i.sess.can.CanWide(orgdomain.PermDeptWrite) {
+					return i.soft(denyOrg(i.sess.can, orgdomain.PermDeptWrite), row, "部门路径", row.DeptPath, true)
+				}
+				if i.result.DeptCreated == 0 {
+					blocked, err := i.blocked(ctx, orgdomain.PermDeptWrite, orgdomain.TriggerDeptCreate)
+					if err != nil {
+						return err
+					}
+					if blocked {
+						i.issue(row, "部门路径", row.DeptPath, "新建部门需要审批，请先在组织架构里提交", true)
+						return nil
+					}
+				}
+				if err := orgText(&name, "部门名称", 64, true, 40058); err != nil {
+					return i.soft(err, row, "部门路径", row.DeptPath, true)
+				}
+				created, err := i.tx.CreateDept(ctx, i.sess.org, parent, orgdomain.CreateDeptInput{Name: name, Kind: "department"})
+				if err != nil {
+					return i.soft(err, row, "部门路径", row.DeptPath, true)
+				}
+				d = *created
+				index[key{parentID, name}] = d
+				i.result.DeptCreated++
+			}
+			parent, parentID = &d, d.ID
+		}
+		i.depts[row.DeptPath] = parentID
+	}
+	return nil
+}
+
+// members 加人、改角色与职位、进部门。新成员按（角色、职位）成批写入
+func (i *orgImport) members(ctx context.Context) error {
+	type profile struct{ role, title string }
+	ids := make([]int64, 0, len(i.rows))
+	want, first := map[int64]profile{}, map[int64]orgdomain.ImportRow{}
+	for _, row := range i.rows {
+		id := i.admin(row.Account)
+		p, seen := want[id]
+		if !seen {
+			ids = append(ids, id)
+			first[id] = row
+		}
+		if p.role == "" {
+			p.role = row.OrgRole
+		}
+		if p.title == "" {
+			p.title = row.Title
+		}
+		want[id] = p
+	}
+	current, err := i.tx.MembersByID(ctx, i.sess.org.ID, ids)
+	if err != nil {
+		return err
+	}
+	known := map[int64]bool{}
+	for k := range current {
+		m := &current[k]
+		if m.Status == "left" {
+			continue
+		}
+		known[m.AdminID] = true
+		row, p := first[m.AdminID], want[m.AdminID]
+		if p.role != "" && p.role != m.OrgRole {
+			if err := i.changeRole(ctx, row, m, p.role); err != nil {
+				return err
+			}
+		}
+		if p.title != "" && p.title != m.Title {
+			if err := i.tx.UpdateMember(ctx, i.sess.org.ID, m.AdminID, &p.title, nil); err != nil {
+				return err
+			}
+		}
+		i.result.MemberUpdate++
+	}
+	groups, order := map[profile][]int64{}, []profile{}
+	for _, id := range ids {
+		if known[id] {
+			continue
+		}
+		p := want[id]
+		if p.role == orgdomain.RoleOwner {
+			i.issue(first[id], "组织角色", "", "所有者只能通过转让产生", true)
+			return nil
+		}
+		if p.role == "" {
+			p.role = orgdomain.RoleMember
+		}
+		if groups[p] == nil {
+			order = append(order, p)
+		}
+		groups[p] = append(groups[p], id)
+	}
+	if len(order) > 0 {
+		blocked, err := i.blocked(ctx, orgdomain.PermMemberWrite, orgdomain.TriggerMemberJoin)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			i.issue(first[groups[order[0]][0]], "登录账号", "", "新成员加入需要审批，请在成员页提交", true)
+			return nil
+		}
+	}
+	for _, p := range order {
+		added, err := i.tx.AddMembers(ctx, i.sess.org, groups[p], p.role, p.title, i.sess.actor())
+		if err != nil {
+			return i.soft(err, first[groups[p][0]], "", "", true)
+		}
+		i.result.MemberAdded += len(added)
+	}
+	byDept, deptOrder := map[string][]int64{}, []string{}
+	firstRow := map[string]orgdomain.ImportRow{}
+	for _, row := range i.rows {
+		if row.DeptPath == "" {
+			continue
+		}
+		if byDept[row.DeptPath] == nil {
+			deptOrder = append(deptOrder, row.DeptPath)
+			firstRow[row.DeptPath] = row
+		}
+		byDept[row.DeptPath] = append(byDept[row.DeptPath], i.admin(row.Account))
+	}
+	for _, path := range deptOrder {
+		if err := i.soft(i.tx.AddToDepts(ctx, i.sess.org.ID, uniqueIDs(byDept[path]), []int64{i.depts[path]}), firstRow[path], "部门路径", path, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (i *orgImport) changeRole(ctx context.Context, row orgdomain.ImportRow, m *orgdomain.Member, role string) error {
+	if role == orgdomain.RoleOwner {
+		i.issue(row, "组织角色", "", "所有者只能通过转让产生，角色不变", false)
+		return nil
+	}
+	if err := i.s.manageMember(i.sess, orgdomain.PermMemberRole, m); err != nil {
+		return i.soft(err, row, "组织角色", orgdomain.RoleName(role), false)
+	}
+	blocked, err := i.blocked(ctx, orgdomain.PermMemberRole, orgdomain.TriggerRoleChange)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		i.issue(row, "组织角色", orgdomain.RoleName(role), "角色变更需要审批，角色不变", false)
+		return nil
+	}
+	return i.tx.SetMemberRole(ctx, i.sess.org.ID, m.AdminID, role)
+}
+
+// posts 岗位、负责人，再写汇报关系：上级要先进了部门才写得进去
+func (i *orgImport) posts(ctx context.Context) error {
+	positions, err := i.tx.ListPositions(ctx, i.sess.org.ID)
+	if err != nil {
+		return err
+	}
+	byName := make(map[string]string, len(positions))
+	for _, p := range positions {
+		byName[p.Name] = p.UUID
+	}
+	for _, row := range i.rows {
+		if row.DeptPath == "" || (row.Position == "" && !row.IsLeader) {
+			continue
+		}
+		in, deptID := orgdomain.SetDeptMemberInput{}, i.depts[row.DeptPath]
+		if row.Position != "" {
+			if id := byName[row.Position]; id != "" {
+				in.PositionUUID = &id
+			} else {
+				i.issue(row, "岗位名称", row.Position, "本组织没有该岗位，将忽略", false)
+			}
+		}
+		if row.IsLeader {
+			if err := i.sess.checkAppoint(deptID); err != nil {
+				if err := i.soft(err, row, "是否负责人", "是", false); err != nil {
+					return err
+				}
+			} else {
+				yes := true
+				in.IsLeader = &yes
+			}
+		}
+		if err := i.soft(i.tx.SetDepartmentMember(ctx, i.sess.org.ID, deptID, i.admin(row.Account), in), row, "", "", false); err != nil {
+			return err
+		}
+	}
+	for _, row := range i.rows {
+		supervisor := i.admin(row.ReportTo)
+		if row.DeptPath == "" || row.ReportTo == "" || supervisor == 0 {
+			continue
+		}
+		err := i.tx.SetDepartmentMember(ctx, i.sess.org.ID, i.depts[row.DeptPath], i.admin(row.Account), orgdomain.SetDeptMemberInput{ReportingTo: &supervisor})
+		if err := i.soft(err, row, "汇报给", row.ReportTo, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeImportSheet(f *excelize.File, orgName string) error {
@@ -263,326 +567,10 @@ func writeHintSheet(f *excelize.File) error {
 	return nil
 }
 
-func writeMemberRow(f *excelize.File, row int, deptPath, deptCode string, m orgdomain.Member,
-	positionCode string, isLeader bool, reportTo string) error {
-	leader := "否"
-	if isLeader {
-		leader = "是"
-	}
-	values := []any{deptPath, deptCode, m.Account, m.EmployeeNo, m.Title, m.OrgRole, positionCode, leader, reportTo}
-	for i, v := range values {
-		cell, err := excelize.CoordinatesToCellName(i+1, row)
-		if err != nil {
-			return err
-		}
-		if err := f.SetCellValue(importSheetName, cell, v); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// ── 导入 ──
-
-// ImportOrganization 从 Excel 导入组织架构。
-// dryRun 为 true 时只校验不落库，把全部问题一次性返回。
-func (s *OrganizationService) ImportOrganization(ctx context.Context, access *admindomain.AccessContext, orgUUID string, data []byte, dryRun bool) (*orgdomain.ImportResult, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermImport)
-	if err != nil {
-		return nil, err
-	}
-	if err := assertWritable(oc.Org); err != nil {
-		return nil, err
-	}
-
-	rows, err := parseImportRows(data)
-	if err != nil {
-		return nil, err
-	}
-	result := &orgdomain.ImportResult{DryRun: dryRun, TotalRows: len(rows), Issues: []orgdomain.ImportIssue{}}
-	if len(rows) == 0 {
-		result.Issues = append(result.Issues, orgdomain.ImportIssue{
-			Message: "表格中没有可导入的数据行", Fatal: true,
-		})
-		return result, nil
-	}
-
-	// ── 预检：账号、岗位、角色、汇报关系 ──
-
-	accounts := map[string]int64{}
-	for _, row := range rows {
-		accounts[row.Account] = 0
-	}
-	resolved, err := s.pg.ResolveAdminIDsByAccount(ctx, mapKeys(accounts))
-	if err != nil {
-		return nil, err
-	}
-	for account, id := range resolved {
-		accounts[account] = id
-	}
-
-	positions, err := s.pg.ListPositions(ctx, oc.OrgID)
-	if err != nil {
-		return nil, err
-	}
-	posByCode := map[string]string{}
-	for _, p := range positions {
-		posByCode[p.Code] = p.UUID
-	}
-
-	seenAccounts := map[string]bool{}
-	for _, row := range rows {
-		if row.Account == "" {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "登录账号", Message: "登录账号不能为空", Fatal: true,
-			})
-			continue
-		}
-		if accounts[row.Account] == 0 {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "登录账号", Value: row.Account,
-				Message: "平台中不存在该管理员账号", Fatal: true,
-			})
-		}
-		if row.OrgRole != "" && !orgdomain.IsValidRole(row.OrgRole) {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "组织角色", Value: row.OrgRole,
-				Message: "组织角色取值无效", Fatal: true,
-			})
-		}
-		if row.OrgRole == orgdomain.RoleOwner {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "组织角色", Value: row.OrgRole,
-				Message: "所有者只能通过转让产生，不能通过导入设置", Fatal: true,
-			})
-		}
-		if row.Position != "" {
-			if _, ok := posByCode[row.Position]; !ok {
-				result.Issues = append(result.Issues, orgdomain.ImportIssue{
-					RowNo: row.RowNo, Field: "岗位代码", Value: row.Position,
-					Message: "本组织没有该岗位代码，请先创建岗位", Fatal: false,
-				})
-			}
-		}
-		if row.ReportTo != "" {
-			if _, ok := accounts[row.ReportTo]; !ok || accounts[row.ReportTo] == 0 {
-				result.Issues = append(result.Issues, orgdomain.ImportIssue{
-					RowNo: row.RowNo, Field: "汇报给", Value: row.ReportTo,
-					Message: "上级账号不在平台中", Fatal: false,
-				})
-			}
-			if row.ReportTo == row.Account {
-				result.Issues = append(result.Issues, orgdomain.ImportIssue{
-					RowNo: row.RowNo, Field: "汇报给", Value: row.ReportTo,
-					Message: "不能把自己设为自己的上级", Fatal: false,
-				})
-			}
-		}
-		if row.DeptPath == "" && !seenAccounts[row.Account] {
-			seenAccounts[row.Account] = true
-		}
-	}
-
-	// 配额在预检阶段就要算清楚，不能导到一半才发现超了
-	if oc.Org.Quota.MemberLimit > 0 {
-		existing, err := s.pg.CountOrgMembers(ctx, oc.OrgID)
-		if err != nil {
-			return nil, err
-		}
-		distinct := map[string]bool{}
-		for _, row := range rows {
-			distinct[row.Account] = true
-		}
-		if existing+len(distinct) > oc.Org.Quota.MemberLimit {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				Message: fmt.Sprintf("导入后成员数将达 %d 人，超过组织配额上限 %d",
-					existing+len(distinct), oc.Org.Quota.MemberLimit),
-				Fatal: true,
-			})
-		}
-	}
-
-	if hasFatal(result.Issues) || dryRun {
-		if hasFatal(result.Issues) {
-			result.Skipped = len(rows)
-		}
-		return result, nil
-	}
-
-	// ── 落库 ──
-
-	deptCache := map[string]string{} // 路径 → 部门 UUID
-	for _, row := range rows {
-		adminID := accounts[row.Account]
-
-		orgRole := row.OrgRole
-		if orgRole == "" {
-			orgRole = orgdomain.RoleMember
-		}
-		existing, err := s.pg.GetOrgMember(ctx, oc.OrgID, adminID)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := s.pg.AddOrgMember(ctx, oc.OrgID, orgdomain.AddMemberInput{
-			AdminID: adminID, OrgRole: orgRole, EmployeeNo: row.EmployeeNo, Title: row.Title,
-		}, access.AdminID); err != nil {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "登录账号", Value: row.Account,
-				Message: "加入组织失败：" + err.Error(),
-			})
-			continue
-		}
-		if existing == nil {
-			result.MemberAdded++
-		} else {
-			result.MemberUpdate++
-		}
-
-		if row.DeptPath == "" {
-			continue
-		}
-		deptUUID, created, err := s.ensureDeptPath(ctx, oc, row.DeptPath, row.DeptCode, deptCache)
-		if err != nil {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "部门路径", Value: row.DeptPath,
-				Message: "创建部门失败：" + err.Error(),
-			})
-			continue
-		}
-		result.DeptCreated += created
-
-		if err := s.pg.AssignMemberDepartments(ctx, oc.OrgID, adminID,
-			orgdomain.AssignDeptInput{DeptUUIDs: []string{deptUUID}}); err != nil {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "部门路径", Value: row.DeptPath,
-				Message: "加入部门失败：" + err.Error(),
-			})
-			continue
-		}
-
-		deptID, err := s.pg.ResolveDeptID(ctx, oc.OrgID, deptUUID)
-		if err != nil {
-			continue
-		}
-		setInput := orgdomain.SetDeptMemberInput{}
-		if row.IsLeader {
-			leader := true
-			setInput.IsLeader = &leader
-		}
-		if posUUID, ok := posByCode[row.Position]; ok && row.Position != "" {
-			setInput.PositionUUID = &posUUID
-		}
-		if row.Title != "" {
-			title := row.Title
-			setInput.JobTitle = &title
-		}
-		if err := s.pg.SetDepartmentMember(ctx, oc.OrgID, deptID, adminID, setInput); err != nil {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Message: "设置部门属性失败：" + err.Error(),
-			})
-		}
-	}
-
-	// 汇报线放在第二轮 —— 第一轮跑完才能保证上级也已经在部门里了
-	for _, row := range rows {
-		if row.ReportTo == "" || row.DeptPath == "" {
-			continue
-		}
-		supervisorID := accounts[row.ReportTo]
-		adminID := accounts[row.Account]
-		if supervisorID == 0 || adminID == 0 {
-			continue
-		}
-		deptUUID, ok := deptCache[row.DeptPath]
-		if !ok {
-			continue
-		}
-		deptID, err := s.pg.ResolveDeptID(ctx, oc.OrgID, deptUUID)
-		if err != nil {
-			continue
-		}
-		if err := s.pg.SetDepartmentMember(ctx, oc.OrgID, deptID, adminID,
-			orgdomain.SetDeptMemberInput{ReportingTo: &supervisorID}); err != nil {
-			result.Issues = append(result.Issues, orgdomain.ImportIssue{
-				RowNo: row.RowNo, Field: "汇报给", Value: row.ReportTo,
-				Message: "设置汇报线失败：" + err.Error(),
-			})
-		}
-	}
-
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "org.import", "organization", oc.UUID,
-		fmt.Sprintf("导入组织架构：新增 %d 人、更新 %d 人、新建 %d 个部门",
-			result.MemberAdded, result.MemberUpdate, result.DeptCreated), nil)
-	return result, nil
-}
-
-// ensureDeptPath 按「技术中心/平台组」逐级确保部门存在，返回叶子部门的 UUID
-// 与本次新建的部门数。
-func (s *OrganizationService) ensureDeptPath(ctx context.Context, oc *orgContext, path, leafCode string, cache map[string]string) (string, int, error) {
-	if uuid, ok := cache[path]; ok {
-		return uuid, 0, nil
-	}
-	segments := splitDeptPath(path)
-	if len(segments) == 0 {
-		return "", 0, apperrors.New(40083, http.StatusBadRequest, "部门路径为空")
-	}
-
-	depts, err := s.pg.ListDepartments(ctx, oc.OrgID, "")
-	if err != nil {
-		return "", 0, err
-	}
-	byParentName := map[string]orgdomain.Department{}
-	for _, d := range depts {
-		parentKey := ""
-		if d.ParentUUID != "" {
-			parentKey = d.ParentUUID
-		}
-		byParentName[parentKey+"|"+d.Name] = d
-	}
-
-	created := 0
-	parentUUID := ""
-	accumulated := ""
-	for i, name := range segments {
-		if accumulated == "" {
-			accumulated = name
-		} else {
-			accumulated += "/" + name
-		}
-		if uuid, ok := cache[accumulated]; ok {
-			parentUUID = uuid
-			continue
-		}
-		if existing, ok := byParentName[parentUUID+"|"+name]; ok {
-			parentUUID = existing.UUID
-			cache[accumulated] = existing.UUID
-			continue
-		}
-		code := slugifyDeptCode(name)
-		if i == len(segments)-1 && leafCode != "" {
-			code = leafCode
-		}
-		dept, err := s.pg.CreateDepartment(ctx, oc.OrgID, orgdomain.CreateDeptInput{
-			ParentUUID: parentUUID, Name: name, Code: code,
-		})
-		if err != nil {
-			return "", created, err
-		}
-		created++
-		parentUUID = dept.UUID
-		cache[accumulated] = dept.UUID
-		byParentName[dept.ParentUUID+"|"+dept.Name] = *dept
-	}
-	cache[path] = parentUUID
-	return parentUUID, created, nil
-}
-
-// ── 解析 ──
-
 func parseImportRows(data []byte) ([]orgdomain.ImportRow, error) {
 	f, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
-		return nil, apperrors.New(40084, http.StatusBadRequest, "无法解析 Excel 文件："+err.Error())
+		return nil, apperrors.New(40084, http.StatusBadRequest, "无法读取该 Excel 文件")
 	}
 	defer f.Close()
 
@@ -610,18 +598,16 @@ func parseImportRows(data []byte) ([]orgdomain.ImportRow, error) {
 	rows := make([]orgdomain.ImportRow, 0, len(raw)-1)
 	for i, cells := range raw[1:] {
 		row := orgdomain.ImportRow{RowNo: i + 2}
-		row.DeptPath = strings.TrimSpace(cellAt(cells, 0))
-		row.DeptCode = strings.TrimSpace(cellAt(cells, 1))
-		row.Account = strings.TrimSpace(cellAt(cells, 2))
-		row.EmployeeNo = strings.TrimSpace(cellAt(cells, 3))
-		row.Title = strings.TrimSpace(cellAt(cells, 4))
-		row.OrgRole = strings.ToLower(strings.TrimSpace(cellAt(cells, 5)))
-		row.Position = strings.TrimSpace(cellAt(cells, 6))
-		row.IsLeader = isTruthy(cellAt(cells, 7))
-		row.ReportTo = strings.TrimSpace(cellAt(cells, 8))
+		row.DeptPath = strings.Join(splitDeptPath(cellAt(cells, 0)), "/")
+		row.Account = strings.TrimSpace(cellAt(cells, 1))
+		row.Title = strings.TrimSpace(cellAt(cells, 2))
+		row.OrgRole = importRole(cellAt(cells, 3))
+		row.Position = strings.TrimSpace(cellAt(cells, 4))
+		row.IsLeader = isTruthy(cellAt(cells, 5))
+		row.ReportTo = strings.TrimSpace(cellAt(cells, 6))
 
 		// 整行空白是表格末尾的残留，静默跳过而不是报一堆「账号为空」
-		if row.DeptPath == "" && row.Account == "" && row.EmployeeNo == "" && row.Title == "" {
+		if row.DeptPath == "" && row.Account == "" && row.Title == "" {
 			continue
 		}
 		rows = append(rows, row)
@@ -664,37 +650,6 @@ func splitDeptPath(path string) []string {
 	return out
 }
 
-// slugifyDeptCode 由部门名生成一个可用的代码。中文名生成不出有意义的 slug，
-// 退化成带哈希的形式即可 —— 代码在这里只是唯一键，不需要人类可读。
-func slugifyDeptCode(name string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(name) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r == ' ' || r == '-' || r == '_':
-			b.WriteRune('-')
-		}
-	}
-	slug := strings.Trim(b.String(), "-")
-	if slug == "" {
-		slug = fmt.Sprintf("dept-%08x", hashString(name))
-	}
-	if len(slug) > 60 {
-		slug = slug[:60]
-	}
-	return slug
-}
-
-func hashString(s string) uint32 {
-	var h uint32 = 2166136261
-	for i := 0; i < len(s); i++ {
-		h ^= uint32(s[i])
-		h *= 16777619
-	}
-	return h
-}
-
 func hasFatal(issues []orgdomain.ImportIssue) bool {
 	for _, i := range issues {
 		if i.Fatal {
@@ -702,14 +657,4 @@ func hasFatal(issues []orgdomain.ImportIssue) bool {
 		}
 	}
 	return false
-}
-
-func mapKeys(m map[string]int64) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		if k != "" {
-			keys = append(keys, k)
-		}
-	}
-	return keys
 }

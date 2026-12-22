@@ -26,7 +26,9 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
+	"golang.org/x/image/math/fixed"
 )
 
 // sfnt 版本标记
@@ -44,7 +46,7 @@ var (
 	ErrNotFont = errors.New("fontkit: 不是可识别的字体文件")
 	// ErrCFFOutlines CFF/PostScript 轮廓字体。这类字体无法转成 TrueType glyf 轮廓，
 	// 只能换一个 .ttf/.ttc 字体文件 —— 报错时要把这句话带给运维，否则对方会反复重试同一个 .otf。
-	ErrCFFOutlines = errors.New("fontkit: 该字体是 CFF/OpenType 轮廓（.otf），PDF 引擎只支持 TrueType 轮廓，请改用 .ttf 或 .ttc")
+	ErrCFFOutlines = errors.New("fontkit: 该字体是 CFF/OpenType 轮廓，PDF 引擎只支持 TrueType 轮廓（常见于 .otf 与 Linux 发行版自带的 NotoSansCJK .ttc），请换一个 TrueType 轮廓的 .ttf 或 .ttc")
 	// ErrFaceIndexRange TTC 中不存在该序号的 face
 	ErrFaceIndexRange = errors.New("fontkit: 字体集合中不存在该序号的字型")
 )
@@ -69,6 +71,8 @@ type Face struct {
 	// cover 记忆化的字符覆盖结果。收据里同一个字符会反复出现（金额里的数字、
 	// 中文里的「元」），每次都走 cmap 二分查找是白费。
 	cover map[rune]bool
+	// advance 记忆化的步进宽度，折行时每个字符都要查一次
+	advance map[rune]float64
 }
 
 // FaceCount 返回字体文件里包含几个字型：独立字体为 1，TTC 为其 face 数。
@@ -97,7 +101,7 @@ func Load(source string, raw []byte, index int) (*Face, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fontkit: 解析字型失败（%s#%d）：%w", source, index, err)
 	}
-	face := &Face{Data: data, Source: source, Index: index, font: parsed, cover: make(map[rune]bool, 256)}
+	face := &Face{Data: data, Source: source, Index: index, font: parsed, cover: make(map[rune]bool, 256), advance: make(map[rune]float64, 256)}
 	// 名称优先取英文记录：x/image 的 Name() 返回的是「name 表里碰到的第一条」，
 	// Windows 自带字体常把西班牙语记录排在前面，微软雅黑粗体会读成 "Negreta"。
 	// 这些字符串会进日志与运维自检页面，读成外语等于没有诊断价值。
@@ -123,8 +127,8 @@ func (f *Face) IsBold() bool {
 	return strings.Contains(name, "bold") || strings.Contains(name, "heavy") || strings.Contains(name, "black")
 }
 
-func nameOrEmpty(font *sfnt.Font, buf *sfnt.Buffer, id sfnt.NameID) string {
-	name, err := font.Name(buf, id)
+func nameOrEmpty(parsed *sfnt.Font, buf *sfnt.Buffer, id sfnt.NameID) string {
+	name, err := parsed.Name(buf, id)
 	if err != nil {
 		return ""
 	}
@@ -180,6 +184,27 @@ func (f *Face) Covers(r rune) bool {
 	hit := err == nil && idx != 0
 	f.cover[r] = hit
 	return hit
+}
+
+// Advance 该字符的步进宽度，单位为 em（乘以字号即得到点数）。画不出来的字符返回 0。
+func (f *Face) Advance(r rune) float64 {
+	if f == nil || f.font == nil {
+		return 0
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if width, ok := f.advance[r]; ok {
+		return width
+	}
+	width := 0.0
+	const ppem = 1000
+	if idx, err := f.font.GlyphIndex(&f.buf, r); err == nil && idx != 0 {
+		if adv, err := f.font.GlyphAdvance(&f.buf, idx, fixed.I(ppem), font.HintingNone); err == nil {
+			width = float64(adv) / 64 / ppem
+		}
+	}
+	f.advance[r] = width
+	return width
 }
 
 // Missing 返回这段文字里该字型画不出来的字符（去重、有序）。
@@ -308,6 +333,11 @@ func extractCollectionFace(raw []byte, index int) ([]byte, error) {
 	dirOff := int(binary.BigEndian.Uint32(raw[dirPos : dirPos+4]))
 	if dirOff < 0 || len(raw) < dirOff+12 {
 		return nil, ErrNotFont
+	}
+	// Linux 发行版的 NotoSansCJK-Regular.ttc 是 CFF 轮廓的集合：外层同样是 ttcf，里面没有 glyf 表。
+	// 不在这里认出来，后面只会得到一句看不出原因的解析失败。
+	if string(raw[dirOff:dirOff+4]) == tagOpenTypeCFF {
+		return nil, ErrCFFOutlines
 	}
 	numTables := int(binary.BigEndian.Uint16(raw[dirOff+4 : dirOff+6]))
 	if numTables <= 0 || len(raw) < dirOff+12+16*numTables {

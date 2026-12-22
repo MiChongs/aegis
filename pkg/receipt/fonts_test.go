@@ -1,112 +1,121 @@
 package receipt
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+
+	"aegis/pkg/fontkit"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
-// 各发行版把中日韩字体装在完全不同的位置与文件名下。
-// 系统字体扫描按文件名特征过滤（不这样做就得逐个解析几百个字体），
-// 因此这张特征表漏了哪个发行版，那个发行版上的中文凭证就会静默降级成英文。
-func TestCJKHintsCoverCommonDistributions(t *testing.T) {
-	shouldMatch := []string{
-		// Alpine：font-noto-cjk（Docker 镜像装的就是它）
-		"/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
-		// Debian / Ubuntu：fonts-noto-cjk
-		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-		"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-		// 其它常见发行版与手工安装
-		"/usr/share/fonts/adobe-source-han-sans/SourceHanSansSC-Regular.ttf",
-		"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-		"/usr/share/fonts/truetype/arphic/uming.ttc",
-		"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-		"/usr/share/fonts/sarasa/Sarasa-Regular.ttc",
-		"/usr/share/fonts/lxgw/LXGWWenKai-Regular.ttf",
-		// Windows
-		`C:\Windows\Fonts\msyh.ttc`,
-		`C:\Windows\Fonts\msyhbd.ttc`,
-		`C:\Windows\Fonts\msjh.ttc`,
-		`C:\Windows\Fonts\simhei.ttf`,
-		`C:\Windows\Fonts\simsun.ttc`,
-		`C:\Windows\Fonts\Deng.ttf`,
-		`C:\Windows\Fonts\meiryo.ttc`,
-		`C:\Windows\Fonts\malgun.ttf`,
-		// macOS
-		"/System/Library/Fonts/PingFang.ttc",
-		"/System/Library/Fonts/Hiragino Sans GB.ttc",
-	}
-	for _, path := range shouldMatch {
-		if cjkHintRank(path) >= len(cjkFontHints) {
-			t.Errorf("%s 未被识别为中日韩字体，该环境的中文凭证会降级成英文", path)
+// 与运行环境无关是内嵌字体的全部意义：关掉系统字体，中文与其它语言都不能缺一个字。
+// 没装任何字体的 Linux 容器就是这个场景。
+func TestEveryLocaleRendersWithoutSystemFonts(t *testing.T) {
+	r := newTestRenderer(t, FontConfig{DisableSystemScan: true, Dirs: []string{filepath.Join(t.TempDir(), "none")}})
+	for _, info := range r.Locales() {
+		// 换几种币种：₽ ₹ ฿ ₩ 都不在中文字体里
+		for _, currency := range []string{"CNY", "RUB", "INR", "THB", "KRW", "VND", ""} {
+			doc := sampleDocument()
+			doc.Currency = currency
+			doc.Customer.Name = "𫖯𬬭𬭎 龘靐 龍鳳 あア 한국어 Łódź Ёлка Việt"
+			res, err := r.Render(doc, Options{LocalePrefs: []string{info.Tag}})
+			if err != nil {
+				t.Fatalf("%s/%s：%v", info.Tag, currency, err)
+			}
+			if len(res.MissingGlyphs) > 0 {
+				t.Errorf("%s/%s 缺字：%q", info.Tag, currency, string(res.MissingGlyphs))
+			}
+			if res.Locale != info.Tag {
+				t.Errorf("%s 被换成了 %s", info.Tag, res.Locale)
+			}
 		}
 	}
-
-	// 纯拉丁字体不该被当成中日韩候选：白白解析几十兆只为发现它画不出汉字
-	for _, path := range []string{
-		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-		"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-		`C:\Windows\Fonts\arial.ttf`,
-		`C:\Windows\Fonts\segoeui.ttf`,
-	} {
-		if cjkHintRank(path) < len(cjkFontHints) {
-			t.Errorf("%s 被误判为中日韩字体", path)
-		}
+	if len(r.fonts.extra) != 0 {
+		t.Error("不该读取任何外部字体")
 	}
 }
 
-// .otf 是 CFF 轮廓，PDF 引擎嵌不进去，因此扫描阶段就不收。
-func TestFontFileExtensions(t *testing.T) {
-	for _, name := range []string{"a.ttf", "a.TTF", "a.ttc", "a.TTC"} {
-		if !isFontFile(name) {
-			t.Errorf("%s 应当被接受", name)
+// 国标与大五码的全部字符都要画得出来，常规体与粗体各查一遍。
+func TestEmbeddedFontsCoverChineseCharsets(t *testing.T) {
+	lib := &fontLibrary{cfg: FontConfig{DisableSystemScan: true}}
+	check := func(name string, decode func([]byte) (string, error), hiFrom, hiTo, loFrom, loTo int) {
+		total := 0
+		var missing []rune
+		for hi := hiFrom; hi <= hiTo; hi++ {
+			for lo := loFrom; lo <= loTo; lo++ {
+				text, err := decode([]byte{byte(hi), byte(lo)})
+				runes := []rune(text)
+				if err != nil || len(runes) != 1 || runes[0] < 0x4E00 || runes[0] > 0x9FFF {
+					continue
+				}
+				total++
+				for _, bold := range []bool{false, true} {
+					if face, err := lib.faceFor(runes[0], bold); err != nil {
+						t.Fatal(err)
+					} else if face == nil {
+						missing = append(missing, runes[0])
+					}
+				}
+			}
+		}
+		if total < 6000 || len(missing) > 0 {
+			t.Errorf("%s：共 %d 字，缺 %d 字 %q", name, total, len(missing), string(missing))
 		}
 	}
-	for _, name := range []string{"a.otf", "a.woff2", "a.pfb", "a.txt", "a"} {
-		if isFontFile(name) {
-			t.Errorf("%s 不该被接受", name)
+	gbk, big5 := simplifiedchinese.GBK, traditionalchinese.Big5
+	check("GBK", func(b []byte) (string, error) { return gbk.NewDecoder().String(string(b)) }, 0x81, 0xFE, 0x40, 0xFE)
+	check("Big5", func(b []byte) (string, error) { return big5.NewDecoder().String(string(b)) }, 0xA1, 0xF9, 0x40, 0xFE)
+}
+
+// 渲染器全局共用一份字体，凭证却会并发生成。
+func TestConcurrentRendersAreIndependent(t *testing.T) {
+	r := newTestRenderer(t, FontConfig{DisableSystemScan: true})
+	var wg sync.WaitGroup
+	for _, info := range r.Locales() {
+		for range 4 {
+			wg.Go(func() {
+				res, err := r.Render(sampleDocument(), Options{LocalePrefs: []string{info.Tag}})
+				if err != nil {
+					t.Errorf("%s：%v", info.Tag, err)
+					return
+				}
+				if title := r.Localizer(info.Tag).T(TitleKey(TypeReceipt)); !strings.Contains(allText(res.PDF), title) {
+					t.Errorf("%s：抬头 %q 不见了", info.Tag, title)
+				}
+			})
 		}
 	}
+	wg.Wait()
 }
 
-// 目录扫描里常规体必须排在粗体前面：先撞上粗体会让整份凭证用粗体当正文。
-func TestDirectoryScanPrefersRegularOverBold(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"NotoSansCJK-Bold.ttc", "NotoSansCJK-Regular.ttc", "DejaVuSans.ttf"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("stub"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	paths := scanDir(dir, 1)
-	if len(paths) != 3 {
-		t.Fatalf("扫描结果数量异常：%v", paths)
-	}
-	if filepath.Base(paths[0]) != "NotoSansCJK-Regular.ttc" {
-		t.Errorf("常规体应排在最前，实得 %v", paths)
-	}
-	if filepath.Base(paths[1]) != "NotoSansCJK-Bold.ttc" {
-		t.Errorf("粗体应排第二，实得 %v", paths)
-	}
-}
-
-// 配置的目录不存在是常态（多数部署没有 assets/fonts），不该报错也不该中断扫描。
-func TestScanDirToleratesMissingDirectory(t *testing.T) {
-	if got := scanDir(filepath.Join(t.TempDir(), "nope"), 1); len(got) != 0 {
-		t.Errorf("不存在的目录应返回空，实得 %v", got)
-	}
-	if got := scanDir("", 1); len(got) != 0 {
-		t.Errorf("空目录名应返回空，实得 %v", got)
-	}
-}
-
-// 显式配置的字体优先于系统扫描 —— 它是「系统里字体名字很怪」时唯一的出路。
-func TestExplicitFontPathTakesPrecedence(t *testing.T) {
-	paths := cjkCandidatePaths(FontConfig{
-		RegularPath:       "/opt/fonts/custom-regular.ttf",
-		BoldPath:          "/opt/fonts/custom-bold.ttf",
-		DisableSystemScan: true,
+// 显式配置排在最前；目录不存在是常态，不该报错。
+func TestExtraFontPathOrder(t *testing.T) {
+	paths := extraFontPaths(FontConfig{
+		RegularPath: "/opt/fonts/a.ttf", BoldPath: "/opt/fonts/b.ttf",
+		Dirs: []string{filepath.Join(t.TempDir(), "nope"), ""}, DisableSystemScan: true,
 	})
-	if len(paths) < 2 || paths[0] != "/opt/fonts/custom-regular.ttf" || paths[1] != "/opt/fonts/custom-bold.ttf" {
+	if len(paths) < 2 || paths[0] != "/opt/fonts/a.ttf" || paths[1] != "/opt/fonts/b.ttf" {
 		t.Fatalf("显式配置未排在最前：%v", paths)
+	}
+}
+
+// 配错的补充字体在启动时就要说出来，而不是等某个生僻字出现才发现。
+func TestCheckFontsReportsUnusableConfig(t *testing.T) {
+	bad := filepath.Join(t.TempDir(), "font.otf")
+	if err := os.WriteFile(bad, append([]byte("OTTO"), make([]byte, 64)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := newTestRenderer(t, FontConfig{}).CheckFonts(); len(got) != 0 {
+		t.Errorf("没有配置时不该有问题：%v", got)
+	}
+	got := newTestRenderer(t, FontConfig{RegularPath: bad}).CheckFonts()
+	if len(got) != 1 || !errors.Is(got[0], fontkit.ErrCFFOutlines) {
+		t.Errorf("得到 %v，期望 ErrCFFOutlines", got)
 	}
 }

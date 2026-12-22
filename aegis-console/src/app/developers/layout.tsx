@@ -3,7 +3,7 @@ import { PortalShell } from "@/components/developers/portal-shell";
 
 export const metadata: Metadata = {
   title: "Aegis 开发者",
-  description: "Aegis 开放接口的快速接入指南与完整接口文档"
+  description: "把应用接入 Aegis 的完整步骤、多语言示例和接口文档"
 };
 
 /**

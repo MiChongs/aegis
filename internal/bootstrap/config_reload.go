@@ -113,7 +113,7 @@ func immutableConfigSections(previous, current config.Config) []string {
 	if !reflect.DeepEqual(previous.Redis, current.Redis) {
 		changed = append(changed, "redis")
 	}
-	if !reflect.DeepEqual(previous.NATS, current.NATS) || !reflect.DeepEqual(previous.Temporal, current.Temporal) {
+	if !reflect.DeepEqual(previous.NATS, current.NATS) {
 		changed = append(changed, "runtime_backends")
 	}
 	if !reflect.DeepEqual(previous.ReplayProtection, current.ReplayProtection) {

@@ -313,8 +313,7 @@ var resourceLabelMap = map[string]string{
 	"storage_resource": "存储资源",
 	"storage-resources": "存储资源",
 
-	// ── 工作流 ──
-	"workflows": "工作流", "workflow": "工作流",
+	// ── 审批与任务 ──
 	"approval":  "审批", "approvals": "审批",
 	"tasks":     "任务", "task": "任务",
 	"jobs":      "作业", "job": "作业",
@@ -439,7 +438,6 @@ var categoryMap = map[string]string{
 	"storage-resource": "storage", "storage-resources": "storage",
 	"storage-config": "storage",
 
-	"workflows": "workflow", "workflow": "workflow",
 	"approval": "workflow", "approvals": "workflow",
 
 	"versions": "release", "version": "release", "releases": "release",
@@ -914,7 +912,7 @@ func InferAuditSeverity(category, method, route string, statusCode int, isSuperA
 		}
 
 	case "workflow":
-		// 工作流触发 / 审批：medium；定义变更 high
+		// 审批：medium；删除 high
 		switch upper {
 		case http.MethodDelete:
 			return systemdomain.AuditSeverityHigh

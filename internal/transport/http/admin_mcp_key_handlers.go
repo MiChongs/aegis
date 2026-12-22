@@ -335,7 +335,7 @@ func nullableTime(value time.Time) any {
 // mcpEndpointGuardedPrefixes / mcpEndpointExemptPrefixes 与 TestEveryAdminRouteHasAuthzRule 同一套口径：
 // 前者是走权限规则表的管理端命名空间，后者是「管理员自己」那组（不接受 MCP 密钥）。
 var (
-	mcpEndpointGuardedPrefixes = []string{"/api/admin/", "/api/app/password-policy", "/api/app/points", "/api/app/workflow"}
+	mcpEndpointGuardedPrefixes = []string{"/api/admin/", "/api/app/password-policy", "/api/app/points"}
 	mcpEndpointExemptPrefixes  = []string{"/api/admin/auth/", "/api/admin/captcha/", "/api/admin/profile", "/api/admin/avatar", "/api/admin/notifications", "/api/admin/mcp/"}
 )
 

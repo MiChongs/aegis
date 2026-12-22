@@ -42,7 +42,6 @@ import {
   UserCog,
   Users,
   Wallet,
-  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import type { BrandLogoSlug } from "@/components/brand/sponsors/brand-logos.generated";
@@ -201,84 +200,83 @@ export const capabilityGroups: HomeCapabilityGroup[] = [
     key: "identity",
     label: "认证与账号",
     icon: Fingerprint,
-    summary: "覆盖账号生命周期内的全部环节，从首次注册到多设备登录。",
+    summary: "注册、登录、验证身份，以及管理登录设备。",
     items: [
-      { icon: LogIn, title: "三类登录入口", description: "密码、短信验证码与 OAuth2，登录与注册的可选集合独立配置" },
-      { icon: KeyRound, title: "多因子与无密码", description: "TOTP、一次性恢复码与 Passkey（WebAuthn 生物认证）" },
-      { icon: MonitorSmartphone, title: "会话与设备", description: "在线会话列表、强制下线、登录基线与异地提醒" },
-      { icon: CircleUserRound, title: "头像服务", description: "地址永久有效，支持 EXIF 纠正、多尺寸与 blurhash 占位" },
-      { icon: Gauge, title: "密码强度", description: "基于 zxcvbn 猜测次数估算，替代字符类组合规则" },
-      { icon: ScanFace, title: "动态验证码", description: "支持动画 GIF、算术与音频三类，外观按应用配置" },
+      { icon: LogIn, title: "四种登录方式", description: "密码、短信、第三方和卡密，登录与注册分别设置" },
+      { icon: KeyRound, title: "两步验证与 Passkey", description: "动态码、恢复码和 Passkey" },
+      { icon: MonitorSmartphone, title: "会话与设备", description: "查看在线设备、强制下线、限制登录设备数、异地登录提醒" },
+      { icon: CircleUserRound, title: "头像服务", description: "地址不会失效，自动纠正方向并生成多种尺寸" },
+      { icon: Gauge, title: "密码强度", description: "按被猜中的难易程度评分，不强制混用大小写和符号" },
+      { icon: ScanFace, title: "图形验证码", description: "动画、算术、音频等形式，外观按应用设置" },
     ],
   },
   {
     key: "organization",
     label: "组织与权限",
     icon: Building2,
-    summary: "面向企业客户的组织结构、成员归属与授权管理。",
+    summary: "管理企业客户的部门、成员和权限。",
     items: [
-      { icon: Network, title: "组织与部门树", description: "部门支持拖拽调整层级，实体对外统一使用 UUID 标识" },
-      { icon: Users, title: "岗位与成员", description: "成员邀请与转让，权限按部门范围限定" },
-      { icon: UserCog, title: "组织角色", description: "支持继承内置角色，也可仅覆盖其中单项" },
-      { icon: ListChecks, title: "审批链", description: "审批场景与节点由服务端目录下发" },
-      { icon: LayoutTemplate, title: "权限模板与协作组", description: "配置一次，批量套用至成员" },
-      { icon: ScrollText, title: "操作日志", description: "组织内变更全量留痕，支持导出 Excel" },
+      { icon: Network, title: "组织与部门树", description: "拖拽调整部门层级，查看架构图" },
+      { icon: Users, title: "岗位与成员", description: "邀请和转移成员，按部门限定权限范围" },
+      { icon: UserCog, title: "组织角色", description: "可以继承内置角色，也可以只改其中一项" },
+      { icon: ListChecks, title: "审批链", description: "为不同事项设置审批人和审批顺序" },
+      { icon: LayoutTemplate, title: "权限模板与协作组", description: "设置一次，批量应用到成员" },
+      { icon: ScrollText, title: "操作日志", description: "记录组织内的变更，可以导出 Excel" },
     ],
   },
   {
     key: "commerce",
     label: "资产与交易",
     icon: Coins,
-    summary: "用户持有的积分、余额与权益，以及全部变更记录。",
+    summary: "管理用户的积分、余额和会员，每次变动都有记录。",
     items: [
-      { icon: Trophy, title: "积分与等级", description: "自动签到、经验曲线与排行榜" },
-      { icon: Wallet, title: "钱包与流水", description: "余额、消费与管理员调账，每笔流水记录方向与事由" },
-      { icon: CreditCard, title: "支付渠道", description: "16 个内置渠道，含内部钱包、聚合支付与加密货币" },
-      { icon: ReceiptText, title: "订单与退款", description: "退款作为反向资金流单独记录，并参与实收净额计算" },
-      { icon: BadgeCheck, title: "会员与功能标识", description: "套餐关联功能标识，服务端可按标识粒度校验权益" },
-      { icon: FileText, title: "凭证 PDF", description: "支持 10 种语言排版，可下载或直接寄送至用户邮箱" },
+      { icon: Trophy, title: "积分与等级", description: "签到、经验、等级和排行榜" },
+      { icon: Wallet, title: "钱包与流水", description: "充值、消费和人工调账，每笔都写明原因" },
+      { icon: CreditCard, title: "支付渠道", description: "支付宝、微信支付、Stripe、PayPal 等 17 个渠道" },
+      { icon: ReceiptText, title: "订单与退款", description: "退款单独记录，实收金额会扣除退款" },
+      { icon: BadgeCheck, title: "会员与功能标识", description: "套餐包含哪些功能由你设置，服务端可以按功能校验" },
+      { icon: FileText, title: "凭证 PDF", description: "支持 10 种语言，可以下载或发到用户邮箱" },
     ],
   },
   {
     key: "operations",
     label: "运营与内容",
     icon: Megaphone,
-    summary: "无需发版即可调整的运营配置与内容投放。",
+    summary: "在控制台修改内容和活动，客户端不用发版。",
     items: [
-      { icon: Images, title: "Banner", description: "按展示位分组并支持拖拽排序，直接呈现当前投放状态" },
-      { icon: Megaphone, title: "公告", description: "应用公告支持富文本并在写入时净化，平台公告直达控制台" },
-      { icon: Rocket, title: "版本发布", description: "多渠道灰度与强制更新检查" },
-      { icon: LifeBuoy, title: "工单中心", description: "分类、处理组、SLA 与快捷回复，可见范围由服务端推导" },
-      { icon: Send, title: "通知出口", description: "渠道、事件订阅、模板与投递记录，渠道字段由服务端元数据驱动" },
-      { icon: Bell, title: "实时推送", description: "站内信与 WebSocket 推送，未读角标由服务端事件驱动" },
+      { icon: Images, title: "Banner", description: "按展示位分组，拖拽排序，定时上下线" },
+      { icon: Megaphone, title: "公告", description: "应用公告发给用户，平台公告发给管理员" },
+      { icon: Rocket, title: "版本发布", description: "多渠道、灰度发布和强制更新" },
+      { icon: LifeBuoy, title: "工单中心", description: "分类、处理组、处理时限和快捷回复" },
+      { icon: Send, title: "通知出口", description: "选择哪些事件通知到哪些渠道，查看发送记录" },
+      { icon: Bell, title: "实时推送", description: "站内信和未读数通过 WebSocket 实时更新" },
     ],
   },
   {
     key: "security",
     label: "安全与治理",
     icon: Siren,
-    summary: "覆盖事前拦截、事中记录与事后处置的完整链路。",
+    summary: "拦截恶意请求，记录操作，处理违规账号和应用。",
     items: [
-      { icon: ShieldCheck, title: "WAF", description: "Coraza v3 与 OWASP CRS v4 规则集，拦截日志逐条可查" },
-      { icon: Globe, title: "真实客户端 IP", description: "基于受信代理网段与转发链判定，限流、封禁与审计均以此为准" },
-      { icon: Ban, title: "封禁与申诉", description: "支持 IP、地域与账号三类封禁，记录起止时间与操作人，可撤销" },
-      { icon: MapPin, title: "地理风控", description: "地理围栏、热力图与轨迹回放，内网地址统一归并处理" },
-      { icon: FileSearch, title: "审计", description: "登录、会话与管理动作全量留痕" },
-      { icon: Gavel, title: "平台治理", description: "六档治理状态与七项限制，每项均有明确执行点" },
+      { icon: ShieldCheck, title: "WAF", description: "使用 Coraza 和 OWASP CRS 规则，每次拦截都能查到" },
+      { icon: Globe, title: "真实客户端 IP", description: "经过代理和 CDN 也能识别用户的真实地址" },
+      { icon: Ban, title: "封禁与申诉", description: "按 IP、地区或账号封禁，可以撤销，用户可以申诉" },
+      { icon: MapPin, title: "地理风控", description: "按区域设置访问规则，查看登录位置和轨迹" },
+      { icon: FileSearch, title: "审计", description: "记录登录、会话和管理操作" },
+      { icon: Gavel, title: "平台治理", description: "限制、冻结或封禁违规应用，管理员可以申诉" },
     ],
   },
   {
     key: "developer",
     label: "开发者",
     icon: Terminal,
-    summary: "接入、调试与排障所需的工具、客户端与文档。",
+    summary: "接入和调试要用的文档、SDK 和工具。",
     items: [
-      { icon: FileJson, title: "OpenAPI", description: "由运行中的路由树实时生成，可在开发者门户中直接调试" },
-      { icon: Package, title: "官方客户端", description: "Kotlin/JVM 实现，Android 与服务端共用同一产物" },
-      { icon: Braces, title: "远程函数", description: "服务端 JavaScript 沙箱、版本管理与调用密钥" },
-      { icon: Workflow, title: "工作流", description: "可视化编排，基于 Temporal 引擎" },
-      { icon: Route, title: "出海代理网关", description: "按域名后缀路由，支持六种协议端点，出网调用共用同一张路由表" },
-      { icon: ListTree, title: "路由清单", description: "支持导出为表格、树形、Markdown、CSV 与 JSON，无需连接数据库" },
+      { icon: FileJson, title: "OpenAPI", description: "接口文档随服务更新，可以在页面里直接调试" },
+      { icon: Package, title: "官方客户端", description: "支持 Kotlin 和 Java，Android 与服务端用同一个包" },
+      { icon: Braces, title: "远程函数", description: "用 JavaScript 编写自己的接口，支持试跑和回滚" },
+      { icon: Route, title: "出海代理网关", description: "按域名决定直连还是走代理" },
+      { icon: ListTree, title: "路由清单", description: "用命令行导出全部接口，支持 Markdown、CSV 和 JSON" },
     ],
   },
 ];
@@ -294,28 +292,28 @@ export type HomeArchLayer = {
 export const archLayers: HomeArchLayer[] = [
   {
     name: "接入网关",
-    role: "接入方对接的唯一命名空间，安全等级在此层完成解包",
-    stack: "/api/v1/apps/{appKey}/* · WAF · 限流 · 重放防护",
+    role: "用户端接口的统一入口，在这里验证签名、解密请求",
+    stack: "/api/v1/apps/{appKey}/*、WAF、限流、防重放",
   },
   {
     name: "传输层",
-    role: "路由、参数绑定与响应封装，OpenAPI 规范由此层生成",
-    stack: "Gin · DTO · pkg/response",
+    role: "匹配路径、读取参数、统一返回格式，接口文档由这一层生成",
+    stack: "Gin、OpenAPI",
   },
   {
     name: "业务层",
-    role: "业务判定的统一归属层，权限与作用域校验均下沉至此",
-    stack: "认证 · 授权 · 组织 · 资产 · 风控 · 内容 · 远程函数",
+    role: "处理业务规则，检查权限和应用范围",
+    stack: "认证、授权、组织、资产、风控、内容、远程函数",
   },
   {
     name: "数据层",
-    role: "数据读写与缓存，新增查询由 sqlc 依据迁移文件生成类型安全代码",
-    stack: "PostgreSQL + PostGIS · Redis · pgx/v5 · sqlc",
+    role: "读写数据库和缓存",
+    stack: "PostgreSQL、Redis",
   },
   {
     name: "基础设施",
-    role: "跨进程事件、长流程编排与可观测性",
-    stack: "NATS JetStream · Temporal · GeoIP2 · OpenTelemetry",
+    role: "传递事件、执行长流程、收集日志和链路数据",
+    stack: "NATS JetStream、OpenTelemetry",
   },
 ];
 
@@ -399,34 +397,39 @@ export type HomeFaq = {
 
 export const faqs: HomeFaq[] = [
   {
-    question: "每接入一个应用是否需要单独部署？",
+    question: "每接入一个应用，都要单独部署吗？",
     answer:
-      "不需要。单套部署可承载任意数量的应用，每个应用拥有独立的用户库、认证策略与配置空间。隔离边界由请求路径中的 appKey 确定，与部署边界无关，因此新增应用是一次控制台操作，而非运维动作。",
+      "不用。一套部署可以接入多个应用，在控制台新建即可。每个应用有自己的用户、登录设置和 App Key，互不影响。",
   },
   {
-    question: "如何选择接入的安全等级？",
+    question: "手机应用要不要用签名档？",
     answer:
-      "建议先使用 standard 完成功能联调，该档仅要求 HTTPS 与 JSON。当服务端需要验证请求来自持有 appSecret 的调用方时，升级至 signed。当请求体不允许以明文出现在传输链路中时，升级至 sealed。三档共用同一批路径与同一份 JSON 结构，升级仅需替换传输层适配器，业务代码无需改动。",
+      "不建议。签名需要 App Secret，而安装包里的内容可以被取出来。手机应用用标准档，由 HTTPS 保护传输。确实需要签名时，让请求先经过你自己的服务端。",
   },
   {
-    question: "已上线的旧系统能否迁移接入？",
+    question: "以后换安全等级，要改多少代码？",
     answer:
-      "支持。既可连接旧 MySQL 实例执行单条或批量同步，也可直接导入 mysqldump 文件，无需额外部署 MySQL 实例。旧版明文认证命名空间由各应用独立开关控制，历史客户端可继续运行，新客户端使用新协议，无需一次性切换。",
+      "只改发请求的那一层。三档的路径、参数和返回内容都一样，登录页和业务代码不用动。换档前要先发布支持新等级的客户端，再请管理员修改设置。",
   },
   {
-    question: "部署需要准备哪些中间件？",
+    question: "测试时没有收到短信，怎么办？",
     answer:
-      "必需组件为 PostgreSQL（含 PostGIS 扩展）、Redis 与 NATS。Temporal 仅在使用工作流能力时需要。对象存储、邮件服务商与支付渠道均按需在控制台配置，未配置则不启用。",
+      "先看接口有没有报错。应用没有配置短信服务商时，发送接口会直接返回错误，请管理员在「验证码」页配置。返回 40023 时，要先完成图形验证码。",
   },
   {
-    question: "配置项应归属应用级还是平台级？",
+    question: "旧系统的用户能迁过来吗？",
     answer:
-      "配置仅有两档作用域，且各有唯一归属：随应用不同而变化的归应用级，对所有应用一致的归平台级。同一配置项不会同时提供两个入口，以确保生效来源明确。",
+      "可以。支持连接旧的 MySQL 同步用户，也支持直接导入 mysqldump 文件。旧版登录接口按应用单独开关，旧客户端可以继续使用，等都升级后再关闭。",
   },
   {
-    question: "是否必须部署本管理控制台？",
+    question: "自己部署需要准备什么？",
     answer:
-      "非必须。控制台是该套 API 的客户端之一，全部管理能力均有对应接口，OpenAPI 规范由服务端实时生成。可仅部署后端服务，并将管理界面集成至现有运营系统。",
+      "必须有 PostgreSQL（带 PostGIS 扩展）、Redis 和 NATS。对象存储、邮件和支付渠道按需在控制台配置。",
+  },
+  {
+    question: "可以不用自带的控制台吗？",
+    answer:
+      "可以。控制台的功能都有对应的管理接口，你可以只部署后端，把管理功能接进自己的后台。接口说明见接口文档。",
   },
 ];
 
@@ -640,7 +643,7 @@ export const footerColumns: FooterColumn[] = [
   {
     title: "开发者",
     links: [
-      { label: "快速接入", href: "/developers" },
+      { label: "接入指南", href: "/developers" },
       { label: "接口文档", href: "/developers/api" },
     ],
   },

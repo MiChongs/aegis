@@ -149,6 +149,8 @@ const (
 	LegacySystemStorageRead    = "system:storage:read"
 	LegacySystemStorageWrite   = "system:storage:write"
 	LegacySystemStorageDelete  = "system:storage:delete"
+
+	LegacyOrgWrite = "org:write"
 )
 
 // LegacyPermissions 旧权限点的中文名，用于在角色编辑器里展示历史策略。
@@ -170,6 +172,8 @@ var legacyPermissionNames = map[string]string{
 	LegacySystemStorageRead:    "平台文件与规则查看（旧版合并权限）",
 	LegacySystemStorageWrite:   "平台文件与规则编辑（旧版合并权限）",
 	LegacySystemStorageDelete:  "平台文件与规则删除（旧版合并权限）",
+
+	LegacyOrgWrite: "修改与删除组织（旧版合并权限）",
 }
 
 // legacyParents 旧权限点自己的上一级：先从大桶里拆出来、后来又再细分的那几个。
@@ -432,19 +436,6 @@ func permissionTree() []PermissionNode {
 				)),
 				act(PermSystemUserSettingWrite, "编辑", PermSystemUserSettingWrite, routes(under(mAny, pAdmin+"/user-settings"))),
 			),
-			menu("service.workflow", "工作流", "workflow", ScopeAppOnly,
-				act(PermWorkflowRead, "查看", PermWorkflowRead, routes(
-					rt(mAny, "/api/app/workflow/list"), rt(mAny, "/api/app/workflow/detail"),
-					rt(mAny, "/api/app/workflow/info"), rt(mAny, "/api/app/workflow/instances"),
-					rt(mAny, "/api/app/workflow/instances/list"), rt(mAny, "/api/app/workflow/instances/info"),
-					rt(mAny, "/api/app/workflow/instance/detail"), rt(mAny, "/api/app/workflow/tasks/todo"),
-					rt(mAny, "/api/app/workflow/task/detail"), rt(mAny, "/api/app/workflow/task/history"),
-					rt(mAny, "/api/app/workflow/templates"), rt(mAny, "/api/app/workflow/templates/list"),
-					rt(mAny, "/api/app/workflow/validate"), rt(mAny, "/api/app/workflow/statistics"),
-					rt(mAny, "/api/app/workflow/logs"),
-				)),
-				act(PermWorkflowWrite, "编辑", PermWorkflowWrite, routes(under(mAny, "/api/app/workflow"))),
-			),
 			menu("service.site", "站点", "globe", ScopeAppOnly,
 				act(PermSiteRead, "查看", PermSiteRead, routes(
 					rt(mAny, "/api/admin/app/site/list"), rt(mAny, "/api/admin/app/site/detail"),
@@ -665,12 +656,13 @@ func permissionTree() []PermissionNode {
 			menu("version.release", "发布中心", "rocket", ScopeAppOnly,
 				act("version:release:read", "查看", LegacyVersionRead, routes(
 					under(mRead, pApp+"/releases"),
-					rt(mPost, pApp+"/releases/simulate"), rt(mPost, pApp+"/releases/notes/preview"),
+					rt(mPost, pApp+"/releases/simulate"), rt(mPost, pApp+"/releases/audience-estimate"), rt(mPost, pApp+"/releases/notes/preview"),
 				)),
 				act("version:release:publish", "发布与回滚", LegacyVersionWrite, routes(
 					rt(mPost, pApp+"/releases/:rid/publish"), rt(mPost, pApp+"/releases/:rid/pause"),
 					rt(mPost, pApp+"/releases/:rid/resume"), rt(mPost, pApp+"/releases/:rid/revoke"),
-					rt(mPut, pApp+"/releases/:rid/rollout"),
+					rt(mPut, pApp+"/releases/:rid/rollout"), rt(mPut, pApp+"/releases/:rid/rollout-plan"),
+					rt(mPost, pApp+"/releases/:rid/advance"), rt(mPost, pApp+"/releases/bulk"),
 					// 导入的历史版本直接是已发布状态，与发布同一档权限。
 					rt(mPost, pApp+"/releases/import"),
 				), danger()),
@@ -930,28 +922,7 @@ func permissionTree() []PermissionNode {
 			),
 		),
 
-		dir("org", "组织架构", "building-2", ScopePlatform,
-			menu("org.structure", "组织与部门", "building-2", ScopePlatform,
-				act(PermOrgCreate, "创建组织", PermOrgCreate, routes(under(mPost, pSystem+"/organizations"))),
-				act(PermOrgWrite, "修改与删除组织", PermOrgWrite, routes(under(mAny, pSystem+"/organizations")), danger()),
-				act(PermOrgDeptRead, "查看部门", PermOrgDeptRead, nil),
-				act(PermOrgDeptWrite, "管理部门", PermOrgDeptWrite, nil),
-			),
-			menu("org.member", "成员", "users-2", ScopePlatform,
-				act(PermOrgMemberRead, "查看成员", PermOrgMemberRead, nil),
-				act(PermOrgMemberWrite, "管理成员", PermOrgMemberWrite, nil),
-				act(PermOrgMemberInvite, "邀请成员", PermOrgMemberInvite, nil),
-			),
-			menu("org.flow", "审批与邀请", "check-circle", ScopePlatform,
-				act("system:org_flow:read", "查看", sys, routes(
-					under(mRead, pSystem+"/org-approvals"), under(mRead, pSystem+"/org-invitations"),
-					rt(mRead, pSystem+"/org-metadata"),
-				)),
-				act("system:org_flow:handle", "处理", sys, routes(
-					under(mPost, pSystem+"/org-approvals"), under(mPost, pSystem+"/org-invitations"),
-				)),
-			),
-		),
+		orgPermissionTree(),
 
 		dir("identity", "用户主档", "contact", ScopePlatform,
 			menu("identity.master", "用户主档", "contact", ScopePlatform,
@@ -1073,15 +1044,16 @@ var openRoutes = []RouteRule{
 	{Methods: readMethods, Pattern: pAdmin + "/tickets/quick-replies/*"},
 	{Pattern: pAdmin + "/tickets/*", Note: "列表/详情/回复/指派等：进模块即可，细粒度在 TicketService"},
 	{Pattern: pAdmin + "/notify/catalog", Note: "静态目录"},
-	{Methods: readMethods, Pattern: pSystem + "/organizations/*", Note: "组织可见范围由 OrgAccessControl 推导"},
+	{Pattern: pSystem + "/organizations/*", Note: "平台权限与组织内角色都能放行，由 OrgAccessControl 逐项判定"},
+	{Pattern: pSystem + "/org-invitations/*", Note: "只涉及自己收到或发出的邀请"},
+	{Pattern: pSystem + "/org-approvals/*", Note: "只涉及自己发起或待自己处理的审批"},
+	{Methods: readMethods, Pattern: pSystem + "/org-metadata", Note: "静态目录"},
 	{Pattern: pSystem + "/email/providers", Note: "邮件服务商静态目录"},
 	{Pattern: pSystem + "/email/scenes", Note: "邮件场景静态目录"},
 	{Pattern: pSystem + "/ai/providers", Note: "AI 供应商静态目录"},
 	{Methods: readMethods, Pattern: pSystem + "/authz/catalog", Note: "权限树是编译进二进制的静态目录"},
 	{Pattern: pAdmin + "/oauth-providers/templates", Note: "第三方登录渠道模板"},
 	{Pattern: pAdmin + "/app/payment-config/methods", Note: "支付渠道静态目录"},
-	{Pattern: "/api/app/workflow/node-types", Note: "工作流节点类型目录"},
-	{Pattern: "/api/app/workflow/engine/status", Note: "Temporal 连通性"},
 	{Pattern: pAdmin + "/app/email-config/providers", Note: "邮件服务商静态目录"},
 	{Pattern: pAdmin + "/app/email-config/scenes", Note: "邮件场景静态目录"},
 	{Pattern: pAdmin + "/app/storage-config/providers", Note: "存储提供商静态目录"},
@@ -1094,7 +1066,6 @@ var appScopedPrefixes = []string{
 	"/api/admin/app/",
 	"/api/app/password-policy/",
 	"/api/app/points/",
-	"/api/app/workflow/",
 }
 
 // globalScopeExceptions 落在应用前缀下却按平台作用域判定的接口。

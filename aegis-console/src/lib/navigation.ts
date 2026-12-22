@@ -25,8 +25,7 @@ import {
   Users2,
   UsersRound,
   Wallet,
-  Waves,
-  Workflow
+  Waves
 } from "lucide-react";
 import { appSections } from "@/lib/app-sections";
 import { storageReadCodes } from "@/lib/storage-permissions";
@@ -167,7 +166,17 @@ export const navigationGroups: NavigationGroup[] = [
         title: "发布",
         href: "/releases",
         icon: PackageCheck,
-        summary: "版本与渠道"
+        summary: "版本、灰度与定向",
+        // 键与 components/releases/release-state.ts 的 RELEASE_TABS 一致
+        children: [
+          { title: "版本", tab: "versions" },
+          { title: "渠道", tab: "channels" },
+          { title: "人群", tab: "audiences" },
+          { title: "客户端分布", tab: "clients" },
+          { title: "模拟检测", tab: "simulate" },
+          { title: "操作历史", tab: "history" },
+          { title: "工具目录", tab: "tools" }
+        ]
       },
       {
         title: "版本管控",
@@ -269,18 +278,10 @@ export const navigationGroups: NavigationGroup[] = [
         icon: Building2,
         summary: "组织与成员",
         children: [
-          { title: "概览", tab: "overview" },
-          { title: "组织结构", tab: "structure" },
-          { title: "成员", tab: "members" },
-          { title: "架构图", tab: "chart" },
-          { title: "岗位", tab: "positions" },
-          { title: "角色权限", tab: "roles" },
-          { title: "审批", tab: "approvals" },
-          { title: "邀请", tab: "invitations" },
-          { title: "资源", tab: "resources" },
-          { title: "导入导出", tab: "data" },
-          { title: "操作日志", tab: "activity" },
-          { title: "设置", tab: "settings" }
+          // 组织详情按组织分路由，不在这里登记；后两项由目录页转到 /organization/inbox
+          { title: "全部组织", tab: "list" },
+          { title: "我的邀请", tab: "invitations" },
+          { title: "我的审批", tab: "approvals" }
         ]
       },
       {
@@ -464,12 +465,6 @@ export const navigationGroups: NavigationGroup[] = [
         permission: storageReadCodes("app"),
         children: storageTabs("app").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission })),
         childrenOnSubRoute: true
-      },
-      {
-        title: "工作流",
-        href: "/workflows",
-        icon: Workflow,
-        summary: "任务编排"
       },
       {
         title: "插件",

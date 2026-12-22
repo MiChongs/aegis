@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,7 +43,6 @@ func (s *PaymentService) initReceiptRenderer() {
 			Dirs:              s.receiptCfg.FontDirs,
 			DisableSystemScan: s.receiptCfg.DisableSystemFontScan,
 		},
-		Producer: "Aegis",
 	})
 	if err != nil {
 		s.log.Error("payment receipt renderer unavailable", zap.Error(err))
@@ -50,19 +50,15 @@ func (s *PaymentService) initReceiptRenderer() {
 	}
 	s.receipts = renderer
 
-	// 字体能力在启动时就说清楚。等到用户点「下载收据」才发现出不来中文，
-	// 排查会从支付一路查到前端，而根因只是镜像里没装字体。
 	s.log.Info("payment receipt renderer ready",
 		zap.String("fonts", renderer.FontStatus()),
-		zap.Bool("cjk", renderer.SupportsCJK()),
 		zap.String("defaultLocale", s.receiptCfg.DefaultLocale))
-	for _, note := range renderer.FontNotes() {
-		s.log.Warn("payment receipt font", zap.String("note", note))
+	for _, problem := range renderer.CheckFonts() {
+		s.log.Warn("payment receipt extra font unusable", zap.Error(problem))
 	}
 }
 
-// ReceiptCapability 凭证能力自述：支持哪些语言、能不能出中日韩、字体从哪来。
-// 控制台据此提示管理员「这台机器出不了中文凭证」，而不是等用户下载到一份英文的。
+// ReceiptCapability 凭证能力自述，供管理端核对。字体随二进制内嵌，全部语言恒可用。
 func (s *PaymentService) ReceiptCapability() paymentdomain.ReceiptCapability {
 	if s.receipts == nil {
 		return paymentdomain.ReceiptCapability{
@@ -70,11 +66,9 @@ func (s *PaymentService) ReceiptCapability() paymentdomain.ReceiptCapability {
 			FontStatus:    "凭证渲染器不可用",
 		}
 	}
-	supportsCJK := s.receipts.SupportsCJK()
 	infos := s.receipts.Locales()
 	locales := make([]paymentdomain.ReceiptLocale, 0, len(infos))
 	for _, info := range infos {
-		needsFont := info.Script == "han" || info.Script == "kana" || info.Script == "hangul"
 		locales = append(locales, paymentdomain.ReceiptLocale{
 			Tag:        info.Tag,
 			Name:       info.Name,
@@ -82,17 +76,22 @@ func (s *PaymentService) ReceiptCapability() paymentdomain.ReceiptCapability {
 			Direction:  info.Direction,
 			Script:     info.Script,
 			Default:    info.Default,
-			NeedsFont:  needsFont,
-			Available:  !needsFont || supportsCJK,
+			Available:  true,
 		})
 	}
 	return paymentdomain.ReceiptCapability{
 		Locales:       locales,
 		DefaultLocale: s.receiptCfg.DefaultLocale,
-		SupportsCJK:   supportsCJK,
+		SupportsCJK:   true,
 		FontStatus:    s.receipts.FontStatus(),
-		FontNotes:     s.receipts.FontNotes(),
 	}
+}
+
+// PublicReceiptCapability 面向终端用户的能力自述：只有语言列表，不含服务端的字体诊断信息。
+func (s *PaymentService) PublicReceiptCapability() paymentdomain.ReceiptCapability {
+	capability := s.ReceiptCapability()
+	capability.FontStatus = ""
+	return capability
 }
 
 // ── 用户侧导出 ──
@@ -109,19 +108,17 @@ func (s *PaymentService) CreateUserOrderReceipt(ctx context.Context, session *au
 
 	now := time.Now().UTC()
 	export := paymentdomain.ReceiptExport{
-		BillID:          randomReceiptID(16),
-		OrderNo:         doc.OrderNo,
-		FileName:        receiptFileName(doc.Type, doc.OrderNo, result.Locale),
-		DocumentType:    string(doc.Type),
-		Locale:          result.Locale,
-		RequestedLocale: result.RequestedLocale,
-		LocaleFallback:  result.LocaleFallback,
-		DegradedGlyphs:  string(result.MissingGlyphs),
-		Currency:        doc.Currency,
-		Pages:           result.Pages,
-		Size:            len(result.PDF),
-		CreatedAt:       now,
-		ExpiresAt:       now.Add(s.resolveReceiptTTL(opts.TTL)),
+		BillID:         randomReceiptID(16),
+		OrderNo:        doc.OrderNo,
+		FileName:       receiptFileName(doc.Type, doc.OrderNo, result.Locale),
+		DocumentType:   string(doc.Type),
+		Locale:         result.Locale,
+		DegradedGlyphs: string(result.MissingGlyphs),
+		Currency:       doc.Currency,
+		Pages:          result.Pages,
+		Size:           len(result.PDF),
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(s.resolveReceiptTTL(opts.TTL)),
 	}
 	export.DownloadURL = fmt.Sprintf("/api/pay/bills/%s/download", export.BillID)
 	if err := s.persistReceipt(ctx, session.AppID, session.UserID, export, result.PDF); err != nil {
@@ -253,9 +250,9 @@ func (s *PaymentService) renderReceipt(
 	return doc, result, nil
 }
 
-// renderReceiptDocument 把一份装配好的文档交给渲染器，并统一处理降级与缺字上报。
+// renderReceiptDocument 把一份装配好的文档交给渲染器，并统一处理缺字上报。
 //
-// 订单凭证与钱包流水凭证共用这一步：语言协商、时区、字体降级判定与告警口径
+// 订单凭证与钱包流水凭证共用这一步：语言协商、时区与告警口径
 // 都与凭证主体无关，各写一份只会让两种凭证在同一个环境下表现不一致。
 // subject 只进日志（订单号或流水号），用于把告警定位回具体那一笔。
 func (s *PaymentService) renderReceiptDocument(
@@ -275,12 +272,6 @@ func (s *PaymentService) renderReceiptDocument(
 		s.log.Error("render payment receipt failed", zap.String("subject", subject), zap.Error(err))
 		return nil, apperrors.New(50373, http.StatusInternalServerError, "生成凭证失败")
 	}
-	if result.LocaleFallback {
-		s.log.Warn("payment receipt locale downgraded to default",
-			zap.String("subject", subject),
-			zap.String("requested", result.RequestedLocale),
-			zap.String("fonts", s.receipts.FontStatus()))
-	}
 	if len(result.MissingGlyphs) > 0 {
 		s.log.Warn("payment receipt has unrenderable characters",
 			zap.String("subject", subject),
@@ -291,8 +282,7 @@ func (s *PaymentService) renderReceiptDocument(
 }
 
 func errReceiptRendererUnavailable() error {
-	return apperrors.New(50372, http.StatusServiceUnavailable,
-		"凭证渲染器不可用，请检查 PAYMENT_RECEIPT_FONT_PATH 配置与服务日志")
+	return apperrors.NewPublic(50372, http.StatusServiceUnavailable, "暂时无法生成凭证，请稍后再试")
 }
 
 // buildReceiptDocument 把订单装配成一份凭证文档。
@@ -324,12 +314,9 @@ func (s *PaymentService) buildReceiptDocument(
 		Number:   receiptNumber(docType, order),
 		OrderNo:  order.OrderNo,
 		IssuedAt: time.Now().UTC(),
-		Brand:    s.platformBrand(ctx),
-		Issuer: receipt.Party{
-			Name:      pickString(app.Name, fmt.Sprintf("App #%d", order.AppID)),
-			Reference: fmt.Sprintf("APP-%d", order.AppID),
-		},
-		Customer: buildReceiptCustomer(order, user, profile),
+		Brand:    receiptBrand(s.platformBrand(ctx), app.Name),
+		Issuer:   receipt.Party{Name: strings.TrimSpace(app.Name)},
+		Customer: buildReceiptCustomer(user, profile),
 		Currency: currency,
 		Items: []receipt.LineItem{{
 			Name:        pickString(order.Subject, order.OrderNo),
@@ -341,12 +328,9 @@ func (s *PaymentService) buildReceiptDocument(
 		Total:         order.Amount,
 		RefundedTotal: refundedTotal(order, refunds),
 		Payment: receipt.PaymentInfo{
-			MethodKey:       order.PaymentMethod,
-			MethodLabel:     order.PaymentMethod,
-			ProviderType:    order.ProviderType,
+			MethodKey:       receiptMethodKey(order.PaymentMethod, order.ProviderType),
 			ProviderOrderNo: order.ProviderOrderNo,
 			PaidAt:          order.PaidAt,
-			ClientIP:        order.ClientIP,
 		},
 		Refunds:  buildReceiptRefunds(refunds),
 		Metadata: buildReceiptMetadata(order),
@@ -355,23 +339,73 @@ func (s *PaymentService) buildReceiptDocument(
 	return doc, nil
 }
 
-func buildReceiptCustomer(order *paymentdomain.Order, user *userdomain.User, profile *userdomain.Profile) receipt.Party {
+// buildReceiptCustomer 付款方。订单凭证与钱包流水凭证共用。
+//
+// 凭证会被转给财务、上传到报销系统，账号与邮箱因此一律脱敏：本人认得出是自己的，
+// 拿到文件的其他人不能据此登录或联系。用户号只用对外 ID，主键不出服务端。
+func buildReceiptCustomer(user *userdomain.User, profile *userdomain.Profile) receipt.Party {
 	var party receipt.Party
-	if profile != nil && strings.TrimSpace(profile.Nickname) != "" {
-		party.Name = strings.TrimSpace(profile.Nickname)
-	} else if user != nil && strings.TrimSpace(user.Account) != "" {
-		party.Name = strings.TrimSpace(user.Account)
-	}
 	if user != nil {
-		party.Subtitle = strings.TrimSpace(user.Account)
+		party.Subtitle = maskRecoveryAccount(user.Account)
+		if user.PublicID > 0 {
+			party.CustomerID = strconv.FormatInt(user.PublicID, 10)
+		}
 	}
 	if profile != nil {
-		party.Email = strings.TrimSpace(profile.Email)
+		party.Email = maskReceiptContact(profile.Email)
+		party.Name = maskReceiptContact(profile.Nickname)
 	}
-	if order.UserID != nil {
-		party.Reference = fmt.Sprintf("UID-%d", *order.UserID)
+	if party.Name == "" {
+		party.Name, party.Subtitle = party.Subtitle, ""
 	}
 	return party
+}
+
+// maskReceiptContact 值本身就是邮箱或手机号时脱敏，其余原样返回。
+// 昵称也要过一遍：不少用户的昵称就是注册时带过来的手机号或邮箱。
+func maskReceiptContact(value string) string {
+	value = strings.TrimSpace(value)
+	if strings.Contains(value, "@") || looksLikePhone(value) {
+		return maskRecoveryAccount(value)
+	}
+	return value
+}
+
+// receiptBrand 凭证抬头。平台没有设置自己的品牌名时用应用名 ——
+// 用户认识的是应用，底层系统叫什么不该出现在交易凭证上。
+func receiptBrand(platformName, appName string) string {
+	platformName, appName = strings.TrimSpace(platformName), strings.TrimSpace(appName)
+	if platformName == "" || platformName == defaultPlatformName {
+		return appName
+	}
+	return platformName
+}
+
+// receiptMethodKey 把渠道换算成付款人认得的支付方式。
+//
+// 聚合渠道（易支付、码支付、V免签……）是平台的接入细节，付款人当时看到的是支付宝或微信，
+// 凭证上也只写这个；换算不出来时返回空的译文键，由凭证显示为「在线支付」。
+func receiptMethodKey(method, providerType string) string {
+	switch method {
+	case paymentdomain.MethodPayjs:
+		return paymentdomain.MethodWechatNative
+	case paymentdomain.MethodEpay, paymentdomain.MethodRainbowEpay, paymentdomain.MethodXunhupay,
+		paymentdomain.MethodQRPay, paymentdomain.MethodVMQPay:
+	default:
+		return method
+	}
+	switch strings.ToLower(strings.TrimSpace(providerType)) {
+	case "alipay":
+		return paymentdomain.MethodAlipayNative
+	case "wxpay", "wechat":
+		return paymentdomain.MethodWechatNative
+	case "qqpay":
+		return "qqpay"
+	case "bank", "unionpay":
+		return "unionpay"
+	default:
+		return "online"
+	}
 }
 
 func buildReceiptRefunds(refunds []paymentdomain.Refund) []receipt.RefundInfo {
@@ -385,7 +419,6 @@ func buildReceiptRefunds(refunds []paymentdomain.Refund) []receipt.RefundInfo {
 			Number: refund.RefundNo,
 			Amount: refund.Amount,
 			Status: refund.Status,
-			Reason: refund.Reason,
 			At:     refund.RefundedAt,
 		})
 	}
@@ -415,12 +448,7 @@ func refundedTotal(order *paymentdomain.Order, refunds []paymentdomain.Refund) d
 
 // buildReceiptMetadata 附加信息区。标签恒为译文键；枚举值走 ValueKey，字面值走 Value。
 func buildReceiptMetadata(order *paymentdomain.Order) []receipt.KeyValue {
-	pairs := []receipt.KeyValue{
-		{Key: "meta.appId", Value: fmt.Sprintf("%d", order.AppID)},
-	}
-	if order.UserID != nil {
-		pairs = append(pairs, receipt.KeyValue{Key: "meta.userId", Value: fmt.Sprintf("%d", *order.UserID)})
-	}
+	var pairs []receipt.KeyValue
 	purpose := metaString(order.Metadata, paymentdomain.MetaKeyPurpose)
 	switch purpose {
 	case paymentdomain.PurposeWalletRecharge, paymentdomain.PurposeVipPurchase, paymentdomain.PurposeIntegralPurchase:
@@ -432,13 +460,13 @@ func buildReceiptMetadata(order *paymentdomain.Order) []receipt.KeyValue {
 	if metaBool(order.Metadata, paymentdomain.MetaKeyVipLifetime) {
 		pairs = append(pairs, receipt.KeyValue{Key: "meta.duration", ValueKey: "meta.durationLifetime"})
 	} else if days := metaInt64(order.Metadata, paymentdomain.MetaKeyVipDays); days > 0 {
-		pairs = append(pairs, receipt.KeyValue{Key: "meta.duration", Value: fmt.Sprintf("%d", days)})
+		pairs = append(pairs, receipt.KeyValue{Key: "meta.duration", CountKey: "meta.days", Count: days})
 	}
 	if bonus := metaInt64(order.Metadata, paymentdomain.MetaKeyVipBonus); bonus > 0 {
-		pairs = append(pairs, receipt.KeyValue{Key: "meta.bonusPoints", Value: fmt.Sprintf("%d", bonus)})
+		pairs = append(pairs, receipt.KeyValue{Key: "meta.bonusPoints", CountKey: "meta.pointsValue", Count: bonus})
 	}
 	if points := metaInt64(order.Metadata, paymentdomain.MetaKeyIntegralAmount); points > 0 {
-		pairs = append(pairs, receipt.KeyValue{Key: "meta.points", Value: fmt.Sprintf("%d", points)})
+		pairs = append(pairs, receipt.KeyValue{Key: "meta.points", CountKey: "meta.pointsValue", Count: points})
 	}
 	return pairs
 }
@@ -1035,7 +1063,7 @@ func (s *PaymentService) resolveOrderReceiptContext(ctx context.Context, session
 		return info
 	}
 	settings := s.loadUserUISettings(ctx, session.UserID)
-	// 用与出具凭证时**同一条**优先级链与同一个降级判定，
+	// 用与出具凭证时**同一条**优先级链，
 	// 否则列表上标的语言会和点下载后真正拿到的对不上。
 	info.locale = s.receipts.EffectiveLocale(s.resolveLocalePrefs(opts, settings)...)
 
@@ -1056,7 +1084,7 @@ func (s *PaymentService) resolveOrderReceiptContext(ctx context.Context, session
 func (s *PaymentService) buildOrderReceipt(ctx context.Context, order *paymentdomain.Order, info orderReceiptContext) paymentdomain.OrderReceipt {
 	_ = ctx
 	if s.receipts == nil {
-		return paymentdomain.OrderReceipt{Available: false, EmailHint: "凭证渲染器不可用"}
+		return paymentdomain.OrderReceipt{Available: false, EmailHint: "暂时无法开具凭证"}
 	}
 	docType := resolveReceiptDocType(order, "")
 	return paymentdomain.OrderReceipt{

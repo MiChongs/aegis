@@ -66,6 +66,18 @@ func (s *AdminService) customRoleAppName(appID int64) string {
 	return s.dataAppNames[appID]
 }
 
+// AccessForAdmin 按管理员 ID 现查他此刻的访问上下文，供代他执行（审批通过后）与权限排查用。
+func (s *AdminService) AccessForAdmin(ctx context.Context, adminID int64) (*admindomain.AccessContext, error) {
+	profile, err := s.pg.GetAdminAccessByID(ctx, adminID)
+	if err != nil {
+		return nil, err
+	}
+	if profile == nil || profile.Account.Status != "active" {
+		return nil, apperrors.New(40450, http.StatusNotFound, "管理员不存在或已停用")
+	}
+	return s.accessFromProfile(ctx, profile), nil
+}
+
 // accessFromProfile 由账号资料组装一次判定用的访问上下文（分配按数据权限展开）。
 func (s *AdminService) accessFromProfile(ctx context.Context, profile *admindomain.Profile) *admindomain.AccessContext {
 	if profile.Account.AppScoped() {

@@ -426,7 +426,7 @@ const REGION_CODES =
   "CN HK MO TW US JP KR SG MY TH VN ID PH IN GB DE FR IT ES NL BE CH AT SE NO DK FI IE PT PL CZ HU RO GR TR RU UA CA MX BR AR CL CO PE AU NZ AE SA QA KW IL EG ZA NG KE MA BD PK LK NP MM KH LA MN KZ UZ IR IQ JO LB OM BH IS LU MT CY EE LV LT SK SI HR RS BG BY GE AM AZ VE EC UY PY BO CR PA DO PR JM CU GT HN SV NI TT DZ TN LY GH ET TZ UG ZW ZM AO MZ CM CI SN MG MU FJ PG BN MV AF".split(" ");
 const PINNED_REGIONS = ["CN", "HK", "MO", "TW", "US", "JP", "KR", "SG"];
 
-function displayName(type: "region" | "language", code: string) {
+export function displayName(type: "region" | "language", code: string) {
   try {
     return new Intl.DisplayNames(["zh-CN"], { type }).of(code) ?? code;
   } catch {
@@ -434,7 +434,7 @@ function displayName(type: "region" | "language", code: string) {
   }
 }
 
-function TokenPicker({
+export function TokenPicker({
   value,
   onChange,
   placeholder,
@@ -587,6 +587,24 @@ export function ModelPicker({ value, onChange }: { value: string[]; onChange: (v
       addLabel="添加机型"
       emptyLabel="不限机型"
       options={options}
+      allowCustom
+      renderChip={(v) => <span className="truncate px-0.5">{v}</span>}
+    />
+  );
+}
+
+const BRANDS = ["Xiaomi", "HUAWEI", "HONOR", "OPPO", "vivo", "OnePlus", "realme", "Meizu", "samsung", "Google", "Motorola", "Sony", "nubia", "Apple"];
+const BRAND_OPTIONS = [{ group: "常见品牌", items: BRANDS.map((brand) => ({ value: brand, label: brand })) }];
+
+export function BrandPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <TokenPicker
+      value={value}
+      onChange={onChange}
+      placeholder="搜索或输入品牌"
+      addLabel="添加品牌"
+      emptyLabel="不限品牌"
+      options={BRAND_OPTIONS}
       allowCustom
       renderChip={(v) => <span className="truncate px-0.5">{v}</span>}
     />

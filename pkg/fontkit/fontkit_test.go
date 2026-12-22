@@ -2,6 +2,7 @@ package fontkit
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"runtime"
 	"testing"
@@ -143,4 +144,31 @@ func contains(haystack, needle string) bool {
 		}
 	}
 	return false
+}
+
+// Linux 发行版的 NotoSansCJK-Regular.ttc 外层是 ttcf、里面是 CFF 轮廓。
+// 必须报出「轮廓不支持」，否则运维看到的是一句无从下手的解析失败。
+func TestLoadRejectsCFFCollection(t *testing.T) {
+	raw := make([]byte, 64)
+	copy(raw, "ttcf")
+	binary.BigEndian.PutUint32(raw[8:], 1)
+	binary.BigEndian.PutUint32(raw[12:], 16)
+	copy(raw[16:], "OTTO")
+	if _, err := Load("NotoSansCJK-Regular.ttc", raw, 0); !errors.Is(err, ErrCFFOutlines) {
+		t.Fatalf("得到 %v，期望 ErrCFFOutlines", err)
+	}
+}
+
+// 步进宽度与 PDF 引擎无关地由字体给出，折行依赖它。
+func TestAdvance(t *testing.T) {
+	face, err := Load("go", goregular.TTF, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i, w := face.Advance('i'), face.Advance('W'); i <= 0 || w <= i || w > 1.2 {
+		t.Errorf("宽度异常：i=%v W=%v", i, w)
+	}
+	if got := face.Advance('中'); got != 0 {
+		t.Errorf("画不出来的字符宽度应为 0，实得 %v", got)
+	}
 }

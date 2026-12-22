@@ -86,7 +86,6 @@ import {
   UserX,
   Wallet,
   Waves,
-  Workflow,
   Wrench,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -192,7 +191,6 @@ const ICONS: Record<string, LucideIcon> = {
   "user-x": UserX,
   wallet: Wallet,
   waves: Waves,
-  workflow: Workflow,
   wrench: Wrench,
 };
 

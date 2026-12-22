@@ -56,8 +56,8 @@ flowchart LR
 | | `governance_notice_todo` | 整改通知待提交 | 发给本应用的 `open` / `overdue` 通知 | 截止不足 3 天或已逾期 | `app:governance:appeal` |
 | | `role_application` | 角色申请 | `pending` | — | `role_application:review` |
 | | `site_audit` | 站点审核 | `audit_status = pending` | — | `site:audit` |
-| | `org_invitation` | 部门邀请 | 发给本人、`pending`、未过期 | — | 本人 |
-| | `org_approval` | 组织审批 | 当前步骤审批人是本人的 `pending` 实例 | — | `system:org_flow:handle` |
+| | `org_invitation` | 组织邀请 | 发给本人、`pending`、未过期 | — | 本人 |
+| | `org_approval` | 组织审批 | 待办人（`pending_approvers`）含本人的 `pending` 实例 | — | 本人 |
 
 另带两条安全提醒（仅超管、只在不限应用时）：近 24 小时防火墙拦截次数（大于 0 时），近 24 小时登录失败次数（超过 10 次时）。
 它们是量，不是一条条待办，不计入待处理总数。

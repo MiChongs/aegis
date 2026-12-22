@@ -11,10 +11,20 @@ import (
 
 type VersionService struct {
 	pg *pgrepo.Repository
+	// changed 旧接口改了版本或渠道时通知发布中心丢掉检测快照
+	changed func(appID int64)
 }
 
 func NewVersionService(pg *pgrepo.Repository) *VersionService {
 	return &VersionService{pg: pg}
+}
+
+func (s *VersionService) SetChangeListener(listener func(appID int64)) { s.changed = listener }
+
+func (s *VersionService) notifyChanged(appID int64) {
+	if s.changed != nil {
+		s.changed(appID)
+	}
 }
 
 func (s *VersionService) ensureDefaultChannel(ctx context.Context, appID int64) error {
@@ -67,6 +77,7 @@ func (s *VersionService) Detail(ctx context.Context, versionID int64, appID int6
 }
 
 func (s *VersionService) Save(ctx context.Context, mutation appdomain.AppVersionMutation) (*appdomain.AppVersion, error) {
+	defer s.notifyChanged(mutation.AppID)
 	// 取值与发布中心的库约束一致（000088）：越界值在这里以 400 拒绝，而不是落到数据库报 500
 	if mutation.Status != nil {
 		if _, ok := appdomain.ValidReleaseStatuses[*mutation.Status]; !ok {
@@ -85,6 +96,7 @@ func (s *VersionService) Save(ctx context.Context, mutation appdomain.AppVersion
 }
 
 func (s *VersionService) Delete(ctx context.Context, appID int64, versionID int64) error {
+	defer s.notifyChanged(appID)
 	affected, err := s.pg.DeleteAppVersion(ctx, versionID, appID)
 	if err != nil {
 		return err
@@ -114,6 +126,7 @@ func (s *VersionService) ChannelDetail(ctx context.Context, channelID int64, app
 }
 
 func (s *VersionService) SaveChannel(ctx context.Context, mutation appdomain.AppVersionChannelMutation) (*appdomain.AppVersionChannel, error) {
+	defer s.notifyChanged(mutation.AppID)
 	if err := s.ensureDefaultChannel(ctx, mutation.AppID); err != nil {
 		return nil, err
 	}
@@ -121,6 +134,7 @@ func (s *VersionService) SaveChannel(ctx context.Context, mutation appdomain.App
 }
 
 func (s *VersionService) DeleteChannel(ctx context.Context, appID int64, channelID int64) error {
+	defer s.notifyChanged(appID)
 	// 外键是 ON DELETE SET NULL：删掉渠道，它名下的版本会变成「不限渠道」，
 	// 一个只给 Beta 成员的版本就此推给所有人。下发中或待发布的版本还在时不允许删除。
 	live, err := s.pg.CountDeliverableReleasesInChannel(ctx, appID, channelID)
@@ -158,6 +172,7 @@ func (s *VersionService) Stats(ctx context.Context, appID int64) (*appdomain.App
 
 // Publish 将版本状态设为 published
 func (s *VersionService) Publish(ctx context.Context, appID int64, versionID int64) (*appdomain.AppVersion, error) {
+	defer s.notifyChanged(appID)
 	item, err := s.pg.GetAppVersionByID(ctx, versionID, appID)
 	if err != nil {
 		return nil, err
@@ -174,6 +189,7 @@ func (s *VersionService) Publish(ctx context.Context, appID int64, versionID int
 
 // Revoke 将版本状态设为 revoked（撤回）
 func (s *VersionService) Revoke(ctx context.Context, appID int64, versionID int64) (*appdomain.AppVersion, error) {
+	defer s.notifyChanged(appID)
 	item, err := s.pg.GetAppVersionByID(ctx, versionID, appID)
 	if err != nil {
 		return nil, err

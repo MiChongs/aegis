@@ -66,7 +66,22 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true
   },
+  // ── React Compiler：自动记忆化组件与 Hook ──
+  // 用下面 turbopackRustReactCompiler 的原生实现，不需要装 babel-plugin-react-compiler。
+  // 个别组件不适合编译时，在函数体首行写 "use no memo" 单独退出。
+  reactCompiler: true,
   experimental: {
+    // ── Turbopack 优化（Next 16.5 中默认关闭的那几项） ──
+    // 文件系统缓存、scope hoisting、压缩、导出名混淆、副作用推断等已默认开启，不重复写。
+    turbopackRustReactCompiler: true,
+    // 生产产物：CommonJS 摇树与作用域提升、服务端嵌套异步分块。
+    // turbopackCrossModuleConstants 不开：实测客户端 JS 反而大了约 24KB（gzip）。
+    turbopackCjsTreeShaking: true,
+    turbopackCjsScopeHoisting: true,
+    turbopackServerSideNestedAsyncChunking: true,
+    // 仅 next dev：动态 import 的目标等到真正用到时才编译。
+    turbopackLazyDynamicImports: true,
+    turbopackLazyDynamicImportsSSR: true,
     // ── 反代长流的空闲超时（毫秒） ──
     // AI Agent 的 SSE 对话流经 rewrites 反代到 Go 后端，代理的缺省空闲超时
     // 只有 30s；模型思考间隙 + 长工具执行足以触发，表现为回答中途断线。

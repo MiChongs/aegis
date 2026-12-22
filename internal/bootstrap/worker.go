@@ -25,8 +25,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	redislib "github.com/redis/go-redis/v9"
-	"go.temporal.io/sdk/client"
-	temporalworker "go.temporal.io/sdk/worker"
 	"go.uber.org/zap"
 )
 
@@ -41,8 +39,6 @@ type WorkerApp struct {
 	Redis          *redislib.Client
 	NATSConn       *nats.Conn
 	JetStream      nats.JetStreamContext
-	Temporal       client.Client
-	TemporalWorker temporalworker.Worker
 	AutoSign       *service.AutoSignService
 	Events         *service.WorkerEventService
 	FirewallLogs   *service.FirewallLogService
@@ -70,7 +66,7 @@ type WorkerApp struct {
 	draining atomic.Bool
 
 	// closeOnce 保证 Close 只执行一次：信号路径与 fx OnStop 都可能调用它，
-	// 重复关闭会二次 Stop Temporal Worker（SDK 内部 close 已关闭的 channel 直接 panic）。
+	// 各项资源只能释放一次。
 	closeOnce sync.Once
 }
 
@@ -154,14 +150,6 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 		Elector:  cluster.NewElector(postgres, workerNodeID, cfg.Cluster.LeaseTTL, log),
 		Bus:      cluster.NewBus(natsConn, workerNodeID, log),
 	}
-	// Temporal 为可选依赖：不可达时仅告警并降级——Worker 会跳过 TemporalWorker 启动，
-	// AutoSign 等基于 NATS 的订阅循环不受影响。
-	temporalClient, err := db.NewTemporal(cfg.Temporal, log)
-	if err != nil {
-		log.Warn("temporal 不可达，Worker 将跳过 TemporalWorker 启动", zap.String("hostPort", cfg.Temporal.HostPort), zap.Error(err))
-		temporalClient = nil
-		err = nil
-	}
 	pg := pgrepo.New(postgres)
 	reserveTransactionNoNode(ctx, pg, log)
 	egressService := service.NewEgressService(log, pg, egressGateway, cfg.Security.MasterKey, cfg.Egress)
@@ -218,11 +206,6 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 	workerNotificationService.SetGovernanceService(workerGovernance)
 	workerEmailService.SetGovernanceService(workerGovernance)
 
-	var tw temporalworker.Worker
-	if temporalClient != nil {
-		tw = temporalworker.New(temporalClient, cfg.Temporal.TaskQueue, temporalworker.Options{})
-		service.RegisterTemporalWorkflowEngine(tw, log, pg)
-	}
 	app := &WorkerApp{
 		Cluster:         clusterHandle,
 		Config:          cfg,
@@ -235,8 +218,6 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 		Redis:           redisClient,
 		NATSConn:        natsConn,
 		JetStream:       js,
-		Temporal:        temporalClient,
-		TemporalWorker:  tw,
 		AutoSign:        autoSignService,
 		Events:          eventService,
 		FirewallLogs:    firewallLogService,
@@ -274,11 +255,6 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 	// 只收敛快照、不结算到期：到期恢复由 API 侧唯一负责，否则流水里会出现重复记录
 	if w.Governance != nil {
 		w.Governance.StartReadOnly(ctx)
-	}
-	if w.TemporalWorker != nil {
-		if err := w.TemporalWorker.Start(); err != nil {
-			return err
-		}
 	}
 	// 订阅一律经 jsQueueSubscribe：自己建持久消费者再绑定，Drain 时不被删、重启不重放（见 jetstream_queue.go）
 	stream := w.Config.NATS.StreamName
@@ -421,15 +397,11 @@ func (w *WorkerApp) Close(ctx context.Context) {
 }
 
 // close 按"先停入口、再停后台、最后断连接"的顺序释放：
-//  1. Temporal Worker 先停止拉取任务，并等在途 Activity 跑完（它们还要用 DB/Redis）；
-//  2. NATS Drain 停止投递新消息并等在途 handler 处理完、Ack 落地；
-//  3. 后台巡检/治理协程收尾；
-//  4. 最后才关 Temporal 客户端、Redis 与 Postgres，连接池排空在途查询后断开。
+//  1. NATS Drain 停止投递新消息并等在途 handler 处理完、Ack 落地；
+//  2. 后台巡检/治理协程收尾；
+//  3. 最后才关 Redis 与 Postgres，连接池排空在途查询后断开。
 func (w *WorkerApp) close(ctx context.Context) {
 	w.draining.Store(true)
-	if w.TemporalWorker != nil {
-		w.TemporalWorker.Stop()
-	}
 	if w.Cluster != nil {
 		w.Cluster.Elector.Stop(ctx)
 		w.Cluster.Bus.Close()
@@ -449,9 +421,6 @@ func (w *WorkerApp) close(ctx context.Context) {
 	}
 	if w.Database != nil {
 		w.Database.Stop()
-	}
-	if w.Temporal != nil {
-		w.Temporal.Close()
 	}
 	if w.Redis != nil {
 		_ = w.Redis.Close()

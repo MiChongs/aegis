@@ -3,19 +3,30 @@
  *
  *   APK   清单（包名、版本、SDK、权限）、资源表（应用名、图标）、lib/ 下的 ABI、v2/v3 签名证书
  *   AAB   protobuf 清单、base/lib/ 下的 ABI（应用名需要编译后的资源表，取不到时用包名）
- *   IPA   Info.plist（Bundle ID、版本、最低系统、应用名）
- *   HAP   module.json（包名、版本、API 版本）、libs/ 下的 ABI
+ *   APKS / XAPK / APKM  主包按 APK 解析，架构合并各分包（bundles.ts）
+ *   IPA   Info.plist（Bundle ID、版本、最低系统、应用名）、图标
+ *   HAP   module.json（包名、版本、API 版本）、libs/ 下的 ABI；HarmonyOS 的 .app 读 pack.info 与内含的 hap（bundles.ts）
  *   EXE   架构、版本资源（产品名、版本、版本码）、图标、Authenticode 签名证书（windows.ts）
- *   其他  msi、dmg、AppImage、deb、rpm 等按扩展名判断平台，从文件名里找版本号
+ *   MSI   Property 表与摘要信息（msi.ts）；MSIX / APPX 与合包读清单（msix.ts）
+ *   macOS pkg 的 Distribution / PackageInfo、zip 里的 .app；dmg 只核对格式（apple.ts）
+ *   Linux deb 的 control、rpm 的头部、AppImage 的 ELF 架构（linux.ts）
+ *   wgt   uni-app 热更新包的 manifest.json（bundles.ts）
+ *   其他  从文件名里找版本号
  */
 
 import { ResourceTable, attrInt, attrString, findChildren, parseBinaryXml, type XmlElement } from "./android";
-import { parsePlist, parseProtoXml, readApkSigner, type PbElement, type PlistValue, type SignerInfo } from "./formats";
+import { applyBundlePlist, findMacPlist, inspectDmg, inspectMacApp, inspectPkg, plistString, readInfoPlist, readIpaIcon } from "./apple";
+import { inspectApkBundle, inspectHarmonyApp, inspectWgt } from "./bundles";
+import { abiForAndroid, BITMAP_RE, blobUrl, collectAbis, messageOf, warn } from "./common";
+import { parseProtoXml, readApkSigner, type PbElement, type SignerInfo } from "./formats";
+import { inspectAppImage, inspectDeb, inspectRpm } from "./linux";
+import { inspectMsi } from "./msi";
+import { inspectMsix } from "./msix";
 import { vectorToSvg } from "./vector";
 import { inspectWindowsExe } from "./windows";
 import { ZipReader } from "./zip";
 
-export type PackageKind = "apk" | "aab" | "ipa" | "hap" | "desktop" | "unknown";
+export type PackageKind = "apk" | "aab" | "apks" | "ipa" | "hap" | "wgt" | "desktop" | "unknown";
 
 export type PackageIcon = {
   /** 图标或自适应图标前景的 object URL */
@@ -35,6 +46,14 @@ export type PackageInfo = {
   packageName?: string;
   versionName?: string;
   versionCode?: number;
+  /** 包里写的原始构建号：苹果的 CFBundleVersion、rpm 的 RELEASE */
+  buildNumber?: string;
+  /** 发布者：MSI 的 Manufacturer、MSIX 的发布者、deb 的 Maintainer、rpm 的 Vendor */
+  publisher?: string;
+  /** MSI 的产品代码（GUID） */
+  productCode?: string;
+  /** 安装后占用的字节数（deb、rpm、pkg） */
+  installedSize?: number;
   minSdk?: number;
   targetSdk?: number;
   compileSdk?: number;
@@ -63,8 +82,6 @@ export function androidVersionLabel(api?: number) {
   return name ? `Android ${name}（API ${api}）` : `API ${api}`;
 }
 
-const KNOWN_ABIS = ["arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86", "riscv64", "mips", "mips64"];
-
 function extOf(name: string) {
   const lower = name.toLowerCase();
   if (lower.endsWith(".appimage")) return ".appimage";
@@ -88,32 +105,10 @@ function fromFileName(name: string) {
   return { version, arch };
 }
 
-function abiForAndroid(nativeAbis: string[]) {
-  // 只带一种架构才是分架构包；没有原生库或多架构合包都算通用包
-  return nativeAbis.length === 1 && nativeAbis[0] !== "armeabi" ? nativeAbis[0] : "universal";
-}
-
-function collectAbis(zip: ZipReader, prefix: string) {
-  const abis = new Set<string>();
-  for (const name of zip.names()) {
-    if (!name.startsWith(prefix)) continue;
-    const abi = name.slice(prefix.length).split("/")[0];
-    if (abi && name.endsWith(".so")) abis.add(abi);
-  }
-  return KNOWN_ABIS.filter((abi) => abis.has(abi)).concat([...abis].filter((abi) => !KNOWN_ABIS.includes(abi)));
-}
-
-function blobUrl(bytes: Uint8Array, path: string) {
-  const type = path.endsWith(".webp") ? "image/webp" : path.endsWith(".jpg") || path.endsWith(".jpeg") ? "image/jpeg" : "image/png";
-  return URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
-}
-
 function argbToCss(argb: number) {
   const a = ((argb >>> 24) & 0xff) / 255;
   return `rgba(${(argb >>> 16) & 0xff}, ${(argb >>> 8) & 0xff}, ${argb & 0xff}, ${a.toFixed(3)})`;
 }
-
-const BITMAP_RE = /\.(png|webp|jpe?g)$/i;
 
 type IconLayer = { url?: string; color?: string };
 
@@ -257,31 +252,38 @@ function pbChildren(el: PbElement | undefined, name: string) {
 }
 
 async function inspectAab(zip: ZipReader, info: PackageInfo) {
-  const bytes = await zip.read("base/manifest/AndroidManifest.xml");
-  const manifest = bytes ? parseProtoXml(bytes) : null;
+  info.nativeAbis = collectAbis(zip, "base/lib/");
+  info.abi = "universal";
+  warn(info, "AAB 需由应用商店生成安装包，手机无法直接安装");
+  let manifest: PbElement | null = null;
+  try {
+    const bytes = await zip.read("base/manifest/AndroidManifest.xml", 16 * 1024 * 1024);
+    manifest = bytes ? parseProtoXml(bytes) : null;
+  } catch {
+    // 与没有清单同样处理
+  }
   if (!manifest) {
-    info.warnings.push("没有找到可解析的清单");
+    warn(info, "没有找到可解析的清单");
     return;
   }
   const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : undefined);
   info.packageName = String(manifest.attrs.package ?? "") || undefined;
   info.versionCode = num(manifest.attrs.versionCode);
-  info.versionName = typeof manifest.attrs.versionName === "string" ? manifest.attrs.versionName : undefined;
+  const versionName = String(manifest.attrs.versionName ?? "");
+  if (versionName && !versionName.startsWith("@")) info.versionName = versionName;
+  info.compileSdk = num(manifest.attrs.compileSdkVersion);
   const sdk = pbChildren(manifest, "uses-sdk")[0];
   info.minSdk = num(sdk?.attrs.minSdkVersion);
   info.targetSdk = num(sdk?.attrs.targetSdkVersion);
   info.minOsLabel = androidVersionLabel(info.minSdk);
   const label = pbChildren(manifest, "application")[0]?.attrs.label;
   if (typeof label === "string" && label && !label.startsWith("@")) info.appName = label;
-  info.permissions = pbChildren(manifest, "uses-permission").map((el) => String(el.attrs.name ?? "")).filter(Boolean);
+  info.permissions = pbChildren(manifest, "uses-permission").concat(pbChildren(manifest, "uses-permission-sdk-23")).map((el) => String(el.attrs.name ?? "")).filter(Boolean);
   const features = pbChildren(manifest, "uses-feature");
   info.features = features.map((el) => String(el.attrs.name ?? "")).filter(Boolean);
   if (features.some((el) => el.attrs.name === LEANBACK && el.attrs.required !== "false" && el.attrs.required !== 0)) {
     info.platform = "android_tv";
   }
-  info.nativeAbis = collectAbis(zip, "base/lib/");
-  info.abi = "universal";
-  info.warnings.push("AAB 需由应用商店生成安装包，手机无法直接安装");
 }
 
 async function inspectIpa(zip: ZipReader, info: PackageInfo) {
@@ -290,20 +292,13 @@ async function inspectIpa(zip: ZipReader, info: PackageInfo) {
     info.warnings.push("没有找到 Info.plist");
     return;
   }
-  const bytes = await zip.read(plistPath);
-  const plist = (bytes ? parsePlist(bytes) : null) as Record<string, PlistValue> | null;
-  if (!plist) return;
-  const str = (key: string) => (typeof plist[key] === "string" ? (plist[key] as string) : undefined);
-  info.packageName = str("CFBundleIdentifier");
-  info.appName = str("CFBundleDisplayName") ?? str("CFBundleName");
-  info.versionName = str("CFBundleShortVersionString");
-  const build = str("CFBundleVersion");
-  if (build && /^\d+$/.test(build)) info.versionCode = Number(build);
-  else if (build) info.warnings.push(`构建号「${build}」不是整数，请手动填写版本码`);
-  const minOs = str("MinimumOSVersion");
-  if (minOs) info.minOsLabel = `iOS ${minOs}`;
   info.abi = "universal";
-  // IPA 里的 PNG 是苹果私有压缩格式（CgBI），浏览器无法直接显示，不取图标
+  const plist = await readInfoPlist(zip, plistPath, info);
+  if (!plist) return;
+  applyBundlePlist(plist, info);
+  const minOs = plistString(plist, "MinimumOSVersion");
+  if (minOs) info.minOsLabel = `iOS ${minOs}`;
+  info.icon = await readIpaIcon(zip);
 }
 
 async function inspectHap(zip: ZipReader, info: PackageInfo) {
@@ -339,12 +334,30 @@ const DESKTOP: Record<string, string> = {
   ".msi": "windows",
   ".msix": "windows",
   ".appx": "windows",
+  ".msixbundle": "windows",
+  ".appxbundle": "windows",
   ".dmg": "macos",
   ".pkg": "macos",
   ".appimage": "linux",
   ".deb": "linux",
   ".rpm": "linux"
 };
+
+const DESKTOP_INSPECTORS: Record<string, (file: File, info: PackageInfo) => Promise<void>> = {
+  ".msi": inspectMsi,
+  ".msix": inspectMsix,
+  ".appx": inspectMsix,
+  ".msixbundle": inspectMsix,
+  ".appxbundle": inspectMsix,
+  ".dmg": inspectDmg,
+  ".pkg": inspectPkg,
+  ".deb": inspectDeb,
+  ".rpm": inspectRpm,
+  ".appimage": inspectAppImage
+};
+
+/** 必须能按 ZIP 打开的扩展名，打不开就是坏文件 */
+const ZIP_EXTENSIONS = [".apk", ".apks", ".xapk", ".apkm", ".aab", ".ipa", ".hap", ".app", ".wgt", ".zip"];
 
 /** 解析一个安装包。抛出的错误都带可读的中文说明。 */
 export async function inspectPackage(file: File): Promise<PackageInfo> {
@@ -370,11 +383,16 @@ export async function inspectPackage(file: File): Promise<PackageInfo> {
       await inspectWindowsExe(file, info);
       return info;
     }
-    if (!fromName.version) info.warnings.push("桌面安装包无法读取内部版本信息，请确认版本号");
+    try {
+      await DESKTOP_INSPECTORS[ext]?.(file, info);
+    } catch (error) {
+      warn(info, `安装包内部信息读取失败：${messageOf(error)}`);
+    }
+    if (!info.versionName) warn(info, "桌面安装包无法读取内部版本信息，请确认版本号");
     return info;
   }
 
-  if ([".apk", ".apks", ".aab", ".ipa", ".hap", ".zip"].includes(ext)) {
+  if (ZIP_EXTENSIONS.includes(ext)) {
     let zip: ZipReader;
     try {
       zip = await ZipReader.open(file);
@@ -383,10 +401,25 @@ export async function inspectPackage(file: File): Promise<PackageInfo> {
     }
     if (ext === ".aab" || zip.has("base/manifest/AndroidManifest.xml")) {
       info.kind = "aab";
+      info.versionName = fromName.version;
       await inspectAab(zip, info);
     } else if (zip.has("AndroidManifest.xml")) {
       info.kind = "apk";
       await inspectApk(zip, info);
+    } else if ([".apks", ".xapk", ".apkm"].includes(ext)) {
+      info.kind = "apks";
+      info.versionName = fromName.version;
+      await inspectApkBundle(zip, info, androidVersionLabel, inspectApk);
+    } else if (ext === ".app") {
+      info.kind = "hap";
+      info.platform = "harmony";
+      info.versionName = fromName.version;
+      await inspectHarmonyApp(zip, info, inspectHap);
+    } else if (ext === ".wgt") {
+      info.kind = "wgt";
+      info.platform = "all";
+      info.versionName = fromName.version;
+      await inspectWgt(zip, info);
     } else if (ext === ".ipa" || zip.names().some((n) => n.startsWith("Payload/"))) {
       info.kind = "ipa";
       info.platform = "ios";
@@ -398,6 +431,12 @@ export async function inspectPackage(file: File): Promise<PackageInfo> {
     } else {
       info.versionName = fromName.version;
       info.platform = "all";
+      const plistPath = findMacPlist(zip);
+      if (plistPath) {
+        info.kind = "desktop";
+        info.platform = "macos";
+        await inspectMacApp(zip, plistPath, info);
+      }
     }
     return info;
   }

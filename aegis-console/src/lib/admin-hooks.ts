@@ -17,7 +17,6 @@ import {
   updateSystemAnnouncement,
 } from "@/lib/api/system";
 import {
-  assignWorkflowTask,
   auditAdminSite,
   batchAuditAdminSites,
   batchInitializeUserSettings,
@@ -34,11 +33,8 @@ import {
   getAdminVipPlans,
   getAdminVipTransactions,
   saveAdminVipPlan,
-  createWorkflow,
-  createWorkflowFromTemplate,
   deleteAdminPaymentConfig,
   deleteAdminSite,
-  deleteWorkflow,
   getAdminAppPasswordPolicy,
   getAdminAppSignInRecords,
   getAdminAppSignInStats,
@@ -93,33 +89,16 @@ import {
   getAppOnlineStats,
   getAppOnlineUsers,
   getSystemOnlineStats,
-  getWorkflowDetail,
-  getWorkflowEngineStatus,
-  getWorkflowInstanceDetail,
-  getWorkflowInstances,
-  getWorkflowList,
-  getWorkflowLogs,
-  getWorkflowNodeTypes,
-  getWorkflowStatistics,
-  getWorkflowTaskDetail,
-  getWorkflowTaskHistory,
-  getWorkflowTasksTodo,
-  getWorkflowTemplates,
   initializeUserSettings,
   getPasswordPolicyTemplates,
   getSignInRewardTemplates,
-  pauseWorkflowInstance,
   resetAdminAppLoginBaseline,
   resetAdminAppPasswordPolicy,
   resetAdminAppSignInReward,
   reviewAdminRoleApplication,
-  resumeWorkflowInstance,
-  saveWorkflowAsTemplate,
-  startWorkflow,
   testAdminAppPasswordPolicy,
   testAdminAppSignInReward,
   testAdminPaymentConfig,
-  completeWorkflowTask,
   toggleAdminSitePin,
   updateAdminAccountAccess,
   updateAdminAccountStatus,
@@ -154,10 +133,7 @@ import {
   adjustUserExperience,
   updateAdminPaymentConfig,
   updateAdminSite,
-  updateWorkflow,
   uploadAdminAvatar,
-  validateWorkflowDefinition,
-  cancelWorkflowInstance,
   initEpayPaymentConfig
 } from "@/lib/api-client";
 import {
@@ -200,18 +176,6 @@ import {
   type PlatformBannerListParams
 } from "@/lib/api/platform-banners";
 import { useAuthStore } from "@/lib/auth-store";
-
-async function invalidateWorkflowQueries(queryClient: ReturnType<typeof useQueryClient>) {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["workflow-list"] }),
-    queryClient.invalidateQueries({ queryKey: ["workflow-detail"] }),
-    queryClient.invalidateQueries({ queryKey: ["workflow-statistics"] }),
-    queryClient.invalidateQueries({ queryKey: ["workflow-instances"] }),
-    queryClient.invalidateQueries({ queryKey: ["workflow-logs"] }),
-    queryClient.invalidateQueries({ queryKey: ["workflow-templates"] }),
-    queryClient.invalidateQueries({ queryKey: ["workflow-tasks"] })
-  ]);
-}
 
 export function useAdminToken() {
   return useAuthStore((state) => state.accessToken);
@@ -2002,309 +1966,6 @@ export function useAdjustUserExperienceMutation() {
         queryClient.invalidateQueries({ queryKey: ["admin-app-users"] }),
         queryClient.invalidateQueries({ queryKey: ["admin-app-user"] })
       ]);
-    }
-  });
-}
-
-export function useWorkflowStatisticsQuery(appid?: number | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-statistics", token, appid],
-    queryFn: () => getWorkflowStatistics(token as string, appid as number),
-    enabled: Boolean(token && appid)
-  });
-}
-
-export function useWorkflowListQuery(
-  appid?: number | null,
-  payload?: { status?: string; category?: string; keyword?: string; page?: number; limit?: number }
-) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-list", token, appid, payload?.status, payload?.category, payload?.keyword, payload?.page, payload?.limit],
-    queryFn: () =>
-      getWorkflowList(token as string, {
-        appid: appid as number,
-        status: payload?.status,
-        category: payload?.category,
-        keyword: payload?.keyword,
-        page: payload?.page,
-        limit: payload?.limit
-      }),
-    enabled: Boolean(token && appid)
-  });
-}
-
-export function useWorkflowDetailQuery(appid?: number | null, workflowId?: number | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-detail", token, appid, workflowId],
-    queryFn: () => getWorkflowDetail(token as string, { appid: appid as number, workflowId: workflowId as number }),
-    enabled: Boolean(token && appid && workflowId)
-  });
-}
-
-export function useWorkflowInstancesQuery(
-  appid?: number | null,
-  payload?: { workflowId?: number; status?: string; page?: number; limit?: number }
-) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-instances", token, appid, payload?.workflowId, payload?.status, payload?.page, payload?.limit],
-    queryFn: () =>
-      getWorkflowInstances(token as string, {
-        appid: appid as number,
-        workflowId: payload?.workflowId,
-        status: payload?.status,
-        page: payload?.page,
-        limit: payload?.limit
-      }),
-    enabled: Boolean(token && appid)
-  });
-}
-
-export function useWorkflowInstanceDetailQuery(appid?: number | null, instanceId?: number | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-instance-detail", token, appid, instanceId],
-    queryFn: () => getWorkflowInstanceDetail(token as string, { appid: appid as number, instance_id: instanceId as number }),
-    enabled: Boolean(token && appid && instanceId)
-  });
-}
-
-export function useWorkflowLogsQuery(
-  appid?: number | null,
-  payload?: { workflowId?: number; instanceId?: number; limit?: number }
-) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-logs", token, appid, payload?.workflowId, payload?.instanceId, payload?.limit],
-    queryFn: () =>
-      getWorkflowLogs(token as string, {
-        appid: appid as number,
-        workflowId: payload?.workflowId,
-        instanceId: payload?.instanceId,
-        limit: payload?.limit
-      }),
-    enabled: Boolean(token && appid)
-  });
-}
-
-export function useWorkflowTemplatesQuery(
-  appid?: number | null,
-  payload?: { category?: string; page?: number; limit?: number }
-) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-templates", token, appid, payload?.category, payload?.page, payload?.limit],
-    queryFn: () =>
-      getWorkflowTemplates(token as string, {
-        appid: appid as number,
-        category: payload?.category,
-        page: payload?.page,
-        limit: payload?.limit
-      }),
-    enabled: Boolean(token && appid)
-  });
-}
-
-export function useWorkflowEngineStatusQuery() {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-engine-status", token],
-    queryFn: () => getWorkflowEngineStatus(token as string),
-    enabled: Boolean(token)
-  });
-}
-
-export function useWorkflowTasksTodoQuery(
-  appid?: number | null,
-  payload?: { userId?: number; status?: string; priority?: number; page?: number; limit?: number }
-) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [
-      "workflow-tasks",
-      token,
-      appid,
-      payload?.userId,
-      payload?.status,
-      payload?.priority,
-      payload?.page,
-      payload?.limit
-    ],
-    queryFn: () =>
-      getWorkflowTasksTodo(token as string, {
-        appid: appid as number,
-        user_id: payload?.userId,
-        status: payload?.status,
-        priority: payload?.priority,
-        page: payload?.page,
-        limit: payload?.limit
-      }),
-    enabled: Boolean(token && appid)
-  });
-}
-
-export function useWorkflowTaskDetailQuery(appid?: number | null, taskId?: number | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-task-detail", token, appid, taskId],
-    queryFn: () => getWorkflowTaskDetail(token as string, { appid: appid as number, task_id: taskId as number }),
-    enabled: Boolean(token && appid && taskId)
-  });
-}
-
-export function useWorkflowTaskHistoryQuery(appid?: number | null, taskId?: number | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-task-history", token, appid, taskId],
-    queryFn: () => getWorkflowTaskHistory(token as string, { appid: appid as number, task_id: taskId as number }),
-    enabled: Boolean(token && appid && taskId)
-  });
-}
-
-export function useWorkflowNodeTypesQuery() {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["workflow-node-types", token],
-    queryFn: () => getWorkflowNodeTypes(token as string),
-    enabled: Boolean(token)
-  });
-}
-
-export function useCreateWorkflowMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof createWorkflow>[1]) => createWorkflow(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useUpdateWorkflowMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof updateWorkflow>[1]) => updateWorkflow(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useDeleteWorkflowMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof deleteWorkflow>[1]) => deleteWorkflow(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useStartWorkflowMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof startWorkflow>[1]) => startWorkflow(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function usePauseWorkflowInstanceMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof pauseWorkflowInstance>[1]) =>
-      pauseWorkflowInstance(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useResumeWorkflowInstanceMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof resumeWorkflowInstance>[1]) =>
-      resumeWorkflowInstance(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useCancelWorkflowInstanceMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof cancelWorkflowInstance>[1]) =>
-      cancelWorkflowInstance(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useCreateWorkflowFromTemplateMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof createWorkflowFromTemplate>[1]) =>
-      createWorkflowFromTemplate(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useSaveWorkflowAsTemplateMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof saveWorkflowAsTemplate>[1]) =>
-      saveWorkflowAsTemplate(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useValidateWorkflowDefinitionMutation() {
-  const token = useAdminToken();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof validateWorkflowDefinition>[1]) =>
-      validateWorkflowDefinition(token as string, payload)
-  });
-}
-
-export function useCompleteWorkflowTaskMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof completeWorkflowTask>[1]) =>
-      completeWorkflowTask(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
-    }
-  });
-}
-
-export function useAssignWorkflowTaskMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: Parameters<typeof assignWorkflowTask>[1]) =>
-      assignWorkflowTask(token as string, payload),
-    onSuccess: async () => {
-      await invalidateWorkflowQueries(queryClient);
     }
   });
 }

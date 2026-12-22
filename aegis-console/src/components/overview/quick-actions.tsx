@@ -23,8 +23,7 @@ const QUICK_ACTIONS: Array<{ href: string; fallback?: string; tone: KitTone }> =
   { href: "/reports", tone: "emerald" },
   { href: "/organization", tone: "amber" },
   { href: "/firewall", tone: "rose" },
-  { href: "/storage/platform", fallback: "/storage/app", tone: "sky" },
-  { href: "/workflows", tone: "violet" }
+  { href: "/storage/platform", fallback: "/storage/app", tone: "sky" }
 ];
 
 const TONE_PLATE: Record<KitTone, string> = {

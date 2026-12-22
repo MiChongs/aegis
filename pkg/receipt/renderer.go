@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"aegis/pkg/fontkit"
 	"aegis/pkg/i18n"
 
 	"github.com/shopspring/decimal"
@@ -19,8 +19,7 @@ import (
 //go:embed locales/*.json
 var localeFS embed.FS
 
-// DefaultLocale 凭证的默认语言。凭证可能寄往任何地方，英文是最不会读不懂的兜底；
-// 而且英文只需要内嵌的拉丁字体，因此「凭证出不来」这件事在任何环境下都不会发生。
+// DefaultLocale 没有任何语言线索时使用的语言。
 var DefaultLocale = language.English
 
 // bundleOnce 消息目录全局装配一次。目录是编译期内嵌的只读数据，没有必要每个渲染器一份。
@@ -41,34 +40,21 @@ func Bundle() (*i18n.Bundle, error) {
 // Config 渲染器配置。
 type Config struct {
 	Fonts FontConfig
-	// Producer 写进 PDF 元数据的生成方，通常是平台名 + 版本
-	Producer string
 }
 
-// Renderer 凭证渲染器。构造一次全局复用：字体解析（可能读取十几兆的字体文件）
-// 只在构造时做一次，之后每份凭证只是把已在内存里的字节交给 PDF 引擎。
+// Renderer 凭证渲染器。构造一次全局复用，可并发调用。
 type Renderer struct {
-	bundle   *i18n.Bundle
-	fonts    *fontSet
-	theme    theme
-	producer string
+	bundle *i18n.Bundle
+	fonts  *fontLibrary
 }
 
-// NewRenderer 构造渲染器。
+// NewRenderer 构造渲染器。字体在第一次用到时才解压，构造本身不占内存。
 func NewRenderer(cfg Config) (*Renderer, error) {
 	bundle, err := Bundle()
 	if err != nil {
 		return nil, fmt.Errorf("receipt: 装配消息目录失败：%w", err)
 	}
-	fonts, err := loadFonts(cfg.Fonts)
-	if err != nil {
-		return nil, err
-	}
-	producer := strings.TrimSpace(cfg.Producer)
-	if producer == "" {
-		producer = "Aegis"
-	}
-	return &Renderer{bundle: bundle, fonts: fonts, theme: defaultTheme(), producer: producer}, nil
+	return &Renderer{bundle: bundle, fonts: &fontLibrary{cfg: cfg.Fonts}}, nil
 }
 
 // Locales 支持的语言列表，供接口下发给客户端做语言选择。
@@ -80,33 +66,28 @@ func (r *Renderer) Locales() []i18n.LocaleInfo { return r.bundle.Locales() }
 // 一封写着「您的收据已生成」的中文邮件配一份英文 PDF，是最容易出现也最难解释的错位。
 func (r *Renderer) Localizer(tag string) *i18n.Localizer { return r.bundle.For(tag) }
 
-// EffectiveLocale 按**与真正渲染完全相同**的规则算出最终语言：先协商，
-// 再把「缺中日韩字体会被降级」这件事算进去。
-//
-// 提供这个方法而不是让调用方自己拼一遍：订单列表上标注的语言若与点下载后
-// 实际拿到的不一致，比不标更糟 —— 用户会以为是下载出了问题。
-func (r *Renderer) EffectiveLocale(prefs ...string) string {
-	tag := r.bundle.Match(prefs...)
-	if scriptNeedsCJK(r.bundle.Localizer(tag).Meta().Script) && !r.fonts.hasCJK() {
-		return r.bundle.DefaultTag().String()
-	}
-	return tag.String()
-}
+// EffectiveLocale 按偏好协商出凭证将使用的语言，与 Render 的结果恒一致。
+func (r *Renderer) EffectiveLocale(prefs ...string) string { return r.bundle.Match(prefs...).String() }
 
 // TitleKey 凭证类型对应的译文键，供外部文案引用同一个标题。
-func TitleKey(docType DocType) string { return docTitleKey(docType) }
+func TitleKey(docType DocType) string { return "doc.type." + string(docType) }
 
 // StatusKey 交易状态对应的译文键。
-func StatusKey(status Status) string { return statusKey(status) }
+func StatusKey(status Status) string { return "status." + string(status) }
 
-// FontStatus 当前字体能力的一行描述，用于启动日志与运维自检。
+// MethodLabel 支付方式的展示名。没有译文的键显示为「在线支付」，绝不印出原始渠道标识。
+func MethodLabel(loc *i18n.Localizer, methodKey string) string {
+	if key := "method." + strings.TrimSpace(methodKey); loc.Has(key) {
+		return loc.T(key)
+	}
+	return loc.T("method.online")
+}
+
+// FontStatus 当前字体能力的一行描述，用于启动日志与管理端自检。
 func (r *Renderer) FontStatus() string { return r.fonts.describe() }
 
-// FontNotes 字体解析过程中的诊断信息。
-func (r *Renderer) FontNotes() []string { return r.fonts.notes }
-
-// SupportsCJK 当前环境能否渲染中日韩凭证。
-func (r *Renderer) SupportsCJK() bool { return r.fonts.hasCJK() }
+// CheckFonts 验证显式配置的补充字体能不能用，返回每个问题。没有配置时返回空。
+func (r *Renderer) CheckFonts() []error { return r.fonts.checkConfigured() }
 
 // Options 单次渲染的选项。
 type Options struct {
@@ -121,25 +102,23 @@ type Options struct {
 type Result struct {
 	PDF    []byte
 	Locale string
-	// LocaleFallback 是否因为缺少字体而把语言降级成了默认语言
-	LocaleFallback bool
-	// RequestedLocale 降级前协商到的语言
-	RequestedLocale string
-	// Font 实际使用的字型描述
-	Font string
-	// Pages 页数
-	Pages int
-	// MissingGlyphs 渲染时确实画不出来的字符。非空说明凭证上有内容被替换成了占位符，
-	// 调用方应当记一条告警 —— 一份缺字的凭证不该悄悄发出去。
+	Pages  int
+	// MissingGlyphs 画不出来、被替换成 □ 的字符（已排序）。非空时调用方应当记一条告警。
 	MissingGlyphs []rune
+}
+
+// sheet 一次渲染的全部上下文。
+type sheet struct {
+	*canvas
+	doc *Document
+	loc *i18n.Localizer
+	tz  *time.Location
 }
 
 // Render 渲染一份凭证。
 func (r *Renderer) Render(doc Document, opts Options) (*Result, error) {
 	doc.normalize()
-
-	plan := r.plan(&doc, opts)
-	loc := r.bundle.Localizer(plan.tag)
+	loc := r.bundle.Localizer(r.bundle.Match(opts.LocalePrefs...))
 	tz := opts.Timezone
 	if tz == nil {
 		tz = time.UTC
@@ -148,716 +127,519 @@ func (r *Renderer) Render(doc Document, opts Options) (*Result, error) {
 	pdf := &gopdf.GoPdf{}
 	pdf.Start(gopdf.Config{PageSize: *gopdf.PageSizeA4, Unit: gopdf.UnitPT})
 
-	missing := &glyphRecorder{}
-	if err := registerFonts(pdf, plan, missing); err != nil {
-		return nil, err
-	}
+	s := &sheet{canvas: newCanvas(pdf, r.fonts), doc: &doc, loc: loc, tz: tz}
+	s.onNewPage = s.drawContinuationHeader
+
+	// 文件属性里同样只放凭证自身的信息：不写生成软件、版本与订单号
+	brand := s.brand()
 	pdf.SetInfo(gopdf.PdfInfo{
-		Title:        strings.TrimSpace(loc.T(docTitleKey(doc.Type)) + " " + doc.Number),
-		Author:       firstNonEmpty(doc.Issuer.Name, doc.Brand, r.producer),
-		Subject:      strings.TrimSpace(doc.OrderNo),
-		Creator:      r.producer,
-		Producer:     r.producer,
+		Title:        s.printable(loc.T(TitleKey(doc.Type)) + " " + doc.Number),
+		Author:       brand,
+		Creator:      brand,
+		Producer:     brand,
 		CreationDate: doc.IssuedAt,
 	})
 
-	c := newCanvas(pdf, r.theme, plan.bold != nil)
-	c.pageHeader = func(c *canvas) { r.drawContinuationHeader(c, &doc, loc) }
-	c.newPage()
-	r.drawHeader(c, &doc, loc, tz)
-	c.y = r.theme.bodyTop
-
-	r.drawParties(c, &doc, loc)
-	r.drawItems(c, &doc, loc)
-	r.drawTotals(c, &doc, loc)
-	r.drawPayment(c, &doc, loc, tz)
-	r.drawRefunds(c, &doc, loc, tz)
-	r.drawMetadata(c, &doc, loc)
-	r.drawNotes(c, &doc, loc)
-	r.drawClosing(c, &doc, loc, tz)
-
-	c.fillPageNumbers(func(page, total int) string {
-		return loc.T("footer.page", i18n.Args{"page": page, "total": total})
-	})
+	s.newPage()
+	s.drawHeader()
+	s.drawTicket()
+	s.drawParties()
+	s.drawItems()
+	s.drawTotals()
+	s.drawRefunds()
+	s.drawDetails()
+	s.drawNotes()
+	s.drawFooters()
+	if s.err != nil {
+		return nil, fmt.Errorf("receipt: 排版失败：%w", s.err)
+	}
 
 	var buf bytes.Buffer
 	if _, err := pdf.WriteTo(&buf); err != nil {
 		return nil, fmt.Errorf("receipt: 输出 PDF 失败：%w", err)
 	}
-	return &Result{
-		PDF:             buf.Bytes(),
-		Locale:          plan.tag.String(),
-		LocaleFallback:  plan.fallback,
-		RequestedLocale: plan.requested.String(),
-		Font:            plan.regular.String(),
-		Pages:           c.page,
-		MissingGlyphs:   missing.runes(),
-	}, nil
+	missing := make([]rune, 0, len(s.missing))
+	for ch := range s.missing {
+		missing = append(missing, ch)
+	}
+	slices.Sort(missing)
+	return &Result{PDF: buf.Bytes(), Locale: loc.Tag().String(), Pages: s.page, MissingGlyphs: missing}, nil
 }
 
-// ── 语言与字体的联合决策 ──
+// ── 页首 ──
 
-// renderPlan 一次渲染最终采用的语言与字型。
-type renderPlan struct {
-	tag       language.Tag
-	requested language.Tag
-	fallback  bool
-	regular   *fontkit.Face
-	bold      *fontkit.Face
+// brand 抬头处的名字：品牌 → 收款方 → 「商户」。
+func (s *sheet) brand() string {
+	return firstNonEmpty(s.printable(s.doc.Brand), s.printable(s.doc.Issuer.Name), s.loc.T("party.merchant"))
 }
 
-// plan 决定「用哪个语言、用哪套字型」。
+// drawHeader 品牌一行，凭证标题一行，状态徽标与标题同高。
+func (s *sheet) drawHeader() {
+	const mark = 22.0
+	const brandLine = 65.0
+	brand := s.brand()
+	s.brandMark(contentLeft, brandLine-capCenter(styleBrand)-mark/2, mark, brand)
+	s.text(contentLeft+mark+9, brandLine, s.clip(brand, contentWidth-mark-9, 1, styleBrand)[0], styleBrand)
+
+	const titleLine = 122.0
+	s.text(contentLeft-1, titleLine, s.loc.T(TitleKey(s.doc.Type)), styleTitle)
+	s.pill(contentRight, titleLine-capCenter(styleTitle), s.loc.T(StatusKey(s.doc.Status)), statusTone(s.doc.Status))
+	s.y = titleLine + 24
+}
+
+// brandMark 品牌首字的圆角方块。只用使用方自己的名字，不复刻任何商标图形。
+func (s *sheet) brandMark(x, y, size float64, brand string) {
+	st := textStyle{size * 0.54, true, colorWhite}
+	s.fillRounded(x, y, size, size, size*0.26, colorAccent)
+	s.textCenter(x+size/2, y+size/2+capCenter(st), brandInitial(brand), st)
+}
+
+// drawContinuationHeader 续页页眉：说清这是谁的哪份凭证，不重复抬头。
+func (s *sheet) drawContinuationHeader() {
+	const line = 56.0
+	right := s.loc.T("header.continued", i18n.Args{"title": s.loc.T(TitleKey(s.doc.Type)), "number": s.doc.Number})
+	s.textRight(contentRight, line, right, styleLabel)
+	room := contentWidth - s.width(right, styleLabel) - 20
+	s.text(contentLeft, line, s.clip(s.brand(), room, 1, styleHeading)[0], styleHeading)
+	s.rule(contentLeft, contentRight, line+12, 0.6, colorHairline)
+	s.y = continuationTop
+}
+
+// fact 一个「标签在上、值在下」的字段。
+type fact struct{ label, value string }
+
+// heroAmount 票头上的主金额：这份文件证明的那一笔钱。
 //
-// 两者必须一起定：语言决定了要画哪些字，字体决定了哪些字画得出来。
-// 分开定的结果就是「选了中文，然后发现没有中文字体」——
-// 那时候纸已经排好了，只能产出一份满是豆腐块的凭证。
-func (r *Renderer) plan(doc *Document, opts Options) renderPlan {
-	requested := r.bundle.Match(opts.LocalePrefs...)
-	plan := renderPlan{tag: requested, requested: requested, regular: r.fonts.latin, bold: r.fonts.latinBold}
-
-	localeNeedsCJK := scriptNeedsCJK(r.bundle.Localizer(requested).Meta().Script)
-	dataNeedsCJK := len(r.fonts.latin.Missing(doc.texts()...)) > 0
-
-	switch {
-	case !localeNeedsCJK && !dataNeedsCJK:
-		// 纯拉丁：用内嵌字体。既最稳妥，产出的 PDF 也最小 —— 不必嵌入中日韩字形子集。
-		return plan
-	case r.fonts.hasCJK():
-		plan.regular = r.fonts.cjk
-		plan.bold = r.fonts.cjkBold
-		return plan
-	case localeNeedsCJK:
-		// 没有中日韩字体却要求中文凭证：降级成默认语言，至少标签是读得懂的。
-		// 用户数据里的中文仍会缺字，由 MissingGlyphs 如实上报。
-		plan.tag = r.bundle.DefaultTag()
-		plan.fallback = plan.tag != requested
-		return plan
-	default:
-		// 语言是拉丁的，只是用户数据里带了中文（昵称、商品名）。
-		// 照常出具，缺的字上报出去。
-		return plan
+// 账单证明的是「该付多少」，退款凭证证明的是「退了多少」，收据是「收了多少」。
+func (s *sheet) heroAmount() (string, decimal.Decimal) {
+	switch s.doc.Type {
+	case TypeInvoice:
+		if s.doc.Status == StatusPending {
+			return s.loc.T("hero.due"), s.doc.Total
+		}
+	case TypeCreditNote:
+		if s.doc.RefundedTotal.IsPositive() {
+			return s.loc.T("hero.refunded"), s.doc.RefundedTotal
+		}
+		return s.loc.T("hero.refunded"), s.doc.Total
 	}
+	return s.loc.T("totals.total"), s.doc.Total
 }
 
-func scriptNeedsCJK(script string) bool {
-	switch strings.ToLower(strings.TrimSpace(script)) {
-	case "han", "hans", "hant", "kana", "hangul", "cjk":
-		return true
-	default:
-		return false
-	}
-}
-
-// glyphRecorder 收集渲染过程中确实画不出来的字符。
-type glyphRecorder struct {
-	mu   sync.Mutex
-	seen map[rune]struct{}
-}
-
-func (g *glyphRecorder) record(r rune) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.seen == nil {
-		g.seen = make(map[rune]struct{})
-	}
-	g.seen[r] = struct{}{}
-}
-
-func (g *glyphRecorder) runes() []rune {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if len(g.seen) == 0 {
-		return nil
-	}
-	out := make([]rune, 0, len(g.seen))
-	for r := range g.seen {
-		out = append(out, r)
-	}
-	return out
-}
-
-// registerFonts 把选定字型注册进 PDF 引擎。
+// drawTicket 票头：上联是金额，撕线以下是对账要用的四个字段。
 //
-// 没有粗体伴侣时**不注册假粗体**：描边加粗在 9pt 的表头上会糊成一团，
-// 层级改用字号与颜色表达（见 canvas.bold）。
-func registerFonts(pdf *gopdf.GoPdf, plan renderPlan, missing *glyphRecorder) error {
-	option := gopdf.TtfOption{
-		Style:           gopdf.Regular,
-		OnGlyphNotFound: missing.record,
-		// 画不出来的字符替换成问号而不是空格：凭证上留一片空白无从察觉，
-		// 一串问号至少能让人看出「这里的字没渲染出来」。
-		OnGlyphNotFoundSubstitute: func(rune) rune { return '?' },
+// 扫一眼凭证的人只找这几样东西，因此全部集中在一块有边界的区域里，
+// 不必到正文的表格中去找。
+func (s *sheet) drawTicket() {
+	const padX, stub, gap = 22.0, 78.0, 16.0
+	top := s.y
+
+	facts := []fact{
+		{s.loc.T("header.number"), s.doc.Number},
+		{s.loc.T("header.issuedAt"), s.loc.Date(s.doc.IssuedAt, s.tz)},
 	}
-	if err := pdf.AddTTFFontDataWithOption(fontFamily, plan.regular.Data, option); err != nil {
-		return fmt.Errorf("receipt: 加载字型 %s 失败：%w", plan.regular, err)
+	if s.doc.Payment.PaidAt != nil {
+		facts = append(facts, fact{s.loc.T("payment.paidAt"), s.loc.DateTime(*s.doc.Payment.PaidAt, s.tz)})
 	}
-	if plan.bold != nil {
-		boldOption := option
-		boldOption.Style = gopdf.Bold
-		if err := pdf.AddTTFFontDataWithOption(fontFamily, plan.bold.Data, boldOption); err != nil {
-			return fmt.Errorf("receipt: 加载粗体字型 %s 失败：%w", plan.bold, err)
+	if s.doc.Payment.MethodKey != "" {
+		facts = append(facts, fact{s.loc.T("payment.method"), MethodLabel(s.loc, s.doc.Payment.MethodKey)})
+	}
+
+	// 编号最长，独占较宽的一列，其余均分
+	inner := contentWidth - 2*padX - gap*float64(len(facts)-1)
+	first := inner * 0.36
+	rest := (inner - first) / float64(len(facts)-1)
+	labels, values := make([][]string, len(facts)), make([][]string, len(facts))
+	labelRows, valueRows := 1, 1
+	for i, f := range facts {
+		w := rest
+		if i == 0 {
+			w = first
+		}
+		labels[i], values[i] = s.wrap(f.label, w, styleLabel), s.wrap(f.value, w, styleValue)
+		labelRows, valueRows = max(labelRows, len(labels[i])), max(valueRows, len(values[i]))
+	}
+	const labelLead = 10.0
+	facesHeight := 20 + float64(labelRows)*labelLead + 5 + float64(valueRows)*leadSmall + 8
+	perf := top + stub
+	s.fillPath(ticketPath(contentLeft, top, contentWidth, stub+facesHeight, 12, perf, 6.5), colorTicket)
+	s.perforation(contentLeft+18, contentRight-18, perf, colorPerf)
+
+	label, amount := s.heroAmount()
+	s.text(contentLeft+padX, top+25, label, styleNote)
+	room := contentWidth - 2*padX
+
+	// 部分退款的收据，光看总额会误以为钱都留下了
+	if s.doc.Type != TypeCreditNote && s.doc.RefundedTotal.IsPositive() {
+		right := contentRight - padX
+		s.textRight(right, top+25, s.loc.T("totals.netPaid"), styleNote)
+		net, st := s.loc.Money(s.doc.NetPaid(), s.doc.Currency), textStyle{15, true, colorInk}
+		s.textRight(right, top+58, net, st)
+		room -= s.width(net, st) + 20
+	}
+
+	// 符号本身有歧义（¥ 既是人民币也是日元），因此 ISO 代码必须在，但不该与数字抢视线
+	money, code := s.loc.Money(amount, s.doc.Currency), ""
+	if !strings.Contains(money, s.doc.Currency) {
+		code = s.doc.Currency
+	}
+	hero, unit := styleHero, textStyle{11, true, colorMuted}
+	room -= s.width(code, unit) + 7
+	if w := s.width(money, hero); w > room {
+		hero.size *= room / w
+	}
+	s.text(contentLeft+padX-1, top+58, money, hero)
+	s.text(contentLeft+padX+s.width(money, hero)+7, top+58, code, unit)
+
+	x := contentLeft + padX
+	for i := range facts {
+		s.lines(x, perf+21, labels[i], labelLead, styleLabel)
+		s.lines(x, perf+21+float64(labelRows)*labelLead+5, values[i], leadSmall, styleValue)
+		if i == 0 {
+			x += first + gap
+		} else {
+			x += rest + gap
 		}
 	}
-	return pdf.SetFont(fontFamily, "", 10)
+	s.y = top + stub + facesHeight + 32
 }
 
-// ── 各区块绘制 ──
+// ── 双方 ──
 
-func (r *Renderer) drawHeader(c *canvas, doc *Document, loc *i18n.Localizer, tz *time.Location) {
-	th := r.theme
-	brand := firstNonEmpty(doc.Brand, doc.Issuer.Name)
-
-	// 满幅象牙色带 + 底部珊瑚条。整份凭证只有这一处彩色块面，
-	// 它替代了传统的「一条分隔线」——线只是分开，色带能立住抬头。
-	c.fillRect(0, 0, th.pageW, th.bandHeight, th.band)
-	c.fillRect(0, th.bandHeight-3, th.pageW, 3, th.accent)
-
-	const markSize = 32
-	c.brandMark(th.contentLeft(), 30, markSize, brandInitial(brand), th.accentMark, th.onAccent)
-	textLeft := th.contentLeft() + markSize + 12
-
-	c.styled(th.sizeBrand, true, th.ink)
-	c.text(textLeft, 32, brand)
-	c.styled(th.sizeSmall, false, th.muted)
-	c.text(textLeft, 50, doc.Issuer.Subtitle)
-
-	title := strings.ToUpper(loc.T(docTitleKey(doc.Type)))
-	c.styled(th.sizeDisplay, true, th.ink)
-	c.textRight(th.contentRight(), 26, title)
-	c.styled(th.sizeSmall, false, th.muted)
-	c.textRight(th.contentRight(), 58, loc.T("header.number", i18n.Args{"number": doc.Number}))
-
-	c.styled(th.sizeSmall, false, th.muted)
-	c.text(th.contentLeft(), 82, loc.T("header.issuedAt", i18n.Args{"time": loc.DateTime(doc.IssuedAt, tz)}))
-	c.badge(th.contentRight(), 76, strings.ToUpper(loc.T(statusKey(doc.Status))), th.statusColor(doc.Status))
+func (s *sheet) drawParties() {
+	const gap = 28.0
+	colW := (contentWidth - gap) / 2
+	issuer, customer := s.doc.Issuer, s.doc.Customer
+	// 名字可能缺（后台建的订单没有用户），也可能净化后什么都不剩（昵称全是表情）
+	issuer.Name = firstNonEmpty(s.printable(issuer.Name), s.loc.T("party.merchant"))
+	customer.Name = firstNonEmpty(s.printable(customer.Name), s.loc.T("party.guest"))
+	left := s.drawParty(contentLeft, colW, s.loc.T("party.issuer"), issuer)
+	right := s.drawParty(contentLeft+colW+gap, colW, s.loc.T("party.customer"), customer)
+	s.y = max(left, right) + 20
 }
 
-// drawContinuationHeader 续页页眉：只保留「这是谁的哪份凭证」，不重复抬头。
-//
-// 首页由 drawHeader 负责，这里必须显式跳过。翻页钩子是在画首页**之前**挂上的
-// （否则第一次翻页时它还不存在），因此首页也会调到这里 ——
-// 不挡住的话续页页眉会与正式抬头叠印在一起。
-func (r *Renderer) drawContinuationHeader(c *canvas, doc *Document, loc *i18n.Localizer) {
-	if c.page <= 1 {
-		return
+func (s *sheet) drawParty(x, width float64, label string, party Party) float64 {
+	s.text(x, s.y, label, styleLabel)
+	y := s.lines(x, s.y+17, s.clip(party.Name, width, 3, styleName), leadBody, styleName)
+	details := append([]string{party.Subtitle, party.Email}, party.Lines...)
+	if party.CustomerID != "" {
+		details = append(details, s.loc.T("party.customerId", i18n.Args{"id": party.CustomerID}))
 	}
-	th := r.theme
-	c.fillRect(0, 0, th.pageW, 62, th.band)
-	c.fillRect(0, 60, th.pageW, 2, th.accent)
-
-	brand := firstNonEmpty(doc.Brand, doc.Issuer.Name)
-	c.brandMark(th.contentLeft(), 16, 22, brandInitial(brand), th.accentMark, th.onAccent)
-	c.styled(th.sizeSmall, true, th.ink)
-	c.text(th.contentLeft()+30, 22, brand)
-	c.styled(th.sizeSmall, false, th.muted)
-	c.textRight(th.contentRight(), 22, loc.T("header.continued", i18n.Args{
-		"title": loc.T(docTitleKey(doc.Type)), "number": doc.Number,
-	}))
-	c.y = th.contTop
-}
-
-func (r *Renderer) drawParties(c *canvas, doc *Document, loc *i18n.Localizer) {
-	th := r.theme
-	colW := (th.contentWidth() - 28) / 2
-	left, right := th.contentLeft(), th.contentLeft()+colW+28
-
-	issuer, customer := doc.Issuer, doc.Customer
-	// 收款方 / 付款方的名字都可能缺（后台建的订单没有用户），此时用译文占位，
-	// 而不是留一片空白让人以为凭证漏印了
-	issuer.Name = firstNonEmpty(issuer.Name, loc.T("party.merchant"))
-	customer.Name = firstNonEmpty(customer.Name, loc.T("party.guest"))
-
-	top := c.y
-	leftBottom := r.drawParty(c, left, top, colW, loc.T("party.issuer"), issuer)
-	rightBottom := r.drawParty(c, right, top, colW, loc.T("party.customer"), customer)
-	c.y = max(leftBottom, rightBottom) + 18
-}
-
-func (r *Renderer) drawParty(c *canvas, x, y, width float64, label string, party Party) float64 {
-	th := r.theme
-	c.label(x, y, strings.ToUpper(label), th.faint)
-	y += 17
-
-	c.styled(th.sizeBody+1.5, true, th.ink)
-	for _, line := range c.wrap(party.Name, width) {
-		c.text(x, y, line)
-		y += th.lineBody
-	}
-
-	c.styled(th.sizeSmall, false, th.muted)
-	for _, text := range append([]string{party.Subtitle, party.Email, party.Reference}, party.Lines...) {
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		for _, line := range c.wrap(text, width) {
-			c.text(x, y, line)
-			y += th.lineSmall
-		}
+	for _, line := range details {
+		y = s.lines(x, y, s.wrap(line, width, styleNote), leadSmall, styleNote)
 	}
 	return y
 }
 
-// itemColumns 行项目表的列宽。数量与单价列在没有意义时会被合并进描述列 ——
-// 一份只买了一件东西的凭证上，「数量 1 单价 100 金额 100」是三倍的噪音。
+// ── 明细 ──
+
+// itemColumns 明细表的列。全部数量为 1 时不出数量与单价两列：
+// 「数量 1 单价 100 金额 100」是把同一件事说三遍。
 type itemColumns struct {
-	desc, qty, unit, amount float64
-	showQtyUnit             bool
+	desc, qty, unit float64
+	detailed        bool
 }
 
-func (r *Renderer) itemColumns(doc *Document) itemColumns {
-	th := r.theme
-	cols := itemColumns{amount: 100, showQtyUnit: false}
-	for _, item := range doc.Items {
-		if !item.Quantity.IsZero() && !item.Quantity.Equal(decimal.NewFromInt(1)) {
-			cols.showQtyUnit = true
-			break
-		}
+func (s *sheet) itemColumns() itemColumns {
+	detailed := slices.ContainsFunc(s.doc.Items, func(item LineItem) bool {
+		return !item.Quantity.IsZero() && !item.Quantity.Equal(decimal.NewFromInt(1))
+	})
+	const amount = 100.0
+	if !detailed {
+		return itemColumns{desc: contentWidth - amount - 16}
 	}
-	if cols.showQtyUnit {
-		cols.qty, cols.unit = 54, 96
-	}
-	cols.desc = th.contentWidth() - cols.qty - cols.unit - cols.amount
-	return cols
+	const qty, unit = 56.0, 96.0
+	return itemColumns{desc: contentWidth - amount - qty - unit - 16, qty: contentRight - amount - unit, unit: contentRight - amount, detailed: true}
 }
 
-func (r *Renderer) drawItems(c *canvas, doc *Document, loc *i18n.Localizer) {
-	if len(doc.Items) == 0 {
+func (s *sheet) drawItems() {
+	if len(s.doc.Items) == 0 {
 		return
 	}
-	th := r.theme
-	cols := r.itemColumns(doc)
-
-	c.need(72)
-	r.drawItemsHead(c, cols, loc)
-	for _, item := range doc.Items {
-		c.setFont(th.sizeBody, false)
-		nameLines := c.wrap(r.itemName(loc, item), cols.desc-10)
-		c.setFont(th.sizeSmall, false)
-		descLines := c.wrap(item.Description, cols.desc-10)
-		height := float64(len(nameLines))*th.lineBody + float64(len(descLines))*th.lineSmall + 12
-
-		if c.need(height) {
-			r.drawItemsHead(c, cols, loc)
+	cols := s.itemColumns()
+	s.need(70)
+	s.drawItemsHead(cols)
+	for i, item := range s.doc.Items {
+		name := s.wrap(s.itemName(item), cols.desc, styleBody)
+		desc := s.wrap(item.Description, cols.desc, styleNote)
+		// 上留白 + 文字 + 下留白；行线画在上一行的底部
+		height := 16 + float64(max(len(name), 1)-1)*leadBody + float64(len(desc))*leadSmall + 9
+		if s.need(height) {
+			s.drawItemsHead(cols)
+		} else if i > 0 {
+			s.rule(contentLeft, contentRight, s.y, 0.6, colorHairline)
 		}
-		y := c.y + 6
-		c.styled(th.sizeBody, false, th.ink)
-		for _, line := range nameLines {
-			c.text(th.contentLeft(), y, line)
-			y += th.lineBody
+		y := s.y + 16
+		s.textRight(contentRight, y, s.loc.Money(item.Amount, s.doc.Currency), styleBody)
+		if cols.detailed {
+			s.textRight(cols.unit, y, s.loc.Money(item.UnitPrice, s.doc.Currency), styleNote)
+			s.textRight(cols.qty, y, trimDecimal(item.Quantity), styleNote)
 		}
-		c.styled(th.sizeSmall, false, th.muted)
-		for _, line := range descLines {
-			c.text(th.contentLeft(), y, line)
-			y += th.lineSmall
-		}
-
-		// 同一行里的数字必须与品名**同字号**：gopdf 按行盒顶部定位，
-		// 字号不同的文字给同一个 y 会落在不同基线上，表格看起来就是错行的。
-		// 层级差异改由颜色表达。
-		valueY := c.y + 6
-		right := th.contentRight()
-		c.styled(th.sizeBody, false, th.ink)
-		c.textRight(right, valueY, loc.Money(item.Amount, doc.Currency))
-		if cols.showQtyUnit {
-			c.styled(th.sizeBody, false, th.muted)
-			c.textRight(right-cols.amount, valueY, loc.Money(item.UnitPrice, doc.Currency))
-			c.textRight(right-cols.amount-cols.unit, valueY, trimDecimal(item.Quantity))
-		}
-
-		c.y += height
-		c.rule(c.y-5, th.hairline)
+		next := s.lines(contentLeft, y, name, leadBody, styleBody)
+		s.lines(contentLeft, next-leadBody+leadSmall+1, desc, leadSmall, styleNote)
+		s.y += height
 	}
-	c.y += 12
+}
+
+func (s *sheet) drawItemsHead(cols itemColumns) {
+	s.text(contentLeft, s.y, s.loc.T("table.description"), styleLabel)
+	s.textRight(contentRight, s.y, s.loc.T("table.amount"), styleLabel)
+	if cols.detailed {
+		s.textRight(cols.unit, s.y, s.loc.T("table.unitPrice"), styleLabel)
+		s.textRight(cols.qty, s.y, s.loc.T("table.quantity"), styleLabel)
+	}
+	s.y += 8
+	s.rule(contentLeft, contentRight, s.y, 1, colorRule)
 }
 
 // itemName 品名：平台生成的品名走译文键，用户填的走字面值。
 // 键存在但没译文时退回字面值 —— 漏一条翻译不该让商品栏变成空白。
-func (r *Renderer) itemName(loc *i18n.Localizer, item LineItem) string {
-	if key := strings.TrimSpace(item.NameKey); key != "" && loc.Has(key) {
-		return loc.T(key)
+func (s *sheet) itemName(item LineItem) string {
+	if key := strings.TrimSpace(item.NameKey); key != "" && s.loc.Has(key) {
+		return s.loc.T(key)
 	}
 	return item.Name
 }
 
-func (r *Renderer) drawItemsHead(c *canvas, cols itemColumns, loc *i18n.Localizer) {
-	th := r.theme
-	const headHeight = 24
-	c.fillRoundedTop(th.contentLeft(), c.y, th.contentWidth(), headHeight, th.radius, th.band)
-	c.label(th.contentLeft()+10, c.y+7.5, strings.ToUpper(loc.T("table.description")), th.muted)
-	right := th.contentRight()
-	c.labelRight(right-10, c.y+7.5, strings.ToUpper(loc.T("table.amount")), th.muted)
-	if cols.showQtyUnit {
-		c.labelRight(right-cols.amount, c.y+7.5, strings.ToUpper(loc.T("table.unitPrice")), th.muted)
-		c.labelRight(right-cols.amount-cols.unit, c.y+7.5, strings.ToUpper(loc.T("table.quantity")), th.muted)
-	}
-	c.y += headHeight + 4
-}
+// ── 汇总 ──
 
-// totalsRow 汇总面板里的一行。
 type totalsRow struct {
-	label     string
-	value     string
-	emphasis  bool
-	separator bool
-	color     rgb
+	label, value string
+	color        rgb
+	strong       bool
 }
 
-func (r *Renderer) totalsRows(doc *Document, loc *i18n.Localizer) []totalsRow {
-	th := r.theme
-	rows := []totalsRow{}
+func (s *sheet) totalsRows() []totalsRow {
+	doc, loc := s.doc, s.loc
+	var rows []totalsRow
 	if len(doc.Items) > 1 || doc.Discount.IsPositive() || doc.TaxAmount.IsPositive() {
-		rows = append(rows, totalsRow{label: loc.T("totals.subtotal"), value: loc.Money(doc.Subtotal(), doc.Currency), color: th.muted})
+		rows = append(rows, totalsRow{loc.T("totals.subtotal"), loc.Money(doc.Subtotal(), doc.Currency), colorMuted, false})
 	}
 	if doc.Discount.IsPositive() {
-		rows = append(rows, totalsRow{label: loc.T("totals.discount"), value: "-" + loc.Money(doc.Discount, doc.Currency), color: th.muted})
+		rows = append(rows, totalsRow{loc.T("totals.discount"), loc.Money(doc.Discount.Neg(), doc.Currency), colorMuted, false})
 	}
 	if doc.TaxAmount.IsPositive() {
 		label := loc.T("totals.tax")
 		if doc.TaxRate.IsPositive() {
-			label = loc.T("totals.taxWithRate", i18n.Args{"rate": loc.Decimal(doc.TaxRate.Mul(decimal.NewFromInt(100)), 2)})
+			label = loc.T("totals.taxWithRate", i18n.Args{"rate": trimDecimal(doc.TaxRate.Shift(2).Round(2))})
 		}
-		rows = append(rows, totalsRow{label: label, value: loc.Money(doc.TaxAmount, doc.Currency), color: th.muted})
+		rows = append(rows, totalsRow{label, loc.Money(doc.TaxAmount, doc.Currency), colorMuted, false})
 	}
-	rows = append(rows, totalsRow{
-		label:     loc.T("totals.total"),
-		value:     loc.MoneyWithCode(doc.Total, doc.Currency),
-		emphasis:  true,
-		separator: len(rows) > 0,
-		color:     th.accentText,
-	})
+	rows = append(rows, totalsRow{loc.T("totals.total"), loc.MoneyWithCode(doc.Total, doc.Currency), colorInk, true})
 	if doc.RefundedTotal.IsPositive() {
 		rows = append(rows,
-			totalsRow{label: loc.T("totals.refunded"), value: "-" + loc.Money(doc.RefundedTotal, doc.Currency), color: th.warningText},
-			totalsRow{
-				label:     loc.T("totals.netPaid"),
-				value:     loc.MoneyWithCode(doc.NetPaid(), doc.Currency),
-				emphasis:  true,
-				separator: true,
-				color:     th.ink,
-			})
+			totalsRow{loc.T("totals.refunded"), loc.Money(doc.RefundedTotal.Neg(), doc.Currency), toneRefund.text, false},
+			totalsRow{loc.T("totals.netPaid"), loc.MoneyWithCode(doc.NetPaid(), doc.Currency), colorInk, true})
 	}
 	return rows
 }
 
-// drawTotals 右侧的汇总面板 + 左侧的核验二维码。
-//
-// 汇总做成一块带底色的面板而不是几行右对齐文字：合计是整份凭证上**唯一**
-// 被反复查看的数字，给它一个明确的边界，扫一眼就能定位。
-//
-// 二维码放在面板左边那片空白里：那块地方本来就闲着，而把它塞进下面的
-// 「支付信息」区会把两列键值挤到「Payment meth…」这种程度 ——
-// 对账字段被截断比没有二维码严重得多。
-func (r *Renderer) drawTotals(c *canvas, doc *Document, loc *i18n.Localizer) {
-	th := r.theme
-	rows := r.totalsRows(doc, loc)
-
-	const panelW, padX, padY = 272.0, 18.0, 16.0
-	height := padY * 2
+func (s *sheet) drawTotals() {
+	const width, plain, strong = 250.0, 18.0, 27.0
+	const qrSize = 66.0
+	rows := s.totalsRows()
+	height := 6.0
 	for _, row := range rows {
-		height += th.lineBody + 3
-		if row.separator {
-			height += 8
+		if row.strong {
+			height += strong
+		} else {
+			height += plain
 		}
 	}
-	c.need(height + 12)
+	url := strings.TrimSpace(s.doc.VerifyURL)
+	if url != "" {
+		height = max(height, qrSize+26)
+	}
+	// 表体与汇总之间的分界线跟着汇总走：翻页时不会在上一页留下一条孤线
+	s.need(height)
+	s.rule(contentLeft, contentRight, s.y, 1, colorRule)
+	top := s.y
 
-	if url := strings.TrimSpace(doc.VerifyURL); url != "" {
-		const qrSize = 78.0
-		if c.drawQRCode(th.contentLeft(), c.y, qrSize, url, th.ink) {
-			c.styled(th.sizeFooter, false, th.faint)
-			c.textCenter(th.contentLeft()+qrSize/2, c.y+qrSize+2,
-				c.truncate(loc.T("footer.scanToVerify"), qrSize+24))
-		}
+	if url != "" && s.drawQRCode(contentLeft, top+14, qrSize, url, colorInk) {
+		s.text(contentLeft, top+14+qrSize+12, s.loc.T("footer.scanToVerify"), styleFooter)
 	}
 
-	panelX := th.contentRight() - panelW
-	c.fillRounded(panelX, c.y, panelW, height, th.radius, th.band)
-	c.strokeRounded(panelX, c.y, panelW, height, th.radius, th.bandEdge, 0.6)
-
-	labelRight := th.contentRight() - panelW/2 - 6
-	valueRight := th.contentRight() - padX
-	y := c.y + padY
-	for _, row := range rows {
-		if row.separator {
-			c.line(panelX+padX, y-3, valueRight, y-3, th.bandEdge)
-			y += 8
-		}
-		size := th.sizeSmall
-		if row.emphasis {
-			size = th.sizeTotal
-		}
-		c.styled(size, row.emphasis, row.color)
-		// 标签截断到面板内的可用宽度：俄语的「Промежуточный итог」比中文长一倍，
-		// 不截会从面板左边缘溢出去，压到旁边的二维码上。
-		c.textRight(labelRight, y, c.truncate(row.label, labelRight-panelX-padX))
-		c.styled(size, row.emphasis, row.color)
-		c.textRight(valueRight, y, row.value)
-		y += th.lineBody + 3
-	}
-	c.y += height + 20
-}
-
-func (r *Renderer) drawPayment(c *canvas, doc *Document, loc *i18n.Localizer, tz *time.Location) {
-	pairs := []KeyValue{
-		{Key: loc.T("payment.method"), Value: r.methodLabel(loc, doc.Payment)},
-		{Key: loc.T("payment.orderNo"), Value: doc.OrderNo},
-		{Key: loc.T("payment.transactionId"), Value: doc.Payment.ProviderOrderNo},
-		{Key: loc.T("payment.channel"), Value: doc.Payment.ProviderType},
-		{Key: loc.T("payment.clientIp"), Value: doc.Payment.ClientIP},
-	}
-	if doc.Payment.PaidAt != nil {
-		pairs = append(pairs, KeyValue{Key: loc.T("payment.paidAt"), Value: loc.DateTime(*doc.Payment.PaidAt, tz)})
-	}
-	r.drawKeyValues(c, loc.T("payment.section"), pairs)
-}
-
-// methodLabel 渠道展示名：优先译文，其次业务侧给的兜底名，最后是渠道键本身。
-// 新增渠道时漏了翻译不该让凭证上出现空白。
-func (r *Renderer) methodLabel(loc *i18n.Localizer, payment PaymentInfo) string {
-	key := "method." + strings.TrimSpace(payment.MethodKey)
-	if payment.MethodKey != "" && loc.Has(key) {
-		return loc.T(key)
-	}
-	return firstNonEmpty(payment.MethodLabel, payment.MethodKey)
-}
-
-func (r *Renderer) drawRefunds(c *canvas, doc *Document, loc *i18n.Localizer, tz *time.Location) {
-	if !doc.HasRefunds() {
-		return
-	}
-	th := r.theme
-	r.drawSectionTitle(c, loc.T("refunds.section"))
-
-	if len(doc.Refunds) == 0 {
-		c.styled(th.sizeSmall, false, th.muted)
-		c.text(th.contentLeft(), c.y, loc.T("refunds.summaryOnly", i18n.Args{
-			"amount": loc.Money(doc.RefundedTotal, doc.Currency),
-		}))
-		c.y += th.lineSmall + 12
-		return
-	}
-
-	const amountW, statusW, dateW = 96, 92, 120
-	numberW := th.contentWidth() - amountW - statusW - dateW
-
-	c.fillRoundedTop(th.contentLeft(), c.y, th.contentWidth(), 22, th.radius, th.band)
-	c.label(th.contentLeft()+10, c.y+6.5, strings.ToUpper(loc.T("refunds.number")), th.muted)
-	c.label(th.contentLeft()+numberW, c.y+6.5, strings.ToUpper(loc.T("refunds.status")), th.muted)
-	c.label(th.contentLeft()+numberW+statusW, c.y+6.5, strings.ToUpper(loc.T("refunds.at")), th.muted)
-	c.labelRight(th.contentRight()-10, c.y+6.5, strings.ToUpper(loc.T("refunds.amount")), th.muted)
-	c.y += 28
-
-	for _, refund := range doc.Refunds {
-		c.need(th.lineBody + th.lineSmall + 10)
-		c.styled(th.sizeSmall, false, th.ink)
-		c.text(th.contentLeft(), c.y, c.truncate(refund.Number, numberW-8))
-		c.styled(th.sizeSmall, false, th.statusTextColor(refundStatusToStatus(refund.Status)))
-		c.text(th.contentLeft()+numberW, c.y, c.truncate(loc.T("refund.status."+refund.Status), statusW-8))
-		c.styled(th.sizeSmall, false, th.muted)
-		at := ""
-		if refund.At != nil {
-			at = loc.Date(*refund.At, tz)
-		}
-		c.text(th.contentLeft()+numberW+statusW, c.y, at)
-		c.styled(th.sizeSmall, false, th.ink)
-		c.textRight(th.contentRight(), c.y, "-"+loc.Money(refund.Amount, doc.Currency))
-		c.y += th.lineSmall
-
-		if reason := strings.TrimSpace(refund.Reason); reason != "" {
-			c.styled(th.sizeFooter, false, th.faint)
-			// 整句走译文而不是「标签 + 冒号 + 值」拼接：中文用全角冒号、
-			// 法文的冒号前还要带一个窄空格，标点属于译文的一部分。
-			for _, line := range c.wrap(loc.T("refunds.reasonLine", i18n.Args{"reason": reason}), numberW+statusW-8) {
-				c.text(th.contentLeft(), c.y, line)
-				c.y += th.lineSmall - 1
+	left := contentRight - width
+	y := top + 1
+	for i, row := range rows {
+		st, step := textStyle{styleBody.size, false, row.color}, plain
+		if row.strong {
+			st, step = styleTotal, strong
+			if i > 0 {
+				s.rule(left, contentRight, y+7, 0.6, colorHairline)
 			}
 		}
-		c.y += 6
-		c.rule(c.y-4, th.hairline)
+		y += step
+		value := s.width(row.value, st)
+		s.textRight(contentRight, y, row.value, st)
+		// 标签与金额同一行。个别语言的标签偏长，给金额让位
+		s.text(left, y, s.clip(row.label, width-value-12, 1, st)[0], st)
 	}
-	c.y += 12
+	s.y = top + height + 30
 }
 
-// refundStatusToStatus 把退款单状态映射到配色用的凭证状态，
-// 让「已退款」是琥珀色、「退款失败」是砖红色，与徽标同一套语义。
-func refundStatusToStatus(status string) Status {
+// ── 退款记录 ──
+
+func (s *sheet) drawRefunds() {
+	if !s.doc.HasRefunds() {
+		return
+	}
+	if len(s.doc.Refunds) == 0 {
+		s.heading(s.loc.T("refunds.section"), 20)
+		text := s.loc.T("refunds.summaryOnly", i18n.Args{"amount": s.loc.Money(s.doc.RefundedTotal, s.doc.Currency)})
+		s.y = s.lines(contentLeft, s.y, s.wrap(text, contentWidth, styleValue), leadSmall, styleValue) + 18
+		return
+	}
+	const statusX, dateX = contentLeft + 200, contentLeft + 300
+	head := func() {
+		s.text(contentLeft, s.y, s.loc.T("refunds.number"), styleLabel)
+		s.text(statusX, s.y, s.loc.T("refunds.status"), styleLabel)
+		s.text(dateX, s.y, s.loc.T("refunds.at"), styleLabel)
+		s.textRight(contentRight, s.y, s.loc.T("refunds.amount"), styleLabel)
+		s.y += 8
+		s.rule(contentLeft, contentRight, s.y, 0.6, colorRule)
+	}
+	s.heading(s.loc.T("refunds.section"), 40)
+	head()
+	for i, refund := range s.doc.Refunds {
+		number := s.wrap(refund.Number, statusX-contentLeft-12, styleValue)
+		status := s.wrap(s.loc.T("refund.status."+refund.Status), dateX-statusX-8, styleValue)
+		height := 23 + float64(max(len(number), len(status), 1)-1)*leadSmall
+		if s.need(height) {
+			head()
+		} else if i > 0 {
+			s.rule(contentLeft, contentRight, s.y, 0.6, colorHairline)
+		}
+		y := s.y + 15
+		s.lines(contentLeft, y, number, leadSmall, styleValue)
+		s.lines(statusX, y, status, leadSmall, textStyle{styleValue.size, false, refundTone(refund.Status).text})
+		if refund.At != nil {
+			s.text(dateX, y, s.loc.Date(*refund.At, s.tz), styleValue)
+		}
+		s.textRight(contentRight, y, s.loc.Money(refund.Amount.Neg(), s.doc.Currency), styleValue)
+		s.y += height
+	}
+	s.y += 28
+}
+
+// refundTone 退款单状态 → 配色，与徽标同一套语义。
+func refundTone(status string) tone {
 	switch status {
 	case "success":
-		return StatusRefunded
+		return toneRefund
 	case "failed", "closed":
-		return StatusFailed
+		return toneFailed
 	default:
-		return StatusPending
+		return toneNeutral
 	}
 }
 
-func (r *Renderer) drawMetadata(c *canvas, doc *Document, loc *i18n.Localizer) {
-	if len(doc.Metadata) == 0 {
+// ── 交易信息与备注 ──
+
+func (s *sheet) factValue(kv KeyValue) string {
+	switch {
+	case kv.CountKey != "":
+		return s.loc.Plural(kv.CountKey, int(kv.Count))
+	case kv.ValueKey != "":
+		return s.loc.T(kv.ValueKey)
+	default:
+		return kv.Value
+	}
+}
+
+// drawDetails 两栏的「标签在上、值在下」。
+//
+// 上下排而不是左右排：俄语、德语的标签比中文长一倍，左右排要么截断标签要么挤压单号，
+// 而单号是对账的关键字段，一个字符都不能少。
+func (s *sheet) drawDetails() {
+	facts := []fact{
+		{s.loc.T("payment.orderNo"), s.doc.OrderNo},
+		{s.loc.T("payment.transactionId"), s.doc.Payment.ProviderOrderNo},
+	}
+	for _, kv := range s.doc.Metadata {
+		facts = append(facts, fact{s.loc.T(kv.Key), s.factValue(kv)})
+	}
+	facts = slices.DeleteFunc(facts, func(f fact) bool { return s.printable(f.value) == "" })
+	if len(facts) == 0 {
 		return
 	}
-	pairs := make([]KeyValue, 0, len(doc.Metadata))
-	for _, kv := range doc.Metadata {
-		value := kv.Value
-		if kv.ValueKey != "" {
-			value = loc.T(kv.ValueKey)
+	const gap = 28.0
+	colW := (contentWidth - gap) / 2
+	s.heading(s.loc.T("payment.section"), 32)
+	for row := range slices.Chunk(facts, 2) {
+		values := make([][]string, len(row))
+		most := 1
+		for i, f := range row {
+			values[i] = s.wrap(f.value, colW, styleValue)
+			most = max(most, len(values[i]))
 		}
-		pairs = append(pairs, KeyValue{Key: loc.T(kv.Key), Value: value})
+		height := 13 + float64(most)*leadSmall + 9
+		// 最后一行的下留白不参与翻页判断
+		s.need(height - 12)
+		for i, f := range row {
+			x := contentLeft + float64(i)*(colW+gap)
+			s.text(x, s.y, s.clip(f.label, colW, 1, styleLabel)[0], styleLabel)
+			s.lines(x, s.y+13, values[i], leadSmall, styleValue)
+		}
+		s.y += height
 	}
-	r.drawKeyValues(c, loc.T("metadata.section"), pairs)
+	s.y += 14
 }
 
-func (r *Renderer) drawNotes(c *canvas, doc *Document, loc *i18n.Localizer) {
-	notes := make([]string, 0, len(doc.Notes))
-	for _, note := range doc.Notes {
+func (s *sheet) drawNotes() {
+	var lines []string
+	for _, note := range s.doc.Notes {
 		text := note.Text
 		if note.Key != "" {
-			text = loc.T(note.Key)
+			text = s.loc.T(note.Key)
 		}
-		if strings.TrimSpace(text) != "" {
-			notes = append(notes, text)
-		}
+		lines = append(lines, s.wrap(text, contentWidth, styleValue)...)
 	}
-	if len(notes) == 0 {
+	if len(lines) == 0 {
 		return
 	}
-	th := r.theme
-	r.drawSectionTitle(c, loc.T("notes.section"))
-
-	// 附注放进一块浅色卡片：它们多半是「本单已部分退款」这类需要被读到的话，
-	// 混在正文里会被当成页脚忽略过去。
-	c.setFont(th.sizeSmall, false)
-	lines := []string{}
-	for _, note := range notes {
-		lines = append(lines, c.wrap(note, th.contentWidth()-28)...)
-	}
-	height := float64(len(lines))*th.lineSmall + 20
-	c.need(height + 8)
-	c.fillRounded(th.contentLeft(), c.y, th.contentWidth(), height, th.radius, th.paper)
-	c.strokeRounded(th.contentLeft(), c.y, th.contentWidth(), height, th.radius, th.hairline, 0.6)
-	// 左侧珊瑚色竖条：这块卡片与汇总面板底色接近，需要一个记号把两者分开
-	c.fillRect(th.contentLeft(), c.y+th.radius, 2.5, height-2*th.radius, th.accent)
-
-	y := c.y + 11
-	c.styled(th.sizeSmall, false, th.inkSoft)
+	s.heading(s.loc.T("notes.section"), 6)
 	for _, line := range lines {
-		c.text(th.contentLeft()+14, y, line)
-		y += th.lineSmall
-	}
-	c.y += height + 12
-}
-
-// drawClosing 正文末尾的免责声明与核验地址。
-func (r *Renderer) drawClosing(c *canvas, doc *Document, loc *i18n.Localizer, tz *time.Location) {
-	th := r.theme
-	note := firstNonEmpty(doc.FooterNote, loc.T("footer.disclaimer"))
-	lines := []string{note}
-	if url := strings.TrimSpace(doc.VerifyURL); url != "" {
-		lines = append(lines, loc.T("footer.verify", i18n.Args{"url": url}))
-	}
-	lines = append(lines, loc.T("footer.generated", i18n.Args{
-		"producer": r.producer,
-		"time":     loc.DateTime(time.Now().UTC(), tz),
-	}))
-
-	// 预留 = 分隔线上下的留白 + 正文行高，与下面真正画的完全一致。
-	// 预留多了会让一段本可以放下的页脚被推到下一页，白白多出一张纸。
-	c.need(float64(len(lines))*th.lineSmall + 14)
-	c.rule(c.y, th.hairline)
-	c.y += 12
-	c.styled(th.sizeFooter, false, th.faint)
-	for _, text := range lines {
-		for _, line := range c.wrap(text, th.contentWidth()) {
-			c.need(th.lineSmall)
-			c.text(th.contentLeft(), c.y, line)
-			c.y += th.lineSmall
-		}
+		s.need(0)
+		s.text(contentLeft, s.y, line, styleValue)
+		s.y += leadSmall
 	}
 }
 
-// ── 通用区块 ──
-
-func (r *Renderer) drawSectionTitle(c *canvas, title string) {
-	th := r.theme
-	// 只预留标题自身 + 一行内容：预留过多会在页面还剩小半页时就提前翻页
-	c.need(34)
-	upper := strings.ToUpper(title)
-	c.label(th.contentLeft(), c.y, upper, th.faint)
-	// 标题右侧一段细线拉满整行：让区块之间有明确的起点，
-	// 又不像整条分隔线那样把版面切得太碎。
-	c.setFont(th.sizeLabel, true)
-	c.setTracking(th.trackingLabel)
-	titleWidth := c.measure(upper)
-	c.setTracking(0)
-	c.line(th.contentLeft()+titleWidth+10, c.y+4.5, th.contentRight(), c.y+4.5, th.hairline)
-	c.y += 20
+// heading 区块标题。follow 是标题之后至少要留在同一页的高度，避免标题孤零零落在页尾。
+func (s *sheet) heading(title string, follow float64) {
+	s.need(20 + follow)
+	s.text(contentLeft, s.y, title, styleHeading)
+	s.y += 20
 }
 
-// drawKeyValues 两列键值表。
-//
-// 值**折行**而不是截断：交易流水号、上游订单号是对账的关键字段，
-// 印一个带省略号的半截流水号等于这份凭证对不上账。
-// 标签仍然截断 —— 它只是提示语，个别语言译得偏长时截掉尾巴不影响理解。
-func (r *Renderer) drawKeyValues(c *canvas, title string, pairs []KeyValue) {
-	visible := make([]KeyValue, 0, len(pairs))
-	for _, kv := range pairs {
-		if strings.TrimSpace(kv.Value) != "" {
-			visible = append(visible, kv)
+// ── 页脚 ──
+
+// drawFooters 给每一页补上页脚。总页数在排完之前未知，因此放在最后回到各页去画。
+func (s *sheet) drawFooters() {
+	note := firstNonEmpty(s.printable(s.doc.FooterNote), s.loc.T("footer.disclaimer"))
+	for page := 1; page <= s.page; page++ {
+		if err := s.pdf.SetPage(page); err != nil {
+			s.fail(err)
+			return
 		}
+		number := s.loc.T("footer.page", i18n.Args{"page": page, "total": s.page})
+		s.rule(contentLeft, contentRight, footerRule, 0.6, colorHairline)
+		s.textRight(contentRight, footerRule+16, number, styleFooter)
+		room := contentWidth - s.width(number, styleFooter) - 24
+		s.lines(contentLeft, footerRule+16, s.clip(note, room, 2, styleFooter), 10.5, styleFooter)
 	}
-	if len(visible) == 0 {
-		return
-	}
-	th := r.theme
-	r.drawSectionTitle(c, title)
-
-	colW := (th.contentWidth() - 24) / 2
-	labelW := colW * 0.44
-	valueW := colW - labelW
-
-	for i := 0; i < len(visible); i += 2 {
-		cells := visible[i:min(i+2, len(visible))]
-
-		c.setFont(th.sizeSmall, false)
-		wrapped := make([][]string, len(cells))
-		height := th.lineSmall
-		for j, kv := range cells {
-			wrapped[j] = c.wrap(kv.Value, valueW)
-			if h := float64(len(wrapped[j])) * th.lineSmall; h > height {
-				height = h
-			}
-		}
-		height += 6
-		c.need(height)
-
-		for j, kv := range cells {
-			x := th.contentLeft() + float64(j)*(colW+24)
-			c.styled(th.sizeSmall, false, th.faint)
-			c.text(x, c.y, c.truncate(kv.Key, labelW-8))
-			c.styled(th.sizeSmall, false, th.ink)
-			y := c.y
-			for _, line := range wrapped[j] {
-				c.text(x+labelW, y, line)
-				y += th.lineSmall
-			}
-		}
-		c.y += height
-	}
-	c.y += 12
 }
 
-// brandInitial 取品牌名的首字母作为标记内容。
-// 中日韩品牌名取第一个字，拉丁名取首字母大写。
+// ── 小工具 ──
+
+// brandInitial 取品牌名的首字作为标记内容，拉丁字母转大写。
 func brandInitial(brand string) string {
 	for _, r := range strings.TrimSpace(brand) {
 		return strings.ToUpper(string(r))
 	}
 	return ""
 }
-
-// ── 小工具 ──
-
-func docTitleKey(t DocType) string { return "doc.type." + string(t) }
-func statusKey(s Status) string    { return "status." + string(s) }
 
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {

@@ -31,7 +31,6 @@ Config
 ├── Egress     → egress.Config (出海代理端点 + 域名后缀规则 + 健康检查)
 ├── GeoIP      → GeoIPConfig (开关、来源优先级 GEOIP_PROVIDERS、UAPIs 密钥/档位/限速)
 ├── NATS       → NATSConfig (URL, StreamName)
-├── Temporal   → TemporalConfig (HostPort, Namespace, TaskQueue, 超时)
 ├── AutoSign   → AutoSignConfig (定时签到参数)
 ├── Banner     → BannerConfig (启动横幅：开关/详略/字体/着色/宽度/主机采集/路由分区)
 └── OAuth      → map[string]OAuthProviderConfig (qq/wechat/github/google/microsoft/weibo)
@@ -60,7 +59,6 @@ Config
 | POSTGRES_MAX_CONNS | 每核 4 条，16–40（DefaultPostgresMaxConns） |
 | REDIS_KEY_PREFIX | "aegis" |
 | NATS_STREAM_NAME | "AEGIS_EVENTS" |
-| TEMPORAL_TASK_QUEUE | "aegis-workflow" |
 | AUTO_SIGN_TICK_INTERVAL | 1m |
 | AUTO_SIGN_REBUILD_INTERVAL | 15m |
 | BANNER_STYLE | auto（跟随终端能力） |

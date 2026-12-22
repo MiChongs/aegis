@@ -145,7 +145,7 @@ func registerAdminAppConfigRoutes(router *gin.Engine, h *Handler, deps RouterDep
 		// 凭证：管理端代开（客服 / 对账留档）+ 语言与字体能力自述
 		payCompat.POST("/orders/receipt", h.AdminPaymentOrderReceipt)
 		payCompat.POST("/orders/receipt/email", h.AdminPaymentOrderReceiptEmail)
-		payCompat.POST("/receipt/options", h.PaymentReceiptOptions)
+		payCompat.POST("/receipt/options", h.AdminPaymentReceiptOptions)
 
 		// 退款
 		payCompat.POST("/refunds/refundable", h.AdminPaymentRefundable)
@@ -168,53 +168,5 @@ func registerAdminAppConfigRoutes(router *gin.Engine, h *Handler, deps RouterDep
 		appStorageAdmin.POST("/update", h.AdminAppStorageConfigUpdate)
 		appStorageAdmin.POST("/delete", h.AdminAppStorageConfigDelete)
 		appStorageAdmin.POST("/test", h.AdminAppStorageConfigTest)
-	}
-}
-
-// registerWorkflowCompatRoutes 注册工作流管理面。
-func registerWorkflowCompatRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
-	var (
-		adminService      = deps.Admin
-		appService        = deps.App
-		auditService      = deps.Audit
-		governanceService = deps.Governance
-	)
-	workflowCompat := router.Group("/api/app/workflow")
-	workflowCompat.Use(middleware.AdminAccess(adminService, appService, governanceService))
-	workflowCompat.Use(middleware.AuditMiddleware(auditService))
-	{
-		workflowCompat.POST("/list", h.WorkflowList)
-		workflowCompat.POST("/create", h.WorkflowCreate)
-		workflowCompat.POST("/detail", h.WorkflowDetail)
-		workflowCompat.POST("/info", h.WorkflowDetail)
-		workflowCompat.POST("/update", h.WorkflowUpdate)
-		workflowCompat.POST("/delete", h.WorkflowDelete)
-		workflowCompat.POST("/start", h.WorkflowStart)
-		workflowCompat.POST("/instances", h.WorkflowInstances)
-		workflowCompat.POST("/instances/list", h.WorkflowInstances)
-		workflowCompat.POST("/instance/detail", h.WorkflowInstanceDetail)
-		workflowCompat.POST("/instances/info", h.WorkflowInstanceDetail)
-		workflowCompat.POST("/instance/pause", h.WorkflowInstancePause)
-		workflowCompat.POST("/instances/pause", h.WorkflowInstancePause)
-		workflowCompat.POST("/instance/resume", h.WorkflowInstanceResume)
-		workflowCompat.POST("/instances/resume", h.WorkflowInstanceResume)
-		workflowCompat.POST("/instance/cancel", h.WorkflowInstanceCancel)
-		workflowCompat.POST("/instances/cancel", h.WorkflowInstanceCancel)
-		workflowCompat.POST("/tasks/todo", h.WorkflowTasksTodo)
-		workflowCompat.POST("/task/detail", h.WorkflowTaskDetail)
-		workflowCompat.POST("/tasks/complete", h.WorkflowTaskComplete)
-		workflowCompat.POST("/task/complete", h.WorkflowTaskComplete)
-		workflowCompat.POST("/task/assign", h.WorkflowTaskAssign)
-		workflowCompat.POST("/task/history", h.WorkflowTaskHistory)
-		workflowCompat.POST("/templates", h.WorkflowTemplates)
-		workflowCompat.POST("/templates/list", h.WorkflowTemplates)
-		workflowCompat.POST("/create-from-template", h.WorkflowCreateFromTemplate)
-		workflowCompat.POST("/templates/create", h.WorkflowCreateFromTemplate)
-		workflowCompat.POST("/save-as-template", h.WorkflowSaveAsTemplate)
-		workflowCompat.POST("/validate", h.WorkflowValidate)
-		workflowCompat.POST("/node-types", h.WorkflowNodeTypes)
-		workflowCompat.POST("/statistics", h.WorkflowStatistics)
-		workflowCompat.POST("/logs", h.WorkflowLogs)
-		workflowCompat.POST("/engine/status", h.WorkflowEngineStatus)
 	}
 }

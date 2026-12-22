@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	orgdomain "aegis/internal/domain/organization"
 )
 
 // 权限拆分的生产安全网。
@@ -62,17 +64,29 @@ func TestLegacyRoutesKeepScopeAndOpenness(t *testing.T) {
 		if decision.AppScoped() != row.AppScoped {
 			t.Errorf("%s %s：作用域从 appScoped=%v 变成了 %v（命中 %q）", row.Method, row.Path, row.AppScoped, decision.AppScoped(), matchedPattern(decision))
 		}
+		if openedToOrgService(row.Path) && decision.Permission == "" {
+			continue
+		}
 		if (row.Permission == "") != (decision.Permission == "") {
 			t.Errorf("%s %s：旧权限 %q，新权限 %q —— 开放接口与鉴权接口不能互换", row.Method, row.Path, row.Permission, decision.Permission)
 		}
 	}
 }
 
+// openedToOrgService 从「中间件按权限点拦」改成「进门即可、OrgAccessControl 逐项判定」的接口。
+//
+// 旧规则要求平台级 org:write 才能走到 service 层，组织自己的管理员因此一项写操作都做不了。
+// 平台侧原有授权在 service 层继续有效（org:write 覆盖全部细分写权限），
+// 没有任何组织权限的人在那里被拒绝，由 internal/service 的组织集成测试核对。
+func openedToOrgService(path string) bool {
+	return strings.HasPrefix(path, "/api/admin/system/organizations") || strings.HasPrefix(path, "/api/admin/system/org-")
+}
+
 // 每条路由的新权限点必须「是」或「隶属于」它的旧权限点。
 func TestNewPermissionDescendsFromLegacy(t *testing.T) {
 	t.Parallel()
 	for _, row := range loadRouteBaseline(t) {
-		if row.Unmapped || row.Permission == "" {
+		if row.Unmapped || row.Permission == "" || openedToOrgService(row.Path) {
 			continue
 		}
 		decision, ok := ResolveRoute(row.Method, row.Path)
@@ -140,7 +154,7 @@ func TestLegacyHoldersKeepRouteAccess(t *testing.T) {
 		subjects := []string{RoleSubject("holder")}
 		var gained, lost []string
 		for _, row := range rows {
-			if row.Unmapped || row.Permission == "" {
+			if row.Unmapped || row.Permission == "" || openedToOrgService(row.Path) {
 				continue
 			}
 			before := patternMatches(pattern, row.Permission)
@@ -177,6 +191,52 @@ func TestLegacyDenyCoversChildren(t *testing.T) {
 	}
 }
 
+// 组织写权限从 org:write 拆开之后，旧授权必须继续覆盖每一个细分写权限，
+// 而只读授权不能因此多出写权限。组织接口开放到 service 层后，这里就是平台侧兼容性的唯一核对点。
+func TestLegacyOrgGrantsCoverSplitPermissions(t *testing.T) {
+	t.Parallel()
+	reads := map[string]bool{}
+	all := orgdomain.PlatformPermissions()
+	for _, code := range all {
+		if strings.HasSuffix(code, ":read") {
+			reads[code] = true
+		}
+	}
+	// 这几项在拆分前就是独立的权限点，持有 org:write 的人本来就要另外授予
+	separate := []string{PermOrgMemberInvite, "org:dept:write", "org:member:write", "org:create"}
+	for _, pattern := range []string{"org:*", LegacyOrgWrite, PermOrgDeptRead, PermOrgMemberRead} {
+		engine := newTestEngine(t, []PolicyRule{allow(RoleSubject("holder"), AnyDomain, pattern)})
+		for _, code := range all {
+			got := engine.Allow([]string{RoleSubject("holder")}, PlatformDomain, code)
+			switch {
+			case pattern == "org:*" && !got:
+				t.Errorf("org:* 应覆盖 %s", code)
+			case pattern == LegacyOrgWrite && got == (reads[code] || slices.Contains(separate, code)):
+				t.Errorf("org:write 对 %s 的判定为 %v", code, got)
+			case strings.HasSuffix(pattern, ":read") && got && !reads[code]:
+				t.Errorf("只读授权 %s 不该带出 %s", pattern, code)
+			}
+		}
+	}
+}
+
+// 平台目录与组织领域的权限点是同一套代码，两边必须一致。
+func TestOrgPermissionsMatchDomainCatalog(t *testing.T) {
+	t.Parallel()
+	var tree []string
+	for _, menu := range orgPermissionTree().Children {
+		for _, node := range menu.Children {
+			tree = append(tree, node.Code)
+		}
+	}
+	domain := orgdomain.PlatformPermissions()
+	sort.Strings(tree)
+	sort.Strings(domain)
+	if !slices.Equal(tree, domain) {
+		t.Errorf("平台目录 %v\n组织领域 %v", tree, domain)
+	}
+}
+
 // builtinRoleGrants 拆分之后有意加给内置角色的权限点。
 var builtinRoleGrants = map[string][]string{
 	// 平台管理员管得了平台存储源，也管得了里面的文件、上传规则与分发；彻底删除仍要单独授予。
@@ -202,7 +262,7 @@ func TestBuiltinRolesKeepRouteAccess(t *testing.T) {
 	for roleKey, perms := range legacy {
 		subjects := []string{RoleSubject(roleKey)}
 		for _, row := range loadRouteBaseline(t) {
-			if row.Unmapped || row.Permission == "" {
+			if row.Unmapped || row.Permission == "" || openedToOrgService(row.Path) {
 				continue
 			}
 			before := false

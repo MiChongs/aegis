@@ -268,8 +268,6 @@ func iconForComponentKey(key string) template.HTML {
 		return template.HTML(iconZap)
 	case "nats", "messaging", "queue":
 		return template.HTML(iconRadio)
-	case "temporal", "workflow":
-		return template.HTML(iconTimerCheck)
 	case "auth", "authentication", "admin":
 		return template.HTML(iconShieldCheck)
 	case "realtime", "websocket", "ws":
