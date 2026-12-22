@@ -351,6 +351,13 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
     "path": "/api/admin/apps/:appkey/releases/audiences/:aid",
     "permission": "version:release:delete",
     "appScoped": true,
@@ -2613,6 +2620,13 @@
   {
     "method": "GET",
     "path": "/api/admin/apps/:appkey/releases/:rid/stats",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId",
     "permission": "version:release:read",
     "appScoped": true,
     "unmapped": false
@@ -6938,6 +6952,20 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId/complete",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/apps/:appkey/releases/audience-estimate",
     "permission": "version:release:read",
     "appScoped": true,
@@ -9656,6 +9684,13 @@
     "method": "PUT",
     "path": "/api/admin/apps/:appkey/releases/:rid/rollout-plan",
     "permission": "version:release:publish",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId",
+    "permission": "version:release:write",
     "appScoped": true,
     "unmapped": false
   },

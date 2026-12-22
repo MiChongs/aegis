@@ -422,8 +422,13 @@ Kotlin SDK：`client.releases.*`（已登录时自动带令牌）。
 | `POST` | `/releases/bulk` | 批量操作，见「复制与批量」 |
 | `GET` | `/releases/storage-targets` | 上传安装包可选的存储：`{options, default, defaultError}`，`options` 含应用级与平台级存储配置、存储池，`default` 是不指定时的去向 |
 | `POST` | `/releases/assets` | 上传安装包（multipart，`file` 字段，≤2 GB；`config_name` 指定存储配置或存储池的名称，省略为默认），返回 `{reference, downloadUrl, fileName, fileSize, sha256, abi, storageName, storageProvider}`；`reference` 填进安装包的 `url`，`abi` 由文件名猜出 |
-| `POST` | `/releases/assets/presign` | 申请浏览器直传：`{fileName, fileSize, contentType?, configName?}` → `{mode, method, uploadUrl, headers, token, expiresAt, provider, reason}`。`mode=direct` 时浏览器带 `headers` 直接 `PUT` 到 `uploadUrl`（1 小时内有效）；`mode=server` 表示当前存储不支持直传，改用上面的 multipart 接口 |
+| `POST` | `/releases/assets/presign` | 申请浏览器直传：`{fileName, fileSize, contentType?, configName?}` → `{mode, method, uploadUrl, headers, token, expiresAt, provider, reason}`。`mode=direct` 时浏览器带 `headers` 直接 `PUT` 到 `uploadUrl`（1 小时内有效）；`mode=server` 表示当前存储不支持直传，改用分片上传 |
 | `POST` | `/releases/assets/complete` | 直传完成：`{token, sha256?}` → 与 multipart 上传相同的结果。服务端 HEAD 一次确认对象存在且大小与申请时一致，令牌只能用一次 |
+| `POST` | `/releases/assets/uploads` | 开始分片上传：`{fileName, fileSize, sha256, contentType?, configName?}` → `{id, status, fileSize, partMax, received}`。同一管理员再传同一文件时返回原会话，`received` 是已收到的区间 `[{offset, size}]` |
+| `PUT` | `/releases/assets/uploads/{id}?offset=&size=` | 传一片，请求体是原文，`Content-Type: application/octet-stream`，单片 ≤16 MB |
+| `GET` | `/releases/assets/uploads/{id}` | 查询进度：`status` 为 `uploading`、`storing`、`done`（`result` 与 multipart 上传的结果相同）、`failed`（`error`、`errorCode`） |
+| `POST` | `/releases/assets/uploads/{id}/complete` | 分片齐了之后提交，立即返回，写入存储在后台进行，用上一个接口轮询 |
+| `DELETE` | `/releases/assets/uploads/{id}` | 取消并删除已传的分片；正在写入存储时回 40939 |
 | `POST` | `/releases/assets/inspect` | 读取外部下载地址：`{url, fileSize?, sha256?}`。服务端下载文件，算大小与 SHA-256 并解析安装包，见下文「外部下载地址的读取」。参数错误按普通 JSON 信封返回；开始下载后响应为 `application/x-ndjson` 事件流，最后一行是 `result`（`{url, finalUrl?, fileName, fileSize, sha256, contentType?, abi, info?, parseError?, mismatches}`）或 `error`（`{code, message}`） |
 | `POST` | `/releases/notes/preview` | 更新说明预览：`{format, markdown, notes, toolChanges?}` → `{format, html, summary}`，与保存走同一条渲染与净化（含生成的「工具更新」一节），不落库 |
 | `GET` | `/releases/tool-catalog` | 工具目录（见上文「工具变更」），还没推送过时 `tools` 为空 |
@@ -567,9 +572,21 @@ VALUE "VersionCode", "1010599"
 
 - 存到哪里：编辑器「安装包」里的「上传到」选择存储配置或存储池，默认用应用的默认存储。选择只影响之后上传的文件，已上传的留在原处；
   客户端拿到的下载地址不变，是否跳转到真实链接由所在存储的下载方式决定（见 [storage.md](storage.md)「下载方式」）。
-- 支持直传的存储：S3 兼容（含 R2）、MinIO、RustFS、阿里云 OSS、腾讯云 COS。其余存储（本地磁盘、WebDAV、网盘类）自动退回经服务器上传（受同源代理 1 GB 上限约束）。
-- 存储桶需要允许控制台域名跨域 `PUT`（CORS：`AllowedOrigins` 为控制台地址，`AllowedMethods` 含 `PUT`，`AllowedHeaders` 含 `Content-Type`）。未配置时浏览器会拦下请求，控制台自动改为经服务器上传并提示原因。
-- 直传时 SHA-256 由浏览器计算后随 `complete` 提交，服务端只能核对大小；经服务器上传时服务端先算出校验值再写入存储，与本地值不一致时控制台判为上传失败。
+- 支持直传的存储：S3 兼容（含 R2）、MinIO、RustFS、阿里云 OSS、腾讯云 COS。其余存储（本地磁盘、WebDAV、网盘类）自动改为分片经服务器上传。
+- 存储桶需要允许控制台域名跨域 `PUT`（CORS：`AllowedOrigins` 为控制台地址，`AllowedMethods` 含 `PUT`，`AllowedHeaders` 含 `Content-Type`）。未配置时浏览器会拦下请求，控制台自动改为分片经服务器上传并提示原因。
+- 直传时 SHA-256 由浏览器计算后随 `complete` 提交，服务端只能核对大小；经服务器上传时服务端先算出校验值再写入存储，与本地值不一致即判为失败。
+
+### 分片上传
+
+整包 multipart 上传的请求体等于文件大小，会被沿途网关的请求体上限以 413 拦下（nginx、openresty 默认 1 MB）。
+控制台因此只用分片：每片 8 MB 起、3 片并发，遇到 413 或反复断线就减半，最小 256 KB，不需要改网关配置。
+  响应头里的剩余请求额度低于 60 时自动等到下个限流窗口。
+
+- 断点续传：失败重试、刷新页面后再选同一个文件，只补缺的区间。主动取消会删掉已传部分。
+- 分片暂存在 PostgreSQL 的 `app_release_upload_parts`（UNLOGGED，不写 WAL），任意 API 副本都能收；数据库异常重启后分片清空，会话仍在，重新补传即可。
+- 完成时先核对 SHA-256，再写入所选存储。每 10 秒一次心跳，停 1 分钟以上可由别的副本接管。
+- 未完成的上传合计最多 16 GB，超出回 50383；24 小时没有动静的会话自动清理。数据库所在磁盘要留出相应空间。
+- 自己写脚本上传大文件同样用这组接口，`/releases/assets` 的 multipart 接口只适合网关上限以内的文件。
 
 ## 外部下载地址的读取
 

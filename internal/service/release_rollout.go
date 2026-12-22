@@ -33,7 +33,7 @@ func (s *ReleaseService) Start(ctx context.Context) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	s.stop = cancel
+	s.stop, s.lifetime = cancel, ctx
 	loop := func(interval time.Duration, run func(context.Context)) {
 		s.background.Go(func() {
 			ticker := time.NewTicker(interval)
@@ -50,6 +50,7 @@ func (s *ReleaseService) Start(ctx context.Context) {
 	}
 	loop(releaseFlushInterval, s.flush)
 	loop(releaseRolloutInterval, func(ctx context.Context) { s.AdvanceRollouts(ctx, time.Now()) })
+	loop(releaseUploadPurge, s.purgeUploads)
 	loop(releasePurgeInterval, func(ctx context.Context) {
 		if _, err := s.pg.PurgeReleaseClients(ctx, time.Now().Add(-releaseClientRetention)); err != nil {
 			s.log.Warn("purge release clients failed", zap.Error(err))

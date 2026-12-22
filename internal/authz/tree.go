@@ -669,7 +669,11 @@ func permissionTree() []PermissionNode {
 				act("version:release:delete", "删除", LegacyVersionWrite, routes(under(mDelete, pApp+"/releases"))),
 				// 工具目录由应用仓库的 CI 推送，单独一档，CI 用的密钥只给这一项
 				act("version:release:catalog", "同步工具目录", LegacyVersionWrite, routes(rt(mPut, pApp+"/releases/tool-catalog"))),
-				act("version:release:write", "编辑", LegacyVersionWrite, routes(under(mWrite, pApp+"/releases"))),
+				act("version:release:write", "编辑", LegacyVersionWrite, routes(
+					under(mWrite, pApp+"/releases"),
+					// 取消自己的上传属于编辑，不需要删除版本的权限
+					rt(mDelete, pApp+"/releases/assets/uploads/:uploadId"),
+				)),
 			),
 			menu("version.control", "版本管控", "shield-check", ScopeAppOnly,
 				act("version:control:read", "查看", LegacyVersionRead, routes(

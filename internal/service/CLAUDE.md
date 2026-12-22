@@ -122,6 +122,7 @@
 | `version_service.go` | `VersionService` | 旧版本接口（compat） |
 | `release_service.go` / `release_center.go` | `ReleaseService` | **发布中心**：版本增改、发布与撤回、人群、批量操作、检查、受众预估，见 [docs](../../docs/releases.md) |
 | `release_engine.go` / `release_rule.go` / `release_snapshot.go` | — | 检测判定（与模拟、预估同一份）、规则求值、内存快照与跨实例失效 |
+| `release_upload.go` | — | 安装包分片上传：续传、后台校验与入库、心跳接管 |
 | `release_rollout.go` / `release_counter.go` | — | 自动放量与失败率熔断；漏斗计数内存聚合后落库 |
 | `worker_event_service.go` | `WorkerEventService` | NATS 事件消费处理（登录审计等） |
 

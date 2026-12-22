@@ -720,7 +720,7 @@ impl AegisServer {
     /// 申请上传一个安装包，可指定存储。返回的 mode 决定下一步怎么传。
     ///
     /// mode=direct：按返回的 url、method、headers 把文件直接传到存储，再调用 releases_complete_upload。
-    /// mode=server：这个存储经服务器上传，按返回的 server_upload 用 multipart 提交文件，响应就是安装包信息，不用再确认。
+    /// mode=server：这个存储经服务器上传，按返回的 server_upload 用 multipart 提交文件，响应就是安装包信息，不用再确认；大文件用其中的 chunked 分片。
     /// 两种方式得到的安装包信息放进 releases_save 的 assets。
     #[tool(meta = kind::write())]
     async fn releases_prepare_upload(&self, Parameters(p): Parameters<PrepareUploadParams>) -> ToolResult {
@@ -737,6 +737,12 @@ impl AegisServer {
                 "path": format!("/api/admin/apps/{}/releases/assets", p.app.0),
                 "auth": "Authorization: Bearer <MCP 密钥>",
                 "form": {"file": "安装包文件", "config_name": p.storage},
+                "chunked": {
+                    "when": "文件超过网关的请求体上限（返回 413）时改用分片",
+                    "open": format!("POST /api/admin/apps/{}/releases/assets/uploads，JSON {{fileName, fileSize, sha256, contentType, configName}}，返回 id 与 received", p.app.0),
+                    "part": "PUT …/uploads/{id}?offset=&size=，请求体为分片原文，Content-Type: application/octet-stream，每片不超过 16 MB，遇到 413 减小",
+                    "complete": "POST …/uploads/{id}/complete，再轮询 GET …/uploads/{id}，status=done 时 result 就是安装包信息",
+                },
             });
         }
         Ok(Reply(ticket))

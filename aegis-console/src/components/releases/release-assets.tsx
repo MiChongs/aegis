@@ -46,7 +46,7 @@ import { COMMON_ABIS, DATA_FONT, formatBytes } from "./release-shared";
 
 export const PACKAGE_ACCEPT = ".apk,.aab,.apks,.xapk,.apkm,.ipa,.hap,.app,.exe,.msi,.msix,.appx,.msixbundle,.appxbundle,.dmg,.pkg,.appimage,.AppImage,.deb,.rpm,.wgt,.zip";
 
-export type AssetPhase = "idle" | "parsing" | "hashing" | "uploading" | "fetching" | "done" | "error";
+export type AssetPhase = "idle" | "parsing" | "hashing" | "uploading" | "storing" | "fetching" | "done" | "error";
 
 export type AssetItem = {
   key: string;
@@ -84,7 +84,7 @@ export type AssetItem = {
 };
 
 export function isAssetBusy(item: AssetItem) {
-  return item.phase === "parsing" || item.phase === "hashing" || item.phase === "uploading" || item.phase === "fetching";
+  return item.phase === "parsing" || item.phase === "hashing" || item.phase === "uploading" || item.phase === "storing" || item.phase === "fetching";
 }
 
 /** 跨安装包的一致性问题，按卡片 key 索引 */
@@ -210,6 +210,7 @@ const PHASE_TEXT: Record<AssetPhase, string> = {
   parsing: "正在读取安装包",
   hashing: "正在计算校验值",
   uploading: "正在上传",
+  storing: "正在写入存储",
   fetching: "服务端正在下载",
   done: "",
   error: ""
@@ -246,6 +247,8 @@ export function AssetCard({
   }
   const info = item.info;
   const busy = isAssetBusy(item);
+  // 没有进度可报的阶段画脉动条
+  const indeterminate = item.phase === "parsing" || item.phase === "storing" || (item.phase === "fetching" && !item.total);
   const canUseExternal = !item.external && Boolean(item.file) && (item.phase === "uploading" || item.phase === "done");
   const title = info?.appName || item.label || item.fileName || (item.external ? "外部下载地址" : "安装包");
   const abiOptions = Array.from(new Set([...COMMON_ABIS, "x64", "arm64", item.abi].filter(Boolean)));
@@ -322,7 +325,7 @@ export function AssetCard({
             </span>
             {item.phase === "fetching" && !item.total ? (
               <span className="tabular-nums">{formatBytes(item.received ?? 0)}</span>
-            ) : item.phase !== "parsing" ? (
+            ) : !indeterminate ? (
               <span className="tabular-nums">{Math.round(item.progress * 100)}%</span>
             ) : null}
           </div>
@@ -330,9 +333,9 @@ export function AssetCard({
             <div
               className={cn(
                 "h-full rounded-full bg-primary transition-[width] duration-300",
-                (item.phase === "parsing" || (item.phase === "fetching" && !item.total)) && "w-1/3 animate-pulse"
+                indeterminate && "w-1/3 animate-pulse"
               )}
-              style={item.phase !== "parsing" && !(item.phase === "fetching" && !item.total) ? { width: `${Math.max(2, item.progress * 100)}%` } : undefined}
+              style={!indeterminate ? { width: `${Math.max(2, item.progress * 100)}%` } : undefined}
             />
           </div>
         </div>

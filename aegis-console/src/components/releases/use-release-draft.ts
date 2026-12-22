@@ -19,7 +19,7 @@ import { inspectPackage, releasePackageInfo, type PackageInfo } from "@/lib/pack
 import { hashBlob } from "@/lib/package-inspector/sha256";
 import { useToolCatalogQuery } from "@/lib/release-hooks";
 import { inspectReleaseAssetUrl, toPackageInfo } from "@/lib/release-inspect";
-import { DIRECT_UPLOAD_MAX_BYTES, isUploadAborted, uploadReleaseAsset } from "@/lib/release-upload";
+import { UPLOAD_MAX_BYTES, isUploadAborted, uploadReleaseAsset } from "@/lib/release-upload";
 import { computeAssetIssues, isAssetBusy, type AssetItem } from "./release-assets";
 import { RELEASE_NOTES_MAX } from "./release-notes-editor";
 import { emptyPlan, planError } from "./release-rollout";
@@ -30,7 +30,7 @@ import { toToolChangeRows, toToolChanges, validateToolChangeRows, type ToolChang
 /**
  * 版本草稿：表单、安装包处理与提交前校验。界面在 release-editor.tsx。
  *
- * 安装包在浏览器里解析并算 SHA-256，直传对象存储（不支持时经服务器）；外部地址由服务端读取。
+ * 安装包在浏览器里解析并算 SHA-256，直传对象存储（不支持时分片经服务器）；外部地址由服务端读取。
  * 解析结果自动填进空着的字段，手动改过的字段不再被后续安装包覆盖。
  */
 
@@ -303,6 +303,7 @@ export function useReleaseDraft(appKey: string, item?: Release | null) {
           contentType: file.name.toLowerCase().endsWith(".apk") ? "application/vnd.android.package-archive" : file.type,
           configName: storageNameRef.current,
           onProgress: (fraction) => updateAsset(key, { progress: fraction }),
+          onStoring: () => updateAsset(key, { phase: "storing" }),
           signal: abort.signal
         });
         finishUpload(key, {
@@ -405,7 +406,7 @@ export function useReleaseDraft(appKey: string, item?: Release | null) {
     (files: File[]) => {
       const accepted: Array<{ key: string; file: File }> = [];
       for (const file of files) {
-        if (file.size > DIRECT_UPLOAD_MAX_BYTES) {
+        if (file.size > UPLOAD_MAX_BYTES) {
           toast.error(`${file.name} 超过 2 GB，无法上传`);
           continue;
         }

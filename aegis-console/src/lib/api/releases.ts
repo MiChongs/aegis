@@ -206,14 +206,7 @@ export function getAdminReleaseStorageTargets(token: string, appKey: string) {
   return apiRequest<ReleaseStorageTargets>(`${base(appKey)}/storage-targets`, { token });
 }
 
-export function uploadAdminReleaseAsset(token: string, appKey: string, file: File, configName?: string) {
-  const form = new FormData();
-  form.append("file", file);
-  if (configName) form.append("config_name", configName);
-  return apiRequest<ReleaseAssetUploadResult>(`${base(appKey)}/assets`, { method: "POST", token, body: form });
-}
-
-/** 直传准备结果：mode=direct 时浏览器直接 PUT 到 uploadUrl；mode=server 表示存储不支持直传，改走 multipart 上传。 */
+/** 直传准备结果：mode=direct 时浏览器直接 PUT 到 uploadUrl；mode=server 表示存储不支持直传，改走分片上传。 */
 export type ReleaseDirectUploadTicket = {
   mode: "direct" | "server";
   method?: string;
@@ -243,6 +236,44 @@ export function completeAdminReleaseAsset(token: string, appKey: string, payload
     token,
     body: JSON.stringify(payload)
   });
+}
+
+/** 分片上传会话。received 是已收到的区间，按位置升序且互不相交。 */
+export type ReleaseUploadSession = {
+  id: string;
+  status: "uploading" | "storing" | "done" | "failed";
+  fileSize: number;
+  partMax: number;
+  received: Array<{ offset: number; size: number }>;
+  error?: string;
+  errorCode?: number;
+  result?: ReleaseAssetUploadResult;
+};
+
+const uploadsBase = (appKey: string) => `${base(appKey)}/assets/uploads`;
+
+export function releaseUploadPartPath(appKey: string, id: string, offset: number, size: number) {
+  return `${uploadsBase(appKey)}/${id}?offset=${offset}&size=${size}`;
+}
+
+export function openReleaseUpload(
+  token: string,
+  appKey: string,
+  payload: { fileName: string; fileSize: number; sha256: string; contentType?: string; configName?: string }
+) {
+  return apiRequest<ReleaseUploadSession>(uploadsBase(appKey), { method: "POST", token, body: JSON.stringify(payload) });
+}
+
+export function getReleaseUpload(token: string, appKey: string, id: string) {
+  return apiRequest<ReleaseUploadSession>(`${uploadsBase(appKey)}/${id}`, { token });
+}
+
+export function completeReleaseUpload(token: string, appKey: string, id: string) {
+  return apiRequest<ReleaseUploadSession>(`${uploadsBase(appKey)}/${id}/complete`, { method: "POST", token });
+}
+
+export function cancelReleaseUpload(token: string, appKey: string, id: string) {
+  return apiRequest<null>(`${uploadsBase(appKey)}/${id}`, { method: "DELETE", token });
 }
 
 // ── 渠道 ──

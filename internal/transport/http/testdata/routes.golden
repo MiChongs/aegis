@@ -48,6 +48,7 @@ DELETE	/api/admin/apps/:appkey/oauth2/clients/:clientId	AdminDeleteOAuth2Client
 DELETE	/api/admin/apps/:appkey/points-store/items/:itemId	AdminDeletePointsStoreItem
 DELETE	/api/admin/apps/:appkey/promo/campaigns/:campaignId	AdminDeletePromoCampaign
 DELETE	/api/admin/apps/:appkey/releases/:rid	AdminDeleteRelease
+DELETE	/api/admin/apps/:appkey/releases/assets/uploads/:uploadId	AdminCancelReleaseUpload
 DELETE	/api/admin/apps/:appkey/releases/audiences/:aid	AdminDeleteReleaseAudience
 DELETE	/api/admin/apps/:appkey/storage/cdn/:configId	DeleteCDNConfig
 DELETE	/api/admin/apps/:appkey/storage/configs/:configId	AdminDeleteAppStorageConfig
@@ -398,6 +399,7 @@ GET	/api/admin/apps/:appkey/releases/:rid	AdminGetRelease
 GET	/api/admin/apps/:appkey/releases/:rid/checklist	AdminReleaseChecklist
 GET	/api/admin/apps/:appkey/releases/:rid/history	AdminReleaseItemHistory
 GET	/api/admin/apps/:appkey/releases/:rid/stats	AdminReleaseStats
+GET	/api/admin/apps/:appkey/releases/assets/uploads/:uploadId	AdminReleaseUploadStatus
 GET	/api/admin/apps/:appkey/releases/audiences	AdminListReleaseAudiences
 GET	/api/admin/apps/:appkey/releases/catalog	AdminReleaseCatalog
 GET	/api/admin/apps/:appkey/releases/clients/stats	AdminReleaseClientStats
@@ -1267,6 +1269,8 @@ POST	/api/admin/apps/:appkey/releases/assets	AdminUploadReleaseAsset
 POST	/api/admin/apps/:appkey/releases/assets/complete	AdminCompleteReleaseAsset
 POST	/api/admin/apps/:appkey/releases/assets/inspect	AdminInspectReleaseAsset
 POST	/api/admin/apps/:appkey/releases/assets/presign	AdminPresignReleaseAsset
+POST	/api/admin/apps/:appkey/releases/assets/uploads	AdminOpenReleaseUpload
+POST	/api/admin/apps/:appkey/releases/assets/uploads/:uploadId/complete	AdminCompleteReleaseUpload
 POST	/api/admin/apps/:appkey/releases/audience-estimate	AdminEstimateReleaseAudience
 POST	/api/admin/apps/:appkey/releases/audiences	AdminCreateReleaseAudience
 POST	/api/admin/apps/:appkey/releases/bulk	AdminBulkReleases
@@ -1894,6 +1898,7 @@ PUT	/api/admin/apps/:appkey/register-ip/policy	AdminUpdateRegisterIPPolicy
 PUT	/api/admin/apps/:appkey/releases/:rid	AdminUpdateRelease
 PUT	/api/admin/apps/:appkey/releases/:rid/rollout	AdminSetReleaseRollout
 PUT	/api/admin/apps/:appkey/releases/:rid/rollout-plan	AdminSetReleaseRolloutPlan
+PUT	/api/admin/apps/:appkey/releases/assets/uploads/:uploadId	AdminSaveReleaseUploadPart
 PUT	/api/admin/apps/:appkey/releases/audiences/:aid	AdminUpdateReleaseAudience
 PUT	/api/admin/apps/:appkey/releases/tool-catalog	AdminSaveToolCatalog
 PUT	/api/admin/apps/:appkey/rewarded-ads/config	AdminSaveRewardedAdConfig

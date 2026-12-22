@@ -53,6 +53,8 @@ type ReleaseService struct {
 	counter    *releaseCounter
 	background sync.WaitGroup
 	stop       context.CancelFunc
+	// lifetime Start 到 Stop 之间有效，安装包入库（release_upload.go）随它取消
+	lifetime context.Context
 
 	// assetFetcher 读取外部下载地址（release_asset_inspect.go）
 	assetFetcher releaseAssetFetcher
@@ -659,16 +661,19 @@ func (s *ReleaseService) UploadAsset(ctx context.Context, appID int64, baseURL s
 	}
 	key := fmt.Sprintf("apps/%d/releases/%s/%s-%s", appID, time.Now().UTC().Format("200601"), hex.EncodeToString(buf), safeObjectName(name))
 	// 先算好再从头上传：上传失败会重读内容重试，边传边算得到的就不是文件的校验值了。
-	hasher := sha256.New()
-	if size, err := io.Copy(hasher, input.Content); err != nil {
-		return nil, err
-	} else if size != input.ContentLength {
-		return nil, apperrors.New(40045, http.StatusBadRequest, "安装包内容不完整，请重新上传")
+	sum := input.SHA256
+	if sum == "" {
+		hasher := sha256.New()
+		if size, err := io.Copy(hasher, input.Content); err != nil {
+			return nil, err
+		} else if size != input.ContentLength {
+			return nil, apperrors.New(40045, http.StatusBadRequest, "安装包内容不完整，请重新上传")
+		}
+		if _, err := input.Content.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		sum = hex.EncodeToString(hasher.Sum(nil))
 	}
-	if _, err := input.Content.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-	sum := hex.EncodeToString(hasher.Sum(nil))
 	stored, err := s.storage.UploadForApp(ctx, appID, storagedomain.UploadInput{
 		AppID:         appID,
 		ConfigName:    strings.TrimSpace(input.ConfigName),
@@ -706,7 +711,9 @@ type ReleaseAssetInput struct {
 	ContentType   string
 	ContentLength int64
 	Content       io.ReadSeeker
-	UploadedBy    *int64
+	// SHA256 调用方已按 Content 算好的校验值，留空时这里算
+	SHA256     string
+	UploadedBy *int64
 }
 
 // ReleaseAssetDirectInput 准备直传安装包的参数。
@@ -728,7 +735,7 @@ func releaseAssetObjectKey(appID int64, name string) (string, error) {
 }
 
 // PrepareAssetUpload 为安装包签发浏览器直传地址。存储不支持直传时返回 mode=server，
-// 控制台改走 UploadAsset（经服务器上传）。
+// 控制台改走分片上传（release_upload.go）。
 func (s *ReleaseService) PrepareAssetUpload(ctx context.Context, appID int64, input ReleaseAssetDirectInput) (*DirectUploadTicket, error) {
 	if s.storage == nil {
 		return nil, apperrors.New(50380, http.StatusServiceUnavailable, "存储服务未启用")

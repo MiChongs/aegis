@@ -35,7 +35,6 @@ import {
   transitionAdminRelease,
   updateAdminRelease,
   updateAdminVersionChannel,
-  uploadAdminReleaseAsset,
   type ReleaseBulkAction,
   type ReleaseListParams,
   type ReleaseTransition
@@ -308,13 +307,6 @@ export function useDeleteReleaseMutation(appKey?: string | null) {
   return useMutation({
     mutationFn: (releaseId: number) => deleteAdminRelease(token as string, appKey as string, releaseId),
     onSuccess: invalidate
-  });
-}
-
-export function useUploadReleaseAssetMutation(appKey?: string | null) {
-  const token = useAdminToken();
-  return useMutation({
-    mutationFn: (file: File) => uploadAdminReleaseAsset(token as string, appKey as string, file)
   });
 }
 
