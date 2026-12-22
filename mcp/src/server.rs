@@ -39,7 +39,7 @@ pub const INSTRUCTIONS: &str = "\
    音乐推荐（music_）改配置、发布模型、动规则或实验前先 music_preview 拿具体用户看效果；实验结果看 music_experiment_results 的 p 值。
    远程函数（functions_）先 functions_analyze / functions_test 试跑，再发布版本与激活；functions_invoke 与触发器 functions_trigger_fire 是真实执行。
    出海网关（egress_）的编辑工具只改草稿，egress_apply 才影响线上全部出站：应用前先 egress_validate、egress_explain 核对。
-   存储（storage_）配置前先 storage_providers 看该提供商要填哪些参数；保存后用 storage_test_config（deep=true）检测再投入使用。
+   存储（storage_）配置前先 storage_providers 看该提供商要填哪些参数；保存后用 storage_test_config（deep=true）检测再投入使用。平台级与应用级分开管理：给 app 走应用级，留空走平台级。
    若只看到 search_tools / run_tool：先用 search_tools 按英文关键词（如 \"vip grant\"、\"lottery prize\"、\"users ban\"）检索，再用 run_tool 调用。
 3. 没有现成工具时：list_endpoints 按关键词找接口 → describe_endpoint 看参数 → call_api 调用（覆盖全部约 970 条管理端接口）。
 4. 应用参数 app 可填 appKey 或数字应用 ID；user_id 指管理端用户 ID（数据库主键）。

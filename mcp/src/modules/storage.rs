@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::route::Route;
+use crate::route::{Call, Route};
 use crate::server::AegisServer;
 use crate::toolkit::{AppRef, Limit, Page, Reply, ToolError, ToolResult, app_id_of, field, kind, limits, non_empty};
 use crate::{body, fail, path, q, routes};
@@ -57,8 +57,9 @@ routes! {
     OBJECTS = GET "/api/admin/system/storage/objects";
     OBJECT = GET "/api/admin/system/storage/objects/:objectId";
     OBJECT_LINK = POST "/api/admin/system/storage/objects/:objectId/link";
-    OBJECTS_BATCH = POST "/api/admin/system/storage/objects/batch";
-    TRASH = GET "/api/admin/system/storage/trash";
+    OBJECTS_DELETE = POST "/api/admin/system/storage/objects/batch/delete";
+    OBJECTS_RESTORE = POST "/api/admin/system/storage/objects/batch/restore";
+    OBJECTS_PURGE = POST "/api/admin/system/storage/objects/batch/purge";
     TRASH_CLEANUP = POST "/api/admin/system/storage/trash/cleanup";
     RULES = GET "/api/admin/system/storage/rules";
     RULE_CREATE = POST "/api/admin/system/storage/rules";
@@ -72,6 +73,41 @@ routes! {
     CDN_DELETE = DELETE "/api/admin/system/storage/cdn/:configId";
     USAGE = GET "/api/admin/system/storage/usage";
     USAGE_HISTORY = GET "/api/admin/system/storage/usage/history";
+
+    APP_OVERVIEW = GET "/api/admin/apps/:appkey/storage/overview";
+    APP_EVENTS = GET "/api/admin/apps/:appkey/storage/events";
+    APP_PROBE = POST "/api/admin/apps/:appkey/storage/configs/:configId/probe";
+    APP_RESET_HEALTH = POST "/api/admin/apps/:appkey/storage/configs/:configId/reset-health";
+    APP_CORS = GET "/api/admin/apps/:appkey/storage/configs/:configId/cors";
+    APP_CORS_SET = PUT "/api/admin/apps/:appkey/storage/configs/:configId/cors";
+    APP_REDIRECT_CLEAR = DELETE "/api/admin/apps/:appkey/storage/configs/:configId/redirect";
+    APP_MIGRATIONS = GET "/api/admin/apps/:appkey/storage/migrations";
+    APP_MIGRATION = GET "/api/admin/apps/:appkey/storage/migrations/:migrationId";
+    APP_MIGRATION_CREATE = POST "/api/admin/apps/:appkey/storage/migrations";
+    APP_MIGRATION_PAUSE = POST "/api/admin/apps/:appkey/storage/migrations/:migrationId/pause";
+    APP_MIGRATION_RESUME = POST "/api/admin/apps/:appkey/storage/migrations/:migrationId/resume";
+    APP_MIGRATION_CANCEL = POST "/api/admin/apps/:appkey/storage/migrations/:migrationId/cancel";
+    APP_CF_CONNECT = POST "/api/admin/apps/:appkey/storage/cloudflare/connect";
+    APP_CF_RESOURCES = POST "/api/admin/apps/:appkey/storage/cloudflare/resources";
+    APP_CF_BUCKET = POST "/api/admin/apps/:appkey/storage/cloudflare/bucket";
+    APP_CF_BUCKET_CREATE = POST "/api/admin/apps/:appkey/storage/cloudflare/buckets";
+    APP_CF_SETUP = POST "/api/admin/apps/:appkey/storage/cloudflare/setup";
+    APP_OBJECTS = GET "/api/admin/apps/:appkey/storage/objects";
+    APP_OBJECT = GET "/api/admin/apps/:appkey/storage/objects/:objectId";
+    APP_OBJECT_LINK = POST "/api/admin/apps/:appkey/storage/objects/:objectId/link";
+    APP_OBJECTS_DELETE = POST "/api/admin/apps/:appkey/storage/objects/batch/delete";
+    APP_OBJECTS_RESTORE = POST "/api/admin/apps/:appkey/storage/objects/batch/restore";
+    APP_OBJECTS_PURGE = POST "/api/admin/apps/:appkey/storage/objects/batch/purge";
+    APP_TRASH_CLEANUP = POST "/api/admin/apps/:appkey/storage/trash/cleanup";
+    APP_RULES = GET "/api/admin/apps/:appkey/storage/rules";
+    APP_RULE_CREATE = POST "/api/admin/apps/:appkey/storage/rules";
+    APP_RULE_UPDATE = PUT "/api/admin/apps/:appkey/storage/rules/:ruleId";
+    APP_RULE_DELETE = DELETE "/api/admin/apps/:appkey/storage/rules/:ruleId";
+    APP_CDN = GET "/api/admin/apps/:appkey/storage/cdn/:configId";
+    APP_CDN_SAVE = PUT "/api/admin/apps/:appkey/storage/cdn/:configId";
+    APP_CDN_DELETE = DELETE "/api/admin/apps/:appkey/storage/cdn/:configId";
+    APP_USAGE = GET "/api/admin/apps/:appkey/storage/usage";
+    APP_USAGE_HISTORY = GET "/api/admin/apps/:appkey/storage/usage/history";
 }
 
 /// 要实际读写外部存储的接口用的超时。
@@ -82,6 +118,17 @@ async fn scoped(app: Option<&AppRef>, for_app: &Route, global: &Route) -> Result
     match app {
         Some(app) => Ok((*for_app, Some(app_id_of(app).await?))),
         None => Ok((*global, None)),
+    }
+}
+
+/// 路径里带应用的那组接口：给了应用走 `/apps/:appkey/storage/…`，否则走平台级，其余路径参数两边相同。
+fn scoped_at(app: Option<&AppRef>, for_app: &Route, global: &Route, mut path: Map<String, Value>) -> Call {
+    match app {
+        Some(app) => {
+            path.extend(path! {"appkey" => app});
+            for_app.at(path)
+        }
+        None => global.at(path),
     }
 }
 
@@ -122,6 +169,13 @@ pub struct ProvidersParams {
     /// 只看这一个提供商，如 openlist / yun139 / pan123 / alipan / r2 / s3 / aliyun_oss；留空列全部
     #[serde(default)]
     pub provider: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OverviewParams {
+    /// 给了看这个应用的总览，留空看平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -199,20 +253,16 @@ pub struct TestConfigParams {
     /// 存储配置 ID
     #[schemars(range(min = 1))]
     pub config_id: i64,
-    /// 深度检测：写入一个探测文件、读回比对、检查直链，再删除（仅平台级配置）；关闭时只检查连通与凭据
+    /// 深度检测：写入一个探测文件、读回比对、检查直链，再删除；关闭时只检查连通与凭据
     #[serde(default)]
     pub deep: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct GlobalConfigParams {
-    /// 平台级存储配置 ID
-    #[schemars(range(min = 1))]
-    pub config_id: i64,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
 pub struct EventsParams {
+    /// 给了只看这个应用的事件，留空看平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 只看这个存储池
     #[serde(default)]
     pub pool_id: Option<i64>,
@@ -312,7 +362,10 @@ pub struct SimulatePoolParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetCorsParams {
-    /// 平台级存储配置 ID
+    /// 给了只操作这个应用的应用级存储，留空为平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
+    /// 存储配置 ID
     #[schemars(range(min = 1))]
     pub config_id: i64,
     /// 允许直传的网页来源，如 https://console.example.com
@@ -322,6 +375,9 @@ pub struct SetCorsParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MigrationsParams {
+    /// 给了只看这个应用的迁移，留空看平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 给 ID 时取这个任务的进度
     #[serde(default)]
     #[schemars(range(min = 1))]
@@ -330,10 +386,13 @@ pub struct MigrationsParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateMigrationParams {
-    /// 源存储配置 ID（平台级）
+    /// 给了在这个应用自有的存储之间迁移，留空在平台级存储之间迁移
+    #[serde(default)]
+    pub app: Option<AppRef>,
+    /// 源存储配置 ID
     #[schemars(range(min = 1))]
     pub source_config_id: i64,
-    /// 目标存储配置 ID（平台级）
+    /// 目标存储配置 ID
     #[schemars(range(min = 1))]
     pub target_config_id: i64,
     /// 完成后把读取转向目标，已发出的地址不用改
@@ -346,6 +405,9 @@ pub struct CreateMigrationParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ControlMigrationParams {
+    /// 应用级迁移要给应用，平台级留空
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 迁移任务 ID
     #[schemars(range(min = 1))]
     pub migration_id: i64,
@@ -356,6 +418,9 @@ pub struct ControlMigrationParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SaveCdnParams {
+    /// 应用级配置要给应用，平台级配置留空
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 存储配置 ID
     #[schemars(range(min = 1))]
     pub config_id: i64,
@@ -400,7 +465,7 @@ pub struct RulesParams {
     /// 按存储配置过滤
     #[serde(default)]
     pub config_id: Option<i64>,
-    /// 按应用过滤，仅上传规则
+    /// 给了列这个应用的上传规则，以及平台给它设的（scope=platform，只读）；留空列平台级规则
     #[serde(default)]
     pub app: Option<AppRef>,
 }
@@ -427,9 +492,12 @@ pub struct SaveRuleParams {
     /// 只对这个存储配置生效，留空对全部生效（仅新建）
     #[serde(default)]
     pub config_id: Option<i64>,
-    /// 只对这个应用生效，留空对全部生效（仅新建上传规则）
+    /// 应用级上传规则要给应用，平台级规则留空
     #[serde(default)]
     pub app: Option<AppRef>,
+    /// 平台级规则只对这个应用生效，留空对全部应用生效（仅新建）
+    #[serde(default)]
+    pub target_app: Option<AppRef>,
     /// 启用或停用（仅修改）
     #[serde(default)]
     pub is_active: Option<bool>,
@@ -437,6 +505,9 @@ pub struct SaveRuleParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DeleteRuleParams {
+    /// 应用级规则要给应用，平台级规则留空
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// upload 上传规则 / image 图片处理规则
     #[serde(default = "default_upload")]
     #[schemars(extend("enum" = ["upload", "image"]))]
@@ -455,7 +526,7 @@ pub struct ObjectsParams {
     /// 按存储配置过滤
     #[serde(default)]
     pub config_id: Option<i64>,
-    /// 按应用过滤
+    /// 给了只看这个应用的文件，留空看平台上的全部文件
     #[serde(default)]
     pub app: Option<AppRef>,
     /// 按文件名或路径搜索
@@ -481,6 +552,9 @@ pub struct ObjectsParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ObjectLinkParams {
+    /// 文件所属应用；只有该应用的权限时必填，留空按平台级操作
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 文件 ID，取自 storage_objects
     #[schemars(range(min = 1))]
     pub object_id: i64,
@@ -495,16 +569,22 @@ pub struct ObjectLinkParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ManageObjectsParams {
+    /// 文件所属应用；只有该应用的权限时必填，留空按平台级操作。给了应用时，不属于它的文件会被跳过
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 文件 ID 列表
     #[schemars(length(min = 1, max = 500))]
     pub object_ids: Vec<i64>,
-    /// delete 移入回收站 / restore 恢复 / purge 永久删除存储里的文件（不可恢复，仅超级管理员）
+    /// delete 移入回收站 / restore 恢复 / purge 永久删除存储里的文件（不可恢复，需要单独的彻底删除权限）
     #[schemars(extend("enum" = ["delete", "restore", "purge"]))]
     pub action: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CleanupTrashParams {
+    /// 给了只清理这个应用的回收站，留空清理全部应用的
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 清理移入回收站超过这么多天的文件
     #[schemars(range(min = 1))]
     pub older_than_days: i64,
@@ -512,6 +592,9 @@ pub struct CleanupTrashParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UsageParams {
+    /// 给了看这个应用的用量，留空看平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// 按存储配置过滤，取历史时必填
     #[serde(default)]
     pub config_id: Option<i64>,
@@ -523,6 +606,9 @@ pub struct UsageParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CloudflareInspectParams {
+    /// 给了接入为这个应用的应用级存储，留空为平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// Cloudflare API 令牌，只用于这一次请求，不保存
     #[schemars(length(min = 1))]
     pub token: String,
@@ -540,6 +626,9 @@ pub struct CloudflareInspectParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CloudflareBucketParams {
+    /// 给了接入为这个应用的应用级存储，留空为平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// Cloudflare API 令牌，只用于这一次请求，不保存
     #[schemars(length(min = 1))]
     pub token: String,
@@ -560,6 +649,9 @@ pub struct CloudflareBucketParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CloudflareSetupParams {
+    /// 给了接入为这个应用的应用级存储，留空为平台级
+    #[serde(default)]
+    pub app: Option<AppRef>,
     /// Cloudflare API 令牌
     #[schemars(length(min = 1))]
     pub token: String,
@@ -596,10 +688,10 @@ pub struct CloudflareSetupParams {
     /// 存储配置名称
     #[serde(default)]
     pub name: String,
-    /// 是否设为平台默认存储
+    /// 是否设为默认存储（平台默认或应用默认）
     #[serde(default)]
     pub set_default: bool,
-    /// 同时加入这个存储池
+    /// 同时加入这个存储池，仅平台级
     #[serde(default)]
     pub pool_id: Option<i64>,
 }
@@ -624,10 +716,10 @@ impl AegisServer {
         }
     }
 
-    /// 存储总览：全部平台级配置（用量、健康、能力、所在池）、存储池、最近的迁移与默认写入目标。
+    /// 存储总览。平台级：全部平台级配置（用量、健康、能力、所在池）、存储池、最近的迁移与默认写入目标；应用级：自有配置、可用的平台存储、写入目标与文件汇总。
     #[tool(meta = kind::read())]
-    async fn storage_overview(&self) -> ToolResult {
-        Ok(Reply(OVERVIEW.call().await?))
+    async fn storage_overview(&self, Parameters(p): Parameters<OverviewParams>) -> ToolResult {
+        Ok(Reply(scoped_at(p.app.as_ref(), &APP_OVERVIEW, &OVERVIEW, path! {}).await?))
     }
 
     /// 存储配置列表或详情，平台级或某个应用的。密钥不会返回，secrets_set 列出已填写的密钥字段。
@@ -691,10 +783,8 @@ impl AegisServer {
     #[tool(meta = kind::write_idempotent())]
     async fn storage_test_config(&self, Parameters(p): Parameters<TestConfigParams>) -> ToolResult {
         if p.deep {
-            if p.app.is_some() {
-                fail!("深度检测只支持平台级配置");
-            }
-            return Ok(Reply(PROBE.at(path! {"configId" => p.config_id}).timeout(SLOW).await?));
+            let probe = scoped_at(p.app.as_ref(), &APP_PROBE, &PROBE, path! {"configId" => p.config_id});
+            return Ok(Reply(probe.timeout(SLOW).await?));
         }
         let (route, app_id) = scoped(p.app.as_ref(), &APP_TEST, &GLOBAL_TEST).await?;
         Ok(Reply(route.call().body(body! {"appid" => app_id, "config_id" => p.config_id}).timeout(SLOW).await?))
@@ -702,15 +792,14 @@ impl AegisServer {
 
     /// 清除一个存储的失败退避，让它立刻重新参与写入。
     #[tool(meta = kind::write_idempotent())]
-    async fn storage_reset_health(&self, Parameters(p): Parameters<GlobalConfigParams>) -> ToolResult {
-        Ok(Reply(RESET_HEALTH.at(path! {"configId" => p.config_id}).await?))
+    async fn storage_reset_health(&self, Parameters(p): Parameters<ConfigRefParams>) -> ToolResult {
+        Ok(Reply(scoped_at(p.app.as_ref(), &APP_RESET_HEALTH, &RESET_HEALTH, path! {"configId" => p.config_id}).await?))
     }
 
     /// 存储运行事件：切换、写满、预警、恢复、迁移。
     #[tool(meta = kind::read())]
     async fn storage_events(&self, Parameters(p): Parameters<EventsParams>) -> ToolResult {
-        Ok(Reply(json!({"events": EVENTS
-            .call()
+        Ok(Reply(json!({"events": scoped_at(p.app.as_ref(), &APP_EVENTS, &EVENTS, path! {})
             .query(q! {"poolId" => p.pool_id, "configId" => p.config_id, "level" => p.level, "limit" => p.limit})
             .await?})))
     }
@@ -775,26 +864,31 @@ impl AegisServer {
 
     /// 存储桶当前的 CORS 规则（浏览器直传需要）。
     #[tool(meta = kind::read())]
-    async fn storage_cors(&self, Parameters(p): Parameters<GlobalConfigParams>) -> ToolResult {
-        Ok(Reply(json!({"rules": CORS.at(path! {"configId" => p.config_id}).await?})))
+    async fn storage_cors(&self, Parameters(p): Parameters<ConfigRefParams>) -> ToolResult {
+        Ok(Reply(
+            json!({"rules": scoped_at(p.app.as_ref(), &APP_CORS, &CORS, path! {"configId" => p.config_id}).await?}),
+        ))
     }
 
     /// 写入允许浏览器直传的 CORS 规则。
     #[tool(meta = kind::write_idempotent())]
     async fn storage_set_cors(&self, Parameters(p): Parameters<SetCorsParams>) -> ToolResult {
-        Ok(Reply(json!({"rules": CORS_SET
-            .at(path! {"configId" => p.config_id})
+        Ok(Reply(
+            json!({"rules": scoped_at(p.app.as_ref(), &APP_CORS_SET, &CORS_SET, path! {"configId" => p.config_id})
             .body(json!({"origins": p.origins}))
-            .await?})))
+            .await?}),
+        ))
     }
 
     /// 迁移任务列表，或某个任务的进度。
     #[tool(meta = kind::read())]
     async fn storage_migrations(&self, Parameters(p): Parameters<MigrationsParams>) -> ToolResult {
         if let Some(migration_id) = p.migration_id {
-            return Ok(Reply(MIGRATION.at(path! {"migrationId" => migration_id}).await?));
+            return Ok(Reply(
+                scoped_at(p.app.as_ref(), &APP_MIGRATION, &MIGRATION, path! {"migrationId" => migration_id}).await?,
+            ));
         }
-        Ok(Reply(json!({"migrations": MIGRATIONS.call().await?})))
+        Ok(Reply(json!({"migrations": scoped_at(p.app.as_ref(), &APP_MIGRATIONS, &MIGRATIONS, path! {}).await?})))
     }
 
     /// 把一个存储里的全部文件迁到另一个存储，后台执行。delete_source 会删除源文件，执行前先确认。
@@ -804,8 +898,7 @@ impl AegisServer {
             fail!("删除源文件必须同时开启 set_redirect，否则已发出的地址会失效");
         }
         Ok(Reply(
-            MIGRATION_CREATE
-                .call()
+            scoped_at(p.app.as_ref(), &APP_MIGRATION_CREATE, &MIGRATION_CREATE, path! {})
                 .body(json!({
                     "sourceConfigId": p.source_config_id, "targetConfigId": p.target_config_id,
                     "setRedirect": p.set_redirect, "deleteSource": p.delete_source,
@@ -817,33 +910,35 @@ impl AegisServer {
     /// 暂停、继续（失败后重试）或取消迁移任务。取消不会撤回已迁走的文件。
     #[tool(meta = kind::write())]
     async fn storage_control_migration(&self, Parameters(p): Parameters<ControlMigrationParams>) -> ToolResult {
-        let route = match p.action.as_str() {
-            "pause" => MIGRATION_PAUSE,
-            "resume" => MIGRATION_RESUME,
-            "cancel" => MIGRATION_CANCEL,
+        let (for_app, global) = match p.action.as_str() {
+            "pause" => (APP_MIGRATION_PAUSE, MIGRATION_PAUSE),
+            "resume" => (APP_MIGRATION_RESUME, MIGRATION_RESUME),
+            "cancel" => (APP_MIGRATION_CANCEL, MIGRATION_CANCEL),
             other => fail!("未知的动作：{other}"),
         };
-        Ok(Reply(route.at(path! {"migrationId" => p.migration_id}).await?))
+        Ok(Reply(scoped_at(p.app.as_ref(), &for_app, &global, path! {"migrationId" => p.migration_id}).await?))
     }
 
     /// 撤销迁移后设下的读取转向。文件已迁走时，用旧地址的内容会读不到，执行前先确认。
     #[tool(meta = kind::destructive())]
-    async fn storage_clear_redirect(&self, Parameters(p): Parameters<GlobalConfigParams>) -> ToolResult {
-        Ok(Reply(REDIRECT_CLEAR.at(path! {"configId" => p.config_id}).await?))
+    async fn storage_clear_redirect(&self, Parameters(p): Parameters<ConfigRefParams>) -> ToolResult {
+        Ok(Reply(
+            scoped_at(p.app.as_ref(), &APP_REDIRECT_CLEAR, &REDIRECT_CLEAR, path! {"configId" => p.config_id}).await?,
+        ))
     }
 
     // ── CDN 与规则 ──
 
     /// 一个存储的 CDN 域名、缓存、Referer 与 IP 名单、地址签名设置。
     #[tool(meta = kind::read())]
-    async fn storage_cdn(&self, Parameters(p): Parameters<GlobalConfigParams>) -> ToolResult {
-        Ok(Reply(json!({"cdn": CDN.at(path! {"configId" => p.config_id}).await?})))
+    async fn storage_cdn(&self, Parameters(p): Parameters<ConfigRefParams>) -> ToolResult {
+        Ok(Reply(json!({"cdn": scoped_at(p.app.as_ref(), &APP_CDN, &CDN, path! {"configId" => p.config_id}).await?})))
     }
 
     /// 修改 CDN 与防盗链设置，没给的字段保持原值，保存后立即生效。IP 白名单写错会挡住正常下载。
     #[tool(meta = kind::write())]
     async fn storage_save_cdn(&self, Parameters(p): Parameters<SaveCdnParams>) -> ToolResult {
-        let current = CDN.at(path! {"configId" => p.config_id}).await?;
+        let current = scoped_at(p.app.as_ref(), &APP_CDN, &CDN, path! {"configId" => p.config_id}).await?;
         let mut payload = Map::new();
         for key in [
             "cdnDomain",
@@ -868,26 +963,30 @@ impl AegisServer {
         for (key, value) in given.as_object().into_iter().flatten() {
             payload.insert(key.clone(), value.clone());
         }
-        Ok(Reply(CDN_SAVE.at(path! {"configId" => p.config_id}).body(Value::Object(payload)).await?))
+        Ok(Reply(
+            scoped_at(p.app.as_ref(), &APP_CDN_SAVE, &CDN_SAVE, path! {"configId" => p.config_id})
+                .body(Value::Object(payload))
+                .await?,
+        ))
     }
 
     /// 删除一个存储的 CDN 与防盗链设置，名单与签名一并失效，执行前先确认。
     #[tool(meta = kind::destructive())]
-    async fn storage_delete_cdn(&self, Parameters(p): Parameters<GlobalConfigParams>) -> ToolResult {
-        Ok(Reply(CDN_DELETE.at(path! {"configId" => p.config_id}).await?))
+    async fn storage_delete_cdn(&self, Parameters(p): Parameters<ConfigRefParams>) -> ToolResult {
+        Ok(Reply(scoped_at(p.app.as_ref(), &APP_CDN_DELETE, &CDN_DELETE, path! {"configId" => p.config_id}).await?))
     }
 
     /// 上传规则（大小、类型、路径、配额）或图片处理规则列表。
     #[tool(meta = kind::read())]
     async fn storage_rules(&self, Parameters(p): Parameters<RulesParams>) -> ToolResult {
         if p.category == "image" {
+            if p.app.is_some() {
+                fail!("图片处理规则只有平台级");
+            }
             return Ok(Reply(json!({"rules": IMAGE_RULES.call().query(q! {"configId" => p.config_id}).await?})));
         }
-        let app_id = match &p.app {
-            Some(app) => Some(app_id_of(app).await?),
-            None => None,
-        };
-        Ok(Reply(json!({"rules": RULES.call().query(q! {"configId" => p.config_id, "appId" => app_id}).await?})))
+        let rules = scoped_at(p.app.as_ref(), &APP_RULES, &RULES, path! {});
+        Ok(Reply(json!({"rules": rules.query(q! {"configId" => p.config_id}).await?})))
     }
 
     /// 新建或修改上传规则，或新建图片处理规则。上传规则保存后立刻拦截不符合的上传。
@@ -898,28 +997,38 @@ impl AegisServer {
                 fail!("图片处理规则不能修改，请删除后新建");
             }
             let payload = body! {"name" => p.name, "ruleData" => p.rule_data, "isActive" => p.is_active};
-            return Ok(Reply(RULE_UPDATE.at(path! {"ruleId" => rule_id}).body(payload).await?));
+            return Ok(Reply(
+                scoped_at(p.app.as_ref(), &APP_RULE_UPDATE, &RULE_UPDATE, path! {"ruleId" => rule_id})
+                    .body(payload)
+                    .await?,
+            ));
         }
         if p.name.is_none() || p.rule_type.is_none() {
             fail!("新建规则需要 name 与 rule_type");
         }
-        let app_id = match &p.app {
+        if p.app.is_some() && (p.category == "image" || p.target_app.is_some()) {
+            fail!("图片处理规则与 target_app 只用于平台级，不要同时给 app");
+        }
+        let target = match &p.target_app {
             Some(app) => Some(app_id_of(app).await?),
             None => None,
         };
-        let route = if p.category == "image" { IMAGE_RULE_CREATE } else { RULE_CREATE };
+        let global = if p.category == "image" { IMAGE_RULE_CREATE } else { RULE_CREATE };
         let payload = body! {
             "name" => p.name, "ruleType" => p.rule_type, "ruleData" => p.rule_data.unwrap_or_default(),
-            "configId" => p.config_id, "appId" => app_id,
+            "configId" => p.config_id, "appId" => target,
         };
-        Ok(Reply(route.call().body(payload).await?))
+        Ok(Reply(scoped_at(p.app.as_ref(), &APP_RULE_CREATE, &global, path! {}).body(payload).await?))
     }
 
     /// 删除上传规则或图片处理规则，对应的限制随即失效，执行前先确认。
     #[tool(meta = kind::destructive())]
     async fn storage_delete_rule(&self, Parameters(p): Parameters<DeleteRuleParams>) -> ToolResult {
-        let route = if p.category == "image" { IMAGE_RULE_DELETE } else { RULE_DELETE };
-        Ok(Reply(route.at(path! {"ruleId" => p.rule_id}).await?))
+        if p.app.is_some() && p.category == "image" {
+            fail!("图片处理规则只有平台级");
+        }
+        let global = if p.category == "image" { IMAGE_RULE_DELETE } else { RULE_DELETE };
+        Ok(Reply(scoped_at(p.app.as_ref(), &APP_RULE_DELETE, &global, path! {"ruleId" => p.rule_id}).await?))
     }
 
     // ── 文件与用量 ──
@@ -928,23 +1037,13 @@ impl AegisServer {
     #[tool(meta = kind::read())]
     async fn storage_objects(&self, Parameters(p): Parameters<ObjectsParams>) -> ToolResult {
         if let Some(object_id) = p.object_id {
-            return Ok(Reply(OBJECT.at(path! {"objectId" => object_id}).await?));
+            return Ok(Reply(scoped_at(p.app.as_ref(), &APP_OBJECT, &OBJECT, path! {"objectId" => object_id}).await?));
         }
-        if p.trash {
-            return Ok(Reply(
-                TRASH.call().query(q! {"configId" => p.config_id, "page" => p.page, "limit" => p.limit}).await?,
-            ));
-        }
-        let app_id = match &p.app {
-            Some(app) => Some(app_id_of(app).await?),
-            None => None,
-        };
         Ok(Reply(
-            OBJECTS
-                .call()
+            scoped_at(p.app.as_ref(), &APP_OBJECTS, &OBJECTS, path! {})
                 .query(q! {
-                    "configId" => p.config_id, "appId" => app_id, "keyword" => p.keyword, "prefix" => p.prefix,
-                    "contentType" => p.content_type, "uploaderType" => p.uploader_type, "page" => p.page, "limit" => p.limit,
+                    "configId" => p.config_id, "keyword" => p.keyword, "prefix" => p.prefix, "contentType" => p.content_type,
+                    "uploaderType" => p.uploader_type, "status" => p.trash.then_some("deleted"), "page" => p.page, "limit" => p.limit,
                 })
                 .await?,
         ))
@@ -954,8 +1053,7 @@ impl AegisServer {
     #[tool(meta = kind::write())]
     async fn storage_object_link(&self, Parameters(p): Parameters<ObjectLinkParams>) -> ToolResult {
         Ok(Reply(
-            OBJECT_LINK
-                .at(path! {"objectId" => p.object_id})
+            scoped_at(p.app.as_ref(), &APP_OBJECT_LINK, &OBJECT_LINK, path! {"objectId" => p.object_id})
                 .body(body! {"download" => p.download, "expiresIn" => p.expires_in})
                 .await?,
         ))
@@ -964,25 +1062,41 @@ impl AegisServer {
     /// 批量把文件移入回收站、恢复或永久删除。永久删除会删掉存储里的文件，不可恢复，执行前先确认。
     #[tool(meta = kind::destructive())]
     async fn storage_manage_objects(&self, Parameters(p): Parameters<ManageObjectsParams>) -> ToolResult {
-        Ok(Reply(OBJECTS_BATCH.call().body(json!({"ids": p.object_ids, "action": p.action})).timeout(SLOW).await?))
+        let (for_app, global) = match p.action.as_str() {
+            "delete" => (APP_OBJECTS_DELETE, OBJECTS_DELETE),
+            "restore" => (APP_OBJECTS_RESTORE, OBJECTS_RESTORE),
+            "purge" => (APP_OBJECTS_PURGE, OBJECTS_PURGE),
+            other => fail!("未知的动作：{other}"),
+        };
+        let call = scoped_at(p.app.as_ref(), &for_app, &global, path! {});
+        Ok(Reply(call.body(json!({"ids": p.object_ids})).timeout(SLOW).await?))
     }
 
     /// 清理回收站：永久删除移入超过指定天数的文件，不可恢复，执行前先确认。
     #[tool(meta = kind::destructive())]
     async fn storage_cleanup_trash(&self, Parameters(p): Parameters<CleanupTrashParams>) -> ToolResult {
-        Ok(Reply(TRASH_CLEANUP.call().body(json!({"olderThanDays": p.older_than_days})).timeout(SLOW).await?))
+        Ok(Reply(
+            scoped_at(p.app.as_ref(), &APP_TRASH_CLEANUP, &TRASH_CLEANUP, path! {})
+                .body(json!({"olderThanDays": p.older_than_days}))
+                .timeout(SLOW)
+                .await?,
+        ))
     }
 
-    /// 存储用量快照，或某个存储最近若干天的用量历史。
+    /// 存储用量：总数、近 30 天每日上传、按存储与应用分布、文件类型；或某个存储最近若干天的用量历史。
     #[tool(meta = kind::read())]
     async fn storage_usage(&self, Parameters(p): Parameters<UsageParams>) -> ToolResult {
         let Some(days) = p.history_days else {
-            return Ok(Reply(json!({"usage": USAGE.call().query(q! {"configId" => p.config_id}).await?})));
+            return Ok(Reply(
+                json!({"usage": scoped_at(p.app.as_ref(), &APP_USAGE, &USAGE, path! {}).query(q! {"configId" => p.config_id}).await?}),
+            ));
         };
         if p.config_id.is_none() {
             fail!("取用量历史需要 config_id");
         }
-        Ok(Reply(json!({"history": USAGE_HISTORY.call().query(q! {"configId" => p.config_id, "days" => days}).await?})))
+        Ok(Reply(
+            json!({"history": scoped_at(p.app.as_ref(), &APP_USAGE_HISTORY, &USAGE_HISTORY, path! {}).query(q! {"configId" => p.config_id, "days" => days}).await?}),
+        ))
     }
 
     /// 立即采集一次用量快照。
@@ -997,14 +1111,21 @@ impl AegisServer {
     #[tool(meta = kind::write_idempotent())]
     async fn storage_cloudflare_inspect(&self, Parameters(p): Parameters<CloudflareInspectParams>) -> ToolResult {
         if p.account_id.is_empty() {
-            return Ok(Reply(CF_CONNECT.call().body(json!({"token": p.token})).await?));
+            return Ok(Reply(
+                scoped_at(p.app.as_ref(), &APP_CF_CONNECT, &CF_CONNECT, path! {})
+                    .body(json!({"token": p.token}))
+                    .await?,
+            ));
         }
         if p.bucket.is_empty() {
-            return Ok(Reply(CF_RESOURCES.call().body(json!({"token": p.token, "accountId": p.account_id})).await?));
+            return Ok(Reply(
+                scoped_at(p.app.as_ref(), &APP_CF_RESOURCES, &CF_RESOURCES, path! {})
+                    .body(json!({"token": p.token, "accountId": p.account_id}))
+                    .await?,
+            ));
         }
         Ok(Reply(
-            CF_BUCKET
-                .call()
+            scoped_at(p.app.as_ref(), &APP_CF_BUCKET, &CF_BUCKET, path! {})
                 .body(json!({
                     "token": p.token, "accountId": p.account_id, "bucket": p.bucket, "jurisdiction": p.jurisdiction,
                 }))
@@ -1016,8 +1137,7 @@ impl AegisServer {
     #[tool(meta = kind::write())]
     async fn storage_cloudflare_create_bucket(&self, Parameters(p): Parameters<CloudflareBucketParams>) -> ToolResult {
         Ok(Reply(
-            CF_BUCKET_CREATE
-                .call()
+            scoped_at(p.app.as_ref(), &APP_CF_BUCKET_CREATE, &CF_BUCKET_CREATE, path! {})
                 .body(json!({
                     "token": p.token, "accountId": p.account_id, "bucket": p.bucket,
                     "jurisdiction": p.jurisdiction, "locationHint": p.location_hint,
@@ -1030,8 +1150,7 @@ impl AegisServer {
     #[tool(meta = kind::destructive())]
     async fn storage_cloudflare_setup(&self, Parameters(p): Parameters<CloudflareSetupParams>) -> ToolResult {
         Ok(Reply(
-            CF_SETUP
-                .call()
+            scoped_at(p.app.as_ref(), &APP_CF_SETUP, &CF_SETUP, path! {})
                 .body(body! {
                     "token" => p.token, "accountId" => p.account_id, "bucket" => p.bucket,
                     "jurisdiction" => p.jurisdiction, "credentialMode" => p.credential_mode,
