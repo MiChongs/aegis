@@ -23,7 +23,7 @@ import type { Release, ReleaseNotesFormat, ReleaseSavePayload, ReleaseTargeting,
 import { useAuthStore } from "@/lib/auth-store";
 import { inspectPackage, releasePackageInfo, type PackageInfo } from "@/lib/package-inspector/inspect";
 import { hashBlob } from "@/lib/package-inspector/sha256";
-import { usePublishReleaseMutation, useSaveReleaseMutation, useToolCatalogQuery } from "@/lib/release-hooks";
+import { usePublishReleaseMutation, useReleaseStorageTargetsQuery, useSaveReleaseMutation, useToolCatalogQuery } from "@/lib/release-hooks";
 import { inspectReleaseAssetUrl, toPackageInfo } from "@/lib/release-inspect";
 import { DIRECT_UPLOAD_MAX_BYTES, isUploadAborted, uploadReleaseAsset } from "@/lib/release-upload";
 import {
@@ -45,6 +45,7 @@ import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { RELEASE_NOTES_MAX, ReleaseNotesEditor } from "./release-notes-editor";
+import { ReleaseStorageSelect } from "./release-storage-select";
 import { ReleaseToolChangesEditor, toToolChangeRows, toToolChanges, validateToolChangeRows, type ToolChangeRow } from "./release-tool-changes";
 import { AppIcon, AssetCard, PackageDropzone, computeAssetIssues, isAssetBusy, type AssetItem } from "./release-assets";
 import { ApiLevelRange, DevicePicker, LocalePicker, ModelPicker, RegionPicker, SourceVersionRange, UserPicker } from "./release-audience";
@@ -205,11 +206,18 @@ export function ReleaseEditor({
   const [dragging, setDragging] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const assetsRef = useRef(assets);
+  // 空串为应用默认存储；上传流程是异步的，取开始上传那一刻的选择
+  const [storageName, setStorageName] = useState("");
+  const storageNameRef = useRef(storageName);
   const [initial] = useState(() => snapshot(toForm(item), toAssetRows(item)));
 
   useEffect(() => {
     assetsRef.current = assets;
   }, [assets]);
+
+  useEffect(() => {
+    storageNameRef.current = storageName;
+  }, [storageName]);
 
   // 卸载时中止所有上传、释放图标占用的 object URL
   useEffect(
@@ -225,6 +233,7 @@ export function ReleaseEditor({
   const save = useSaveReleaseMutation(appKey);
   const publish = usePublishReleaseMutation(appKey);
   const toolCatalog = useToolCatalogQuery(appKey);
+  const storageTargets = useReleaseStorageTargetsQuery(appKey);
   const busyRows = assets.filter(isAssetBusy);
   const failedRows = assets.filter((a) => a.phase === "error");
   const saving = save.isPending || publish.isPending;
@@ -306,6 +315,7 @@ export function ReleaseEditor({
           appKey,
           sha256,
           contentType: file.name.toLowerCase().endsWith(".apk") ? "application/vnd.android.package-archive" : file.type,
+          configName: storageNameRef.current,
           onProgress: (fraction) => updateAsset(key, { progress: fraction }),
           signal: abort.signal
         });
@@ -701,7 +711,8 @@ export function ReleaseEditor({
 
           <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-y-auto">
             <div className="mx-auto max-w-3xl space-y-10 px-6 py-6">
-              <Section id="assets" title="安装包" description="安装包在本地解析与校验，文件直接上传到对象存储；外部下载地址由服务端下载解析">
+              <Section id="assets" title="安装包" description="安装包在本地解析与校验，文件上传到所选存储；外部下载地址由服务端下载解析">
+                <ReleaseStorageSelect targets={storageTargets.data} value={storageName} onChange={setStorageName} />
                 {assets.length === 0 ? (
                   <PackageDropzone onFiles={addFiles} />
                 ) : (

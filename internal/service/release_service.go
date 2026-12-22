@@ -556,8 +556,8 @@ func (s *ReleaseService) Simulate(ctx context.Context, appID int64, client appdo
 	return &appdomain.ReleaseSimulation{Result: result, Decisions: decisions}, nil
 }
 
-// UploadAsset 把安装包推到该应用的对象存储，边传边算 SHA-256。
-func (s *ReleaseService) UploadAsset(ctx context.Context, appID int64, baseURL string, input ContentImageUploadInput) (*ReleaseAssetUploadResult, error) {
+// UploadAsset 把安装包推到所选存储（ConfigName 为存储配置名或存储池名，留空用应用默认存储）。
+func (s *ReleaseService) UploadAsset(ctx context.Context, appID int64, baseURL string, input ReleaseAssetInput) (*ReleaseAssetUploadResult, error) {
 	if s.storage == nil {
 		return nil, apperrors.New(50380, http.StatusServiceUnavailable, "存储服务未启用")
 	}
@@ -575,7 +575,17 @@ func (s *ReleaseService) UploadAsset(ctx context.Context, appID int64, baseURL s
 		return nil, err
 	}
 	key := fmt.Sprintf("apps/%d/releases/%s/%s-%s", appID, time.Now().UTC().Format("200601"), hex.EncodeToString(buf), safeObjectName(name))
+	// 先算好再从头上传：上传失败会重读内容重试，边传边算得到的就不是文件的校验值了。
 	hasher := sha256.New()
+	if size, err := io.Copy(hasher, input.Content); err != nil {
+		return nil, err
+	} else if size != input.ContentLength {
+		return nil, apperrors.New(40045, http.StatusBadRequest, "安装包内容不完整，请重新上传")
+	}
+	if _, err := input.Content.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	sum := hex.EncodeToString(hasher.Sum(nil))
 	stored, err := s.storage.UploadForApp(ctx, appID, storagedomain.UploadInput{
 		AppID:         appID,
 		ConfigName:    strings.TrimSpace(input.ConfigName),
@@ -585,7 +595,7 @@ func (s *ReleaseService) UploadAsset(ctx context.Context, appID int64, baseURL s
 		ContentLength: input.ContentLength,
 		CacheControl:  "public, max-age=31536000, immutable",
 		Metadata:      map[string]string{"module": "app-release"},
-		Content:       io.TeeReader(input.Content, hasher),
+		Content:       input.Content,
 		UploadedBy:    input.UploadedBy,
 		UploaderType:  "admin",
 	})
@@ -596,14 +606,24 @@ func (s *ReleaseService) UploadAsset(ctx context.Context, appID int64, baseURL s
 		return nil, apperrors.New(50381, http.StatusServiceUnavailable, "存储返回结果异常")
 	}
 	reference := buildStorageReference(stored.ConfigID, stored.Key)
-	return &ReleaseAssetUploadResult{
+	return s.describeStorage(ctx, &ReleaseAssetUploadResult{
 		Reference:   reference,
 		DownloadURL: s.resolveAssetURL(ctx, appID, reference, baseURL),
 		FileName:    name,
 		FileSize:    input.ContentLength,
-		SHA256:      hex.EncodeToString(hasher.Sum(nil)),
+		SHA256:      sum,
 		Abi:         guessAbi(name),
-	}, nil
+	}, stored.ConfigID), nil
+}
+
+// ReleaseAssetInput 经服务器上传的安装包。
+type ReleaseAssetInput struct {
+	ConfigName    string
+	FileName      string
+	ContentType   string
+	ContentLength int64
+	Content       io.ReadSeeker
+	UploadedBy    *int64
 }
 
 // ReleaseAssetDirectInput 准备直传安装包的参数。
@@ -677,14 +697,14 @@ func (s *ReleaseService) CompleteAssetUpload(ctx context.Context, appID int64, b
 		return nil, err
 	}
 	reference := buildStorageReference(stored.ConfigID, stored.Key)
-	return &ReleaseAssetUploadResult{
+	return s.describeStorage(ctx, &ReleaseAssetUploadResult{
 		Reference:   reference,
 		DownloadURL: s.resolveAssetURL(ctx, appID, reference, baseURL),
 		FileName:    stored.FileName,
 		FileSize:    stored.Size,
 		SHA256:      sha256Hex,
 		Abi:         guessAbi(stored.FileName),
-	}, nil
+	}, stored.ConfigID), nil
 }
 
 // ReleaseAssetUploadResult Reference 填进安装包的 url 字段。
@@ -695,6 +715,45 @@ type ReleaseAssetUploadResult struct {
 	FileSize    int64  `json:"fileSize"`
 	SHA256      string `json:"sha256"`
 	Abi         string `json:"abi"`
+	// StorageName / StorageProvider 实际写入的存储配置；指定存储池时是池里选中的那个成员
+	StorageName     string `json:"storageName,omitempty"`
+	StorageProvider string `json:"storageProvider,omitempty"`
+}
+
+// describeStorage 补上实际写入的存储。文件已经传好，查不到只是少一条说明。
+func (s *ReleaseService) describeStorage(ctx context.Context, result *ReleaseAssetUploadResult, configID int64) *ReleaseAssetUploadResult {
+	if cfg, err := s.pg.GetStorageConfigByID(ctx, configID); err == nil && cfg != nil {
+		result.StorageName, result.StorageProvider = cfg.ConfigName, cfg.Provider
+	}
+	return result
+}
+
+// ReleaseStorageTargets 上传安装包时可选的存储，以及不指定时会写到哪里。
+type ReleaseStorageTargets struct {
+	Options []StorageWriteOption `json:"options"`
+	// Default 不指定存储时的写入目标；没有可用存储时为空，原因在 DefaultError
+	Default      *storagedomain.WriteTargetInfo `json:"default,omitempty"`
+	DefaultError string                         `json:"defaultError,omitempty"`
+}
+
+// StorageTargets 上传安装包时可选的存储配置与存储池。
+func (s *ReleaseService) StorageTargets(ctx context.Context, appID int64) (*ReleaseStorageTargets, error) {
+	if s.storage == nil {
+		return nil, apperrors.New(50380, http.StatusServiceUnavailable, "存储服务未启用")
+	}
+	options, err := s.storage.ListWriteOptions(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	targets := &ReleaseStorageTargets{Options: options}
+	if targets.Default, err = s.storage.DescribeWriteTarget(ctx, appID, ""); err != nil {
+		appErr, ok := errors.AsType[*apperrors.AppError](err)
+		if !ok {
+			return nil, err
+		}
+		targets.DefaultError = appErr.Message
+	}
+	return targets, nil
 }
 
 /* ───────────────────── 客户端 ───────────────────── */

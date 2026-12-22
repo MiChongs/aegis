@@ -2,6 +2,7 @@ import { apiRequest, buildQuery } from "./client";
 import type {
   Release,
   ReleaseAssetUploadResult,
+  ReleaseStorageTargets,
   ReleaseListResult,
   ReleaseNotesFormat,
   ReleaseNotesPreview,
@@ -120,9 +121,14 @@ export function saveAdminToolCatalog(token: string, appKey: string, payload: { t
   });
 }
 
-export function uploadAdminReleaseAsset(token: string, appKey: string, file: File) {
+export function getAdminReleaseStorageTargets(token: string, appKey: string) {
+  return apiRequest<ReleaseStorageTargets>(`${base(appKey)}/storage-targets`, { token });
+}
+
+export function uploadAdminReleaseAsset(token: string, appKey: string, file: File, configName?: string) {
   const form = new FormData();
   form.append("file", file);
+  if (configName) form.append("config_name", configName);
   return apiRequest<ReleaseAssetUploadResult>(`${base(appKey)}/assets`, { method: "POST", token, body: form });
 }
 

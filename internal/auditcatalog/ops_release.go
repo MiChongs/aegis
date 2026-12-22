@@ -11,6 +11,7 @@ func init() {
 		Write("POST /api/admin/apps/:appkey/releases", "新建版本", "版本", SeverityLow),
 		Write("PUT /api/admin/apps/:appkey/releases/:rid", "编辑版本", "版本", SeverityMedium),
 		Write("DELETE /api/admin/apps/:appkey/releases/:rid", "删除版本", "版本", SeverityHigh),
+		View("GET /api/admin/apps/:appkey/releases/storage-targets", "查看安装包可选存储", ""),
 		Write("POST /api/admin/apps/:appkey/releases/assets", "上传安装包", "安装包", SeverityLow),
 		Write("POST /api/admin/apps/:appkey/releases/assets/presign", "申请安装包直传地址", "安装包", SeverityLow),
 		Write("POST /api/admin/apps/:appkey/releases/assets/complete", "完成安装包直传", "安装包", SeverityLow),

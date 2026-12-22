@@ -11,6 +11,7 @@ import {
   getAdminRelease,
   getAdminReleaseOverview,
   getAdminReleaseStats,
+  getAdminReleaseStorageTargets,
   getAdminReleases,
   getAdminToolCatalog,
   getAdminVersionChannelUsers,
@@ -42,6 +43,7 @@ const STATS_KEY = "release-stats";
 const CHANNELS_KEY = "release-channels";
 const CHANNEL_USERS_KEY = "release-channel-users";
 const TOOL_CATALOG_KEY = "release-tool-catalog";
+const STORAGE_TARGETS_KEY = "release-storage-targets";
 
 function useReleaseInvalidator() {
   const queryClient = useQueryClient();
@@ -77,6 +79,17 @@ export function useToolCatalogQuery(appKey?: string | null) {
   return useQuery({
     queryKey: [TOOL_CATALOG_KEY, token, appKey],
     queryFn: () => getAdminToolCatalog(token as string, appKey as string),
+    enabled: Boolean(token && appKey),
+    staleTime: 60_000
+  });
+}
+
+/** 上传安装包时可选的存储。读取失败时编辑器照常用默认存储上传。 */
+export function useReleaseStorageTargetsQuery(appKey?: string | null) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: [STORAGE_TARGETS_KEY, token, appKey],
+    queryFn: () => getAdminReleaseStorageTargets(token as string, appKey as string),
     enabled: Boolean(token && appKey),
     staleTime: 60_000
   });

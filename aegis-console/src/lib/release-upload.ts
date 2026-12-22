@@ -31,6 +31,8 @@ type Options = {
   appKey: string;
   sha256: string;
   contentType?: string;
+  /** 写入的存储配置名或存储池名，留空用应用默认存储 */
+  configName?: string;
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
 };
@@ -71,10 +73,11 @@ function xhrSend(
 
 async function uploadViaServer(file: File, options: Options): Promise<ReleaseAssetUploadResult> {
   if (file.size > SERVER_UPLOAD_MAX_BYTES) {
-    throw new ApiError("文件超过 1 GB，经服务器上传会被代理截断；请为应用配置支持直传的对象存储");
+    throw new ApiError("文件超过 1 GB，经服务器上传会被代理截断；请选择支持直传的对象存储");
   }
   const form = new FormData();
   form.append("file", file);
+  if (options.configName) form.append("config_name", options.configName);
   const url = joinApiUrl(`/api/admin/apps/${encodeURIComponent(options.appKey)}/releases/assets`);
   const { status, text } = await xhrSend(
     "POST",
@@ -108,7 +111,8 @@ export async function uploadReleaseAsset(file: File, options: Options): Promise<
       ticket = await presignAdminReleaseAsset(options.token, options.appKey, {
         fileName: file.name,
         fileSize: file.size,
-        contentType: options.contentType || file.type || undefined
+        contentType: options.contentType || file.type || undefined,
+        configName: options.configName || undefined
       });
     } catch (error) {
       // 旧版服务端没有直传接口（404）时照常走服务器上传

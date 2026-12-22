@@ -1563,6 +1563,30 @@ export type ReleaseAssetUploadResult = {
   fileSize: number;
   sha256: string;
   abi: string;
+  /** 实际写入的存储配置；选存储池时是池里选中的成员 */
+  storageName?: string;
+  storageProvider?: string;
+};
+
+/** 上传安装包时可选的存储配置或存储池，按 configName 指定 */
+export type ReleaseStorageOption = {
+  configId: number;
+  configName: string;
+  provider: string;
+  scope: "global" | "app";
+  accessMode: "public" | "private";
+  downloadMode?: "proxy" | "redirect" | "public";
+  enabled: boolean;
+  isDefault: boolean;
+  directUpload?: boolean;
+  poolId?: number;
+};
+
+export type ReleaseStorageTargets = {
+  options: ReleaseStorageOption[];
+  /** 不指定存储时的写入目标 */
+  default?: { kind: "config" | "pool"; name: string; provider: string };
+  defaultError?: string;
 };
 
 /** 服务端解析出的安装包信息，字段与浏览器端 PackageInfo 一致（图标是 data URL）。后端 pkg/pkginspect.Info */

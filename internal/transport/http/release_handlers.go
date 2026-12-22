@@ -504,7 +504,22 @@ func (h *Handler) AdminSaveToolCatalog(c *gin.Context) {
 	response.Success(c, http.StatusOK, "保存成功", catalog)
 }
 
-// AdminUploadReleaseAsset POST /api/admin/apps/:appkey/releases/assets（multipart，file 字段）
+// AdminReleaseStorageTargets GET /api/admin/apps/:appkey/releases/storage-targets
+// 上传安装包时可选的存储配置与存储池，以及不指定时的写入目标。
+func (h *Handler) AdminReleaseStorageTargets(c *gin.Context) {
+	appID, ok := resolveAppID(c, h.app)
+	if !ok || !h.releaseReady(c) {
+		return
+	}
+	targets, err := h.release.StorageTargets(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "ok", targets)
+}
+
+// AdminUploadReleaseAsset POST /api/admin/apps/:appkey/releases/assets（multipart，file 字段；config_name 选存储）
 func (h *Handler) AdminUploadReleaseAsset(c *gin.Context) {
 	appID, ok := resolveAppID(c, h.app)
 	if !ok || !h.releaseReady(c) {
@@ -521,7 +536,7 @@ func (h *Handler) AdminUploadReleaseAsset(c *gin.Context) {
 		return
 	}
 	defer opened.Close()
-	result, err := h.release.UploadAsset(c.Request.Context(), appID, requestBaseURL(c.Request), service.ContentImageUploadInput{
+	result, err := h.release.UploadAsset(c.Request.Context(), appID, requestBaseURL(c.Request), service.ReleaseAssetInput{
 		ConfigName:    strings.TrimSpace(c.PostForm("config_name")),
 		FileName:      file.Filename,
 		ContentType:   strings.TrimSpace(file.Header.Get("Content-Type")),

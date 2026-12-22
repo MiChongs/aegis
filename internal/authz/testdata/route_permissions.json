@@ -2570,6 +2570,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/storage-targets",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/releases/tool-catalog",
     "permission": "version:release:read",
     "appScoped": true,
