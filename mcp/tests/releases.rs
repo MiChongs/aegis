@@ -212,3 +212,35 @@ async fn save_fills_external_assets() {
     .await;
     assert_eq!(h.count("POST", &format!("{A}/releases/assets/inspect")), 0);
 }
+
+#[tokio::test]
+async fn upload_to_chosen_storage() {
+    let h = Harness::new().await;
+    h.call("releases_storage_targets", json!({"app": "demo"})).await;
+    h.find("GET", &format!("{A}/releases/storage-targets"));
+
+    let presign = format!("{A}/releases/assets/presign");
+    h.reply("POST", &presign, json!({"mode": "direct", "url": "https://s3.example.com/x", "token": "tk"}));
+    let ticket = h
+        .call(
+            "releases_prepare_upload",
+            json!({"app": "demo", "file_name": "a.apk", "file_size": 10, "storage": "备用"}),
+        )
+        .await;
+    assert!(ticket.get("server_upload").is_none());
+    assert_eq!(h.last().body(), json!({"fileName": "a.apk", "fileSize": 10, "configName": "备用"}));
+
+    h.reply("POST", &presign, json!({"mode": "server"}));
+    let ticket = h
+        .call(
+            "releases_prepare_upload",
+            json!({"app": "demo", "file_name": "a.apk", "file_size": 10, "storage": "移动云盘"}),
+        )
+        .await;
+    assert_eq!(ticket["server_upload"]["path"], format!("{A}/releases/assets"));
+    assert_eq!(ticket["server_upload"]["form"]["config_name"], "移动云盘");
+
+    h.call("releases_complete_upload", json!({"app": "demo", "token": "tk", "sha256": "ab"})).await;
+    let req = h.find("POST", &format!("{A}/releases/assets/complete"));
+    assert_eq!(req.body(), json!({"token": "tk", "sha256": "ab"}));
+}

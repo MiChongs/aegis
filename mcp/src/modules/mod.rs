@@ -30,6 +30,7 @@ pub mod releases;
 pub mod reports;
 pub mod risk;
 pub mod signin;
+pub mod storage;
 pub mod store;
 pub mod tickets;
 pub mod users;
@@ -205,6 +206,12 @@ pub const MODULES: &[ModuleInfo] = &[
         namespace: "signin",
         summary: "签到：签到统计与明细、签到奖励策略（查看 / 修改 / 试算 / 重置 / 模板）、自动签到开放策略。",
         router: AegisServer::signin_router,
+    },
+    ModuleInfo {
+        name: "storage",
+        namespace: "storage",
+        summary: "存储中心：提供商目录、存储配置与检测、存储池、桶 CORS、迁移、CDN 与防盗链、上传与图片规则、文件与回收站、用量、运行事件、Cloudflare R2 接入。",
+        router: AegisServer::storage_router,
     },
     ModuleInfo {
         name: "store",

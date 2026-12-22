@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::server::AegisServer;
-use crate::toolkit::{AppRef, IsoTime, Limit, Page, Reply, ToolResult, app_id_of, kind};
+use crate::toolkit::{AppRef, IsoTime, Limit, Page, Reply, ToolResult, app_id_of, field, kind};
 use crate::{body, fail, path, q, routes};
 
 routes! {
@@ -28,6 +28,9 @@ routes! {
     RELEASE_SIMULATE = POST "/api/admin/apps/:appkey/releases/simulate";
     RELEASE_NOTES_PREVIEW = POST "/api/admin/apps/:appkey/releases/notes/preview";
     RELEASE_ASSET_INSPECT = POST "/api/admin/apps/:appkey/releases/assets/inspect";
+    RELEASE_ASSET_PRESIGN = POST "/api/admin/apps/:appkey/releases/assets/presign";
+    RELEASE_ASSET_COMPLETE = POST "/api/admin/apps/:appkey/releases/assets/complete";
+    RELEASE_STORAGE_TARGETS = GET "/api/admin/apps/:appkey/releases/storage-targets";
     TOOL_CATALOG = GET "/api/admin/apps/:appkey/releases/tool-catalog";
 
     CHANNELS = GET "/api/admin/apps/:appkey/channels";
@@ -456,8 +459,87 @@ pub struct VersionControlParams {
     pub action: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct StorageTargetsParams {
+    /// 应用（appKey 或应用 ID）
+    pub app: AppRef,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PrepareUploadParams {
+    /// 应用（appKey 或应用 ID）
+    pub app: AppRef,
+    /// 文件名，带扩展名
+    #[schemars(length(min = 1))]
+    pub file_name: String,
+    /// 文件大小（字节），须与实际上传的一致
+    #[schemars(range(min = 1))]
+    pub file_size: i64,
+    /// MIME 类型，留空按扩展名判断
+    #[serde(default)]
+    pub content_type: String,
+    /// 存到哪个存储配置或存储池，取自 releases_storage_targets 的 name；留空用默认存储
+    #[serde(default)]
+    pub storage: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CompleteUploadParams {
+    /// 应用（appKey 或应用 ID）
+    pub app: AppRef,
+    /// releases_prepare_upload 返回的 token
+    #[schemars(length(min = 1))]
+    pub token: String,
+    /// 文件的 SHA-256（十六进制），写进安装包信息供客户端校验
+    #[serde(default)]
+    pub sha256: String,
+}
+
 #[tool_router(router = releases_router, vis = "pub(crate)")]
 impl AegisServer {
+    /// 上传安装包时可选的存储：存储配置与存储池，以及不指定时的默认去向。
+    #[tool(meta = kind::read())]
+    async fn releases_storage_targets(&self, Parameters(p): Parameters<StorageTargetsParams>) -> ToolResult {
+        Ok(Reply(RELEASE_STORAGE_TARGETS.at(path! {"appkey" => p.app}).await?))
+    }
+
+    /// 申请上传一个安装包，可指定存储。返回的 mode 决定下一步怎么传。
+    ///
+    /// mode=direct：按返回的 url、method、headers 把文件直接传到存储，再调用 releases_complete_upload。
+    /// mode=server：这个存储经服务器上传，按返回的 server_upload 用 multipart 提交文件，响应就是安装包信息，不用再确认。
+    /// 两种方式得到的安装包信息放进 releases_save 的 assets。
+    #[tool(meta = kind::write())]
+    async fn releases_prepare_upload(&self, Parameters(p): Parameters<PrepareUploadParams>) -> ToolResult {
+        let mut ticket = RELEASE_ASSET_PRESIGN
+            .at(path! {"appkey" => p.app})
+            .body(body! {
+                "fileName" => p.file_name, "fileSize" => p.file_size,
+                "contentType" => or_none(&p.content_type), "configName" => or_none(&p.storage),
+            })
+            .await?;
+        if field(&ticket, "mode").as_str() == Some("server") {
+            ticket["server_upload"] = json!({
+                "method": "POST",
+                "path": format!("/api/admin/apps/{}/releases/assets", p.app.0),
+                "auth": "Authorization: Bearer <MCP 密钥>",
+                "form": {"file": "安装包文件", "config_name": p.storage},
+            });
+        }
+        Ok(Reply(ticket))
+    }
+
+    /// 直传完成后确认：核对文件已到存储并返回安装包信息（引用、下载地址、大小、校验值、架构与所在存储）。
+    #[tool(meta = kind::write_idempotent())]
+    async fn releases_complete_upload(&self, Parameters(p): Parameters<CompleteUploadParams>) -> ToolResult {
+        Ok(Reply(
+            RELEASE_ASSET_COMPLETE
+                .at(path! {"appkey" => p.app})
+                .body(body! {"token" => p.token, "sha256" => or_none(&p.sha256)})
+                .timeout(Duration::from_secs(300))
+                .await?,
+        ))
+    }
+
     /// 发布列表，可附带总览。
     #[tool(meta = kind::read())]
     async fn releases_list(&self, Parameters(p): Parameters<ListParams>) -> ToolResult {

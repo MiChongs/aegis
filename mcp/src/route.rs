@@ -7,6 +7,7 @@
 
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -51,7 +52,7 @@ impl Route {
 
     /// 以给定路径参数准备一次调用。
     pub fn at(&self, path: Map<String, Value>) -> Call {
-        Call { route: *self, path, query: None, body: None }
+        Call { route: *self, path, query: None, body: None, timeout: None }
     }
 
     /// 没有路径参数的接口。
@@ -72,6 +73,7 @@ pub struct Call {
     path: Map<String, Value>,
     query: Option<Map<String, Value>>,
     body: Option<Value>,
+    timeout: Option<Duration>,
 }
 
 impl Call {
@@ -85,17 +87,28 @@ impl Call {
         self
     }
 
+    /// 给耗时较长的接口单独放宽超时（不会低于 `AEGIS_TIMEOUT`）。
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
     async fn send(mut self) -> Result<Value, ToolError> {
         let path = build_path(self.route.template, &mut self.path).map_err(ToolError::new)?;
         let key = current_key()?;
         let runtime = runtime();
-        Ok(runtime.client.request(self.route.method, &path, &key, self.query.as_ref(), self.body.as_ref()).await?)
+        let (method, query, body) = (self.route.method, self.query.as_ref(), self.body.as_ref());
+        let result = match self.timeout {
+            Some(timeout) => runtime.client.request_within(method, &path, &key, query, body, timeout).await,
+            None => runtime.client.request(method, &path, &key, query, body).await,
+        };
+        Ok(result?)
     }
 }
 
 impl Call {
     /// 以事件流接口发送（见 [`AegisClient::request_ndjson`](crate::client::AegisClient::request_ndjson)）。
-    pub async fn ndjson(mut self, timeout: std::time::Duration) -> Result<Value, ToolError> {
+    pub async fn ndjson(mut self, timeout: Duration) -> Result<Value, ToolError> {
         let path = build_path(self.route.template, &mut self.path).map_err(ToolError::new)?;
         let key = current_key()?;
         let runtime = runtime();

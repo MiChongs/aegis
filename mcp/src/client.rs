@@ -140,8 +140,22 @@ impl AegisClient {
         query: Option<&Map<String, Value>>,
         body: Option<&Value>,
     ) -> Result<Value, ApiError> {
-        let request = self.build(method, path, key, query, body, "application/json")?;
-        let response = request.send().await.map_err(|error| self.transport_error(error))?;
+        self.request_within(method, path, key, query, body, self.timeout).await
+    }
+
+    /// 同 [`request`](Self::request)，单独指定超时：后端要实际读写外部存储等耗时较长的接口用。
+    pub async fn request_within(
+        &self,
+        method: &str,
+        path: &str,
+        key: &str,
+        query: Option<&Map<String, Value>>,
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<Value, ApiError> {
+        let timeout = timeout.max(self.timeout);
+        let request = self.build(method, path, key, query, body, "application/json")?.timeout(timeout);
+        let response = request.send().await.map_err(|error| transport_error(error, timeout))?;
         unwrap(response).await
     }
 
@@ -158,7 +172,7 @@ impl AegisClient {
     ) -> Result<Value, ApiError> {
         let request =
             self.build(method, path, key, None, body, "application/x-ndjson, application/json")?.timeout(timeout);
-        let mut response = request.send().await.map_err(|error| self.transport_error(error))?;
+        let mut response = request.send().await.map_err(|error| transport_error(error, timeout))?;
         let is_stream = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -170,7 +184,7 @@ impl AegisClient {
         let status = response.status().as_u16();
         let mut buffer: Vec<u8> = Vec::new();
         loop {
-            let chunk = response.chunk().await.map_err(|error| self.transport_error(error))?;
+            let chunk = response.chunk().await.map_err(|error| transport_error(error, timeout))?;
             let done = chunk.is_none();
             if let Some(bytes) = chunk {
                 buffer.extend_from_slice(&bytes);
@@ -196,16 +210,8 @@ impl AegisClient {
             .get(format!("{}{}", self.base_url, path))
             .send()
             .await
-            .map_err(|error| self.transport_error(error))?;
+            .map_err(|error| transport_error(error, self.timeout))?;
         unwrap(response).await
-    }
-
-    fn transport_error(&self, error: reqwest::Error) -> ApiError {
-        if error.is_timeout() {
-            ApiError::new(504, 0, format!("请求超时（{} 秒）：{error}", self.timeout.as_secs()))
-        } else {
-            ApiError::new(502, 0, format!("无法连接 Aegis：{error}"))
-        }
     }
 
     /// 带过期时间的读取缓存。
@@ -317,6 +323,15 @@ fn clean_query(query: Option<&Map<String, Value>>) -> Vec<(String, String)> {
             Some((name.clone(), text))
         })
         .collect()
+}
+
+/// 请求没有得到响应时的错误。
+fn transport_error(error: reqwest::Error, timeout: Duration) -> ApiError {
+    if error.is_timeout() {
+        ApiError::new(504, 0, format!("请求超时（{} 秒）：{error}", timeout.as_secs()))
+    } else {
+        ApiError::new(502, 0, format!("无法连接 Aegis：{error}"))
+    }
 }
 
 async fn unwrap(response: reqwest::Response) -> Result<Value, ApiError> {

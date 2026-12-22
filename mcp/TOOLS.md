@@ -2,7 +2,7 @@
 
 > 由 `tests/tools_doc.rs` 生成，勿手改：`AEGIS_UPDATE_TOOLS_DOC=1 cargo test --test tools_doc`。
 
-共 660 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
+共 696 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
 
 ## admins（20）
 
@@ -578,7 +578,7 @@
 | `register_update_policy` | 写 | 修改注册准入策略。只传要改的字段：工具先读现有策略再合并保存（嵌套对象按字段合并，rules 整体替换）。需要 app:write。收紧规则前建议先 register_simulate 或把 mode 设为 observe 观察几天。 |
 | `register_upsert_rule` | 写 | 新增或修改一条配额规则（按 rule_id），其余规则不动。新增时 scope、limit 必填，window_seconds 默认 3600、action 默认 reject。 |
 
-## releases（15）
+## releases（18）
 
 发布中心：版本发布（灰度、定向、暂停 / 恢复 / 撤回、更新说明预览、命中模拟）、发布渠道与成员、旧版本记录。
 
@@ -586,16 +586,19 @@
 |---|---|---|
 | `releases_channel_members` | 写 | 把用户加入或移出发布渠道。 |
 | `releases_channels` | 读 | 发布渠道列表，或某个渠道的详情与成员。 |
+| `releases_complete_upload` | 写 | 直传完成后确认：核对文件已到存储并返回安装包信息（引用、下载地址、大小、校验值、架构与所在存储）。 |
 | `releases_control` | 危险 | 发布生命周期控制。发布与调高灰度会立刻推送给用户，撤回会让已推送的更新失效，执行前先确认。 |
 | `releases_delete_channel` | 危险 | 删除发布渠道（挂在上面的发布回到默认可见范围，先确认）。 |
 | `releases_get` | 读 | 一个发布的详情（安装包、定向、灰度），可附带统计。 |
 | `releases_inspect_asset` | 读 | 服务端下载外部下载地址（如 OpenList 链接）上的安装包，返回大小、SHA-256 与解析出的安装包信息。 |
 | `releases_list` | 读 | 发布列表，可附带总览。 |
+| `releases_prepare_upload` | 写 | 申请上传一个安装包，可指定存储。返回的 mode 决定下一步怎么传。 |
 | `releases_preview_notes` | 读 | 预览更新说明渲染后的净化 HTML（客户端看到的样子）。 |
 | `releases_save` | 写 | 新建或修改发布草稿（不会推送给用户，发布用 releases_control）。外部地址的安装包缺少大小或 SHA-256 时先由服务端读取补齐。 |
 | `releases_save_channel` | 写 | 新建或修改发布渠道。 |
 | `releases_save_version` | 写 | 新建或修改旧版本记录。 |
 | `releases_simulate` | 读 | 模拟一个客户端检查更新：会命中哪个发布、为什么没命中（渠道、可见范围、定向、灰度逐项说明）。 |
+| `releases_storage_targets` | 读 | 上传安装包时可选的存储：存储配置与存储池，以及不指定时的默认去向。 |
 | `releases_tool_catalog` | 读 | 应用的工具目录（id、名称、分类、最近一次同步时间），记录工具变更时 toolId 取自这里。目录由应用仓库的 CI 推送。 |
 | `releases_version_control` | 危险 | 发布、撤回或删除旧版本记录。 |
 | `releases_versions` | 读 | 旧版本记录：列表、详情或分布统计（新功能优先用 releases_*）。 |
@@ -720,6 +723,46 @@
 | `signin_test_reward` | 写 | 试算签到奖励：给定连签天数等条件，算出能拿多少积分 / 经验、命中哪些规则；可逐日推演。不写入任何数据。 |
 | `signin_update_auto_sign` | 写 | 修改自动签到开放策略。只传要改的字段，其余保持原值。收紧范围不会改动任何人的个人设置，资格恢复后照常生效。 |
 | `signin_update_reward_policy` | 写 | 修改签到奖励策略，之后的签到立即按新策略发奖。执行前先用 signin_test_reward 试算，并向用户确认改动。 |
+
+## storage（33）
+
+存储中心：提供商目录、存储配置与检测、存储池、桶 CORS、迁移、CDN 与防盗链、上传与图片规则、文件与回收站、用量、运行事件、Cloudflare R2 接入。
+
+| 工具 | 类别 | 说明 |
+|---|---|---|
+| `storage_cdn` | 读 | 一个存储的 CDN 域名、缓存、Referer 与 IP 名单、地址签名设置。 |
+| `storage_cleanup_trash` | 危险 | 清理回收站：永久删除移入超过指定天数的文件，不可恢复，执行前先确认。 |
+| `storage_clear_redirect` | 危险 | 撤销迁移后设下的读取转向。文件已迁走时，用旧地址的内容会读不到，执行前先确认。 |
+| `storage_cloudflare_create_bucket` | 写 | 在 Cloudflare 账户里新建一个 R2 桶。 |
+| `storage_cloudflare_inspect` | 写 | 用 Cloudflare API 令牌查看账户、桶与域名，或一个桶的公开访问与 CORS 现状。 |
+| `storage_cloudflare_setup` | 危险 | 一键接入 R2：准备凭据、设置公开访问与 CORS、保存存储配置并做深度检测，返回逐步结果。r2dev 与 custom 会让桶里的文件可公开访问，执行前先确认。 |
+| `storage_collect_usage` | 写 | 立即采集一次用量快照。 |
+| `storage_configs` | 读 | 存储配置列表或详情，平台级或某个应用的。密钥不会返回，secrets_set 列出已填写的密钥字段。 |
+| `storage_control_migration` | 写 | 暂停、继续（失败后重试）或取消迁移任务。取消不会撤回已迁走的文件。 |
+| `storage_cors` | 读 | 存储桶当前的 CORS 规则（浏览器直传需要）。 |
+| `storage_create_migration` | 危险 | 把一个存储里的全部文件迁到另一个存储，后台执行。delete_source 会删除源文件，执行前先确认。 |
+| `storage_delete_cdn` | 危险 | 删除一个存储的 CDN 与防盗链设置，名单与签名一并失效，执行前先确认。 |
+| `storage_delete_config` | 危险 | 删除存储配置。存在它上面的文件不会被删除，但会无法读取；仍有文件时先用 storage_create_migration 迁走，执行前先确认。 |
+| `storage_delete_pool` | 危险 | 删除存储池，成员存储与文件保留。按池名指定写入目标的地方会找不到目标，执行前先确认。 |
+| `storage_delete_rule` | 危险 | 删除上传规则或图片处理规则，对应的限制随即失效，执行前先确认。 |
+| `storage_events` | 读 | 存储运行事件：切换、写满、预警、恢复、迁移。 |
+| `storage_manage_objects` | 危险 | 批量把文件移入回收站、恢复或永久删除。永久删除会删掉存储里的文件，不可恢复，执行前先确认。 |
+| `storage_migrations` | 读 | 迁移任务列表，或某个任务的进度。 |
+| `storage_object_link` | 写 | 给一个文件签发限时访问地址。拿到地址的人在有效期内都能访问。 |
+| `storage_objects` | 读 | 已上传的文件：按存储、应用、路径、类型检索，看单个文件的详情，或看回收站。 |
+| `storage_overview` | 读 | 存储总览：全部平台级配置（用量、健康、能力、所在池）、存储池、最近的迁移与默认写入目标。 |
+| `storage_pools` | 读 | 存储池列表，或某个池的详情（成员、用量、健康）。 |
+| `storage_providers` | 读 | 可用的存储提供商：对象存储（S3、R2、MinIO、OSS、COS、Kodo、Azure……）、网盘（移动云盘、123 云盘、阿里云盘、OneDrive……）、OpenList / AList、WebDAV。 |
+| `storage_reset_health` | 写 | 清除一个存储的失败退避，让它立刻重新参与写入。 |
+| `storage_rules` | 读 | 上传规则（大小、类型、路径、配额）或图片处理规则列表。 |
+| `storage_save_cdn` | 写 | 修改 CDN 与防盗链设置，没给的字段保持原值，保存后立即生效。IP 白名单写错会挡住正常下载。 |
+| `storage_save_config` | 写 | 新建或修改存储配置。修改连接参数会立刻影响这个存储上的读写；保存后用 storage_test_config 检测。 |
+| `storage_save_pool` | 写 | 新建或修改存储池。改动立刻影响之后的写入，已写入的文件不受影响。 |
+| `storage_save_rule` | 写 | 新建或修改上传规则，或新建图片处理规则。上传规则保存后立刻拦截不符合的上传。 |
+| `storage_set_cors` | 写 | 写入允许浏览器直传的 CORS 规则。 |
+| `storage_simulate_pool` | 写 | 模拟一次写入：成员的尝试顺序，以及每个成员会不会被用到、为什么。不产生实际写入。 |
+| `storage_test_config` | 写 | 检测存储配置是否可用。深度检测会写入一个探测文件并读回比对，下载方式为直链跳转时还会从真实链接下载一次，最后删除探测文件。 |
+| `storage_usage` | 读 | 存储用量快照，或某个存储最近若干天的用量历史。 |
 
 ## store（20）
 
