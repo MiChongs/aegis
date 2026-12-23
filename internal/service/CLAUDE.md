@@ -1306,6 +1306,8 @@ localStorage、移动端存进本地库、邮件正文里嵌成 `<img>`、中间
 - 每个 WebSocket 连接对应一个 NATS Subject（`realtime.user.{appid}.{userid}`）
 - 支持多设备同时在线（同一用户多连接）
 - 连接状态同步写入 Redis
+- 没有接实时的客户端由 `realtime_activity.go` 按接口请求推断在线：鉴权中间件每次校验通过报一次活动，按设备节流后写成 `source=http` 的记录；同设备连上实时即接管，令牌拉黑后摘除。推送类判断（`FilterOnlineUsers`）只看实时连接
+- 控制台的在线统计长连接在 `online_live_*.go`（`_geo` 地理聚合、`_users` 跨应用搜索与筛选），协议见 [docs/online-live.md](../../docs/online-live.md)
 
 ### LocationService
 - 全部走远程接口，不下载本地库。来源与优先级 `GEOIP_PROVIDERS`（默认 `meituan,btcn,uapis`）

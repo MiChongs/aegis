@@ -96,6 +96,8 @@ type Config struct {
 
 	// ListenTogether 一起听微服务的对接配置（票据、JWKS、内部 RPC），见 listen_together.go
 	ListenTogether ListenTogetherConfig
+	// Presence 没有实时连接的客户端怎么算在线，见 presence.go
+	Presence PresenceConfig
 	// Music 音乐个性化微服务的对接配置（事件发布、内部 RPC、管理端反代），见 music.go
 	Music MusicConfig
 
@@ -1391,6 +1393,7 @@ func loadWithViper(v *viper.Viper) (Config, error) {
 	setDefaults(&cfg)
 	cfg.OAuth2Server = loadOAuth2ServerConfig(v, cfg.APIBaseURL, cfg.Security.MasterKey, cfg.JWT.Secret)
 	cfg.ListenTogether = loadListenTogetherConfig(v, cfg.JWT.Secret)
+	cfg.Presence = loadPresenceConfig(v)
 	cfg.Music = loadMusicConfig(v)
 	for name, defaults := range oauthDefaults {
 		prefix := strings.ToUpper(name)

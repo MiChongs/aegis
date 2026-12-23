@@ -18,6 +18,8 @@ import (
 type SessionRepository struct {
 	client    *redislib.Client
 	keyPrefix string
+	// revoked 访问令牌被拉黑之后的回调，见 OnTokenRevoked
+	revoked func(tokenID string)
 }
 
 func NewSessionRepository(client *redislib.Client, keyPrefix string) *SessionRepository {
@@ -80,7 +82,21 @@ func (r *SessionRepository) DeleteSessionByHash(ctx context.Context, appID int64
 }
 
 func (r *SessionRepository) BlacklistToken(ctx context.Context, tokenID string, ttl time.Duration) error {
-	return r.client.Set(ctx, r.blacklistKey(tokenID), "1", ttl).Err()
+	if err := r.client.Set(ctx, r.blacklistKey(tokenID), "1", ttl).Err(); err != nil {
+		return err
+	}
+	r.notifyRevoked(tokenID)
+	return nil
+}
+
+// OnTokenRevoked 登记访问令牌被拉黑后的回调（在线记录据此下线）。退出登录、改密、被挤下线、
+// 管理员移除会话都经过拉黑这一步，所以只在这里挂一次。启动时设置，回调不得阻塞。
+func (r *SessionRepository) OnTokenRevoked(fn func(tokenID string)) { r.revoked = fn }
+
+func (r *SessionRepository) notifyRevoked(tokenID string) {
+	if r.revoked != nil && tokenID != "" {
+		r.revoked(tokenID)
+	}
 }
 
 func (r *SessionRepository) IsBlacklisted(ctx context.Context, tokenID string) (bool, error) {

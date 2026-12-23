@@ -254,3 +254,80 @@ func asCloseError(err error, target **websocket.CloseError) bool {
 	}
 	return ok
 }
+
+// 地图与筛选：全部应用、按地点、按来源；应用级管理员只看到自己的应用。
+func TestOnlineLiveGeoAndFilters(t *testing.T) {
+	seed := func(repo *redisrepo.RealtimeRepository) {
+		now := time.Now().UTC()
+		at := func(id string, app, user int64, source, country, code, city string, lat, lng float64) realtimedomain.PresenceConnection {
+			c := realtimedomain.PresenceConnection{ConnectionID: id, AppID: app, UserID: user, Source: source, Platform: "Android",
+				Country: country, CountryCode: code, City: city, Lat: lat, Lng: lng, LastSeenAt: now}
+			if code != "" {
+				c.Precision = "city"
+			}
+			return c
+		}
+		for _, c := range []realtimedomain.PresenceConnection{
+			at("g1", 7, 1, "ws", "中国", "CN", "深圳市", 22.5431, 114.0579),
+			at("g2", 7, 1, "http", "中国", "CN", "深圳", 22.5431, 114.0579), // 同一个人两台设备
+			at("g3", 9, 2, "http", "中国", "CN", "深圳市", 22.5431, 114.0579),
+			at("g4", 9, 3, "http", "日本", "JP", "东京", 35.6895, 139.6917),
+			at("g5", 7, 4, "ws", "", "", "", 0, 0),
+		} {
+			if err := repo.UpsertConnection(context.Background(), c, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	users := func(client *liveTestClient, id string, app int64, filter map[string]string) float64 {
+		client.send(map[string]any{"t": "users", "id": id, "app": app, "filter": filter})
+		frame := client.waitFor("users", func(f map[string]any) bool { return f["re"] == id })
+		return frame["list"].(map[string]any)["total"].(float64)
+	}
+
+	t.Run("超管", func(t *testing.T) {
+		_, repo, client := startLiveHub(t, &admindomain.AccessContext{Session: admindomain.Session{AdminID: 1, IsSuperAdmin: true}})
+		seed(repo)
+		geo := client.waitFor("geo", func(f map[string]any) bool { return len(f["points"].([]any)) == 2 })
+		first := geo["points"].([]any)[0].(map[string]any)
+		if first["city"] != "深圳市" || first["users"].(float64) != 2 || first["connections"].(float64) != 3 || first["realtime"].(float64) != 1 {
+			t.Fatalf("深圳应为 2 人 3 台、其中 1 条实时：%v", first)
+		}
+		if geo["unlocated"].(float64) != 1 || len(geo["countries"].([]any)) != 2 {
+			t.Fatalf("国家或未定位人数不符：%v", geo)
+		}
+		if n := users(client, "all", 0, nil); n != 4 {
+			t.Fatalf("全部应用应有 4 人，得到 %v", n)
+		}
+		if n := users(client, "pt", 0, map[string]string{"point": geoPointKey(first["lat"].(float64), first["lng"].(float64))}); n != 2 {
+			t.Fatalf("按地点应有 2 人，得到 %v", n)
+		}
+		if n := users(client, "src", 0, map[string]string{"source": "http", "countryCode": "JP"}); n != 1 {
+			t.Fatalf("组合筛选应有 1 人，得到 %v", n)
+		}
+		client.send(map[string]any{"t": "users", "id": "bad", "filter": map[string]string{"tokenId": "x"}})
+		client.waitFor("error", func(f map[string]any) bool { return f["re"] == "bad" })
+
+		client.send(map[string]any{"t": "sub", "id": "s", "app": 9})
+		focused := client.waitFor("geo", func(f map[string]any) bool { return f["app"].(float64) == 9 })
+		if len(focused["points"].([]any)) != 2 {
+			t.Fatalf("应用 9 应有两个地点：%v", focused)
+		}
+	})
+
+	t.Run("应用管理员", func(t *testing.T) {
+		appID := int64(7)
+		_, repo, client := startLiveHub(t, &admindomain.AccessContext{
+			Session:     admindomain.Session{AdminID: 2},
+			Assignments: []admindomain.Assignment{{RoleKey: "app_admin", AppID: &appID}},
+		})
+		seed(repo)
+		geo := client.waitFor("geo", func(f map[string]any) bool { return len(f["points"].([]any)) > 0 })
+		if points := geo["points"].([]any); len(points) != 1 || points[0].(map[string]any)["users"].(float64) != 1 {
+			t.Fatalf("只应看到应用 7 的深圳 1 人：%v", points)
+		}
+		if n := users(client, "all", 0, nil); n != 2 {
+			t.Fatalf("全部应用只应含可见的应用 7（2 人），得到 %v", n)
+		}
+	})
+}

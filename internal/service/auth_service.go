@@ -89,6 +89,8 @@ type AuthService struct {
 	deletion        *AccountDeletionService
 	// loginObserver 每次真正签发会话之后的回调（物品发放的「登录成功」事件）；回调自己负责不阻塞。
 	loginObserver func(appID, userID int64, provider string)
+	// activityObserver 每次带登录态的用户端请求通过校验后的回调（按接口活动推断在线），不得阻塞
+	activityObserver func(session *authdomain.Session, ip, userAgent string)
 	// notifications 站内信出口（密码已重置等），见 SetNotificationService
 	notifications notificationDeliverer
 	// deviceLimit 登录设备数控制，见 SetDeviceLimitService；未注入时不做限制
@@ -1771,6 +1773,18 @@ func refreshReuseWithinGrace(session *authdomain.RefreshSession, now time.Time, 
 	}
 	elapsed := now.Sub(*session.UsedAt)
 	return elapsed >= 0 && elapsed <= grace
+}
+
+// SetActivityObserver 注入活动回调，启动时设置一次。
+func (s *AuthService) SetActivityObserver(fn func(session *authdomain.Session, ip, userAgent string)) {
+	s.activityObserver = fn
+}
+
+// ObserveActivity 由用户端鉴权中间件在校验通过后调用。
+func (s *AuthService) ObserveActivity(session *authdomain.Session, ip, userAgent string) {
+	if s != nil && s.activityObserver != nil && session != nil {
+		s.activityObserver(session, ip, userAgent)
+	}
 }
 
 func (s *AuthService) handleRefreshReuse(ctx context.Context, session *authdomain.RefreshSession) {

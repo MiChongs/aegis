@@ -1,6 +1,6 @@
 import { joinApiUrl } from "@/lib/api/client";
 import { completeHandshake, liveCryptoAvailable, type LiveChannel, type LiveHello } from "./crypto";
-import type { LiveEvent, LiveSnapshot, LiveState } from "./types";
+import type { LiveEvent, LiveGeo, LiveSnapshot, LiveState } from "./types";
 
 /**
  * 实时在线统计的加密长连接（/api/admin/system/online/live）。
@@ -190,6 +190,8 @@ export class OnlineLiveClient {
       this.setState({ status: "open", error: undefined, ready: frame as never, connectedAt: Date.now() });
     } else if (type === "snapshot") {
       this.setState({ snapshot: frame as unknown as LiveSnapshot });
+    } else if (type === "geo") {
+      this.setState({ geo: frame as unknown as LiveGeo });
     } else if (type === "feed") {
       const events = (frame.events as LiveEvent[] | null) ?? [];
       const merged = [...[...events].reverse(), ...this.state.feed].slice(0, FEED_LIMIT);

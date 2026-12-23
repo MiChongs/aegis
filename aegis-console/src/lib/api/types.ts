@@ -3100,6 +3100,13 @@ export type OnlinePresenceConnection = {
   connectedAt: string;
   lastSeenAt: string;
   serverId?: string;
+  /** 数据来源：ws 实时连接，http 接口请求 */
+  source?: string;
+  countryCode?: string;
+  lat?: number;
+  lng?: number;
+  /** 坐标精度：city / province / country，空为没有位置 */
+  precision?: string;
 };
 
 /**
@@ -3117,7 +3124,9 @@ export type OnlineUserItem = {
   ip?: string;
   /** IP 归属地（国家 省份 城市） */
   location?: string;
+  /** 在线设备数：实时连接，加上只有接口请求的设备 */
   connections: number;
+  realtimeConnections: number;
   connectedAt?: string;
   lastSeenAt: string;
   sampleConnection?: OnlinePresenceConnection;

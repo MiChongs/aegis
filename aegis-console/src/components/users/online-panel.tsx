@@ -1,122 +1,103 @@
 "use client";
 
-import { useState } from "react";
-import { AppWindow, LayoutDashboard, ShieldCheck } from "lucide-react";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Activity, ShieldCheck, Users } from "lucide-react";
+import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { useAdminAppsQuery, useAdminSessionQuery } from "@/lib/admin-hooks";
 import { useAuthStore } from "@/lib/auth-store";
 import { OnlineLiveProvider, useLive, useLiveFocus } from "@/lib/online-live/hooks";
+import { cn } from "@/lib/utils";
 import { AdminSessionsView } from "./online/admin-sessions-view";
-import { AppOnlineView } from "./online/app-online-view";
 import { AppRanking } from "./online/app-ranking";
-import { LiveFeed } from "./online/live-feed";
-import { LiveStatusBadge } from "./online/live-shared";
+import { AppScopePicker } from "./online/app-scope-picker";
+import { LiveStatusBadge, SOURCE_VARS, Segmented } from "./online/live-shared";
 import { NodeLoad } from "./online/node-load";
 import { OnlineDistribution } from "./online/online-distribution";
-import { OnlineOverview } from "./online/online-overview";
+import { OnlineHero } from "./online/online-hero";
+import { useOnlineState, type OnlineView } from "./online/online-state";
 import { OnlineTrend } from "./online/online-trend";
-
-type View = "overview" | "apps" | "admins";
+import { OnlineUsers } from "./online/online-users";
 
 /**
  * 在线会话。
  *
  * 整页数据来自一条加密 WebSocket（/api/admin/system/online/live）：快照约两秒一份、
- * 上下线动态半秒一批，不再轮询。三个视图：
+ * 上下线动态半秒一批、地理分布变了才推，不轮询。在线用户有两种来源：建立了实时连接的，
+ * 和没有接实时、按接口请求推断的（docs/online-live.md）。三个视图：
  *
- *   总览     —— 全站（或可见应用）总量、在线趋势、实时动态、应用排行、连接分布、接入节点
- *   应用用户 —— 单个应用的在线用户，可展开到每条连接、可强制下线
- *   管理员   —— 此刻开着控制台的管理员与全部登录会话（仅超级管理员）
+ *   态势   —— 实时地图、动态、趋势、应用排行、设备分布、接入节点
+ *   用户   —— 在线用户列表，可跨应用搜索筛选、看设备、强制下线
+ *   管理员 —— 此刻开着控制台的管理员与全部登录会话（仅超级管理员）
  */
 export function OnlinePanel() {
   return (
-    <OnlineLiveProvider>
-      <OnlineWorkspace />
-    </OnlineLiveProvider>
+    <NuqsAdapter>
+      <OnlineLiveProvider>
+        <OnlineWorkspace />
+      </OnlineLiveProvider>
+    </NuqsAdapter>
   );
 }
 
 function OnlineWorkspace() {
+  const state = useOnlineState();
   const operator = useAuthStore((s) => s.operator);
   const selfId = operator?.id != null ? Number(operator.id) : null;
   // 以服务端 ready 帧为准；连上之前先按本地资料显示入口
   const isSuperAdmin = useLive((s) => s.ready?.admin.isSuperAdmin ?? operator?.isSuperAdmin ?? false);
-
-  const [view, setView] = useState<View>("overview");
-  const [appId, setAppId] = useState<number | null>(null);
-  const appsQuery = useAdminAppsQuery();
-  const sessionQuery = useAdminSessionQuery();
-  const activeView: View = view === "admins" && !isSuperAdmin ? "overview" : view;
   const adminCount = useLive((s) => s.snapshot?.admins?.admins ?? 0);
+  const apps = useAdminAppsQuery().data ?? [];
+  const sessionQuery = useAdminSessionQuery();
 
-  function openApp(id: number) {
-    setAppId(id);
-    setView("apps");
-  }
+  const view: OnlineView = state.view === "admins" && !isSuperAdmin ? "live" : state.view;
+  const app = view === "admins" ? 0 : state.app;
+  useLiveFocus(app);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ToggleGroup
-          type="single"
-          value={activeView}
-          onValueChange={(v) => v && setView(v as View)}
-          className="rounded-lg border bg-muted/40 p-0.5"
-        >
-          <ToggleGroupItem value="overview" className="h-8 gap-1.5 rounded-md px-3 text-xs data-[state=on]:bg-background data-[state=on]:shadow-sm">
-            <LayoutDashboard className="size-3.5" />
-            总览
-          </ToggleGroupItem>
-          <ToggleGroupItem value="apps" className="h-8 gap-1.5 rounded-md px-3 text-xs data-[state=on]:bg-background data-[state=on]:shadow-sm">
-            <AppWindow className="size-3.5" />
-            应用用户
-          </ToggleGroupItem>
-          {isSuperAdmin ? (
-            <ToggleGroupItem value="admins" className="h-8 gap-1.5 rounded-md px-3 text-xs data-[state=on]:bg-background data-[state=on]:shadow-sm">
-              <ShieldCheck className="size-3.5" />
-              管理员
-              {adminCount > 0 ? (
-                <span className="rounded-full bg-emerald-500/15 px-1.5 text-[10px] leading-4 text-emerald-700 tabular-nums dark:text-emerald-300">
-                  {adminCount}
-                </span>
-              ) : null}
-            </ToggleGroupItem>
-          ) : null}
-        </ToggleGroup>
-        <LiveStatusBadge />
+    <div className={cn("space-y-4", SOURCE_VARS)}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Segmented
+          label="视图"
+          size="default"
+          value={view}
+          onChange={state.setView}
+          options={[
+            { value: "live", label: "态势", icon: <Activity /> },
+            { value: "users", label: "用户", icon: <Users /> },
+            ...(isSuperAdmin
+              ? [
+                  {
+                    value: "admins" as const,
+                    icon: <ShieldCheck />,
+                    label: (
+                      <>
+                        管理员
+                        {adminCount > 0 ? <span className="text-[11px] text-muted-foreground tabular-nums">{adminCount}</span> : null}
+                      </>
+                    )
+                  }
+                ]
+              : [])
+          ]}
+        />
+        {view !== "admins" ? <AppScopePicker apps={apps} value={state.app} onChange={state.setApp} /> : null}
+        <div className="ml-auto"><LiveStatusBadge /></div>
       </div>
 
-      {activeView === "overview" ? (
-        <OverviewView onOpenApp={openApp} />
-      ) : activeView === "apps" ? (
-        <AppOnlineView apps={appsQuery.data ?? []} appsLoading={appsQuery.isLoading} appId={appId} onSelectApp={setAppId} />
+      {view === "live" ? (
+        <>
+          <OnlineHero state={state} />
+          <OnlineTrend app={app} />
+          <div className={cn("grid gap-4", app === 0 && "lg:grid-cols-2")}>
+            {app === 0 ? <AppRanking onOpen={state.setApp} /> : null}
+            <OnlineDistribution app={app} onOpen={state.drill} />
+          </div>
+          {app === 0 ? <NodeLoad /> : null}
+        </>
+      ) : view === "users" ? (
+        <OnlineUsers state={state} apps={apps} />
       ) : (
-        <AdminsView currentSessionId={sessionQuery.data?.tokenId} selfId={selfId} />
+        <AdminSessionsView currentSessionId={sessionQuery.data?.tokenId} selfId={selfId} />
       )}
     </div>
   );
-}
-
-function OverviewView({ onOpenApp }: { onOpenApp: (appId: number) => void }) {
-  useLiveFocus(0);
-  const dims = useLive((s) => s.snapshot?.dims);
-  return (
-    <div className="space-y-3">
-      <OnlineOverview />
-      <div className="grid gap-3 lg:grid-cols-3">
-        <OnlineTrend app={0} className="lg:col-span-2" />
-        <LiveFeed />
-      </div>
-      <div className="grid gap-3 lg:grid-cols-2">
-        <AppRanking onOpen={onOpenApp} />
-        <OnlineDistribution dims={dims} />
-      </div>
-      <NodeLoad />
-    </div>
-  );
-}
-
-function AdminsView({ currentSessionId, selfId }: { currentSessionId?: string; selfId: number | null }) {
-  useLiveFocus(0);
-  return <AdminSessionsView currentSessionId={currentSessionId} selfId={selfId} />;
 }

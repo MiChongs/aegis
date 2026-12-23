@@ -164,3 +164,32 @@ func TestRealtimeSeriesRoundTrip(t *testing.T) {
 		t.Fatalf("应用曲线不符：%+v", app)
 	}
 }
+
+// 元数据先于索引过期的连接走不到逐条清理，应用与实时索引也要被修剪干净；同一条只有一方能认领。
+func TestRealtimeCleanupTrimsIndexesAndClaimsOnce(t *testing.T) {
+	repo, mr := newTestRealtimeRepo(t)
+	ctx := context.Background()
+	old := presence("gone", 7, 1, time.Now().UTC().Add(-time.Hour))
+	if err := repo.UpsertConnection(ctx, old, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	mr.Del(repo.connectionMetaKey("gone"))
+	if _, err := repo.CleanupExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{repo.appConnectionsKey(7), repo.appUsersKey(7), repo.appLiveConnectionsKey(7), repo.appLiveUsersKey(7), repo.liveUsersKey(), repo.liveConnectionsKey(), repo.appsKey()} {
+		if mr.Exists(key) {
+			t.Errorf("%s 还有残留", key)
+		}
+	}
+
+	conn := presence("once", 7, 2, time.Now().UTC())
+	if err := repo.UpsertConnection(ctx, conn, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.ClaimRemoval(ctx, conn)
+	second, err2 := repo.ClaimRemoval(ctx, conn)
+	if err != nil || err2 != nil || !first || second {
+		t.Fatalf("应只有第一次认领成功：%v %v %v %v", first, second, err, err2)
+	}
+}

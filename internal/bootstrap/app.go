@@ -852,6 +852,10 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 
 	// 在线记录带上 IP 归属地（建连时只读本地库与缓存）
 	realtimeService.SetLocationService(locationService)
+	// 没有接实时连接的客户端按接口请求推断在线；登录态被撤销时随之下线
+	authService.SetActivityObserver(realtimeService.ObserveActivity)
+	sessions.OnTokenRevoked(realtimeService.OnTokenRevoked)
+	realtimeService.StartActivityPresence(cfg.Presence)
 	// 管理端实时在线统计：加密长连接推送快照、曲线与上下线动态
 	onlineLiveHub := service.NewOnlineLiveHub(log, realtimeService, adminService, appService, pg, cfg.CORS.AllowOrigins)
 	router, err := httptransport.NewRouter(httptransport.RouterDeps{

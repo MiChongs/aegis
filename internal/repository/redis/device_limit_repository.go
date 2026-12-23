@@ -27,7 +27,11 @@ func (r *SessionRepository) BlacklistTokenWithReason(ctx context.Context, tokenI
 	if reason == "" {
 		reason = RevokeReasonGeneric
 	}
-	return r.client.Set(ctx, r.blacklistKey(tokenID), reason, ttl).Err()
+	if err := r.client.Set(ctx, r.blacklistKey(tokenID), reason, ttl).Err(); err != nil {
+		return err
+	}
+	r.notifyRevoked(tokenID)
+	return nil
 }
 
 // TokenBlacklistReason 令牌是否在黑名单里、原因是什么。

@@ -1929,6 +1929,27 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
    内置角色的代码定义经 `locked` 锁定，额外允许与禁止写进 override。
 5. 角色列表走 `/api/admin/profile/roles`（任意已登录管理员可读）：授权编辑者不必另持「角色权限：查看」。
 
+## 在线会话（/users?tab=online）
+
+数据与协议见 [docs/online-live.md](../docs/online-live.md)。整页只用一条加密 WebSocket（`lib/online-live/`），不轮询。
+
+| 文件（`components/users/online/`） | 职责 |
+|---|---|
+| `../online-panel.tsx` | 装配：视图（态势 / 用户 / 管理员）、应用范围、连接状态 |
+| `online-state.ts` | 地址栏状态（nuqs）：`view`、`app`、`q`、`page` 与各筛选键；`drill` 是地图、排行、分布跳到用户列表的唯一入口 |
+| `online-hero.tsx` | 指标条、地图、侧栏（动态 / 国家 / 地点），可铺满窗口 |
+| `online-map.tsx` | 实时地图：气泡 / 热力 / 地球 / 到服务器的连线，上下线扩散环 |
+| `online-trend.tsx` / `online-distribution.tsx` / `app-ranking.tsx` / `node-load.tsx` | 趋势、八个维度的分布、应用排行、接入节点（仅超管） |
+| `online-users.tsx` / `online-user-sheet.tsx` / `online-user-shared.tsx` | 用户列表、设备抽屉、展示口径 |
+| `live-shared.tsx` | 来源配色与叫法、卡片、分段切换；`session-shared.tsx` 的确认弹窗也被签到奖励面板使用 |
+
+1. **来源颜色只有一份**：地图取 `SOURCE_COLORS` 的色值，其余用 `SOURCE_VARS` 注入的 `--online-*`。
+   抽屉等渲染到 body 的内容拿不到页面上的变量，要自己带上 `SOURCE_VARS`。
+2. **接口活跃的记录没有心跳**，不显示「心跳延迟」与接入节点。
+3. **铺满窗口是搬节点，不是换挂载点**：内容渲染在自建节点里，搬到 body 下以摆脱页面容器对 fixed 的限制，
+   地图的 WebGL 上下文不重建。
+4. **扩散环播完即停**：没有正在播放的环时不占动画帧；减少动态时不播放。热力层只支持平面投影，与地球互斥。
+
 ## 应用用户列表（/app-users）
 
 版面自上而下：标题与应用切换 → 概况条（用户总数 / 今日新增 / 在期会员 / 受限账号 + 近 30 天注册走势）
@@ -2147,6 +2168,8 @@ OpenTopoMap / MapTiler✱ / Stadia✱）、**中国大陆**（高德 / 高德卫
 6. **本地矢量简图恒在最底层。** 在线瓦片被墙、超时、密钥失效时透出来的是一张配色
    正确的世界地图，而不是纯黑画布。连续 8 次瓦片错误即判定该家不可达、收起在线图层，
    角标可点重试（网络抖动之后没有这个入口就再也回不来了）。
+
+高德矢量与腾讯从第 3 级瓦片起才有内容，目录里用 `minZoom` 标出；更低时不请求，露出本地矢量简图。
 
 没有原生深色版的供应商（OSM / 高德 / 腾讯 / 天地图矢量）在深色主题下用栅格 paint
 压暗近似。这**只是近似** —— 栅格没有反相能力，压出来是「黄昏」不是真正的暗色图；

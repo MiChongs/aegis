@@ -30,7 +30,7 @@ repository/
 ├── redis/             # Redis 缓存与会话
 │   ├── session_repository.go        # 用户会话 Token（JWT 黑名单 & 活跃会话）
 │   ├── admin_session_repository.go  # 管理员会话
-│   ├── realtime_repository.go       # 实时连接状态
+│   ├── realtime_repository.go       # 在线状态：实时连接与接口活跃两种来源、地理位置、曲线
 │   └── auto_sign_repository.go      # 自动签到调度（Sorted Set）
 └── legacymysql/       # 遗留 MySQL（仅数据迁移用）
     └── repository.go

@@ -24,10 +24,14 @@ import (
 //
 // 两个互不相交的空间：
 //
-//	用户空间  realtime:connections / users / apps / app:N:*      —— 应用用户的连接
+//	用户空间  realtime:connections / users / apps / app:N:*      —— 应用用户的在线记录
 //	管理员空间 realtime:admin:connections / admins / admin:N:*    —— 开着控制台的管理员
 //
 // 管理员的连接 AppID 为 0，只进管理员空间，不计入任何用户统计。
+//
+// 用户空间里有两种记录：实时连接，与没接实时的客户端按接口请求推断出来的活动记录
+// （Source = http）。两者都进上面的索引；实时连接另外进一组 live 索引
+// （realtime:live:*、app:N:live:*、app:N:user:U:live），推送只发给 live 索引里的人。
 type RealtimeRepository struct {
 	client        *redislib.Client
 	keyPrefix     string
@@ -47,6 +51,9 @@ type AppCount struct {
 	AppID       int64
 	Users       int64
 	Connections int64
+	// 其中有实时连接的用户与连接
+	RealtimeUsers       int64
+	RealtimeConnections int64
 }
 
 // AdminConnections 一位管理员当前的控制台连接。
@@ -90,6 +97,16 @@ func (r *RealtimeRepository) UpsertConnection(ctx context.Context, conn realtime
 	pipe.ZAddGT(ctx, r.globalUsersKey(), redislib.Z{Score: expireAt, Member: r.globalUserMember(conn.AppID, conn.UserID)})
 	pipe.ZAddGT(ctx, r.appUsersKey(conn.AppID), redislib.Z{Score: expireAt, Member: userMember})
 	pipe.ZAddGT(ctx, r.appsKey(), redislib.Z{Score: expireAt, Member: strconv.FormatInt(conn.AppID, 10)})
+	if conn.IsRealtime() {
+		pipe.ZAdd(ctx, r.liveConnectionsKey(), redislib.Z{Score: expireAt, Member: conn.ConnectionID})
+		pipe.ZAdd(ctx, r.appLiveConnectionsKey(conn.AppID), redislib.Z{Score: expireAt, Member: conn.ConnectionID})
+		pipe.ZAdd(ctx, r.userLiveKey(conn.AppID, conn.UserID), redislib.Z{Score: expireAt, Member: conn.ConnectionID})
+		pipe.ZAddGT(ctx, r.liveUsersKey(), redislib.Z{Score: expireAt, Member: r.globalUserMember(conn.AppID, conn.UserID)})
+		pipe.ZAddGT(ctx, r.appLiveUsersKey(conn.AppID), redislib.Z{Score: expireAt, Member: userMember})
+	} else if conn.TokenID != "" {
+		// 登录态被撤销时凭令牌编号找到这条活动记录（ActivityByToken）
+		pipe.Set(ctx, r.tokenKey(conn.TokenID), conn.ConnectionID, metaTTL)
+	}
 	_, err = pipe.Exec(ctx)
 	return err
 }
@@ -161,10 +178,62 @@ func (r *RealtimeRepository) RemoveConnection(ctx context.Context, appID int64, 
 	pipe.ZRem(ctx, r.globalConnectionsKey(), connectionID)
 	pipe.ZRem(ctx, r.appConnectionsKey(appID), connectionID)
 	pipe.ZRem(ctx, r.userConnectionsKey(appID, userID), connectionID)
+	pipe.ZRem(ctx, r.liveConnectionsKey(), connectionID)
+	pipe.ZRem(ctx, r.appLiveConnectionsKey(appID), connectionID)
+	pipe.ZRem(ctx, r.userLiveKey(appID, userID), connectionID)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return err
 	}
 	return r.refreshUserIndexes(ctx, appID, userID)
+}
+
+// ClaimRemoval 摘下一条在线记录，返回是不是自己摘的。
+// 多个实例同时处理同一条（到期清理、撤销登录）时，只有一个拿到 true、由它发下线事件。
+func (r *RealtimeRepository) ClaimRemoval(ctx context.Context, conn realtimedomain.PresenceConnection) (bool, error) {
+	key := r.globalConnectionsKey()
+	if conn.AppID == 0 {
+		key = r.adminConnectionsKey()
+	}
+	claimed, err := r.client.ZRem(ctx, key, conn.ConnectionID).Result()
+	if err != nil {
+		return false, err
+	}
+	return claimed > 0, r.RemoveConnection(ctx, conn.AppID, conn.UserID, conn.ConnectionID)
+}
+
+// ActivityByToken 某个登录令牌名下的接口活动记录，没有时返回 nil。
+func (r *RealtimeRepository) ActivityByToken(ctx context.Context, tokenID string) (*realtimedomain.PresenceConnection, error) {
+	id, err := r.client.Get(ctx, r.tokenKey(tokenID)).Result()
+	if err == redislib.Nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	conn, err := r.GetConnection(ctx, id)
+	if err != nil || conn == nil || conn.TokenID != tokenID {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// UserConnections 某用户在某应用下当前有效的在线记录，最多 50 条。
+func (r *RealtimeRepository) UserConnections(ctx context.Context, appID, userID int64) ([]realtimedomain.PresenceConnection, error) {
+	ids, err := r.client.ZRevRangeByScore(ctx, r.userConnectionsKey(appID, userID), &redislib.ZRangeBy{Min: nowScore(), Max: "+inf", Count: 50}).Result()
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	metas, err := r.GetConnections(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]realtimedomain.PresenceConnection, 0, len(metas))
+	for _, conn := range metas {
+		if conn != nil {
+			out = append(out, *conn)
+		}
+	}
+	return out, nil
 }
 
 // RemoveUserConnections 一个用户的全部在线连接（账号删除后不该再算在线人数里）；返回删掉的连接数
@@ -202,16 +271,19 @@ func (r *RealtimeRepository) CleanupExpired(ctx context.Context) ([]realtimedoma
 			conn := metas[i]
 			if conn == nil {
 				// 元数据已先于索引过期，只能摘掉全局索引；用户与应用索引
-				// 由下面按分数的整理兜住。
+				// 由下面按分数的整理（trimAppIndexes、cleanupExpiredUsers）兜住。
 				if err := r.client.ZRem(ctx, key, connectionID).Err(); err != nil {
 					return removed, err
 				}
 				continue
 			}
-			if err := r.RemoveConnection(ctx, conn.AppID, conn.UserID, connectionID); err != nil {
+			claimed, err := r.ClaimRemoval(ctx, *conn)
+			if err != nil {
 				return removed, err
 			}
-			removed = append(removed, *conn)
+			if claimed {
+				removed = append(removed, *conn)
+			}
 		}
 	}
 	if err := r.cleanupExpiredUsers(ctx, now); err != nil {
@@ -220,10 +292,31 @@ func (r *RealtimeRepository) CleanupExpired(ctx context.Context) ([]realtimedoma
 	if err := r.cleanupExpiredAdmins(ctx, now); err != nil {
 		return removed, err
 	}
-	if err := r.client.ZRemRangeByScore(ctx, r.appsKey(), "-inf", now).Err(); err != nil {
+	if err := r.trimAppIndexes(ctx, now); err != nil {
 		return removed, err
 	}
 	return removed, nil
+}
+
+// trimAppIndexes 按分数修剪各应用的索引。元数据比索引先过期的连接走不到逐条清理，
+// 不在这里修剪，应用的连接索引会一直留着它们。
+func (r *RealtimeRepository) trimAppIndexes(ctx context.Context, now string) error {
+	members, err := r.client.ZRange(ctx, r.appsKey(), 0, -1).Result()
+	if err != nil {
+		return err
+	}
+	pipe := r.client.Pipeline()
+	pipe.ZRemRangeByScore(ctx, r.liveConnectionsKey(), "-inf", now)
+	pipe.ZRemRangeByScore(ctx, r.liveUsersKey(), "-inf", now)
+	for _, appID := range parseIDs(members) {
+		pipe.ZRemRangeByScore(ctx, r.appConnectionsKey(appID), "-inf", now)
+		pipe.ZRemRangeByScore(ctx, r.appLiveConnectionsKey(appID), "-inf", now)
+		pipe.ZRemRangeByScore(ctx, r.appLiveUsersKey(appID), "-inf", now)
+	}
+	// 最后才摘应用本身：先摘的话，它名下的索引下一轮就找不到了
+	pipe.ZRemRangeByScore(ctx, r.appsKey(), "-inf", now)
+	_, err = pipe.Exec(ctx)
+	return err
 }
 
 func (r *RealtimeRepository) OnlineStats(ctx context.Context) (*realtimedomain.OnlineStats, error) {
@@ -236,11 +329,17 @@ func (r *RealtimeRepository) OnlineStats(ctx context.Context) (*realtimedomain.O
 	if err != nil {
 		return nil, err
 	}
+	liveUsers, liveConnections, err := r.LiveCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &realtimedomain.OnlineStats{
-		OnlineUsers:       users,
-		OnlineConnections: connections,
-		OnlineApps:        int64(len(apps)),
-		RefreshedAt:       time.Now().UTC(),
+		OnlineUsers:         users,
+		OnlineConnections:   connections,
+		OnlineApps:          int64(len(apps)),
+		RealtimeUsers:       liveUsers,
+		RealtimeConnections: liveConnections,
+		RefreshedAt:         time.Now().UTC(),
 	}, nil
 }
 
@@ -249,11 +348,17 @@ func (r *RealtimeRepository) AppOnlineStats(ctx context.Context, appID int64) (*
 	if err != nil {
 		return nil, err
 	}
+	liveUsers, liveConnections, err := r.countPair(ctx, r.appLiveUsersKey(appID), r.appLiveConnectionsKey(appID), nowScore())
+	if err != nil {
+		return nil, err
+	}
 	return &realtimedomain.AppOnlineStats{
-		AppID:             appID,
-		OnlineUsers:       users,
-		OnlineConnections: connections,
-		RefreshedAt:       time.Now().UTC(),
+		AppID:               appID,
+		OnlineUsers:         users,
+		OnlineConnections:   connections,
+		RealtimeUsers:       liveUsers,
+		RealtimeConnections: liveConnections,
+		RefreshedAt:         time.Now().UTC(),
 	}, nil
 }
 
@@ -269,9 +374,11 @@ func (r *RealtimeRepository) ActiveApps(ctx context.Context) ([]AppCount, error)
 	}
 	pipe := r.client.Pipeline()
 	type pending struct {
-		appID int64
-		users *redislib.IntCmd
-		conns *redislib.IntCmd
+		appID     int64
+		users     *redislib.IntCmd
+		conns     *redislib.IntCmd
+		liveUsers *redislib.IntCmd
+		liveConns *redislib.IntCmd
 	}
 	queued := make([]pending, 0, len(members))
 	for _, member := range members {
@@ -280,9 +387,11 @@ func (r *RealtimeRepository) ActiveApps(ctx context.Context) ([]AppCount, error)
 			continue
 		}
 		queued = append(queued, pending{
-			appID: appID,
-			users: pipe.ZCount(ctx, r.appUsersKey(appID), now, "+inf"),
-			conns: pipe.ZCount(ctx, r.appConnectionsKey(appID), now, "+inf"),
+			appID:     appID,
+			users:     pipe.ZCount(ctx, r.appUsersKey(appID), now, "+inf"),
+			conns:     pipe.ZCount(ctx, r.appConnectionsKey(appID), now, "+inf"),
+			liveUsers: pipe.ZCount(ctx, r.appLiveUsersKey(appID), now, "+inf"),
+			liveConns: pipe.ZCount(ctx, r.appLiveConnectionsKey(appID), now, "+inf"),
 		})
 	}
 	if _, err := pipe.Exec(ctx); err != nil && err != redislib.Nil {
@@ -294,7 +403,10 @@ func (r *RealtimeRepository) ActiveApps(ctx context.Context) ([]AppCount, error)
 		if users <= 0 {
 			continue
 		}
-		out = append(out, AppCount{AppID: item.appID, Users: users, Connections: item.conns.Val()})
+		out = append(out, AppCount{
+			AppID: item.appID, Users: users, Connections: item.conns.Val(),
+			RealtimeUsers: item.liveUsers.Val(), RealtimeConnections: item.liveConns.Val(),
+		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Users != out[j].Users {
@@ -308,6 +420,11 @@ func (r *RealtimeRepository) ActiveApps(ctx context.Context) ([]AppCount, error)
 // GlobalCounts 全站在线用户与连接数。
 func (r *RealtimeRepository) GlobalCounts(ctx context.Context) (int64, int64, error) {
 	return r.countPair(ctx, r.globalUsersKey(), r.globalConnectionsKey(), nowScore())
+}
+
+// LiveCounts 全站有实时连接的用户与实时连接数。
+func (r *RealtimeRepository) LiveCounts(ctx context.Context) (int64, int64, error) {
+	return r.countPair(ctx, r.liveUsersKey(), r.liveConnectionsKey(), nowScore())
 }
 
 // AdminCounts 控制台在线的管理员人数与连接数。
@@ -437,22 +554,12 @@ func (r *RealtimeRepository) ListAppOnlineUsers(ctx context.Context, appID int64
 	}, nil
 }
 
-// ListAppOnlineUserIDs 应用当前在线的用户 ID，按最近心跳降序，最多 limit 个。
-// 关键字搜索要在全部在线用户里找人，分页接口给不了这个范围。
-func (r *RealtimeRepository) ListAppOnlineUserIDs(ctx context.Context, appID int64, limit int) ([]int64, error) {
-	ids, err := r.client.ZRevRangeByScore(ctx, r.appUsersKey(appID), &redislib.ZRangeBy{Min: nowScore(), Max: "+inf", Count: int64(limit)}).Result()
-	if err != nil {
-		return nil, err
-	}
-	return parseIDs(ids), nil
-}
-
-// FilterOnlineUserIDs 给定的用户里当前在线的那些（保持原顺序）。每 1000 人一条 ZMSCORE。
-// 群发的实时事件只发给在线的人：不在线的收不到推送，重连后客户端自己拉 summary。
+// FilterOnlineUserIDs 给定的用户里当前有实时连接的那些（保持原顺序）。每 1000 人一条 ZMSCORE。
+// 群发的实时事件只发给收得到推送的人：不在线的、只有接口活动的都收不到，客户端自己拉 summary。
 func (r *RealtimeRepository) FilterOnlineUserIDs(ctx context.Context, appID int64, userIDs []int64) ([]int64, error) {
 	out := make([]int64, 0, len(userIDs))
 	now := time.Now().UTC().Unix()
-	key := r.appUsersKey(appID)
+	key := r.appLiveUsersKey(appID)
 	for start := 0; start < len(userIDs); start += 1000 {
 		chunk := userIDs[start:min(start+1000, len(userIDs))]
 		members := make([]string, len(chunk))
@@ -500,10 +607,15 @@ func (r *RealtimeRepository) buildAppOnlineUser(ctx context.Context, appID int64
 	if err != nil {
 		return realtimedomain.AppOnlineUser{}, err
 	}
+	liveConnections, err := r.client.ZCount(ctx, r.userLiveKey(appID, userID), now, "+inf").Result()
+	if err != nil {
+		return realtimedomain.AppOnlineUser{}, err
+	}
 	item := realtimedomain.AppOnlineUser{
-		AppID:       appID,
-		UserID:      userID,
-		Connections: allConnections,
+		AppID:               appID,
+		UserID:              userID,
+		Connections:         allConnections,
+		RealtimeConnections: liveConnections,
 	}
 	metas, err := r.GetConnections(ctx, connectionIDs)
 	if err != nil {
@@ -553,11 +665,11 @@ func (r *RealtimeRepository) WriteSample(ctx context.Context, point realtimedoma
 	expire := retention + 24*time.Hour
 	pipe := r.client.Pipeline()
 	globalKey := r.seriesGlobalKey(day)
-	pipe.HSet(ctx, globalKey, field, fmt.Sprintf("%d,%d,%d", point.Users, point.Connections, point.Admins))
+	pipe.HSet(ctx, globalKey, field, fmt.Sprintf("%d,%d,%d,%d", point.Users, point.Connections, point.Admins, point.RealtimeUsers))
 	pipe.Expire(ctx, globalKey, expire)
 	for _, app := range apps {
 		key := r.seriesAppKey(app.AppID, day)
-		pipe.HSet(ctx, key, field, fmt.Sprintf("%d,%d", app.Users, app.Connections))
+		pipe.HSet(ctx, key, field, fmt.Sprintf("%d,%d,0,%d", app.Users, app.Connections, app.RealtimeUsers))
 		pipe.Expire(ctx, key, expire)
 	}
 	_, err := pipe.Exec(ctx)
@@ -603,6 +715,11 @@ func (r *RealtimeRepository) ReadSeries(ctx context.Context, appID int64, from, 
 			if len(parts) > 2 {
 				point.Admins, _ = strconv.ParseInt(parts[2], 10, 64)
 			}
+			// 早先的采样没有这一列，那时在线就是有实时连接
+			point.RealtimeUsers = point.Users
+			if len(parts) > 3 {
+				point.RealtimeUsers, _ = strconv.ParseInt(parts[3], 10, 64)
+			}
 			out = append(out, point)
 		}
 	}
@@ -625,6 +742,20 @@ func (r *RealtimeRepository) StoreSnapshot(ctx context.Context, raw []byte, ttl 
 // LoadSnapshot 读取最新快照，没有时返回 nil。
 func (r *RealtimeRepository) LoadSnapshot(ctx context.Context) ([]byte, error) {
 	raw, err := r.client.Get(ctx, r.snapshotKey()).Bytes()
+	if err == redislib.Nil {
+		return nil, nil
+	}
+	return raw, err
+}
+
+// StoreGeo 写入最新的地理分布。
+func (r *RealtimeRepository) StoreGeo(ctx context.Context, raw []byte, ttl time.Duration) error {
+	return r.client.Set(ctx, r.geoKey(), raw, ttl).Err()
+}
+
+// LoadGeo 读取最新的地理分布，没有时返回 nil。
+func (r *RealtimeRepository) LoadGeo(ctx context.Context) ([]byte, error) {
+	raw, err := r.client.Get(ctx, r.geoKey()).Bytes()
 	if err == redislib.Nil {
 		return nil, nil
 	}
@@ -694,6 +825,11 @@ func (r *RealtimeRepository) refreshUserIndexes(ctx context.Context, appID int64
 	if err != nil {
 		return err
 	}
+	liveKey := r.userLiveKey(appID, userID)
+	liveScore, liveAlive, err := r.trimAndTop(ctx, liveKey)
+	if err != nil {
+		return err
+	}
 	userMember := strconv.FormatInt(userID, 10)
 	globalUser := r.globalUserMember(appID, userID)
 	pipe := r.client.TxPipeline()
@@ -705,6 +841,14 @@ func (r *RealtimeRepository) refreshUserIndexes(ctx context.Context, appID int64
 		// 这里刻意不用 GT：刚摘掉的那条连接可能正是把分数撑高的那条
 		pipe.ZAdd(ctx, r.appUsersKey(appID), redislib.Z{Score: score, Member: userMember})
 		pipe.ZAdd(ctx, r.globalUsersKey(), redislib.Z{Score: score, Member: globalUser})
+	}
+	if !liveAlive {
+		pipe.Del(ctx, liveKey)
+		pipe.ZRem(ctx, r.appLiveUsersKey(appID), userMember)
+		pipe.ZRem(ctx, r.liveUsersKey(), globalUser)
+	} else {
+		pipe.ZAdd(ctx, r.appLiveUsersKey(appID), redislib.Z{Score: liveScore, Member: userMember})
+		pipe.ZAdd(ctx, r.liveUsersKey(), redislib.Z{Score: liveScore, Member: globalUser})
 	}
 	_, err = pipe.Exec(ctx)
 	return err
@@ -764,6 +908,34 @@ func (r *RealtimeRepository) appConnectionsKey(appID int64) string {
 
 func (r *RealtimeRepository) userConnectionsKey(appID int64, userID int64) string {
 	return fmt.Sprintf("%s:realtime:app:%d:user:%d:connections", r.keyPrefix, appID, userID)
+}
+
+func (r *RealtimeRepository) liveUsersKey() string {
+	return fmt.Sprintf("%s:realtime:live:users", r.keyPrefix)
+}
+
+func (r *RealtimeRepository) liveConnectionsKey() string {
+	return fmt.Sprintf("%s:realtime:live:connections", r.keyPrefix)
+}
+
+func (r *RealtimeRepository) appLiveUsersKey(appID int64) string {
+	return fmt.Sprintf("%s:realtime:app:%d:live:users", r.keyPrefix, appID)
+}
+
+func (r *RealtimeRepository) appLiveConnectionsKey(appID int64) string {
+	return fmt.Sprintf("%s:realtime:app:%d:live:connections", r.keyPrefix, appID)
+}
+
+func (r *RealtimeRepository) userLiveKey(appID int64, userID int64) string {
+	return fmt.Sprintf("%s:realtime:app:%d:user:%d:live", r.keyPrefix, appID, userID)
+}
+
+func (r *RealtimeRepository) tokenKey(tokenID string) string {
+	return fmt.Sprintf("%s:realtime:token:%s", r.keyPrefix, tokenID)
+}
+
+func (r *RealtimeRepository) geoKey() string {
+	return fmt.Sprintf("%s:realtime:geo", r.keyPrefix)
 }
 
 func (r *RealtimeRepository) adminConnectionsKey() string {

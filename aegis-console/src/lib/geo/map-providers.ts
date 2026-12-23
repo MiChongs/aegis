@@ -33,6 +33,8 @@ export type MapTileLayer = {
   tiles: string[];
   tileSize: number;
   maxZoom: number;
+  /** 供应商从这一级瓦片起才有内容；更低时不请求，露出底下的本地矢量图 */
+  minZoom?: number;
   /** 腾讯等纵轴自下而上编号的服务 */
   scheme?: "tms";
   /** 透明注记层：叠在底图之上，且深色近似时不参与压暗 */
@@ -282,7 +284,8 @@ export const MAP_PROVIDERS: MapProvider[] = [
           ["1", "2", "3", "4"]
         ),
         tileSize: 256,
-        maxZoom: 18
+        maxZoom: 18,
+        minZoom: 3
       }
     ]
   },
@@ -342,6 +345,7 @@ export const MAP_PROVIDERS: MapProvider[] = [
         ]),
         tileSize: 256,
         maxZoom: 18,
+        minZoom: 3,
         scheme: "tms"
       }
     ]

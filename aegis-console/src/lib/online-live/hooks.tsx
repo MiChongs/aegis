@@ -11,6 +11,7 @@ import type {
   LiveSeriesPoint,
   LiveSnapshot,
   LiveState,
+  LiveUserFilter,
   LiveUsers
 } from "./types";
 
@@ -112,12 +113,15 @@ export function useLiveSeries(app: number, range: LiveRange) {
         const snap = frame as unknown as LiveSnapshot;
         let users: number;
         let connections: number;
+        let realtime: number;
         if (app === 0) {
           users = snap.totals.users;
           connections = snap.totals.connections;
+          realtime = snap.totals.realtimeUsers;
         } else if (snap.focus?.appid === app) {
           users = snap.focus.users;
           connections = snap.focus.connections;
+          realtime = snap.focus.realtimeUsers;
         } else {
           return;
         }
@@ -125,7 +129,7 @@ export function useLiveSeries(app: number, range: LiveRange) {
         const at = Math.floor(new Date(snap.at).getTime() / 1000);
         setSeries((prev) => {
           if (!prev || prev.app !== app || prev.range !== range) return prev;
-          return appendPoint(prev, at, users, connections, admins);
+          return appendPoint(prev, [at, users, connections, admins, realtime]);
         });
       }),
     [client, app, range]
@@ -135,14 +139,21 @@ export function useLiveSeries(app: number, range: LiveRange) {
   return { series: current, loading: !current && !error, error };
 }
 
-function appendPoint(prev: SeriesState, at: number, users: number, connections: number, admins: number): SeriesState {
+function appendPoint(prev: SeriesState, now: LiveSeriesPoint): SeriesState {
+  const [at, users, connections, admins, realtime] = now;
   const bucket = at - (at % prev.step);
   const points = prev.points.slice();
   const last = points[points.length - 1];
   if (last && last[0] === bucket) {
-    points[points.length - 1] = [bucket, Math.max(last[1], users), Math.max(last[2], connections), Math.max(last[3], admins)];
+    points[points.length - 1] = [
+      bucket,
+      Math.max(last[1], users),
+      Math.max(last[2], connections),
+      Math.max(last[3], admins),
+      Math.max(last[4], realtime)
+    ];
   } else if (!last || bucket > last[0]) {
-    points.push([bucket, users, connections, admins]);
+    points.push([bucket, users, connections, admins, realtime]);
   } else {
     return prev;
   }
@@ -151,51 +162,57 @@ function appendPoint(prev: SeriesState, at: number, users: number, connections: 
   return { ...prev, points };
 }
 
-// ── 应用在线用户 ──
+// ── 在线用户 ──
 
 /**
- * 应用在线用户列表：参数变化时请求；之后随快照里该应用的人数与连接数变化刷新
- * （至多三秒一次），另有三十秒的兜底刷新覆盖「人数不变但换了人」的情况。
+ * 在线用户列表，app 为 0 时是全部可见应用。
+ *
+ * 参数变化即请求；之后随人数、设备数的变化刷新（至多三秒一次），
+ * 另有三十秒的兜底刷新覆盖「人数不变但换了人」的情况。
  */
-export function useLiveUsers(app: number | null, page: number, limit: number, q: string) {
+export function useLiveUsers(app: number, page: number, limit: number, q: string, filter: LiveUserFilter) {
   const client = useLiveClient();
   const status = useLive((s) => s.status);
-  const focusUsers = useLive((s) => (app && s.snapshot?.focus?.appid === app ? s.snapshot.focus.users : -1));
-  const focusConns = useLive((s) => (app && s.snapshot?.focus?.appid === app ? s.snapshot.focus.connections : -1));
-  const [data, setData] = useState<LiveUsers | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const pulse = useLive((s) => {
+    const scope = app ? (s.snapshot?.focus?.appid === app ? s.snapshot.focus : undefined) : s.snapshot?.totals;
+    return scope ? `${scope.users}:${scope.connections}` : "";
+  });
+  const filterKey = JSON.stringify(Object.entries(filter).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const key = `${app}|${page}|${limit}|${q}|${filterKey}`;
+  const [data, setData] = useState<{ key: string; app: number; list: LiveUsers["list"] } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const lastFetch = useRef(0);
-  // 只采纳最近一次请求的响应：翻页、改关键字时，慢的旧响应不能覆盖新的
+  // 只采纳最近一次请求的响应：翻页、改条件时，慢的旧响应不能覆盖新的
   const latest = useRef(0);
 
   const load = useCallback(() => {
-    if (!app || client.getState().status !== "open") return;
+    if (client.getState().status !== "open") return;
     const ticket = ++latest.current;
     lastFetch.current = Date.now();
     client
-      .request<LiveUsers>({ t: "users", app, page, limit, q })
+      .request<LiveUsers>({ t: "users", app, page, limit, q, filter: Object.fromEntries(JSON.parse(filterKey)) })
       .then((res) => {
         if (ticket !== latest.current) return;
-        setError(null);
-        setData(res);
+        setFailure(null);
+        setData({ key, app, list: res.list });
       })
       .catch((err: unknown) => {
-        if (ticket === latest.current) setError(err instanceof LiveRequestError ? err.message : "读取在线用户失败");
+        if (ticket !== latest.current) return;
+        setFailure({ key, message: err instanceof LiveRequestError ? err.message : "读取在线用户失败" });
       });
-  }, [client, app, page, limit, q]);
+  }, [client, app, page, limit, q, filterKey, key]);
 
   useEffect(() => {
     if (status === "open") load();
   }, [status, load]);
 
   useEffect(() => {
-    if (status !== "open" || focusUsers < 0) return;
-    const wait = Math.max(0, 3000 - (Date.now() - lastFetch.current));
-    const timer = setTimeout(load, wait);
+    if (status !== "open" || !pulse) return;
+    const timer = setTimeout(load, Math.max(0, 3000 - (Date.now() - lastFetch.current)));
     return () => clearTimeout(timer);
-    // 只在人数或连接数变化时触发
+    // 只在人数或设备数变化时触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusUsers, focusConns]);
+  }, [pulse]);
 
   useEffect(() => {
     if (status !== "open") return;
@@ -203,11 +220,16 @@ export function useLiveUsers(app: number | null, page: number, limit: number, q:
     return () => clearInterval(timer);
   }, [status, load]);
 
-  // 翻页、换关键字时保留上一屏，直到新数据到达，不闪骨架；只有换了应用才清空
-  const current = data?.list.appid === app ? data : null;
-  // 手上这屏与当前参数不符，说明新的请求还在路上
-  const fetching = Boolean(current) && (current!.q !== q || current!.list.page !== page || current!.list.limit !== limit);
-  return { data: current, loading: !current && !error && Boolean(app), fetching, error, refresh: load };
+  // 翻页、换条件时保留上一屏直到新数据到达，不闪骨架；换了应用才清空
+  const current = data?.app === app ? data : null;
+  const error = failure?.key === key ? failure.message : null;
+  return {
+    list: current?.list ?? null,
+    loading: !current && !error,
+    fetching: Boolean(current) && current!.key !== key && !error,
+    error,
+    refresh: load
+  };
 }
 
 // ── 控制台在线的管理员（仅超管） ──
