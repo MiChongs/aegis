@@ -70,6 +70,8 @@ type APIApp struct {
 	Risk           *service.RiskService
 	// GeoAccess 防火墙的地理访问规则：后台 watch 风控平台的发布并按分钟上报命中
 	GeoAccess *service.GeoAccess
+	// RiskControl 平台级与应用级风控开关
+	RiskControl *service.RiskControlService
 	// Governance 平台治理：后台循环负责到期解冻与跨实例快照收敛，退出时必须 Stop
 	Governance *service.PlatformGovernanceService
 	// CloudStorage 用户云存储：后台循环清理过期回收站，退出时必须 Stop
@@ -384,6 +386,14 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 否则「IP 查询」显示 403、实际却按控制台设置的方式响应。
 	ipBanService.SetDefaultModeReader(func() string { return firewall.CurrentConfig().DefaultBanMode })
 	// 自定义规则里引用 country / asn 等变量时按需查归属地（防火墙自带 30 分钟缓存）
+	// 应用级地理访问开关：命中地理规则时按 appKey 认出请求属于哪个应用
+	firewall.SetAppKeyResolver(func(ctx context.Context, appKey string) int64 {
+		app, err := appService.GetAppByKey(ctx, appKey)
+		if err != nil || app == nil {
+			return 0
+		}
+		return app.ID
+	})
 	firewall.SetGeoResolver(func(ctx context.Context, ip string) middleware.GeoInfo {
 		loc := locationService.Resolve(ctx, ip)
 		return middleware.GeoInfo{Country: loc.CountryCode, Region: loc.Region, City: loc.City, ISP: loc.ISP, ASN: loc.Network.ASN}
@@ -669,6 +679,9 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	riskService.SetNotificationService(notificationService)
 	// 地理访问规则：风控平台发布到 etcd 的地理策略，防火墙按它对每个请求判定（见 service.GeoAccess）
 	geoAccess := service.NewGeoAccess(log, riskService)
+	// 风控开关：平台一份、应用各一份，全部风控执行点判定前先看它（docs/risk-center.md#风控开关）
+	riskControlService := service.NewRiskControlService(log, pg, appService, riskService)
+	riskService.SetControl(riskControlService)
 	ipBanService.SetGeoAccess(geoAccess)
 	riskService.SetSessionRevoker(userService)
 	riskService.SetOps(pg, userService)
@@ -725,6 +738,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 注册 IP 控制：四条建号路径写库前过准入，按地址 / 网段 / 属地 / 应用配额、名单、惩罚期与突增判定（docs/register-ip.md）
 	registerIPService := service.NewRegisterIPService(log, pg, redisrepo.NewRegisterIPRepository(redisClient, cfg.Redis.KeyPrefix),
 		appService, locationService)
+	registerIPService.SetControl(riskControlService)
 	authService.SetRegisterIPService(registerIPService)
 	// 删号、解除风控时主服务里的计数一起更新：注册准入台账与计数、登录防爆破、在线连接、排行榜缓存、风险分缓存
 	accountCounters := service.NewAccountCounters(log, registerIPService, loginGuardService, realtimeRepo, sessions, riskService)
@@ -841,6 +855,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 管理端实时在线统计：加密长连接推送快照、曲线与上下线动态
 	onlineLiveHub := service.NewOnlineLiveHub(log, realtimeService, adminService, appService, pg, cfg.CORS.AllowOrigins)
 	router, err := httptransport.NewRouter(httptransport.RouterDeps{
+		RiskControl:        riskControlService,
 		Auth:               authService,
 		Admin:              adminService,
 		User:               userService,
@@ -972,6 +987,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	databaseManager.SetCluster(clusterHandle)
 	storageService.SetCluster(clusterHandle)
 	lotteryService.SetCluster(clusterHandle)
+	riskControlService.SetCluster(clusterHandle)
 	notificationService.SetCluster(clusterHandle)
 	couponService.SetCluster(clusterHandle)
 
@@ -1012,6 +1028,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Security:           securityService,
 		Risk:               riskService,
 		GeoAccess:          geoAccess,
+		RiskControl:        riskControlService,
 		Governance:         governanceService,
 		CloudStorage:       cloudStorageService,
 		Storage:            storageService,
@@ -1112,6 +1129,7 @@ func (a *APIApp) Start(ctx context.Context) error {
 	if a.Lottery != nil {
 		a.Lottery.Start(ctx)
 	}
+	a.RiskControl.Start(ctx)
 	a.GeoAccess.Start(ctx)
 	if a.Risk != nil {
 		if err := a.Risk.StartCommands(ctx); err != nil {

@@ -285,7 +285,7 @@ src/
 
 首屏与能力域用的是控制台真实页面的截图，不画示意界面。五页各两张（`{name}-light|dark.webp`）：
 概览 `/overview`、认证与会话 `/apps/starriver?tab=policy`、组织 `/organization`、
-交易 `/commerce?tab=overview`、风控 `/risk-control?tab=overview`。
+交易 `/commerce?tab=overview`、风控 `/risk-control/platform?tab=overview`。
 
 重新截取：`bun run dev` 起控制台后执行 `node scripts/home-shots/capture.mjs`。
 脚本用无头 Chrome 打开这几页，经 DevTools 协议拦截全部 `/api/*` 请求，返回 `mocks-pages.mjs`
@@ -829,7 +829,7 @@ Shell 挂载 1.5s 后预热一次，面板打开时再兜底触发一次
 被治理时 `/apps/{appKey}` 顶部会出现红色横幅（`components/apps/app-governance-notice.tsx`），
 告诉他被怎么了、为什么、以及申诉入口；没有它，应用管理员只会遇到一连串不明所以的 403。
 
-`/security` 只剩管理员自己的账户安全；拦截日志与 IP 封禁在 `/firewall`，地理风控在风控平台（`/risk-control?tab=geo`）。
+`/security` 只剩管理员自己的账户安全；拦截日志与 IP 封禁在 `/firewall`，地理风控在风控平台（`/risk-control/platform?tab=geo`）。
 「防火墙规则在 /configuration、拦截日志在 /security」是刻意的分工 —— 前者是「改了什么」，后者是「发生了什么」。
 
 历史问题（已修复，勿回退）：
@@ -1034,53 +1034,27 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 4. 附件一律经 `AttachmentPicker` 上传到平台存储（应用侧走应用作用域的上传接口），提交时只带 `ref`。
 5. 截止时刻的「剩多久」用 `useNow`（`components/firewall/bans/ban-format.tsx`），渲染期不直接读时钟（`react-hooks/purity`）。
 
-## 风控中心（/risk-control）
+## 风控（/risk-control/platform 与 /risk-control/app/[appKey]）
 
-七个页签同步到 URL（`?tab=dashboard|assessments|reviews|rules|lists|entities|simulator`），
-另有 `section=rules|actions|templates`（规则策略分区）、`entity=account|device|ip`（实体画像类型）、
-`app=<应用 ID>`（应用作用域）。旧值 `tab=actions|templates|devices|ips|accounts` 兼容跳到新位置。
+平台与应用是两个页面、两套权限、两组接口，共用同一批面板。后端见 [docs/risk-center.md](../docs/risk-center.md#风控开关)。
+`/risk-control` 只做转发：按权限去平台或应用，保留 `?tab=` 等参数；带 `app=<应用 ID>` 时没有平台权限的人去该应用页。
 
 | 文件 | 职责 |
 |---|---|
-| `(console)/risk-control/page.tsx` | 页面骨架、Tab / 分区 / 实体类型路由、跨页签导航（`RiskNavProvider`） |
-| `components/risk/risk-shared.tsx` | 目录上下文 `RiskCatalogProvider`、配色（等级 / 动作 / 维度 / 名单 / 判定来源）、徽标、维度条、分页、格式化 |
-| `components/risk/risk-scope.tsx` | 应用作用域（`RiskScopeProvider` / 页头选择器 / `ScopeBadge` / 编辑器里的 `ScopeField`） |
-| `components/risk/risk-nav.tsx` | 跨页签导航上下文：带着对象去评估记录 / 实体画像 / 规则详情 / 模板 / 名单库 |
-| `components/risk/risk-dashboard.tsx` | 大盘：引擎运行态与执行器就绪、KPI、趋势、维度贡献、判定来源、名单、场景矩阵、榜单 |
-| `components/risk/risk-assessments.tsx` | 评估记录（维度条 + 判定来源）、详情抽屉（维度得分 / 名单命中 / 实际处置 / 规则轨迹 / 现行名单 / 重放） |
-| `components/risk/risk-reviews.tsx` | 复核队列（卡片两列） |
-| `components/risk/risk-dispose-dialog.tsx` | **唯一的**处置弹窗与复核弹窗、处置结果列表 `EnforcementList` |
-| `components/risk/risk-policy.tsx` | 规则策略页签：规则 / 处置策略 / 规则模板三个分区 |
-| `components/risk/risk-rules.tsx` | 规则列表（按维度 / 场景分组、生效 / 观察切换）、编辑器（作用域 / 模式 / 强制处置）、规则详情 |
-| `components/risk/risk-actions.tsx` | 处置策略（作用域、全部场景通用、封禁对象、分数覆盖条） |
-| `components/risk/risk-templates.tsx` | 规则模板卡片、逐条预览（已安装标记）、安装选项 |
-| `components/risk/risk-condition-form.tsx` | **schema 驱动**的条件参数表单 + 表达式变量速查 |
-| `components/risk/risk-lists.tsx` | 名单库（筛选 / 批量添加 / 编辑 / 批量删除 / 名单检测）、`CurrentListEntries` |
-| `components/risk/risk-entities.tsx` | 实体画像外壳 + 设备 / IP 列表与详情（现行名单、防火墙封禁、处置） |
-| `components/risk/risk-accounts.tsx` | 账号画像列表与详情（维度得分、现行封禁、名单、关联 IP / 设备） |
-| `components/risk/risk-simulator.tsx` | 模拟器：草稿规则（可观察模式）+ 环境覆写 + 用户 ID / 已过验证码 |
-| `lib/api/risk.ts` / `lib/risk-hooks.ts` | 风控域 API 与 React Query hooks |
+| `lib/risk-permissions.ts` | 动作 → 平台 / 应用权限点的**唯一**映射；应用一侧为 `null` 表示属于平台配置 |
+| `lib/risk-tabs.ts` | 页签目录与分组（态势 / 处置 / 策略 / 运行），侧边栏与页头同一份 |
+| `lib/risk-scope.tsx` | `RiskScopeProvider`、`useRiskScope().can(动作)`、`useRiskClient()`（接口前缀随作用域变） |
+| `components/risk/risk-shell.tsx` / `risk-scope-switch.tsx` | 页头、平台与应用切换、开关状态、关闭横条、分组与页签 |
+| `components/risk/control.tsx` | 开关：总开关、六个模块、应用的场景开关、平台页的「已调整的应用」 |
+| `components/risk/overview.tsx` | 总览：指标条、处置趋势与评估量、处置构成、场景表、榜单 |
+| `components/risk/lists.tsx` | 名单：构成与 7 天内到期、条目表格 |
+| `components/risk/kit/surface.tsx` | 风控面板的 `Panel` / `TabStack` / `Segmented` / `CardEmpty`，只从这里引 |
+| `components/risk/{decisions,cases,scenes,features,models,patterns,system}.tsx`、`ops/`、`appeals/`、`geo/`、`studio/`、`graph/` | 各页签 |
+| `lib/api/risk.ts` / `lib/risk-hooks.ts` | API 与 hooks，首参是 `RiskClient{token, base}` |
 
-六条硬约束：
-
-1. **枚举与参数 schema 一律来自 `/risk/metadata`，不在前端硬编码。**
-   场景（含服务、能否弹验证码）、维度、等级、动作、规则模式、名单种类与类型、封禁对象、判定来源、
-   模板摘要、条件类型的参数字段都由后端目录下发。唯一的例外是「全部场景」取值 `*`（`SCENE_ALL`）。
-2. **图表一律用 shadcn `ChartContainer`**，配色走 `risk-shared.tsx` 的色板
-   （`LEVEL_COLORS` / `ACTION_COLORS` / `DIMENSION_COLORS` / `DECISION_COLORS` / `LIST_KIND_COLORS`）。
-   等级、动作、维度三套刻意分色系，同屏出现时不会互相混淆。面积图实色半透明填充，不用渐变。
-3. **分页信封在 `lib/api/risk.ts` 的 `paged()` 里统一转换**（后端 `{ list, total }`）。
-4. **失效关系集中在 `risk-hooks.ts`**。名单、处置、复核三类写操作走同一组 `ENTITY_STATE_KEYS`
-   （名单、账号 / 设备 / IP 画像、评估详情、大盘），复核另加评估列表与待复核队列。
-5. **处置只有一个入口组件**（`risk-dispose-dialog.tsx`）：评估详情、复核、账号 / 设备 / IP 画像都复用它。
-   对象没有对应标识时（没有设备号）该勾选项禁用；防火墙只在「黑名单」下出现。
-   提交后展示逐项的 `enforcement` 结果，失败标红 —— 「判了封禁」与「真的封上了」是两件事。
-6. **应用作用域放页面级**（`?app=`），作用于大盘、评估、复核、规则、策略、名单、账号画像与设备；
-   IP 库是全平台数据，不按应用过滤。编辑器里的作用域默认取当前作用域；规则 PUT 时 `appId: 0` 表示改回全平台。
-
-大盘顶部的**引擎运行态条**不是装饰：「大盘全是 0」有两种截然不同的原因
-（真没风险 / 根本没规则在跑），零规则或零策略时直接给出「安装规则模板」入口。
-执行器就绪徽标（情报源、GeoIP、Redis、限流、账号封禁、防火墙、验证码）回答「ban 动作能不能真的落地」。
+- 面板里的写操作一律用 `can(动作)` 判断，不写权限点字符串，也不看是不是超级管理员。
+- 处置配色只用 `--risk-pass/review/captcha/block/ban`（明暗两套都过了色觉校验），新图表不另取色。
+- 用户详情的「风险」页签包在应用作用域里，封禁范围固定为本应用；登录轨迹也走应用接口。
 
 ## 防火墙（/firewall）
 
@@ -2055,7 +2029,7 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 共用一份的话，选了「仅失败」整张图就只剩失败点，看图的人会得出"这个人只在国外登录失败过"
 这种结论。会话那份则复用「活跃会话」面板的同一个 query key，不会多打一次请求。
 
-## 地理风控页签（/risk-control?tab=geo，components/risk/geo/）
+## 地理风控页签（/risk-control/platform?tab=geo，components/risk/geo/）
 
 后端与判定见 [docs/risk-geo.md](../docs/risk-geo.md)。接口在 `lib/api/risk-geo.ts`（风控平台 `/geo/*`），hooks 在 `lib/risk-geo-hooks.ts`。
 

@@ -5,6 +5,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import * as geo from "@/lib/api/risk-geo";
 import { useAdminToken } from "@/lib/admin-hooks";
 import { RISK_KEYS } from "@/lib/risk-hooks";
+import { useRiskClient, useScopedQuery } from "@/lib/risk-scope";
 
 /**
  * 地理风控的 React Query hooks（docs/risk-geo.md）。
@@ -129,11 +130,11 @@ export function useGeoClusters(q: { kind: geo.ClusterKind; hours: number; app?: 
 }
 
 export function useGeoTrail(q: { app: number; user: number; days: number }) {
-  const t = useToken();
-  return useQuery({
+  const t = useRiskClient();
+  return useScopedQuery(t, {
     queryKey: [...GEO_KEYS.trail, q],
     queryFn: () => geo.getGeoTrail(t, q),
-    enabled: !!t && q.app > 0 && q.user > 0,
+    enabled: !!t.token && q.app > 0 && q.user > 0,
     placeholderData: keepPreviousData,
   });
 }

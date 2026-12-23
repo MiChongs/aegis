@@ -572,12 +572,12 @@ func (s *Server) predictModel(ctx context.Context, c *app.RequestContext) (any, 
 
 // listStats 名单统计：按种类、类型的有效条数，未来 7 天每天到期的条数，长期有效的条数
 func (s *Server) listStats(ctx context.Context, c *app.RequestContext) (any, error) {
-	return s.Store.ListStats(ctx, qapp(c))
+	return s.Store.ListStats(ctx, qapp(c), scopedApp(c) > 0)
 }
 
 func (s *Server) listEntries(ctx context.Context, c *app.RequestContext) (any, error) {
 	q := store.ListQuery{ListType: string(c.Query("type")), Kind: string(c.Query("kind")), Value: string(c.Query("value")),
-		AppID: qapp(c), Source: string(c.Query("source")), Active: string(c.Query("active")) != "false",
+		AppID: qapp(c), Own: scopedApp(c) > 0, Source: string(c.Query("source")), Active: string(c.Query("active")) != "false",
 		Page: qint(c, "page", 1), Limit: qint(c, "limit", 50), Sort: string(c.Query("sort"))}
 	list, total, err := s.Store.ListEntries(ctx, q)
 	if err != nil {
@@ -603,6 +603,9 @@ func (s *Server) addEntries(ctx context.Context, c *app.RequestContext) (any, er
 	var in addListInput
 	if err := bind(c, &in); err != nil {
 		return nil, err
+	}
+	if own := scopedApp(c); own > 0 {
+		in.AppID = own
 	}
 	entries, invalid, err := s.makeEntries(in, "manual", operator(c), "")
 	if err != nil {
@@ -676,9 +679,14 @@ func (s *Server) markGraphBanned(es []lists.Entry, banned bool) {
 		var vid string
 		switch e.ListType {
 		case bundle.ListDevice:
-			vid = graph.DeviceVID(e.Value)
+			// 设备与 IP 的点全平台共用：只对一个应用生效的名单不打封禁标记，免得影响别的应用的图特征
+			if e.AppID == 0 {
+				vid = graph.DeviceVID(e.Value)
+			}
 		case bundle.ListIP:
-			vid = graph.IPVID(e.Value)
+			if e.AppID == 0 {
+				vid = graph.IPVID(e.Value)
+			}
 		case bundle.ListUser:
 			if e.AppID > 0 {
 				uid, _ := strconv.ParseInt(e.Value, 10, 64)
@@ -698,7 +706,7 @@ func (s *Server) removeEntries(ctx context.Context, c *app.RequestContext) (any,
 	if err := bind(c, &in); err != nil {
 		return nil, err
 	}
-	removed, err := s.Store.RemoveEntries(ctx, in.IDs, operator(c))
+	removed, err := s.Store.RemoveScopedEntries(ctx, in.IDs, operator(c), scopedApp(c))
 	if err != nil {
 		return nil, err
 	}
@@ -719,6 +727,9 @@ func (s *Server) checkList(ctx context.Context, c *app.RequestContext) (any, err
 	}
 	if err := bind(c, &in); err != nil {
 		return nil, err
+	}
+	if own := scopedApp(c); own > 0 {
+		in.AppID = own
 	}
 	if err := s.Lists.Refresh(ctx); err != nil {
 		return nil, err

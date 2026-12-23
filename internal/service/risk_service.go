@@ -19,6 +19,7 @@ import (
 	securitydomain "aegis/internal/domain/security"
 	"aegis/pkg/clientip"
 	apperrors "aegis/pkg/errors"
+	riskcontrol "aegis/services/risk/control"
 	riskevents "aegis/services/risk/events"
 	riskv1 "aegis/services/risk/kitex_gen/aegis/risk/v1"
 	"aegis/services/risk/kitex_gen/aegis/risk/v1/decisionservice"
@@ -66,6 +67,7 @@ type RiskService struct {
 	opsStore      riskOpsStore
 	purger        riskUserPurger
 	counters      *AccountCounters
+	control       *RiskControlService
 
 	stopCommands func()
 
@@ -130,6 +132,27 @@ func buildIPReputationProvider(cfg config.RiskIPReputationConfig) IPReputationPr
 // Enabled 风控平台是否接上
 func (s *RiskService) Enabled() bool { return s != nil && s.client != nil }
 
+// SetControl 接风控开关
+func (s *RiskService) SetControl(control *RiskControlService) {
+	s.mu.Lock()
+	s.control = control
+	s.mu.Unlock()
+}
+
+// Allowed 某应用的某个风控模块此刻是否生效（应用级与平台级开关一起判）；没接开关时一律生效
+func (s *RiskService) Allowed(appID int64, module string) bool {
+	return s.controls().Allow(appID, module)
+}
+
+func (s *RiskService) controls() *riskcontrol.Snapshot {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.control.Snapshot()
+}
+
 // SetCaptchaProbe 接「应用有没有可用的图形验证码」判定
 func (s *RiskService) SetCaptchaProbe(probe func(ctx context.Context, appID int64) bool) {
 	s.mu.Lock()
@@ -188,10 +211,19 @@ func (s *RiskService) Guard(ctx context.Context, req securitydomain.RiskEvalRequ
 	return result, GuardError(result, opts...)
 }
 
-// Evaluate 评估（不翻译成业务错误）
+// Evaluate 评估（不翻译成业务错误）。平台、应用或场景的风控开关关着时不评估，返回 nil 结论（放行）。
 func (s *RiskService) Evaluate(ctx context.Context, req securitydomain.RiskEvalRequest) (*securitydomain.RiskEvalResult, error) {
 	if !s.Enabled() {
 		return nil, errors.New("风控平台未接入")
+	}
+	// 应用要从会话里补全之后才能判开关：老调用点没有显式传应用
+	fillRiskEnv(ctx, &req)
+	var appID int64
+	if req.AppID != nil {
+		appID = *req.AppID
+	}
+	if !s.controls().AllowScene(appID, req.Scene) {
+		return nil, nil
 	}
 	in := s.buildRequest(ctx, req)
 	resp, err := s.client.Evaluate(ctx, in)
@@ -497,6 +529,9 @@ func (s *RiskService) Report(ctx context.Context, e riskevents.Event) {
 		return
 	}
 	fillEventEnv(ctx, &e)
+	if !s.controls().Allow(e.AppID, riskcontrol.ModuleBehavior) {
+		return
+	}
 	if e.ID == "" {
 		e.ID = riskevents.NewID()
 	}
@@ -623,7 +658,7 @@ func (s *RiskService) AdminGet(ctx context.Context, path string, query url.Value
 
 // UserMaxScore 用户近 days 天的最高风险分（5 分钟缓存；风控不可用时返回 0）
 func (s *RiskService) UserMaxScore(ctx context.Context, appID, userID int64, days int) int {
-	if !s.Enabled() || userID <= 0 {
+	if !s.Enabled() || userID <= 0 || !s.controls().Allow(appID, riskcontrol.ModuleDecision) {
 		return 0
 	}
 	key := fmt.Sprintf("%srisk:maxscore:%d:%d:%d", s.prefix, appID, userID, days)

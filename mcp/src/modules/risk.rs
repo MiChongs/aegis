@@ -2,7 +2,8 @@
 //!
 //! 风控平台是独立服务 risk-admin：/api/admin/system/risk/<X> 原样转发到它的 /v1/<X>，响应仍是 {code, message, data}，
 //! 分页结果为 {list, total, page, pageSize}，应用作用域的查询参数是 app（数字应用 ID）。
-//! 读接口对管理员开放；改配置、发布、处置、复核限超级管理员（否则 40313）。
+//! 每个接口有自己的权限点（system:risk:*），密钥没有时返回 40315；这里的工具都是平台作用域，
+//! 单个应用的风控（含应用级开关）在 /api/admin/apps/:appkey/risk/*，经通用接口工具调用。
 //!
 //! 工作流：场景 / 规则 / 特征 / 模型的修改只进草稿，线上决策只认已发布版本——
 //! 改完先 risk_validate_scene 编译检查、risk_simulate 用草稿试跑，再 risk_publish（full 直接生效、canary 灰度、shadow 影子），

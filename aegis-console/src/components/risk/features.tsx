@@ -22,8 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { Field, NumberField, Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Field, NumberField, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,6 +44,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import type { Agg, CondOp, Condition, Feature, FeatureKind, RiskEntity, RiskMeta, StreamSyncResult } from "@/lib/api/risk";
 import { useDeleteFeature, useRiskFeatureSQL, useRiskFeatures, useRiskMeta, useRiskScenes, useSaveFeature, useSyncStreams, useValidateExpr } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { when } from "./kit/humanize";
@@ -189,6 +189,8 @@ export function RiskFeatures() {
   const meta = useRiskMeta();
   const features = useRiskFeatures();
   const scenes = useRiskScenes();
+  const { can } = useRiskScope();
+  const canWrite = can("feature.write");
   const del = useDeleteFeature();
   const sync = useSyncStreams();
   const [editing, setEditing] = useState<{ feature: Feature; isNew: boolean } | null>(null);
@@ -238,17 +240,21 @@ export function RiskFeatures() {
       <Panel
         icon={Layers}
         tone="sky"
-        title="特征看板"
+        title="特征"
         aside={
           <>
-            <Button size="sm" variant="outline" onClick={runSync} disabled={sync.isPending}>
-              <RefreshCw className={sync.isPending ? "animate-spin" : undefined} />
-              同步流式特征
-            </Button>
-            <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ feature: blank("velocity"), isNew: true })}>
-              <Plus />
-              新建特征
-            </Button>
+            {can("maintain") ? (
+              <Button size="sm" variant="outline" onClick={runSync} disabled={sync.isPending}>
+                <RefreshCw className={sync.isPending ? "animate-spin" : undefined} />
+                同步流式特征
+              </Button>
+            ) : null}
+            {canWrite ? (
+              <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ feature: blank("velocity"), isNew: true })}>
+                <Plus />
+                新建特征
+              </Button>
+            ) : null}
           </>
         }
       >
@@ -284,11 +290,13 @@ export function RiskFeatures() {
             <BoardSkeleton />
           ) : list.length === 0 ? (
             <div className="flex flex-col items-center gap-1 pb-4">
-              <CardEmpty icon={Layers} title="还没有特征" description="特征是规则与模型使用的数值，如某 IP 的近期登录失败次数" />
-              <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ feature: blank("velocity"), isNew: true })}>
-                <Plus />
-                新建特征
-              </Button>
+              <CardEmpty icon={Layers} title="还没有特征" />
+              {canWrite ? (
+                <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ feature: blank("velocity"), isNew: true })}>
+                  <Plus />
+                  新建特征
+                </Button>
+              ) : null}
             </div>
           ) : (
             <div className="-mx-4 overflow-x-auto px-4 pb-1 sm:-mx-5 sm:px-5">
@@ -302,7 +310,7 @@ export function RiskFeatures() {
                     filtered={filtered}
                     usedBy={usedBy}
                     sceneName={sceneName}
-                    canEdit={!!meta.data}
+                    canEdit={canWrite && !!meta.data}
                     onCreate={() => setEditing({ feature: blank(k), isNew: true })}
                     onEdit={(f) => setEditing({ feature: { ...blank(f.kind), ...f }, isNew: false })}
                     onSql={setSqlOf}
@@ -469,7 +477,7 @@ function FeatureCard({
           <Button size="icon-xs" variant="ghost" aria-label="编辑" disabled={!canEdit} onClick={onEdit}>
             <Pencil />
           </Button>
-          <Button size="icon-xs" variant="ghost" className="hover:text-destructive" aria-label="删除" onClick={onDelete}>
+          <Button size="icon-xs" variant="ghost" className="hover:text-destructive" aria-label="删除" disabled={!canEdit} onClick={onDelete}>
             <Trash2 />
           </Button>
         </div>

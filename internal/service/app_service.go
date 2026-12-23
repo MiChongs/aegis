@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	pgrepo "aegis/internal/repository/postgres"
 	redisrepo "aegis/internal/repository/redis"
 	apperrors "aegis/pkg/errors"
+	riskcontrol "aegis/services/risk/control"
 	"aegis/pkg/receipt"
 	"aegis/pkg/timeutil"
 	gojson "github.com/goccy/go-json"
@@ -684,7 +686,13 @@ func applyAppMutation(item *appdomain.App, mutation appdomain.AppMutation) error
 		item.DisabledLoginReason = strings.TrimSpace(*mutation.DisabledLoginReason)
 	}
 	if mutation.Settings != nil {
-		item.Settings = mutation.Settings
+		// 风控开关有自己的权限点与入口（RiskControlService），从这里带进来的一律不认，保留现有的
+		current, had := item.Settings[riskcontrol.SettingsKey]
+		item.Settings = maps.Clone(mutation.Settings)
+		delete(item.Settings, riskcontrol.SettingsKey)
+		if had {
+			item.Settings[riskcontrol.SettingsKey] = current
+		}
 	}
 	return nil
 }

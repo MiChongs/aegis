@@ -79,6 +79,10 @@ const (
 	pAppStorage      = pApp + "/storage"
 	pPlatformStorage = pPlatform + "/storage"
 	pSystemStorage   = pSystem + "/storage"
+
+	pRisk       = pSystem + "/risk"
+	pAppRisk    = pApp + "/risk"
+	pAppRiskOps = pApp + "/risk-ops"
 )
 
 var (
@@ -150,6 +154,11 @@ const (
 	LegacySystemStorageWrite   = "system:storage:write"
 	LegacySystemStorageDelete  = "system:storage:delete"
 
+	// 风控平台：先从系统管理里拆出来、后来又按场景、名单、地理等细分的权限点
+	LegacySystemRiskRead      = "system:risk:read"
+	LegacySystemRiskWrite     = "system:risk:write"
+	LegacySystemRiskOpsManage = "system:risk_ops:manage"
+
 	LegacyOrgWrite = "org:write"
 )
 
@@ -173,6 +182,10 @@ var legacyPermissionNames = map[string]string{
 	LegacySystemStorageWrite:   "平台文件与规则编辑（旧版合并权限）",
 	LegacySystemStorageDelete:  "平台文件与规则删除（旧版合并权限）",
 
+	LegacySystemRiskRead:      "风控平台查看（旧版合并权限）",
+	LegacySystemRiskWrite:     "风控规则与处置（旧版合并权限）",
+	LegacySystemRiskOpsManage: "风控账号清理与解除（旧版合并权限）",
+
 	LegacyOrgWrite: "修改与删除组织（旧版合并权限）",
 }
 
@@ -182,6 +195,9 @@ var legacyParents = map[string]string{
 	LegacySystemStorageRead:   LegacySystemAdminManage,
 	LegacySystemStorageWrite:  LegacySystemAdminManage,
 	LegacySystemStorageDelete: LegacySystemAdminManage,
+	LegacySystemRiskRead:      LegacySystemAdminManage,
+	LegacySystemRiskWrite:     LegacySystemAdminManage,
+	LegacySystemRiskOpsManage: LegacySystemAdminManage,
 }
 
 // 应用模块的标准三件套：查看 / 编辑 / 删除。
@@ -282,6 +298,24 @@ func permissionTree() []PermissionNode {
 					rt(mPost, pApp+"/register-ip/simulate"),
 				)),
 				act("app:user:register:release", "解除限制", LegacyAppUserWrite, routes(under(mWrite, pApp+"/register-ip"))),
+			),
+			menu("app.risk", "应用风控", "shield-alert", ScopeAppOnly,
+				act("app:risk:read", "查看开关与概览", LegacyAppRead, routes(under(mRead, pAppRisk))),
+				act("app:risk:switch", "应用总开关、模块与场景", LegacyAppWrite, routes(rt(mPut, pAppRisk+"/control")), danger(), desc("关闭后本应用的风控全部不生效")),
+				act("app:risk:list:read", "查看名单", LegacyAppRead, routes(under(mRead, pAppRisk+"/lists"), rt(mPost, pAppRisk+"/lists/check"))),
+				act("app:risk:list:write", "编辑名单", LegacyAppWrite, routes(rt(mPost, pAppRisk+"/lists"), rt(mPost, pAppRisk+"/lists/remove"))),
+				act("app:user:risk:read", "查看决策、告警、画像与复核单", LegacyAppUserRead, routes(
+					rt(mRead, pAppRisk+"/decisions"), rt(mRead, pAppRisk+"/decisions/:id"),
+					rt(mRead, pAppRisk+"/events"), rt(mRead, pAppRisk+"/alerts"),
+					rt(mRead, pAppRisk+"/graph"), rt(mRead, pAppRisk+"/profile"),
+					rt(mRead, pAppRisk+"/users/score"), rt(mRead, pAppRisk+"/subjects/related"), rt(mRead, pAppRisk+"/geo/trail"),
+					under(mRead, pAppRisk+"/cases"),
+					under(mRead, pAppRiskOps), rt(mPost, pAppRiskOps+"/inspect"),
+				)),
+				act("app:user:risk:review", "复核", LegacyAppUserWrite, routes(rt(mPost, pAppRisk+"/cases/:id/review"))),
+				act("app:user:risk:dispose", "处置账号、设备与 IP", LegacyAppUserWrite, routes(rt(mPost, pAppRisk+"/dispose")), danger()),
+				act("app:user:risk:release", "解除风控", LegacyAppUserWrite, routes(rt(mPost, pAppRiskOps+"/release"))),
+				act("app:user:risk:purge", "删除风险账号", LegacyAppUserWrite, routes(rt(mPost, pAppRiskOps+"/purge")), danger()),
 			),
 			menu("app.password", "密码与凭证", "key-round", ScopeAppOnly,
 				act("app:password:read", "查看", LegacyAppRead, routes(
@@ -972,15 +1006,41 @@ func permissionTree() []PermissionNode {
 					under(mWrite, pSystem+"/firewall/bans"),
 				), danger()),
 			),
-			menu("security.risk", "风控平台", "shield-alert", ScopePlatform,
-				act("system:risk:read", "查看", sys, routes(under(mRead, pSystem+"/risk"))),
-				act("system:risk:write", "规则与处置", sys, routes(under(mWrite, pSystem+"/risk")), danger()),
+			menu("security.risk", "风控开关与运行", "shield-alert", ScopePlatform,
+				act("system:risk:control:read", "查看", LegacySystemRiskRead, routes(rt(mRead, pRisk+"/control"))),
+				act("system:risk:control:write", "平台总开关与模块", LegacySystemRiskWrite, routes(rt(mPut, pRisk+"/control")), danger(), desc("影响全部应用")),
+				act("system:risk:status:read", "查看运行状态与操作记录", LegacySystemRiskRead, routes(under(mRead, pRisk))),
+				// 没有单独登记的写接口都落到这一项（名单重建、关系图回填、流式特征同步）
+				act("system:risk:maintain", "重建与回填", LegacySystemRiskWrite, routes(under(mWrite, pRisk)), danger()),
 			),
-			menu("security.risk_ops", "风控运维", "wrench", ScopePlatform,
+			menu("security.risk_monitor", "风控态势与处置", "radar", ScopePlatform,
+				act("system:risk:event:read", "查看概览、决策、告警与关系图", LegacySystemRiskRead, routes(rt(mRead, pRisk+"/dashboard"), rt(mRead, pRisk+"/report"), rt(mRead, pRisk+"/decisions"), rt(mRead, pRisk+"/decisions/:id"), rt(mRead, pRisk+"/events"), rt(mRead, pRisk+"/alerts"), rt(mRead, pRisk+"/graph"), rt(mRead, pRisk+"/profile"), rt(mRead, pRisk+"/users/score"), rt(mRead, pRisk+"/subjects/related"), rt(mRead, pRisk+"/subjects/candidates"), rt(mPost, pRisk+"/subjects/inspect"))),
+				act("system:risk:case:read", "查看复核单", LegacySystemRiskRead, routes(under(mRead, pRisk+"/cases"))),
+				act("system:risk:case:review", "复核", LegacySystemRiskWrite, routes(rt(mPost, pRisk+"/cases/:id/review")), danger()),
+				act("system:risk:dispose", "处置账号、设备与 IP", LegacySystemRiskWrite, routes(rt(mPost, pRisk+"/dispose")), danger()),
+			),
+			menu("security.risk_policy", "风控策略", "sliders-horizontal", ScopePlatform,
+				act("system:risk:scene:read", "查看场景、规则与版本", LegacySystemRiskRead, routes(under(mRead, pRisk+"/scenes"), under(mRead, pRisk+"/rules"), under(mRead, pRisk+"/releases"), rt(mRead, pRisk+"/templates"), rt(mPost, pRisk+"/expr/validate"), rt(mPost, pRisk+"/scenes/:key/validate"), rt(mPost, pRisk+"/scenes/:key/simulate"))),
+				act("system:risk:scene:write", "编辑场景与规则", LegacySystemRiskWrite, routes(rt(mPut, pRisk+"/scenes/:key"), rt(mDelete, pRisk+"/scenes/:key"), under(mWrite, pRisk+"/rules"), rt(mPost, pRisk+"/templates/apply")), danger()),
+				act("system:risk:scene:publish", "发布、灰度、回滚与下线", LegacySystemRiskWrite, routes(rt(mPost, pRisk+"/scenes/:key/publish"), rt(mPost, pRisk+"/scenes/:key/promote"), rt(mPost, pRisk+"/scenes/:key/rollback"), rt(mPost, pRisk+"/scenes/:key/withdraw"), rt(mPost, pRisk+"/scenes/:key/traffic")), danger()),
+				act("system:risk:feature:read", "查看特征", LegacySystemRiskRead, routes(under(mRead, pRisk+"/features"))),
+				act("system:risk:feature:write", "编辑特征", LegacySystemRiskWrite, routes(rt(mPut, pRisk+"/features/:key"), rt(mDelete, pRisk+"/features/:key")), danger()),
+				act("system:risk:model:read", "查看模型", LegacySystemRiskRead, routes(under(mRead, pRisk+"/models"), rt(mPost, pRisk+"/models/:key/predict"))),
+				act("system:risk:model:write", "编辑模型", LegacySystemRiskWrite, routes(rt(mPost, pRisk+"/models"), rt(mPut, pRisk+"/models/:key"), rt(mDelete, pRisk+"/models/:key")), danger()),
+				act("system:risk:pattern:read", "查看行为模式", LegacySystemRiskRead, routes(under(mRead, pRisk+"/cep/patterns"))),
+				act("system:risk:pattern:write", "编辑行为模式", LegacySystemRiskWrite, routes(under(mWrite, pRisk+"/cep/patterns")), danger()),
+				act("system:risk:list:read", "查看名单", LegacySystemRiskRead, routes(under(mRead, pRisk+"/lists"), rt(mPost, pRisk+"/lists/check"))),
+				act("system:risk:list:write", "编辑名单", LegacySystemRiskWrite, routes(rt(mPost, pRisk+"/lists"), rt(mPost, pRisk+"/lists/remove")), danger()),
+				act("system:risk:geo:read", "查看地理风控", LegacySystemRiskRead, routes(under(mRead, pRisk+"/geo"), rt(mPost, pRisk+"/geo/preview"))),
+				act("system:risk:geo:write", "编辑地理风控", LegacySystemRiskWrite, routes(under(mWrite, pRisk+"/geo/zones"), under(mWrite, pRisk+"/geo/rules"), rt(mPut, pRisk+"/geo/anomaly")), danger()),
+				act("system:risk:geo:publish", "发布、回滚与下线地理策略", LegacySystemRiskWrite, routes(rt(mPost, pRisk+"/geo/publish"), rt(mPost, pRisk+"/geo/rollback"), rt(mPost, pRisk+"/geo/withdraw")), danger()),
+			),
+			menu("security.risk_ops", "风控账号处置", "wrench", ScopePlatform,
 				act("system:risk_ops:read", "查看", sys, routes(
 					under(mRead, pSystem+"/risk-ops"), rt(mPost, pSystem+"/risk-ops/inspect"),
 				)),
-				act("system:risk_ops:manage", "清理与解除", sys, routes(under(mWrite, pSystem+"/risk-ops")), danger()),
+				act("system:risk_ops:release", "解除风控", LegacySystemRiskOpsManage, routes(rt(mPost, pSystem+"/risk-ops/release")), danger()),
+				act("system:risk_ops:purge", "删除风险账号", LegacySystemRiskOpsManage, routes(rt(mPost, pSystem+"/risk-ops/purge")), danger()),
 			),
 			menu("security.platform_ban", "平台封禁", "ban", ScopePlatform,
 				act("system:platform_ban:read", "查看", sys, routes(
@@ -1048,6 +1108,7 @@ var openRoutes = []RouteRule{
 	{Pattern: pAdmin + "/dashboard", Note: "任意已登录管理员可见，内容按身份裁剪"},
 	{Methods: readMethods, Pattern: pAdmin + "/dashboard/attention", Note: "待处理汇总，每类队列按各自的处理权限点裁剪（service/dashboard_attention.go）"},
 	{Pattern: pPlatform + "/catalog", Note: "状态/能力目录是编译进二进制的静态表"},
+	{Methods: readMethods, Pattern: pRisk + "/meta", Note: "风控字典（变量、维度、名单类型），编译进二进制的静态目录"},
 	{Methods: readMethods, Pattern: pAdmin + "/tickets/categories/*"},
 	{Methods: readMethods, Pattern: pAdmin + "/tickets/groups/*"},
 	{Methods: readMethods, Pattern: pAdmin + "/tickets/sla-policies/*"},

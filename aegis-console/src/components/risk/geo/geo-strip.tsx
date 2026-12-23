@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, CircleSlash, History, Loader2, MoreHorizontal, Rocket, RotateCcw, ServerCog } from "lucide-react";
 
-import { StatTile } from "@/components/traffic/traffic-kit";
+import { StatTile } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,7 +25,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { GeoChanges, GeoDiff, GeoOverview } from "@/lib/api/risk-geo";
 import { formatDateTimeMinute, formatRelative } from "@/lib/datetime";
 import { useGeoDraft, useGeoOverview, useGeoReleases, usePublishGeo, useRollbackGeo, useWithdrawGeo } from "@/lib/risk-geo-hooks";
-import { usePermissionChecker } from "@/lib/permissions";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { errorText } from "./geo-kit";
@@ -36,8 +36,8 @@ import { errorText } from "./geo-kit";
  */
 export function GeoStrip({ app }: { app?: number }) {
   const overview = useGeoOverview(app);
-  const can = usePermissionChecker();
-  const canWrite = can("system:risk:write");
+  const { can } = useRiskScope();
+  const canWrite = can("geo.publish");
   const [publishOpen, setPublishOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -45,11 +45,11 @@ export function GeoStrip({ app }: { app?: number }) {
   const o = overview.data;
 
   if (overview.isLoading) {
-    return <Skeleton className="h-[148px] rounded-2xl" />;
+    return <Skeleton className="h-[148px] rounded-xl" />;
   }
   if (overview.isError || !o) {
     return (
-      <section className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">
+      <section className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
         <AlertTriangle className="size-4 text-amber-500" />
         {errorText(overview.error, "地理风控概况读取失败")}
         <Button size="sm" variant="outline" className="ml-auto" onClick={() => overview.refetch()}>
@@ -67,7 +67,7 @@ export function GeoStrip({ app }: { app?: number }) {
   const mismatch = !!o.live && !!loaded && loaded !== o.live.version;
 
   return (
-    <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
+    <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex min-w-0 items-center gap-2">
           {o.live ? (

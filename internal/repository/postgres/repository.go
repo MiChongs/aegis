@@ -136,7 +136,9 @@ func (r *Repository) UpsertApp(ctx context.Context, item appdomain.App) (*appdom
 			name = $2, status = $3, disabled_reason = $4,
 			register_status = $5, disabled_register_reason = $6,
 			login_status = $7, disabled_login_reason = $8,
-			settings = $9, updated_at = NOW()
+			-- 风控开关只经 SaveAppRiskControl 改，整份回写时保留库里那份
+			settings = (COALESCE(NULLIF($9::jsonb, 'null'::jsonb), '{}'::jsonb) - 'riskControl') ||
+				CASE WHEN settings ? 'riskControl' THEN jsonb_build_object('riskControl', settings->'riskControl') ELSE '{}'::jsonb END, updated_at = NOW()
 		 WHERE id = $1
 		 RETURNING `+returnCols,
 		item.ID, item.Name, item.Status, nullableString(item.DisabledReason), item.RegisterStatus, nullableString(item.DisabledRegisterReason), item.LoginStatus, nullableString(item.DisabledLoginReason), settingsJSON))
@@ -226,7 +228,8 @@ func positiveInt64OrNil(value int64) *int64 {
 func (r *Repository) UpdateAppSettings(ctx context.Context, appID int64, settings map[string]any) (*appdomain.App, error) {
 	settingsJSON, _ := json.Marshal(settings)
 	return scanApp(r.pool.QueryRow(ctx,
-		`UPDATE apps SET settings = $2, updated_at = NOW()
+		`UPDATE apps SET settings = (COALESCE(NULLIF($2::jsonb, 'null'::jsonb), '{}'::jsonb) - 'riskControl') ||
+				CASE WHEN settings ? 'riskControl' THEN jsonb_build_object('riskControl', settings->'riskControl') ELSE '{}'::jsonb END, updated_at = NOW()
 		 WHERE id = $1
 		 RETURNING id, name, COALESCE(app_key, ''), status, COALESCE(disabled_reason, ''), register_status, COALESCE(disabled_register_reason, ''), login_status, COALESCE(disabled_login_reason, ''), COALESCE(settings, '{}'::jsonb), created_at, updated_at`,
 		appID, settingsJSON))

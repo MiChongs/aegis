@@ -45,6 +45,7 @@ type WorkerApp struct {
 	Location       *service.LocationService
 	IPBan          *service.IPBanService
 	Risk           *service.RiskService
+	RiskControl    *service.RiskControlService
 	// Tickets 只用于 SLA 巡检（预警 / 超时告警），工单读写走 API 侧
 	Tickets *service.TicketService
 	// RewardedAds 只用于激励广告的兜底结算（只等到平台回调的观看），回调与上报走 API 侧
@@ -168,6 +169,8 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 	ipBanService := service.NewIPBanService(log, pg, ipBanRepo, locationService)
 	firewallLogService := service.NewFirewallLogService(log, pg, locationService, ipBanService)
 	workerRisk := service.NewRiskService(cfg.Risk, log, "aegis-worker", cfg.NATS.URL, redisClient, cfg.Redis.KeyPrefix)
+	workerRiskControl := service.NewRiskControlService(log, pg, nil, workerRisk)
+	workerRisk.SetControl(workerRiskControl)
 	pg.SetRiskScorer(func(ctx context.Context, appID, userID int64) int {
 		return workerRisk.UserMaxScore(ctx, appID, userID, 30)
 	})
@@ -224,6 +227,7 @@ func NewWorkerAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, man
 		Location:        locationService,
 		IPBan:           ipBanService,
 		Risk:            workerRisk,
+		RiskControl:     workerRiskControl,
 		Tickets:         ticketService,
 		RewardedAds:     service.NewRewardedAdService(log, pg, cfg),
 		Governance:      workerGovernance,
@@ -256,6 +260,7 @@ func (w *WorkerApp) Run(ctx context.Context) error {
 	if w.Governance != nil {
 		w.Governance.StartReadOnly(ctx)
 	}
+	w.RiskControl.Start(ctx)
 	// 订阅一律经 jsQueueSubscribe：自己建持久消费者再绑定，Drain 时不被删、重启不重放（见 jetstream_queue.go）
 	stream := w.Config.NATS.StreamName
 	_, err := jsQueueSubscribe(w.JetStream, stream, event.SubjectAuthLoginAuditRequested, workerQueueAuthLoginAudit, func(msg *nats.Msg) {

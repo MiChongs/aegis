@@ -5,8 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { BellRing, ExternalLink, Gauge, Loader2, PackagePlus, RotateCcw, Save, Scale } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { Panel, SettingRow, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Panel, SettingRow, TabStack } from "@/components/risk/kit/surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,7 +14,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import type { Rule } from "@/lib/api/risk";
 import type { GeoAnomaly, GeoSignal } from "@/lib/api/risk-geo";
-import { usePermissionChecker } from "@/lib/permissions";
+import { useRiskScope } from "@/lib/risk-scope";
 import { useGeoAnomaly, useGeoMeta, useGeoSceneRules, useInvalidateGeoSceneRules, useSaveGeoAnomaly } from "@/lib/risk-geo-hooks";
 import { useApplyTemplate, useRiskScenes, useRiskTemplates, useSaveRule } from "@/lib/risk-hooks";
 
@@ -50,15 +49,15 @@ function Thresholds() {
   const query = useGeoAnomaly();
   const meta = useGeoMeta();
   const save = useSaveGeoAnomaly();
-  const can = usePermissionChecker();
-  const canWrite = can("system:risk:write");
+  const { can } = useRiskScope();
+  const canWrite = can("geo.write");
   const saved = query.data?.anomaly;
   const [draft, setDraft] = useState<GeoAnomaly | null>(null);
   const value = draft ?? saved;
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
 
   if (query.isLoading || !value) {
-    return <Skeleton className="h-[480px] rounded-2xl" />;
+    return <Skeleton className="h-[480px] rounded-xl" />;
   }
   const set = <K extends keyof GeoAnomaly>(k: K, v: GeoAnomaly[K]) => setDraft({ ...value, [k]: v });
   const toggleSignal = (s: GeoSignal, on: boolean) => set("notify", on ? [...value.notify, s] : value.notify.filter((x) => x !== s));
@@ -131,8 +130,8 @@ function SceneScores() {
   const templates = useRiskTemplates();
   const meta = useGeoMeta();
   const apply = useApplyTemplate();
-  const can = usePermissionChecker();
-  const canWrite = can("system:risk:write");
+  const { can } = useRiskScope();
+  const canWrite = can("scene.write");
   const sceneName = useMemo(() => new Map((scenes.data ?? []).map((s) => [s.key, s.name])), [scenes.data]);
   const template = (templates.data ?? []).find((t) => t.key === (meta.data?.templateKey ?? "geo"));
   const list = useMemo(() => rules.data ?? [], [rules.data]);

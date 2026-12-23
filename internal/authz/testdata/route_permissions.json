@@ -757,8 +757,50 @@
   },
   {
     "method": "DELETE",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
+    "path": "/api/admin/system/risk/cep/patterns/:key",
+    "permission": "system:risk:pattern:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/features/:key",
+    "permission": "system:risk:feature:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/geo/rules/:id",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/geo/zones/:key",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/models/:key",
+    "permission": "system:risk:model:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/rules/:id",
+    "permission": "system:risk:scene:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/scenes/:key",
+    "permission": "system:risk:scene:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -2843,6 +2885,174 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk-ops/banned",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk-ops/candidates",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/alerts",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/cases",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/cases/stats",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/cep/patterns",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/control",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/dashboard",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/decisions",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/decisions/:id",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/events",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/features",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/geo/trail",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/graph",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/lists",
+    "permission": "app:risk:list:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/lists/stats",
+    "permission": "app:risk:list:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/meta",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/models",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/profile",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/rules",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/rules/hits",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/scenes",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/subjects/related",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/users/score",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/signin-reward",
     "permission": "app:signin:read",
     "appScoped": true,
@@ -4628,8 +4838,323 @@
   },
   {
     "method": "GET",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:read",
+    "path": "/api/admin/system/risk/alerts",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/audit",
+    "permission": "system:risk:status:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/cases",
+    "permission": "system:risk:case:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/cases/stats",
+    "permission": "system:risk:case:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/cep/patterns",
+    "permission": "system:risk:pattern:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/control",
+    "permission": "system:risk:control:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/dashboard",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/decisions",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/decisions/:id",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/events",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/features",
+    "permission": "system:risk:feature:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/features/:key/sql",
+    "permission": "system:risk:feature:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/anomaly",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/areas",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/clusters",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/draft",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/heatmap",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/locate",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/meta",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/overview",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/releases",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/releases/:id",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/rules",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/scene-rules",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/trail",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/zones",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/graph",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/graph/backfill",
+    "permission": "system:risk:status:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/lists",
+    "permission": "system:risk:list:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/lists/stats",
+    "permission": "system:risk:list:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/meta",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/models",
+    "permission": "system:risk:model:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/profile",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/releases/:id",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/report",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/rules",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/rules/hits",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes/:key",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes/:key/bundle",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes/:key/releases",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/status",
+    "permission": "system:risk:status:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/subjects/candidates",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/subjects/related",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/templates",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/users/score",
+    "permission": "system:risk:event:read",
     "appScoped": false,
     "unmapped": false
   },
@@ -5134,13 +5659,6 @@
     "method": "PATCH",
     "path": "/api/admin/system/firewall/rules/:ruleId",
     "permission": "system:firewall:policy",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -7057,6 +7575,62 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk-ops/inspect",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk-ops/purge",
+    "permission": "app:user:risk:purge",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk-ops/release",
+    "permission": "app:user:risk:release",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/cases/:id/review",
+    "permission": "app:user:risk:review",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/dispose",
+    "permission": "app:user:risk:dispose",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/lists",
+    "permission": "app:risk:list:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/lists/check",
+    "permission": "app:risk:list:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/lists/remove",
+    "permission": "app:risk:list:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/apps/:appkey/signin-reward/reset",
     "permission": "app:signin:write",
     "appScoped": true,
@@ -8696,21 +9270,203 @@
   {
     "method": "POST",
     "path": "/api/admin/system/risk-ops/purge",
-    "permission": "system:risk_ops:manage",
+    "permission": "system:risk_ops:purge",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/risk-ops/release",
-    "permission": "system:risk_ops:manage",
+    "permission": "system:risk_ops:release",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
+    "path": "/api/admin/system/risk/cases/:id/review",
+    "permission": "system:risk:case:review",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/dispose",
+    "permission": "system:risk:dispose",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/expr/validate",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/features/sync",
+    "permission": "system:risk:maintain",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/preview",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/publish",
+    "permission": "system:risk:geo:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/rollback",
+    "permission": "system:risk:geo:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/rules",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/rules/batch",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/withdraw",
+    "permission": "system:risk:geo:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/graph/backfill",
+    "permission": "system:risk:maintain",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists",
+    "permission": "system:risk:list:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists/check",
+    "permission": "system:risk:list:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists/rebuild",
+    "permission": "system:risk:maintain",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists/remove",
+    "permission": "system:risk:list:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/models",
+    "permission": "system:risk:model:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/models/:key/predict",
+    "permission": "system:risk:model:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/rules",
+    "permission": "system:risk:scene:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/promote",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/publish",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/rollback",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/simulate",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/traffic",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/validate",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/withdraw",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/subjects/inspect",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/templates/apply",
+    "permission": "system:risk:scene:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -9766,6 +10522,13 @@
   },
   {
     "method": "PUT",
+    "path": "/api/admin/apps/:appkey/risk/control",
+    "permission": "app:risk:switch",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
     "path": "/api/admin/apps/:appkey/signin-reward",
     "permission": "app:signin:write",
     "appScoped": true,
@@ -10165,8 +10928,64 @@
   },
   {
     "method": "PUT",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
+    "path": "/api/admin/system/risk/cep/patterns/:key",
+    "permission": "system:risk:pattern:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/control",
+    "permission": "system:risk:control:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/features/:key",
+    "permission": "system:risk:feature:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/geo/anomaly",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/geo/rules/:id",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/geo/zones/:key",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/models/:key",
+    "permission": "system:risk:model:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/rules/:id",
+    "permission": "system:risk:scene:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/scenes/:key",
+    "permission": "system:risk:scene:write",
     "appScoped": false,
     "unmapped": false
   },

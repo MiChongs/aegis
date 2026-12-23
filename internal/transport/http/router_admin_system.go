@@ -2,7 +2,6 @@ package httptransport
 
 import (
 	"aegis/internal/middleware"
-	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
@@ -405,16 +404,7 @@ func registerAdminSystemRoutes(router *gin.Engine, h *Handler, deps RouterDeps) 
 		adminSystem.POST("/user-master/sync", h.AdminSyncIdentity)
 		adminSystem.POST("/user-master/sync/batch", h.AdminBatchSyncIdentities)
 
-		// 风控平台：转发到独立服务 risk-admin（docs/risk-platform.md），读对管理员开放、写限超管
-		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-			adminSystem.Handle(method, "/risk/*path", h.AdminRiskProxy)
-		}
-		// 账号处置：一键解除风控、关联删除风险账号（主服务编排封号 / 防火墙 / 删号，风控侧经 risk-admin）
-		adminSystem.GET("/risk-ops/banned", h.AdminRiskOpsBanned)
-		adminSystem.GET("/risk-ops/candidates", h.AdminRiskOpsFind)
-		adminSystem.POST("/risk-ops/inspect", h.AdminRiskOpsInspect)
-		adminSystem.POST("/risk-ops/release", h.AdminRiskOpsRelease)
-		adminSystem.POST("/risk-ops/purge", h.AdminRiskOpsPurge)
+		h.registerPlatformRisk(adminSystem) // 风控平台与账号处置（router_risk.go，docs/risk-platform.md）
 		// 全站封禁与全部应用的封禁申诉（docs/account-suspension.md）
 		adminSystem.GET("/platform-bans", h.AdminListPlatformBans)
 		adminSystem.GET("/platform-bans/:platformBanId", h.AdminGetPlatformBan)

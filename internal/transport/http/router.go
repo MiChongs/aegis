@@ -90,6 +90,7 @@ type Handler struct {
 	report          *service.ReportService
 	finance         *service.FinanceService
 	risk            *service.RiskService
+	riskControl     *service.RiskControlService
 	deviceMarketing *service.DeviceMarketingService
 	platformBanner  *service.PlatformBannerService
 	// ticket 工单系统（管理端 + 用户端），权限判定在 service 层收敛

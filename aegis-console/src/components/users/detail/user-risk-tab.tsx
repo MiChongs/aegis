@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AdminAppUserDetail } from "@/lib/api/types";
 import { useRiskUserProfile } from "@/lib/risk-hooks";
+import { RiskScopeProvider } from "@/lib/risk-scope";
 
 import { Panel } from "./user-detail-shared";
 import { RiskAlerts } from "./risk/risk-alerts";
@@ -41,7 +42,16 @@ const SUBS = [
 
 type Sub = (typeof SUBS)[number]["value"];
 
-export function UserRiskTab({ appKey, userId, user }: { appKey: string; userId: number; user: AdminAppUserDetail }) {
+/** 用户详情走应用作用域：只要有这个应用的风控权限就能看，处置只影响本应用 */
+export function UserRiskTab(props: { appKey: string; userId: number; user: AdminAppUserDetail }) {
+  return (
+    <RiskScopeProvider appId={props.user.appid || null}>
+      <UserRisk {...props} />
+    </RiskScopeProvider>
+  );
+}
+
+function UserRisk({ appKey, userId, user }: { appKey: string; userId: number; user: AdminAppUserDetail }) {
   const appId = user.appid;
   const router = useRouter();
   const searchParams = useSearchParams();

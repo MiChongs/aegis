@@ -35,6 +35,7 @@ import (
 	"aegis/internal/domain/system"
 	"aegis/internal/domain/usernumber"
 	"aegis/internal/service"
+	"aegis/services/risk/control"
 )
 
 func generatedRouteModels() map[string]any {
@@ -380,6 +381,9 @@ func generatedRouteModels() map[string]any {
 		routeKey("GET", "/api/admin/apps/{appkey}/reports/risk"):                                                           ReportQueryParams{},                      // ReportRisk
 		routeKey("PUT", "/api/admin/apps/{appkey}/rewarded-ads/config"):                                                    SaveRewardedAdConfigRequest{},            // AdminSaveRewardedAdConfig
 		routeKey("POST", "/api/admin/apps/{appkey}/rewarded-ads/views/{viewId}/grant"):                                     GrantRewardedAdViewRequest{},             // AdminGrantRewardedAdView
+		routeKey("POST", "/api/admin/apps/{appkey}/risk-ops/purge"):                                                        service.RiskOpsPurgeInput{},              // AdminRiskOpsPurge
+		routeKey("POST", "/api/admin/apps/{appkey}/risk-ops/release"):                                                      service.RiskOpsReleaseInput{},            // AdminRiskOpsRelease
+		routeKey("PUT", "/api/admin/apps/{appkey}/risk/control"):                                                           control.Patch{},                          // AdminUpdateAppRiskControl
 		routeKey("PUT", "/api/admin/apps/{appkey}/signin-reward"):                                                          AdminSignInRewardPolicyUpdateRequest{},   // UpdateAdminAppSignInReward
 		routeKey("POST", "/api/admin/apps/{appkey}/signin-reward/test"):                                                    AdminSignInRewardTestRequest{},           // TestAdminAppSignInReward
 		routeKey("GET", "/api/admin/apps/{appkey}/signin/records"):                                                         AdminAppSignInRecordQuery{},              // AdminAppSignInRecords
@@ -646,6 +650,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("PUT", "/api/admin/system/plugins/{id}"):                                                                  PluginUpdateRequest{},                    // AdminUpdatePlugin
 		routeKey("POST", "/api/admin/system/risk-ops/purge"):                                                               service.RiskOpsPurgeInput{},              // AdminRiskOpsPurge
 		routeKey("POST", "/api/admin/system/risk-ops/release"):                                                             service.RiskOpsReleaseInput{},            // AdminRiskOpsRelease
+		routeKey("PUT", "/api/admin/system/risk/control"):                                                                  control.Patch{},                          // AdminUpdateRiskControl
 		routeKey("POST", "/api/admin/system/roles"):                                                                        CreateCustomRoleRequest{},                // AdminCreateCustomRole
 		routeKey("PUT", "/api/admin/system/roles/{roleKey}"):                                                               UpdateCustomRoleRequest{},                // AdminUpdateCustomRole
 		routeKey("POST", "/api/admin/system/roles/{roleKey}/copy"):                                                         RoleCopyRequest{},                        // AdminCopyRole

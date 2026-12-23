@@ -16,11 +16,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { Field, NumberField, Segmented } from "@/components/traffic/traffic-kit";
+import { Field, NumberField, Segmented } from "@/components/risk/kit/surface";
 import { DIM_LABEL } from "@/components/risk/kit/labels";
 import type { CompileIssue, RiskAction, RiskMeta, Rule, RuleHit, RuleMode, RuleTemplate, Scene } from "@/lib/api/risk";
 import { countText, percent, when } from "@/components/risk/kit/humanize";
 import { useApplyTemplate, useDeleteRule, useRiskRuleHits, useRiskRules, useRiskTemplates, useSaveRule, useValidateExpr } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { CodeEditor } from "./code-editor";
@@ -564,10 +565,11 @@ function HitLine({ hit, days, decisions, loading, enabled, observe }: {
   );
 }
 
-function RuleRow({ rule, options, issue, busy, hits, onToggle, onMode, onEdit, onDelete }: {
+function RuleRow({ rule, options, readOnly, issue, busy, hits, onToggle, onMode, onEdit, onDelete }: {
   rule: Rule;
   hits: { hit?: RuleHit; days: string[]; decisions: number; loading: boolean };
   options: VarOption[];
+  readOnly: boolean;
   issue: boolean;
   busy: boolean;
   onToggle: () => void;
@@ -576,6 +578,8 @@ function RuleRow({ rule, options, issue, busy, hits, onToggle, onMode, onEdit, o
   onDelete: () => void;
 }) {
   const global = rule.scene === "*";
+  /** 共用规则与没有编辑权限时只能查看 */
+  const locked = global || readOnly;
   const { tokens } = describeExpr(rule.expr, options);
   const observe = rule.mode === "observe";
   const decision = rule.decision ? (rule.decision as RiskAction) : null;
@@ -584,7 +588,7 @@ function RuleRow({ rule, options, issue, busy, hits, onToggle, onMode, onEdit, o
   return (
     <li className={cn("flex min-w-0 gap-3 px-4 py-3.5 transition-colors hover:bg-accent/30", !rule.enabled && "opacity-60")}>
       <div className="pt-0.5">
-        <Switch checked={rule.enabled} disabled={global || busy} onCheckedChange={onToggle} aria-label={rule.enabled ? "停用规则" : "启用规则"} />
+        <Switch checked={rule.enabled} disabled={locked || busy} onCheckedChange={onToggle} aria-label={rule.enabled ? "停用规则" : "启用规则"} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -622,10 +626,10 @@ function RuleRow({ rule, options, issue, busy, hits, onToggle, onMode, onEdit, o
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={onEdit}>
-                {global ? <Eye /> : <Pencil />}
-                {global ? "查看" : "编辑"}
+                {locked ? <Eye /> : <Pencil />}
+                {locked ? "查看" : "编辑"}
               </DropdownMenuItem>
-              {!global ? (
+              {!locked ? (
                 <>
                   <DropdownMenuItem disabled={busy} onSelect={() => onMode(observe ? "enforce" : "observe")}>
                     {observe ? <Zap /> : <Eye />}
@@ -641,7 +645,7 @@ function RuleRow({ rule, options, issue, busy, hits, onToggle, onMode, onEdit, o
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {!global ? (
+        {!locked ? (
           <Segmented
             value={observe ? "observe" : "enforce"}
             options={[{ value: "enforce" as RuleMode, label: "生效" }, { value: "observe" as RuleMode, label: "观察" }]}
@@ -679,6 +683,7 @@ export function RulesPanel({ sceneKey, meta, issues, options, onChanged, nameOf 
   });
   const save = useSaveRule();
   const del = useDeleteRule();
+  const canWrite = useRiskScope().can("scene.write");
   const [editing, setEditing] = useState<{ rule: Partial<Rule>; readOnly: boolean } | null>(null);
   const [installing, setInstalling] = useState(false);
   const [deleting, setDeleting] = useState<Rule | null>(null);
@@ -717,12 +722,13 @@ export function RulesPanel({ sceneKey, meta, issues, options, onChanged, nameOf 
     <StudioSection
       icon={ScrollText}
       title="规则"
-      description="规则命中后加分或直接处置，分数累加后由决策流得出结论。改动在下次发布后上线。"
       aside={
-        <>
-          <Button size="sm" variant="outline" onClick={() => setInstalling(true)}><Download />从模板安装</Button>
-          <Button size="sm" onClick={create}><Plus />新建规则</Button>
-        </>
+        canWrite ? (
+          <>
+            <Button size="sm" variant="outline" onClick={() => setInstalling(true)}><Download />从模板安装</Button>
+            <Button size="sm" onClick={create}><Plus />新建规则</Button>
+          </>
+        ) : null
       }
     >
       {issues.length ? <IssueList issues={issues} nameOf={nameOf} /> : null}
@@ -738,12 +744,13 @@ export function RulesPanel({ sceneKey, meta, issues, options, onChanged, nameOf 
         <EmptyBlock
           icon={ScrollText}
           title="这个场景还没有规则"
-          description="可以从模板一次装好一组常用规则，也可以从头写一条。新规则建议先以观察方式运行。"
           action={
-            <>
-              <Button size="sm" variant="outline" onClick={() => setInstalling(true)}><Download />从模板安装</Button>
-              <Button size="sm" onClick={create}><Plus />新建规则</Button>
-            </>
+            canWrite ? (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setInstalling(true)}><Download />从模板安装</Button>
+                <Button size="sm" onClick={create}><Plus />新建规则</Button>
+              </>
+            ) : null
           }
         />
       ) : (
@@ -778,12 +785,13 @@ export function RulesPanel({ sceneKey, meta, issues, options, onChanged, nameOf 
                   key={r.id}
                   rule={r}
                   options={options}
+                  readOnly={!canWrite}
                   issue={issueKeys.has(r.key)}
                   busy={busyId === r.id}
                   hits={hitsOf(r)}
                   onToggle={() => update(r, { enabled: !r.enabled }, r.enabled ? `已停用「${r.name}」` : `已启用「${r.name}」`)}
                   onMode={(mode) => update(r, { mode }, mode === "observe" ? `「${r.name}」改为观察` : `「${r.name}」已生效`)}
-                  onEdit={() => setEditing({ rule: r, readOnly: r.scene === "*" })}
+                  onEdit={() => setEditing({ rule: r, readOnly: !canWrite || r.scene === "*" })}
                   onDelete={() => setDeleting(r)}
                 />
               ))}

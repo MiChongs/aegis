@@ -10,14 +10,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import NumberFlow from "@number-flow/react";
-import { Ban, ChevronDown, Globe, Link2, ListChecks, ShieldAlert, ShieldCheck, ShieldQuestion, Siren, UserX, type LucideIcon } from "lucide-react";
+import { Ban, ChevronDown, Link2, ListChecks, ShieldAlert, ShieldCheck, ShieldQuestion, Siren, UserX, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import type { Relation } from "@/components/risk/graph/graph-model";
 import { RiskOpsFlow, type RiskOpsMode } from "@/components/risk/ops/risk-ops-flow";
 import { remaining, scoreWord } from "@/components/risk/kit/humanize";
 import { DURATION_PRESETS, KIND_LABEL, formatWindow } from "@/components/risk/kit/labels";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { Segmented } from "@/components/risk/kit/surface";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -32,8 +32,9 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { BanLevel, DisposeInput, ListEntry, UserRiskProfile } from "@/lib/api/risk";
+import type { DisposeInput, ListEntry, UserRiskProfile } from "@/lib/api/risk";
 import { useDispose } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { StatTile } from "../user-detail-shared";
@@ -144,12 +145,13 @@ function DisposeMenu({ appKey, appId, userId, name, account, profile, look }: {
   appKey: string; appId: number; userId: number; name: string; account?: string; profile?: UserRiskProfile; look: Lookup;
 }) {
   const dispose = useDispose();
+  const { can } = useRiskScope();
+  const canDispose = can("dispose");
   const router = useRouter();
   const [opsMode, setOpsMode] = useState<RiskOpsMode | null>(null);
   const [pending, setPending] = useState<DisposeAction | null>(null);
   const [reason, setReason] = useState("");
   const [duration, setDuration] = useState(86400);
-  const [banLevel, setBanLevel] = useState<BanLevel>("app");
   const device = profile?.devices?.[0]?.value;
   const ip = profile?.ips?.[0]?.value;
   const base = { appId, userId, account, deviceId: device, ip };
@@ -158,46 +160,42 @@ function DisposeMenu({ appKey, appId, userId, name, account, profile, look }: {
     { key: "ban", title: "封号并踢下线", icon: ShieldAlert, danger: true, input: { ...base, kind: "block", targets: ["ban_account"] } },
     { key: "watch", title: "加入观察名单", icon: ShieldQuestion, danger: false, input: { ...base, kind: "watch", targets: ["user"] } },
     { key: "allow", title: "加入白名单", icon: ShieldCheck, danger: false, input: { ...base, kind: "allow", targets: ["user"] } },
-    ...(ip ? [{ key: "firewall", title: "防火墙封最近 IP", icon: Globe, danger: true, input: { ...base, kind: "block" as const, targets: ["firewall" as const] } }] : []),
   ];
   const objects = (input: DisposeAction["input"]) => {
     const out: string[] = [];
     if (input.targets.includes("user") || input.targets.includes("ban_account")) out.push(name);
     if (input.targets.includes("device") && device) out.push(look.deviceLabel(device));
-    if (input.targets.includes("firewall") && ip) out.push(ip);
     return out.join("、");
   };
   const close = () => {
     setPending(null);
     setReason("");
-    setBanLevel("app");
   };
-  const bansAccount = !!pending?.input.targets.includes("ban_account");
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="sm" variant="outline">
+          <Button size="sm" variant="outline" disabled={!canDispose && !can("account.purge")}>
             处置
             <ChevronDown className="size-3.5" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
           {actions.map((a) => (
-            <DropdownMenuItem key={a.key} variant={a.danger ? "destructive" : "default"} onSelect={() => setPending(a)}>
+            <DropdownMenuItem key={a.key} disabled={!canDispose} variant={a.danger ? "destructive" : "default"} onSelect={() => setPending(a)}>
               <a.icon />
               {a.title}
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => setOpsMode("purge")}>
+          <DropdownMenuItem variant="destructive" disabled={!can("account.purge")} onSelect={() => setOpsMode("purge")}>
             <UserX />
             删除风险账号
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button size="sm" variant="outline" onClick={() => setOpsMode("release")}>
+      <Button size="sm" variant="outline" disabled={!can("account.release")} onClick={() => setOpsMode("release")}>
         <ShieldCheck className="size-3.5" />
         解除
       </Button>
@@ -232,17 +230,6 @@ function DisposeMenu({ appKey, appId, userId, name, account, profile, look }: {
                 ariaLabel="期限"
               />
             </div>
-            {bansAccount ? (
-              <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">范围</Label>
-                <Segmented
-                  value={banLevel}
-                  onChange={setBanLevel}
-                  options={[{ value: "app", label: "本应用" }, { value: "platform", label: "全站" }]}
-                  ariaLabel="封禁范围"
-                />
-              </div>
-            ) : null}
             <div className="space-y-2">
               <Label htmlFor="risk-dispose-reason" className="text-xs text-muted-foreground">原因</Label>
               <Textarea id="risk-dispose-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
@@ -255,7 +242,7 @@ function DisposeMenu({ appKey, appId, userId, name, account, profile, look }: {
               className={cn(pending?.danger && "bg-destructive text-white hover:bg-destructive/90")}
               onClick={() => {
                 if (!pending) return;
-                dispose.mutate({ ...pending.input, durationSeconds: duration, reason: reason.trim() || pending.title, ...(bansAccount ? { level: banLevel } : {}) }, {
+                dispose.mutate({ ...pending.input, durationSeconds: duration, reason: reason.trim() || pending.title }, {
                   onSuccess: (res) => toast.success("已处置", { description: Object.values(res ?? {}).join("，") || undefined }),
                   onError: (e) => toast.error("处置失败", { description: (e as Error).message }),
                 });

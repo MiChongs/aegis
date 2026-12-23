@@ -16,6 +16,7 @@ import (
 	securitydomain "aegis/internal/domain/security"
 	pgrepo "aegis/internal/repository/postgres"
 	apperrors "aegis/pkg/errors"
+	riskcontrol "aegis/services/risk/control"
 )
 
 // 积分商城「赠好友」：选人、核对、提交，我的赠送记录；管理端的赠送记录、审核、撤销与风控策略。
@@ -331,6 +332,9 @@ func (s *PointsStoreService) prepareGift(ctx context.Context, req GiftRequest) (
 			Message: pointstore.GiftReasonMessage(pointstore.GiftReasonDisabled)})
 	}
 	input.Policy = *policy
+	if !s.risk.Allowed(req.AppID, riskcontrol.ModuleMarketing) {
+		input.Policy = policy.WithoutRules()
+	}
 	recipientID := int64(0)
 	if isDigits(key) && len(key) <= 19 {
 		if recipientID, err = s.pg.FindPointsStoreGiftRecipient(ctx, req.AppID, key); err != nil {

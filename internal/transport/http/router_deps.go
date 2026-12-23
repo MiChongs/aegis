@@ -120,6 +120,7 @@ type RouterDeps struct {
 
 	// ── 风控与观测 ────────────────────────────────────────────────────
 	Risk            *service.RiskService
+	RiskControl     *service.RiskControlService
 	FirewallLog     *service.FirewallLogService
 	FirewallPolicy  *service.FirewallPolicyService
 	IPBan           *service.IPBanService
@@ -237,6 +238,7 @@ func (d RouterDeps) newHandler() *Handler {
 		report:             d.Report,
 		finance:            d.Finance,
 		risk:               d.Risk,
+		riskControl:        d.RiskControl,
 		deviceMarketing:    d.DeviceMarketing,
 		platformBanner:     d.PlatformBanner,
 		ticket:             d.Ticket,

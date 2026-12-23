@@ -220,7 +220,7 @@ func (s *IPBanService) CheckBan(ctx context.Context, ip string) (firewalldomain.
 	}
 
 	// 2) 地理访问规则（IP 未命中时）
-	if dec := s.geo.Check(ip); dec.Banned {
+	if dec := s.geo.Check(ctx, ip); dec.Banned {
 		return dec, nil
 	}
 

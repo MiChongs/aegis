@@ -139,6 +139,8 @@ m = g(r.sub, p.sub) && keyMatch(r.dom, p.dom) && objMatch(r.obj, p.obj)
 「出海网关：查看」的人能打开网关页；只挂了 AdminAuth、或路由不要求权限点的接口仍然只放行超管。
 拆分前这些路由都要求 `system:admin:manage`，线上只有超管持有它，所以升级当下没有任何人的权限变化。
 
+风控按作用域分成两套权限点：`system:risk:*` 管平台，`app:risk:*` 与 `app:user:risk:*` 管单个应用，互不包含平台配置（见 [两级权限](risk-center.md#两级权限)）。
+
 ## 7. 接口
 
 | 接口 | 权限点 |

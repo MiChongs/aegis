@@ -5,8 +5,7 @@ import { toast } from "sonner";
 import { FlaskConical, Loader2, Pencil, Plus, Power, PowerOff, ShieldBan, Trash2 } from "lucide-react";
 
 import { useBanModes } from "@/components/firewall/bans/ban-format";
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { ChipInput, Field, NumberField, Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, ChipInput, Field, NumberField, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,7 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { GeoAction, GeoPreview, GeoRuleInput, GeoRuleView, GeoTarget } from "@/lib/api/risk-geo";
 import { formatDateTimeMinute, formatRelative } from "@/lib/datetime";
-import { usePermissionChecker } from "@/lib/permissions";
+import { useRiskScope } from "@/lib/risk-scope";
 import { useBatchGeoRules, useGeoRules, useGeoZones, usePreviewGeo, useSaveGeoRule } from "@/lib/risk-geo-hooks";
 import { cn } from "@/lib/utils";
 
@@ -45,8 +44,8 @@ export function GeoRules({ app }: { app?: number }) {
   const zones = useGeoZones();
   const batch = useBatchGeoRules();
   const modes = useBanModes();
-  const can = usePermissionChecker();
-  const canWrite = can("system:risk:write");
+  const { can } = useRiskScope();
+  const canWrite = can("geo.write");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<GeoRuleView | "new" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);

@@ -57,6 +57,8 @@ import { useAdminAppUserQuery, useAdminAppsQuery, useDeleteAdminAppUserMutation 
 import { useAdminUserActiveBanQuery, useAdminUserWalletQuery } from "@/lib/app-user-hooks";
 import type { AdminAppUserDetail } from "@/lib/api/types";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
+import { useAppPermissionChecker } from "@/lib/permissions";
+import { RISK_PERMISSIONS } from "@/lib/risk-permissions";
 import { cn } from "@/lib/utils";
 import { UserDeleteDialog } from "../user-delete-dialog";
 import { CopyButton, StateBlock, ToneIcon, copyToClipboard, formatInt, type Tone } from "./kit";
@@ -95,7 +97,9 @@ type Props = {
 type TabDef = { value: string; label: string; icon: React.ComponentType<{ className?: string }> };
 
 /** 页签按工作面分组；宽屏是左侧分组导航，窄屏是横向滑动的一条。 */
-const TAB_GROUPS: Array<{ label: string; tabs: TabDef[] }> = [
+type TabGroup = { label: string; tabs: TabDef[] };
+
+const TAB_GROUPS: TabGroup[] = [
   {
     label: "账户",
     tabs: [
@@ -132,8 +136,12 @@ const TAB_GROUPS: Array<{ label: string; tabs: TabDef[] }> = [
   }
 ];
 
-const TABS = TAB_GROUPS.flatMap((group) => group.tabs);
-const TAB_VALUES = new Set(TABS.map((item) => item.value));
+/** 页签按该应用的权限过滤：没有查看权限的不出现 */
+const TAB_PERMISSION: Record<string, string> = { risk: RISK_PERMISSIONS["event.read"].app };
+
+function visibleTabGroups(can: (code: string) => boolean) {
+  return TAB_GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((t) => !TAB_PERMISSION[t.value] || can(TAB_PERMISSION[t.value]!)) })).filter((g) => g.tabs.length);
+}
 
 /** 顶栏高度（console-topbar 的 h-14） */
 const TOPBAR_HEIGHT = 56;
@@ -165,8 +173,11 @@ export function AppUserDetailPage({ appKey, userId, fromHref }: Props) {
   const activeBan = activeBanQuery.data ?? null;
   const app = useMemo(() => appsQuery.data?.find((item) => item.appKey === appKey) ?? null, [appKey, appsQuery.data]);
 
+  const can = useAppPermissionChecker(app?.id);
+  const groups = useMemo(() => visibleTabGroups(can), [can]);
+  const tabs = groups.flatMap((group) => group.tabs);
   const rawTab = searchParams.get("tab");
-  const tab = rawTab && TAB_VALUES.has(rawTab) ? rawTab : "overview";
+  const tab = rawTab && tabs.some((item) => item.value === rawTab) ? rawTab : "overview";
   const backHref = fromHref || `/app-users?app=${encodeURIComponent(appKey)}`;
   const signals = useMemo(() => deriveUserSignals(user, activeBan), [user, activeBan]);
 
@@ -198,7 +209,7 @@ export function AppUserDetailPage({ appKey, userId, fromHref }: Props) {
     }
   }
 
-  const activeTab = TABS.find((item) => item.value === tab) ?? TABS[0];
+  const activeTab = tabs.find((item) => item.value === tab) ?? tabs[0];
 
   return (
     <>
@@ -265,12 +276,12 @@ export function AppUserDetailPage({ appKey, userId, fromHref }: Props) {
                 onNavigate={goTab}
                 onDelete={() => setShowDelete(true)}
               />
-              <SideNav tab={tab} hasActiveBan={Boolean(activeBan)} onSelect={goTab} />
+              <SideNav groups={groups} tab={tab} hasActiveBan={Boolean(activeBan)} onSelect={goTab} />
               <SourceCard user={user} appKey={appKey} appName={app?.name} />
             </aside>
 
             <div ref={contentRef} className="flex min-w-0 flex-col gap-4">
-              <MobileTabBar tab={tab} hasActiveBan={Boolean(activeBan)} onSelect={goTab} />
+              <MobileTabBar groups={groups} tab={tab} hasActiveBan={Boolean(activeBan)} onSelect={goTab} />
 
               <div className="hidden items-center gap-3 xl:flex">
                 <ToneIcon icon={activeTab.icon} tone="primary" />
@@ -569,10 +580,12 @@ function SourceCard({ user, appKey, appName }: { user: AdminAppUserDetail; appKe
 // ── 导航 ──────────────────────────
 
 function SideNav({
+  groups,
   tab,
   hasActiveBan,
   onSelect
 }: {
+  groups: TabGroup[];
   tab: string;
   hasActiveBan: boolean;
   onSelect: (tab: string) => void;
@@ -580,7 +593,7 @@ function SideNav({
   return (
     <Card className="hidden gap-0 py-2 xl:flex">
       <nav aria-label="用户详情" className="flex flex-col gap-2">
-        {TAB_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5 px-2">
             <div className="px-2 pt-1 pb-0.5 text-xs text-muted-foreground">{group.label}</div>
             {group.tabs.map(({ value, label, icon: Icon }) => {
@@ -614,10 +627,12 @@ function SideNav({
 
 /** 窄屏页签条：吸顶、横向滑动，当前项自动滚到中间。 */
 function MobileTabBar({
+  groups,
   tab,
   hasActiveBan,
   onSelect
 }: {
+  groups: TabGroup[];
   tab: string;
   hasActiveBan: boolean;
   onSelect: (tab: string) => void;
@@ -639,7 +654,7 @@ function MobileTabBar({
       )}
     >
       <div ref={scrollerRef} className="-mx-1 flex overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {TABS.map(({ value, label, icon: Icon }) => {
+        {groups.flatMap((group) => group.tabs).map(({ value, label, icon: Icon }) => {
           const active = tab === value;
           return (
             <button

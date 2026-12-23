@@ -117,7 +117,7 @@ export const ATTENTION_QUEUES: Record<AttentionQueueKey, QueueMeta> = {
   risk_case: {
     label: "风控复核单",
     urgent: (n) => `高风险 ${fmt(n)}`,
-    href: () => "/risk-control?tab=cases"
+    href: (app) => withApp("/risk-control?tab=cases", app)
   },
   crash_issue: {
     label: "未处理崩溃",

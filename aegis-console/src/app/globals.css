@@ -190,6 +190,11 @@
 /*  Light — flat, crisp, no shadows                                   */
 /* ------------------------------------------------------------------ */
 :root {
+  --risk-pass: #10b981;
+  --risk-review: #0284c7;
+  --risk-captcha: #eda100;
+  --risk-block: #dc2626;
+  --risk-ban: #7c3aed;
   --background: #f4f4f5;
   --foreground: #18181b;
   --card: #ffffff;
@@ -266,6 +271,10 @@
 /*  Dark — deep, layered, atmospheric                                 */
 /* ------------------------------------------------------------------ */
 .dark {
+  --risk-review: #0284c7;
+  --risk-captcha: #c98500;
+  --risk-block: #dc2626;
+  --risk-ban: #8b5cf6;
   --background: #09090b;
   --foreground: #f4f4f5;
   --card: #18181b;

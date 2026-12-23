@@ -10,6 +10,48 @@
 
 规则 / 策略 / 名单整体装进内存快照（15 秒有效，本实例写操作立即作废），评估热路径不查库。
 
+## 风控开关
+
+平台与应用各有一份开关，判定只有 `services/risk/control` 的 `Resolve` 一个纯函数：
+
+```
+生效 = 平台总开关 且 平台模块 且 应用总开关 且 应用模块（场景决策再看：应用没有单独关闭这个场景）
+```
+
+**应用总开关关闭后，这个应用的下列风控全部不生效**；平台总开关关闭后全站不生效。请求没有应用时只看平台。
+
+| 模块 | 键 | 关闭后 |
+|---|---|---|
+| 场景决策 | `decision` | `Guard` 直接放行，不调决策服务，也不加验 |
+| 自动处置 | `disposal` | 自动封号、踢下线、拉黑、封禁 IP 的命令不产生（risk-decision、risk-ingest）；已在队列里的不执行并记为已处理 |
+| 注册准入 | `register` | 注册配额、名单、惩罚期都不判 |
+| 地理访问 | `geo` | 防火墙的地理规则对这个应用不生效 |
+| 营销风控 | `marketing` | 抽奖与赠好友的风控规则不参与判定（库存、次数、频次等业务规则照常） |
+| 行为分析 | `behavior` | 不上报业务事件，行为模式与异常登录提醒不触发 |
+
+- **存储**：平台在 `platform_settings`，应用在 `apps.settings.riskControl`。后者只能经开关接口写，应用的通用编辑接口带上这个键不起作用。
+- **生效**：写库后本实例立即换快照，写 etcd 通知 risk-decision 与 risk-ingest，再集群广播；广播丢了由 30 秒一次的重读兜底。判定读内存，不查库。
+- **地理访问**在鉴权之前判，应用由请求自报：请求里出现的应用**全部**关闭才放行，认不出应用或请求体读不懂时规则照常（`middleware/request_apps.go`），免得借已关闭应用的标识绕过别的应用。
+- **不受开关约束**：管理员手动处置、复核与解除；登录防爆破、防火墙 WAF 与限流、IP 封禁名单（账号与网络安全，不属于风控）。
+- 关闭不撤销已经生效的封禁与名单，要撤销在「账号处置」里解除。
+
+接口：`GET/PUT /api/admin/system/risk/control`、`GET/PUT /api/admin/apps/:appkey/risk/control`。`PUT` 只改带上的字段；返回里的 `verdicts` 给出每个模块最终是否生效、被哪一层关掉。
+
+### 两级权限
+
+风控接口分两组前缀，各自逐条登记权限点，不再要求超级管理员：
+
+| | 平台 `/api/admin/system/risk/*` | 应用 `/api/admin/apps/:appkey/risk/*` |
+|---|---|---|
+| 开关 | `system:risk:control:read` / `:write` | `app:risk:read` / `app:risk:switch` |
+| 概览与决策 | `system:risk:event:read` | `app:risk:read`、`app:user:risk:read` |
+| 复核、处置 | `system:risk:case:*`、`system:risk:dispose` | `app:user:risk:review`、`app:user:risk:dispose` |
+| 名单 | `system:risk:list:*` | `app:risk:list:*`（只动本应用的条目） |
+| 解除、删除账号 | `system:risk_ops:*` | `app:user:risk:release`、`app:user:risk:purge` |
+| 场景、规则、特征、模型、行为模式、地理、发布、系统 | `system:risk:<类>:read` / `:write` / `:publish` | 无，属于平台 |
+
+应用作用域的应用取自路径，请求里带的 `app` / `appId` 不认；封号固定为应用级，不能封防火墙；别的应用的决策、复核单与关系图对象一律当作不存在。
+
 ## 业务接入
 
 业务服务只调 `RiskService.Guard`（或嵌入 `riskHook` 后调 `riskGuard`）：拦截 / 封禁 → 403（默认 40398，可按业务指定），需要验证码 → 40015，其余放行；风控自身出错放行并记日志。

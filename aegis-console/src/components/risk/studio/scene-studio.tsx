@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { when } from "@/components/risk/kit/humanize";
 import { DURATION_PRESETS, formatWindow } from "@/components/risk/kit/labels";
 import type { CompileIssue, Feature, Scene, SceneView } from "@/lib/api/risk";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 import {
   RISK_KEYS, useRiskDraftBundle, useRiskFeatures, useRiskMeta, useRiskModels, useRiskReleases, useRiskRules, useRiskScene, useSaveScene, useValidateScene,
@@ -113,6 +114,9 @@ function StudioInner({ sceneKey }: { sceneKey: string }) {
 
   const [draft, setDraft] = useState<{ scope: string; value: Scene } | null>(null);
   const [revision, setRevision] = useState(0);
+  const { can } = useRiskScope();
+  const canWrite = can("scene.write");
+  const canPublish = can("scene.publish");
   const [publishing, setPublishing] = useState(false);
   const [discarding, setDiscarding] = useState(false);
 
@@ -291,11 +295,11 @@ function StudioInner({ sceneKey }: { sceneKey: string }) {
               {validate.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}
               检查
             </Button>
-            <Button size="sm" variant={dirty ? "default" : "outline"} onClick={doSave} disabled={!dirty || save.isPending}>
+            <Button size="sm" variant={dirty ? "default" : "outline"} onClick={doSave} disabled={!canWrite || !dirty || save.isPending}>
               {save.isPending ? <LoaderCircle className="animate-spin" /> : <Save />}
               保存
             </Button>
-            <Button size="sm" variant={dirty ? "outline" : "default"} onClick={() => setPublishing(true)}>
+            <Button size="sm" variant={dirty ? "outline" : "default"} disabled={!canPublish} onClick={() => setPublishing(true)}>
               <Rocket />
               发布
             </Button>
@@ -307,7 +311,7 @@ function StudioInner({ sceneKey }: { sceneKey: string }) {
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="text-sm font-semibold">评估管线</span>
-            <span className="text-xs text-muted-foreground">一次请求依次经过下面的环节，点击环节进行编辑。</span>
+            
           </div>
           <div role="tablist" aria-label="工具" className="flex flex-wrap gap-2">
             {([
@@ -341,14 +345,17 @@ function StudioInner({ sceneKey }: { sceneKey: string }) {
             <p className="text-xs text-muted-foreground">{title.hint}</p>
           </header>
         ) : null}
+        <fieldset disabled={!canWrite} className="contents">
         {panel === "basic" ? <BasicPanel {...panelProps} issues={issuesBy.get("basic") ?? []} nameOf={nameOf} /> : null}
         {panel === "lists" ? <ListsPanel {...panelProps} issues={[]} /> : null}
         {panel === "features" ? <FeaturesPanel {...panelProps} issues={issuesBy.get("features") ?? []} mode="source" bundleFeatures={bundleFeatures} options={options} nameOf={nameOf} /> : null}
         {panel === "derived" ? <FeaturesPanel {...panelProps} issues={issuesBy.get("derived") ?? []} mode="derived" bundleFeatures={bundleFeatures} options={options} nameOf={nameOf} /> : null}
         {panel === "models" ? <ModelsPanel {...panelProps} issues={issuesBy.get("models") ?? []} nameOf={nameOf} /> : null}
+        </fieldset>
         {panel === "rules" ? (
           <RulesPanel sceneKey={sceneKey} scene={form} meta={m} issues={issuesBy.get("rules") ?? []} options={options} onChanged={revalidate} nameOf={nameOf} />
         ) : null}
+        <fieldset disabled={!canWrite} className="contents">
         {panel === "flow" ? (
           <FlowPanel
             scene={form}
@@ -363,6 +370,7 @@ function StudioInner({ sceneKey }: { sceneKey: string }) {
         ) : null}
         {panel === "policy" ? <PolicyPanel {...panelProps} issues={issuesBy.get("policy") ?? []} nameOf={nameOf} /> : null}
         {panel === "enforcement" ? <EnforcementPanel {...panelProps} issues={[]} /> : null}
+        </fieldset>
         {panel === "simulate" ? (
           <SimulatePanel sceneKey={sceneKey} scene={form} meta={m} bundleFeatures={bundleFeatures} dirty={dirty} released={!!state?.primaryId} options={options} />
         ) : null}
@@ -383,7 +391,7 @@ function StudioInner({ sceneKey }: { sceneKey: string }) {
       </div>
 
       {dirty ? (
-        <div className="sticky bottom-4 z-20 flex min-w-0 flex-wrap items-center gap-3 rounded-xl border bg-card/95 px-4 py-3 backdrop-blur">
+        <div className="sticky bottom-4 z-20 flex min-w-0 flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3">
           <span aria-hidden className="size-2 rounded-full bg-amber-500" />
           <span className="min-w-0 flex-1 text-sm">场景设置有未保存的修改</span>
           <Button size="sm" variant="ghost" onClick={() => setDiscarding(true)}>

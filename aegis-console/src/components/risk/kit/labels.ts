@@ -10,9 +10,9 @@ export const ACTION_TONE: Record<RiskAction, "success" | "info" | "warning" | "d
   pass: "success", review: "info", captcha: "warning", block: "danger", ban: "danger",
 };
 
-/** 图表配色：处置从轻到重 */
+/** 图表配色（globals.css 的 --risk-*，明暗两套都过了色觉校验；相邻两档不要改动顺序） */
 export const ACTION_COLOR: Record<RiskAction, string> = {
-  pass: "var(--chart-2)", review: "var(--chart-1)", captcha: "var(--chart-4)", block: "var(--chart-5)", ban: "var(--destructive)",
+  pass: "var(--risk-pass)", review: "var(--risk-review)", captcha: "var(--risk-captcha)", block: "var(--risk-block)", ban: "var(--risk-ban)",
 };
 
 export const ACTION_ORDER: RiskAction[] = ["pass", "review", "captcha", "block", "ban"];

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Inbox, MessageSquareWarning, Scale, Search, Settings2 } from "lucide-react";
 
 import { TonalIcon } from "@/components/apps/detail/app-detail-kit";
-import { CardEmpty } from "@/components/overview/overview-kit";
+import { CardEmpty } from "@/components/risk/kit/surface";
 import { ListPagination } from "@/components/payment/payment-list-parts";
 import { ErrorState } from "@/components/risk/decisions";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { useAdminAppsQuery } from "@/lib/admin-hooks";
 import { useDeepLinkParam } from "@/lib/attention-hooks";
 import { useBanAppeals, useBanAppealStats } from "@/lib/ban-appeal-hooks";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
-import { usePermissionChecker } from "@/lib/permissions";
+import { useGlobalPermissionChecker } from "@/lib/permissions";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +39,7 @@ export function BanAppeals({ app }: { app?: number }) {
   const scoped = app ? byId.get(app) : undefined;
   const appKey = scoped?.appKey;
   // 跨应用申诉列表挂在 /system/ban-appeals 下，归「平台封禁：查看」
-  const canCrossApp = usePermissionChecker()("system:platform_ban:read");
+  const canCrossApp = useGlobalPermissionChecker()("system:platform_ban:read");
   const wide = useWideScreen();
 
   // 工作台「待处理」跳过来时带 &queue=open|suggested，只决定第一次打开的队列
@@ -79,7 +79,7 @@ export function BanAppeals({ app }: { app?: number }) {
   if (blocked) {
     return (
       <section className="rounded-xl border bg-card">
-        <CardEmpty icon={Scale} title="请先选择应用" description="查看全部应用的申诉需要「平台封禁：查看」权限" />
+        <CardEmpty icon={Scale} title="请先选择应用" />
       </section>
     );
   }
@@ -179,7 +179,6 @@ export function BanAppeals({ app }: { app?: number }) {
             <CardEmpty
               icon={Inbox}
               title={q ? "没有匹配的申诉" : queue === "open" || queue === "suggested" ? "没有等待处理的申诉" : "这里还没有申诉"}
-              description={q ? "换个关键词试试" : QUEUES.find((x) => x.value === queue)?.hint}
             />
           ) : (
             <>
@@ -205,9 +204,9 @@ export function BanAppeals({ app }: { app?: number }) {
           <aside className="min-w-0 self-start rounded-xl border bg-card p-5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
             {review ?? (
               selected && !currentKey ? (
-                <CardEmpty icon={MessageSquareWarning} title="找不到这条申诉所属的应用" description="应用可能已被删除，或当前账号无权访问。" />
+                <CardEmpty icon={MessageSquareWarning} title="找不到这条申诉所属的应用" />
               ) : (
-                <CardEmpty icon={MessageSquareWarning} title="选择一条申诉开始复审" description="左侧点开任意一条，可以查看封禁、风控证据与模型建议，并通过或驳回。" />
+                <CardEmpty icon={MessageSquareWarning} title="选择一条申诉开始复审" />
               )
             )}
           </aside>

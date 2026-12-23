@@ -5,7 +5,6 @@
  * 界面只放标签、数值与短状态词（见 aegis-console/CLAUDE.md「文案极简」）。
  */
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Globe, Monitor, Smartphone, Tablet } from "lucide-react";
 
 import { NET_COLOR, NET_LABEL, type IpNet } from "@/components/risk/graph/graph-model";
@@ -14,8 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { EntityUse, GraphNode, RiskAction, SimilarDevice, UserRiskProfile } from "@/lib/api/risk";
 import { getRiskMeta, listModels, listRules } from "@/lib/api/risk";
-import { useAdminToken } from "@/lib/admin-hooks";
 import { RISK_KEYS } from "@/lib/risk-hooks";
+import { useRiskClient, useScopedQuery } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 export type Tone = "danger" | "warning" | "success" | "info" | "muted";
@@ -223,18 +222,18 @@ export function useLookup(data?: UserRiskProfile): Lookup {
 // ── 老版本画像没有 names / ruleMeta 时才去读配置（与 risk-hooks 共用缓存键） ──
 
 export function useFallbackRules(enabled: boolean) {
-  const t = useAdminToken();
-  return useQuery({ queryKey: [...RISK_KEYS.rules, ""], queryFn: () => listRules(t as string), enabled: !!t && enabled });
+  const t = useRiskClient();
+  return useScopedQuery(t, { queryKey: [...RISK_KEYS.rules, ""], queryFn: () => listRules(t), enabled: !!t.token && enabled });
 }
 
 export function useFallbackModels(enabled: boolean) {
-  const t = useAdminToken();
-  return useQuery({ queryKey: RISK_KEYS.models, queryFn: () => listModels(t as string), enabled: !!t && enabled });
+  const t = useRiskClient();
+  return useScopedQuery(t, { queryKey: RISK_KEYS.models, queryFn: () => listModels(t), enabled: !!t.token && enabled });
 }
 
 export function useFallbackMeta(enabled: boolean) {
-  const t = useAdminToken();
-  return useQuery({ queryKey: RISK_KEYS.meta, queryFn: () => getRiskMeta(t as string), enabled: !!t && enabled, staleTime: 10 * 60_000 });
+  const t = useRiskClient();
+  return useScopedQuery(t, { queryKey: RISK_KEYS.meta, queryFn: () => getRiskMeta(t), enabled: !!t.token && enabled, staleTime: 10 * 60_000 });
 }
 
 // ── 展示原语 ──

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,7 +167,9 @@ func normalizeOpsUsers(ids []int64) ([]int64, error) {
 }
 
 // RiskOpsInspect 一组账号的处置清单与关联账号
-func (s *RiskService) RiskOpsInspect(ctx context.Context, appID int64, userIDs []int64, related bool) (*RiskOpsInspection, error) {
+//
+// appScoped 为真时按应用作用域取：别的应用的数据不返回，防火墙封禁只告诉有没有、何时到期。
+func (s *RiskService) RiskOpsInspect(ctx context.Context, appID int64, userIDs []int64, related, appScoped bool) (*RiskOpsInspection, error) {
 	store, _, err := s.ops()
 	if err != nil {
 		return nil, err
@@ -188,7 +191,7 @@ func (s *RiskService) RiskOpsInspect(ctx context.Context, appID int64, userIDs [
 	}
 	if s.Enabled() {
 		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		err := s.adminDo(cctx, http.MethodPost, "subjects/inspect", map[string]any{"appId": appID, "userIds": ids, "related": related}, "aegis-server", &risk)
+		err := s.adminDo(cctx, http.MethodPost, opsPath(appID, appScoped, "subjects/inspect"), map[string]any{"appId": appID, "userIds": ids, "related": related}, "aegis-server", &risk)
 		cancel()
 		if err != nil {
 			out.Errors["risk"] = err.Error()
@@ -240,6 +243,9 @@ func (s *RiskService) RiskOpsInspect(ctx context.Context, appID int64, userIDs [
 			out.Errors["firewall"] = err.Error()
 		}
 		for _, b := range bans {
+			if appScoped {
+				b = firewalldomain.IPBan{IP: b.IP, Status: b.Status, ExpiresAt: b.ExpiresAt, CreatedAt: b.CreatedAt}
+			}
 			fw[b.IP] = append(fw[b.IP], b)
 		}
 	}
@@ -272,6 +278,14 @@ func (s *RiskService) RiskOpsInspect(ctx context.Context, appID int64, userIDs [
 	return out, nil
 }
 
+// opsPath 应用作用域走 risk-admin 的 /v1/apps/:app 一组，由那边再限定一次
+func opsPath(appID int64, appScoped bool, path string) string {
+	if appScoped {
+		return "apps/" + strconv.FormatInt(appID, 10) + "/" + path
+	}
+	return path
+}
+
 func rawOr(v json.RawMessage, def string) json.RawMessage {
 	if len(v) == 0 || string(v) == "null" {
 		return json.RawMessage(def)
@@ -289,6 +303,8 @@ type RiskOpsReleaseInput struct {
 	CloseCases bool     `json:"closeCases"` // 待复核单按「判定为正常」结案
 	AllowDays  int      `json:"allowDays"`  // 解除后加多少天白名单保护（0 不加）
 	Note       string   `json:"note"`
+	// AppScoped 应用作用域发起：不动防火墙封禁、全站封禁与全平台名单
+	AppScoped bool `json:"-"`
 }
 
 // RiskOpsUserResult 一个账号的执行结果
@@ -340,6 +356,10 @@ func (s *RiskService) RiskOpsRelease(ctx context.Context, op RiskOpsOperator, in
 		reason += "：" + note
 	}
 	res := &RiskOpsReleaseResult{Users: []RiskOpsUserResult{}, Problems: []string{}}
+	if in.AppScoped && len(in.IPBanIDs) > 0 {
+		in.IPBanIDs = nil
+		res.Problems = append(res.Problems, "防火墙封禁由平台处置，没有撤销")
+	}
 	users, err := store.RiskOpsUsers(ctx, in.AppID, ids)
 	if err != nil {
 		return nil, err
@@ -357,6 +377,10 @@ func (s *RiskService) RiskOpsRelease(ctx context.Context, op RiskOpsOperator, in
 		case !ok:
 			r.OK, r.Error = false, "账号不存在"
 		case u.Ban != nil && slices.Contains(in.BanIDs, u.Ban.ID):
+			if in.AppScoped && u.Ban.Level == userdomain.AccountBanLevelPlatform {
+				r.OK, r.Error = false, "全站封禁由平台解除"
+				break
+			}
 			if bans == nil {
 				r.OK, r.Error = false, "封号服务未接入"
 				break
@@ -398,7 +422,7 @@ func (s *RiskService) RiskOpsRelease(ctx context.Context, op RiskOpsOperator, in
 			Problems        []string `json:"problems"`
 		}
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		err := s.adminDo(cctx, http.MethodPost, "subjects/release", map[string]any{
+		err := s.adminDo(cctx, http.MethodPost, opsPath(in.AppID, in.AppScoped, "subjects/release"), map[string]any{
 			"appId": in.AppID, "userIds": ids, "entryIds": nonNilStrings(in.EntryIDs), "stillBanned": uniqInt64(stillBanned),
 			"closeCases": in.CloseCases, "allowDays": in.AllowDays, "note": note,
 		}, op.label(), &out)
@@ -437,6 +461,8 @@ type RiskOpsPurgeInput struct {
 	BlockDays    int     `json:"blockDays"`    // 0 = 永久
 	Note         string  `json:"note"`
 	Confirm      string  `json:"confirm"` // 必须是「删除 N 个账号」
+	// AppScoped 应用作用域发起：设备只在本应用拉黑
+	AppScoped bool `json:"-"`
 }
 
 // RiskOpsPurgeResult 关联删除的结果
@@ -493,7 +519,7 @@ func (s *RiskService) RiskOpsPurge(ctx context.Context, op RiskOpsOperator, in R
 			Subjects []riskSubject `json:"subjects"`
 		}
 		cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		err := s.adminDo(cctx, http.MethodPost, "subjects/inspect", map[string]any{"appId": in.AppID, "userIds": ids}, "aegis-server", &risk)
+		err := s.adminDo(cctx, http.MethodPost, opsPath(in.AppID, in.AppScoped, "subjects/inspect"), map[string]any{"appId": in.AppID, "userIds": ids}, "aegis-server", &risk)
 		cancel()
 		if err != nil {
 			return nil, apperrors.New(50300, http.StatusServiceUnavailable, "读不到这些账号用过的设备，没有执行删除："+err.Error())
@@ -549,7 +575,7 @@ func (s *RiskService) RiskOpsPurge(ctx context.Context, op RiskOpsOperator, in R
 		}
 		s.forgetScoreCache(ctx, in.AppID, deleted)
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		err := s.adminDo(cctx, http.MethodPost, "subjects/forget", map[string]any{
+		err := s.adminDo(cctx, http.MethodPost, opsPath(in.AppID, in.AppScoped, "subjects/forget"), map[string]any{
 			"appId": in.AppID, "userIds": deleted, "blockDevices": nonNilStrings(block), "blockDays": in.BlockDays, "note": note,
 		}, op.label(), &out)
 		cancel()

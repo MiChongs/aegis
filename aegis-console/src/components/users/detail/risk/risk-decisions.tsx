@@ -10,7 +10,7 @@ import { ChevronRight } from "lucide-react";
 
 import { ACTION_RESULT, decisionReason } from "@/components/risk/kit/humanize";
 import { ACTION_COLOR, ACTION_LABEL, ACTION_ORDER } from "@/components/risk/kit/labels";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { Segmented } from "@/components/risk/kit/surface";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";

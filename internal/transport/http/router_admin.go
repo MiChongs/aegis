@@ -921,6 +921,7 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.POST("/apps/:appkey/device-limit/users/:userId/remove", h.AdminRemoveDeviceLimitDevices)
 		admin.POST("/apps/:appkey/device-limit/users/:userId/enforce", h.AdminEnforceDeviceLimit)
 		admin.DELETE("/apps/:appkey/device-limit/users/:userId/ledger", h.AdminResetDeviceLimitLedger)
+		h.registerAppRisk(admin) // 应用级风控（router_risk.go）
 		// 注册 IP 控制：策略、名单、IP 查询、解除、惩罚期、注册台账、拦截记录与模拟，见 docs/register-ip.md
 		admin.GET("/apps/:appkey/register-ip", h.AdminRegisterIPOverview)
 		admin.GET("/apps/:appkey/register-ip/policy", h.AdminRegisterIPPolicy)

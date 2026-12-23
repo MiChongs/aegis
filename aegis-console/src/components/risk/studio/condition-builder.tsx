@@ -8,7 +8,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { Segmented } from "@/components/risk/kit/surface";
 import type { Feature, RiskModel, RiskVariable, SceneField } from "@/lib/api/risk";
 import { cn } from "@/lib/utils";
 

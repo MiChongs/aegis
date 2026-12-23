@@ -22,6 +22,7 @@ import (
 	vipdomain "aegis/internal/domain/vip"
 	pgrepo "aegis/internal/repository/postgres"
 	apperrors "aegis/pkg/errors"
+	riskcontrol "aegis/services/risk/control"
 	"aegis/pkg/keyedgate"
 	"aegis/pkg/timeutil"
 )
@@ -968,6 +969,7 @@ func (s *LotteryService) drawInput(ctx context.Context, req LotteryDrawRequest) 
 		AppID: req.AppID, UserID: req.UserID, ActivityID: req.ActivityID, Source: req.Source,
 		RequestID: req.RequestID, DeviceID: strings.TrimSpace(req.DeviceID), ClientIP: strings.TrimSpace(req.ClientIP),
 		UserAgent: req.UserAgent, DayStart: lotteryDayStart(now), Now: now, Location: timeutil.DefaultLocation(),
+		RiskOff: !s.risk.Allowed(req.AppID, riskcontrol.ModuleMarketing),
 	}
 	if activity, err := s.pg.GetLotteryActivity(ctx, req.AppID, req.ActivityID); err == nil {
 		input.Profile = s.cachedDrawProfile(ctx, *activity, req.AppID, req.UserID, now)

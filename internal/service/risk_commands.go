@@ -15,6 +15,7 @@ import (
 	notificationdomain "aegis/internal/domain/notification"
 	securitydomain "aegis/internal/domain/security"
 	userdomain "aegis/internal/domain/user"
+	riskcontrol "aegis/services/risk/control"
 	riskevents "aegis/services/risk/events"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -109,12 +110,29 @@ func (s *RiskService) StartCommands(ctx context.Context) error {
 
 func (s *RiskService) doneKey(id string) string { return s.prefix + "risk:cmd:done:" + id }
 
+// riskCommandAutomatic 是否是系统自动判出来的处置。管理员在控制台发起的（带操作人）与解除类命令不受「自动处置」开关约束
+func riskCommandAutomatic(cmd riskevents.Command) bool {
+	return cmd.Operator == "" && cmd.Kind != "account_unban" && cmd.Kind != "firewall_unban"
+}
+
+// riskCommandModule 命令归哪个开关管：异常登录提醒是行为分析的产物，其余都是处置
+func riskCommandModule(kind string) string {
+	if kind == riskevents.CmdGeoAnomalyNotify {
+		return riskcontrol.ModuleBehavior
+	}
+	return riskcontrol.ModuleDisposal
+}
+
 // execute 执行一条命令；已执行过的直接返回
 func (s *RiskService) execute(ctx context.Context, cmd riskevents.Command) error {
 	if s.redis != nil {
 		if n, err := s.redis.Exists(ctx, s.doneKey(cmd.ID)).Result(); err == nil && n > 0 {
 			return nil
 		}
+	}
+	if riskCommandAutomatic(cmd) && !s.Allowed(cmd.AppID, riskCommandModule(cmd.Kind)) {
+		s.log.Info("风控开关已关闭，命令不执行", zap.String("id", cmd.ID), zap.String("kind", cmd.Kind), zap.Int64("appid", cmd.AppID))
+		return s.markDone(ctx, cmd)
 	}
 	s.mu.RLock()
 	bans, firewall, sessions, notifications := s.accountBans, s.firewall, s.sessions, s.notifications

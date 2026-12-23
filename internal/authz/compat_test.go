@@ -244,6 +244,8 @@ var builtinRoleGrants = map[string][]string{
 		"system:storage:file:read", "system:storage:file:download", "system:storage:file:restore", "system:storage:file:delete",
 		"system:storage:rule:read", "system:storage:rule:write", "system:storage:rule:delete",
 		"system:storage:cdn:read", "system:storage:cdn:write", "system:storage:cdn:delete", "system:storage:usage:read",
+		// 风控平台交给平台管理员，不再只有超管能动
+		"system:risk:status:read", "system:risk:maintain", "system:risk_ops:read", "system:risk_ops:release", "system:risk_ops:purge",
 	},
 }
 
@@ -428,6 +430,91 @@ func TestStorageFilePermissionsAreIndependent(t *testing.T) {
 	} {
 		if got := Implies(c.granted, c.requested); got != c.want {
 			t.Errorf("Implies(%q, %q) = %v，应为 %v", c.granted, c.requested, got, c.want)
+		}
+	}
+}
+
+// 风控的两个作用域互不越界：应用角色动不了平台风控，平台风控的授权也带不出应用的开关与处置。
+func TestRiskScopesAreSeparate(t *testing.T) {
+	t.Parallel()
+	engine := newTestEngine(t, append(BuiltinPolicies(),
+		allow(RoleSubject("platform_risk"), AnyDomain, "system:risk:*"),
+		allow(RoleSubject("platform_risk"), AnyDomain, "system:risk_ops:*"),
+	))
+	appAdmin, platform := []string{RoleSubject("app_admin")}, []string{RoleSubject("platform_risk")}
+	var appCodes, platformCodes int
+	for _, row := range loadGoldenAdminRoutes(t) {
+		decision, ok := ResolveRoute(row.Method, row.Path)
+		if !ok || decision.Permission == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(row.Path, "/api/admin/apps/:appkey/risk/"), strings.HasPrefix(row.Path, "/api/admin/apps/:appkey/risk-ops/"):
+			appCodes++
+			if !decision.AppScoped() {
+				t.Errorf("%s %s：应用风控接口必须按应用作用域判定", row.Method, row.Path)
+			}
+			if !engine.Allow(appAdmin, AppDomain(1), decision.Permission) {
+				t.Errorf("%s %s：应用管理员应能使用（%s）", row.Method, row.Path, decision.Permission)
+			}
+			if engine.Allow(platform, AppDomain(1), decision.Permission) {
+				t.Errorf("%s %s：平台风控授权不应带出应用风控（%s）", row.Method, row.Path, decision.Permission)
+			}
+		case strings.HasPrefix(row.Path, "/api/admin/system/risk/"), strings.HasPrefix(row.Path, "/api/admin/system/risk-ops/"):
+			platformCodes++
+			if decision.AppScoped() {
+				t.Errorf("%s %s：平台风控接口必须按平台作用域判定", row.Method, row.Path)
+			}
+			if engine.Allow(appAdmin, AppDomain(1), decision.Permission) {
+				t.Errorf("%s %s：应用管理员不应能使用（%s）", row.Method, row.Path, decision.Permission)
+			}
+			if !engine.Allow([]string{RoleSubject(RolePlatformAdmin)}, PlatformDomain, decision.Permission) {
+				t.Errorf("%s %s：平台管理员应能使用（%s）", row.Method, row.Path, decision.Permission)
+			}
+		}
+	}
+	if appCodes < 30 || platformCodes < 80 {
+		t.Fatalf("应用级 %d 条、平台级 %d 条，路由快照不完整", appCodes, platformCodes)
+	}
+}
+
+// 风控的每类动作单独授权：能看的改不了，能编辑的发布不了，能处置的动不了开关；旧的合并权限继续覆盖细分项。
+func TestRiskPermissionsAreIndependent(t *testing.T) {
+	t.Parallel()
+	const sys, app = "/api/admin/system/risk", "/api/admin/apps/:appkey/risk"
+	for _, c := range []struct {
+		granted, method, path string
+		want                  bool
+	}{
+		{"system:risk:scene:write", "PUT", sys + "/scenes/:key", true},
+		{"system:risk:scene:write", "POST", sys + "/scenes/:key/publish", false},
+		{"system:risk:scene:read", "POST", sys + "/scenes/:key/simulate", true},
+		{"system:risk:geo:write", "POST", sys + "/geo/publish", false},
+		{"system:risk:geo:write", "POST", sys + "/geo/rules/batch", true},
+		{"system:risk:list:read", "POST", sys + "/lists/check", true},
+		{"system:risk:list:read", "POST", sys + "/lists", false},
+		{"system:risk:dispose", "PUT", sys + "/control", false},
+		{"system:risk:read", "GET", sys + "/decisions", true},
+		{"system:risk:read", "POST", sys + "/dispose", false},
+		{"system:risk:write", "PUT", sys + "/control", true},
+		{"system:risk_ops:manage", "POST", "/api/admin/system/risk-ops/purge", true},
+		{"system:admin:manage", "POST", sys + "/scenes/:key/publish", true},
+		{"app:user:write", "PUT", app + "/control", false},
+		{"app:user:write", "POST", app + "/cases/:id/review", true},
+		{"app:risk:list:write", "PUT", app + "/control", false},
+		{"app:risk:switch", "PUT", app + "/control", true},
+		{"app:risk:switch", "PUT", sys + "/control", false},
+		{"app:risk:read", "GET", app + "/decisions/:id", false},
+		{"app:user:risk:read", "GET", app + "/decisions/:id", true},
+	} {
+		engine := newTestEngine(t, []PolicyRule{allow(RoleSubject("r"), AnyDomain, c.granted)})
+		decision, ok := ResolveRoute(c.method, c.path)
+		if !ok {
+			t.Errorf("%s %s 没有登记权限", c.method, c.path)
+			continue
+		}
+		if got := engine.Allow([]string{RoleSubject("r")}, AppDomain(1), decision.Permission); got != c.want {
+			t.Errorf("持有 %s 对 %s %s（%s）：%v，应为 %v", c.granted, c.method, c.path, decision.Permission, got, c.want)
 		}
 	}
 }

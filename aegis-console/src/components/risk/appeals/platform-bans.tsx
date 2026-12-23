@@ -6,10 +6,9 @@ import { ExternalLink, Fingerprint, Globe2, KeyRound, Loader2, Mail, Phone, Sear
 import { toast } from "sonner";
 
 import { TonalIcon } from "@/components/apps/detail/app-detail-kit";
-import { CardEmpty } from "@/components/overview/overview-kit";
 import { ListPagination } from "@/components/payment/payment-list-parts";
 import { ErrorState, errorText } from "@/components/risk/decisions";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Segmented } from "@/components/risk/kit/surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -22,7 +21,7 @@ import type { PlatformBan, PlatformBanDetail, PlatformBanSubject } from "@/lib/a
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
 import { usePlatformBan, usePlatformBans, useRevokePlatformBan } from "@/lib/ban-appeal-hooks";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
-import { usePermissionChecker } from "@/lib/permissions";
+import { useGlobalPermissionChecker } from "@/lib/permissions";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
@@ -61,7 +60,7 @@ const ACCOUNT_STATUS: Record<string, string> = { active: "封禁中", revoked: "
  * 以及所有应用里与这些主体相连的账号。解除会一并解除所有连带的账号封禁。
  */
 export function PlatformBans() {
-  const canRead = usePermissionChecker()("system:platform_ban:read");
+  const canRead = useGlobalPermissionChecker()("system:platform_ban:read");
   const [status, setStatus] = useState<StatusFilter>("active");
   const [keyword, setKeyword] = useState("");
   const q = useDebouncedValue(keyword.trim(), 300);
@@ -120,7 +119,7 @@ export function PlatformBans() {
         ) : list.isError ? (
           <ErrorState error={list.error} onRetry={() => void list.refetch()} />
         ) : !items.length ? (
-          <CardEmpty icon={ShieldCheck} title={q ? "没有匹配的全站封禁" : "没有全站封禁"} description={q ? "换个关键词试试" : status === "active" ? "目前没有生效中的全站封禁" : undefined} />
+          <CardEmpty icon={ShieldCheck} title={q ? "没有匹配的全站封禁" : "没有全站封禁"} />
         ) : (
           <>
             <ul className="divide-y">
@@ -241,7 +240,7 @@ function DetailBody({ data, onClose }: { data: PlatformBanDetail; onClose: () =>
   }, [data.subjects]);
   const st = STATUS_BADGE[ban.status] ?? { label: ban.status, variant: "secondary" as const };
   const [revoking, setRevoking] = useState(false);
-  const canRevoke = usePermissionChecker()("system:platform_ban:revoke");
+  const canRevoke = useGlobalPermissionChecker()("system:platform_ban:revoke");
 
   return (
     <>

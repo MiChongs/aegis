@@ -17,6 +17,7 @@ import (
 	pgrepo "aegis/internal/repository/postgres"
 	redisrepo "aegis/internal/repository/redis"
 	apperrors "aegis/pkg/errors"
+	riskcontrol "aegis/services/risk/control"
 
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
@@ -42,6 +43,7 @@ type RegisterIPService struct {
 	counters *redisrepo.RegisterIPRepository
 	app      *AppService
 	location *LocationService
+	control  *RiskControlService
 	now      func() time.Time
 
 	lists       sync.Map // appID → *registerIPListSnapshot
@@ -262,6 +264,9 @@ type evalOptions struct {
 	override *regip.SimulateInput
 }
 
+// SetControl 接风控开关：注册准入关着时 Admit 不判也不占位
+func (s *RegisterIPService) SetControl(control *RiskControlService) { s.control = control }
+
 // Admit 注册准入。放行返回票（可能为 nil：没有可记的东西），拦截返回业务错误。
 func (s *RegisterIPService) Admit(ctx context.Context, req RegisterIPRequest) (*RegisterIPTicket, error) {
 	if s == nil {
@@ -275,9 +280,13 @@ func (s *RegisterIPService) Admit(ctx context.Context, req RegisterIPRequest) (*
 		}
 		app = loaded
 	}
+	appID := req.AppID
 	var settings map[string]any
 	if app != nil {
-		settings = app.Settings
+		appID, settings = app.ID, app.Settings
+	}
+	if !s.control.Allow(appID, riskcontrol.ModuleRegister) {
+		return nil, nil
 	}
 	policy, _ := regip.FromSettings(settings)
 	captchaPassed := riskCaptchaPassed(ctx)

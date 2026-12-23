@@ -14,13 +14,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
-import { Field } from "@/components/traffic/traffic-kit";
+import { Field } from "@/components/risk/kit/surface";
 import { when } from "@/components/risk/kit/humanize";
 import { ACTION_LABEL, DIM_LABEL } from "@/components/risk/kit/labels";
 import type { CompileIssue, Release, ReleaseState, RiskAction, Rule, StreamSyncResult, ValidateResult } from "@/lib/api/risk";
 import {
   usePromoteScene, usePublishScene, useRiskDraftBundle, useRiskRelease, useRiskReleases, useRollbackScene, useSceneTraffic, useWithdrawScene,
 } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { CodeDiff } from "./code-editor";
@@ -486,6 +487,7 @@ export function ReleasePanel({ sceneKey, validation, validating, validateError, 
   const withdraw = useWithdrawScene();
   const traffic = useSceneTraffic();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const canPublish = useRiskScope().can("scene.publish");
   const [compareId, setCompareId] = useState<number | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   const list = releases.data?.releases ?? [];
@@ -532,7 +534,9 @@ export function ReleasePanel({ sceneKey, validation, validating, validateError, 
     <div className="flex min-w-0 flex-col gap-5">
       {releases.isError ? <ErrorBlock title="发布记录读取失败" error={releases.error} onRetry={() => releases.refetch()} /> : null}
       <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <LiveCard sceneKey={sceneKey} state={state} primary={primary} candidate={candidate} loading={releases.isLoading} onPublish={onPublish} onConfirm={setConfirm} />
+        <fieldset disabled={!canPublish} className="contents">
+          <LiveCard sceneKey={sceneKey} state={state} primary={primary} candidate={candidate} loading={releases.isLoading} onPublish={onPublish} onConfirm={setConfirm} />
+        </fieldset>
         <ValidationCard validation={validation} validating={validating} validateError={validateError} onValidate={onValidate} dirty={dirty} nameOf={nameOf} onJump={onJump} />
       </div>
 
@@ -616,7 +620,7 @@ export function ReleasePanel({ sceneKey, validation, validating, validateError, 
                         与草稿对比
                       </Button>
                       {!isPrimary ? (
-                        <Button size="xs" variant="outline" onClick={() => setConfirm({ kind: "rollback", release: r })}>
+                        <Button size="xs" variant="outline" disabled={!canPublish} onClick={() => setConfirm({ kind: "rollback", release: r })}>
                           <RotateCcw />
                           回滚到此版本
                         </Button>

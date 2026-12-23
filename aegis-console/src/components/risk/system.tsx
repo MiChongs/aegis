@@ -23,8 +23,7 @@ import {
   XCircle,
 } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { Panel, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Panel, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,6 +41,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { AuditEntry, BackfillStep, BackfillStepStatus, GraphBackfillState, RiskStatus } from "@/lib/api/risk";
 import { formatClock, formatDate, formatDateTime, localDateKey, parseInstant } from "@/lib/datetime";
 import { useRiskAudit, useRiskFeatures, useRiskGraphBackfill, useRiskModels, useRiskPatterns, useRiskStatus, useStartGraphBackfill } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { errorText, useSceneName } from "./decisions";
@@ -165,7 +165,7 @@ function HealthBanner({ status }: { status: RiskStatus }) {
     <div className="grid min-w-0 gap-4 @3xl:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
       <div
         className={cn(
-          "flex min-w-0 items-center gap-4 rounded-2xl border p-4 sm:px-5",
+          "flex min-w-0 items-center gap-4 rounded-xl border p-4 sm:px-5",
           ok ? "border-emerald-500/40 bg-emerald-500/5" : "border-red-500/40 bg-red-500/5"
         )}
       >
@@ -187,7 +187,7 @@ function HealthBanner({ status }: { status: RiskStatus }) {
 
 function Figure({ label, value, sub, tone, mono }: { label: string; value: string; sub?: string; tone?: "warn" | "danger"; mono?: boolean }) {
   return (
-    <div className="flex min-w-0 flex-col justify-center gap-1 rounded-2xl border border-border bg-card p-4">
+    <div className="flex min-w-0 flex-col justify-center gap-1 rounded-xl border border-border bg-card p-4">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span
         className={cn(
@@ -334,11 +334,11 @@ function LoadedVersions({ status }: { status: RiskStatus }) {
     <Panel icon={Cpu} tone="primary" title="决策服务已加载的版本" bodyClassName="px-0 pb-0 sm:px-0 sm:pb-0">
       {!d ? (
         <div className="border-t">
-          <CardEmpty icon={Cpu} title="决策服务没有响应" description="恢复后这里会列出每个场景正在运行的版本" />
+          <CardEmpty icon={Cpu} title="决策服务没有响应" />
         </div>
       ) : scenes.length === 0 ? (
         <div className="border-t">
-          <CardEmpty icon={Cpu} title="还没有加载任何场景" description="场景发布后会自动加载" />
+          <CardEmpty icon={Cpu} title="还没有加载任何场景" />
         </div>
       ) : (
         <ul className="grid min-w-0 border-t @3xl:grid-cols-2">
@@ -387,12 +387,12 @@ function StatusSkeleton() {
   return (
     <>
       <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
-        <Skeleton className="h-[84px] rounded-2xl" />
+        <Skeleton className="h-[84px] rounded-xl" />
         {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-[84px] rounded-2xl" />
+          <Skeleton key={i} className="h-[84px] rounded-xl" />
         ))}
       </div>
-      <div className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5">
+      <div className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:p-5">
         <Skeleton className="h-5 w-24" />
         <div className="grid gap-3 @4xl:grid-cols-4">
           {[1, 3, 3, 2].map((n, i) => (
@@ -442,6 +442,7 @@ function mergeSteps(state: GraphBackfillState): BackfillStep[] {
 function GraphDataPanel() {
   const q = useRiskGraphBackfill();
   const start = useStartGraphBackfill();
+  const canMaintain = useRiskScope().can("maintain");
   const now = useNow();
   const [confirm, setConfirm] = useState(false);
   const state = q.data;
@@ -507,7 +508,7 @@ function GraphDataPanel() {
       tone="violet"
       title="关系图数据"
       aside={
-        <Button size="sm" variant="outline" disabled={running || start.isPending || !state} onClick={() => setConfirm(true)}>
+        <Button size="sm" variant="outline" disabled={!canMaintain || running || start.isPending || !state} onClick={() => setConfirm(true)}>
           {running || start.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           {running ? "整理中" : "重新整理"}
         </Button>
@@ -752,7 +753,7 @@ function AuditPanel() {
         <div className="max-h-[640px] overflow-y-auto border-t">
           {groups.map((g) => (
             <section key={g.day}>
-              <h5 className="sticky top-0 z-10 border-b bg-card/95 px-4 py-1.5 text-[11px] font-medium text-muted-foreground backdrop-blur sm:px-5">
+              <h5 className="sticky top-0 z-10 border-b bg-card px-4 py-1.5 text-[11px] font-medium text-muted-foreground sm:px-5">
                 {g.day === today ? "今天" : g.day === yesterday ? "昨天" : formatDate(g.items[0]!.at)}
               </h5>
               <ol className="relative flex flex-col py-1">

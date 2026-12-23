@@ -58,6 +58,8 @@ func BuiltinRoles() map[string]admindomain.RoleDefinition {
 				// 不可恢复，与封禁、归档同一档，仍需单独授予。
 				LegacySystemStorageRead, LegacySystemStorageWrite, LegacySystemStorageDelete,
 				"system:settings:*", "system:user_setting:*",
+				// 风控平台：平台开关、场景与规则、名单、地理、复核与账号处置
+				"system:risk:*", "system:risk_ops:*",
 				"app:*",
 				"content:*",
 				"audit:*",

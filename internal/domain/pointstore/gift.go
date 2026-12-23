@@ -273,6 +273,18 @@ func (p GiftPolicy) Rule(key string) GiftRule {
 	return spec.Default
 }
 
+// WithoutRules 全部判据停用的一份（营销风控关闭时用）；允许赠送的总开关不变。
+func (p GiftPolicy) WithoutRules() GiftPolicy {
+	rules := make([]GiftRule, 0, len(giftRuleSpecs))
+	for _, spec := range giftRuleSpecs {
+		rule := p.Rule(spec.Key)
+		rule.Key, rule.Enabled = spec.Key, false
+		rules = append(rules, rule)
+	}
+	p.Rules = rules
+	return p
+}
+
 // NormalizeGiftPolicy 按目录补齐、排序，丢掉未知的键；缺的判据用默认值。
 func NormalizeGiftPolicy(policy GiftPolicy) GiftPolicy {
 	byKey := make(map[string]GiftRule, len(policy.Rules))

@@ -18,8 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { Field, NumberField, Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Field, NumberField, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +39,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type { CepAction, CepPattern, CepStep, CondOp, RiskEntity, RiskMeta } from "@/lib/api/risk";
 import { useDeletePattern, useRiskMeta, useRiskPatterns, useRiskScenes, useSavePattern } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { column, sp, tidy } from "./features";
@@ -120,6 +120,7 @@ export function RiskPatterns() {
   const meta = useRiskMeta();
   const patterns = useRiskPatterns();
   const scenes = useRiskScenes();
+  const canWrite = useRiskScope().can("pattern.write");
   const save = useSavePattern();
   const del = useDeletePattern();
   const [editing, setEditing] = useState<{ pattern: CepPattern; isNew: boolean } | null>(null);
@@ -159,10 +160,12 @@ export function RiskPatterns() {
                 <span className="font-medium text-foreground tabular-nums">{enabled}</span> / {list.length} 个启用
               </span>
             ) : null}
-            <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ pattern: blank(), isNew: true })}>
-              <Plus />
-              新建模式
-            </Button>
+            {canWrite ? (
+              <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ pattern: blank(), isNew: true })}>
+                <Plus />
+                新建模式
+              </Button>
+            ) : null}
           </>
         }
         bodyClassName="px-0 pb-0 sm:px-0 sm:pb-0"
@@ -180,11 +183,13 @@ export function RiskPatterns() {
           <PatternsSkeleton />
         ) : list.length === 0 ? (
           <div className="flex flex-col items-center gap-1 border-t pb-6">
-            <CardEmpty icon={Boxes} title="还没有行为模式" description="例如同一账号连续登录失败后又登录成功，可自动生成复核单" />
-            <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ pattern: blank(), isNew: true })}>
-              <Plus />
-              新建模式
-            </Button>
+            <CardEmpty icon={Boxes} title="还没有行为模式" />
+            {canWrite ? (
+              <Button size="sm" disabled={!meta.data} onClick={() => setEditing({ pattern: blank(), isNew: true })}>
+                <Plus />
+                新建模式
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="grid min-w-0 border-t @4xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
@@ -201,7 +206,7 @@ export function RiskPatterns() {
                       </button>
                       <Switch
                         checked={p.enabled}
-                        disabled={toggling === p.key}
+                        disabled={!canWrite || toggling === p.key}
                         onCheckedChange={() => toggle(p)}
                         aria-label={p.enabled ? `停用 ${p.name}` : `启用 ${p.name}`}
                         className="mt-0.5"
@@ -216,7 +221,7 @@ export function RiskPatterns() {
                 key={current.key}
                 pattern={current}
                 sceneName={sceneName}
-                canEdit={!!meta.data}
+                canEdit={canWrite && !!meta.data}
                 onEdit={() => setEditing({ pattern: current, isNew: false })}
                 onDelete={() => setDeleting(current)}
               />
@@ -306,7 +311,7 @@ function PatternDetail({
             <Pencil />
             编辑
           </Button>
-          <Button size="icon-sm" variant="ghost" className="hover:text-destructive" aria-label="删除" onClick={onDelete}>
+          <Button size="icon-sm" variant="ghost" className="hover:text-destructive" aria-label="删除" disabled={!canEdit} onClick={onDelete}>
             <Trash2 />
           </Button>
         </div>

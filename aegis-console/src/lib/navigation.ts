@@ -4,6 +4,7 @@ import {
   BellDot,
   BrickWall,
   ShieldAlert,
+  ShieldHalf,
   Building2,
   ClipboardList,
   CloudCog,
@@ -28,6 +29,8 @@ import {
   Waves
 } from "lucide-react";
 import { appSections } from "@/lib/app-sections";
+import { riskReadCodes } from "@/lib/risk-permissions";
+import { riskTabs } from "@/lib/risk-tabs";
 import { storageReadCodes } from "@/lib/storage-permissions";
 import { storageTabs } from "@/lib/storage-tabs";
 
@@ -394,28 +397,22 @@ export const navigationGroups: NavigationGroup[] = [
         ]
       },
       {
-        title: "风控平台",
-        href: "/risk-control",
+        // 平台级与应用级是两组接口、两组权限点，各占一项：只有应用权限的管理员只看得到「应用风控」
+        title: "平台风控",
+        href: "/risk-control/platform",
         icon: ShieldAlert,
-        summary: "多场景决策、特征、名单、地理风控、行为模式、关系图、账号处置与封禁申诉",
-        permission: ["system:risk:read", "system:risk_ops:read", "system:platform_ban:read"],
-        // 首项必须是该页默认 Tab，否则无 ?tab= 时高亮会错位
-        children: [
-          { title: "总览", tab: "overview" },
-          { title: "场景", tab: "scenes" },
-          { title: "特征", tab: "features" },
-          { title: "名单", tab: "lists" },
-          { title: "地理", tab: "geo" },
-          { title: "行为模式", tab: "patterns" },
-          { title: "模型", tab: "models" },
-          { title: "决策流水", tab: "decisions" },
-          { title: "复核", tab: "cases" },
-          { title: "账号处置", tab: "accounts" },
-          { title: "封禁申诉", tab: "appeals" },
-          { title: "全站封禁", tab: "platform-bans" },
-          { title: "关系图谱", tab: "graph" },
-          { title: "系统", tab: "system" }
-        ]
+        summary: "风控开关、态势、处置与策略配置",
+        permission: riskReadCodes("platform"),
+        children: riskTabs("platform").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission }))
+      },
+      {
+        title: "应用风控",
+        href: "/risk-control/app",
+        icon: ShieldHalf,
+        summary: "单个应用的风控开关、复核、账号与名单",
+        permission: riskReadCodes("app"),
+        children: riskTabs("app").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission })),
+        childrenOnSubRoute: true
       },
       {
         title: "审计",

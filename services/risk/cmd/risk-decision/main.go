@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"aegis/services/risk/events"
+	"aegis/services/risk/control"
 	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/config"
 	"aegis/services/risk/internal/decision"
@@ -109,9 +110,11 @@ func run(log *slog.Logger, logf func(string, ...any)) error {
 	go func() { _ = reg.Run(ctx) }()
 	geo := geopolicy.NewWatcher(etcd, logf)
 	go func() { _ = geo.Run(ctx) }()
+	gate := control.NewWatcher(etcd, logf)
+	go func() { _ = gate.Run(ctx) }()
 
 	h := &decision.Handler{
-		Registry: reg, Sources: live, Lists: idx, Bus: bus, Redis: rdb, Models: store, Geo: geo, Instance: cfg.Instance,
+		Registry: reg, Sources: live, Lists: idx, Bus: bus, Redis: rdb, Models: store, Geo: geo, Control: gate, Instance: cfg.Instance,
 		Logf: logf,
 		Deps: func(context.Context) map[string]string {
 			depMu.RLock()

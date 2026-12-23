@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { Bar, BarChart, XAxis, YAxis } from "recharts";
 
 import { DIM_LABEL, EVENT_LABEL, GRAPH_TEMPLATE_LABEL, formatWindow } from "@/components/risk/kit/labels";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { Segmented } from "@/components/risk/kit/surface";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";

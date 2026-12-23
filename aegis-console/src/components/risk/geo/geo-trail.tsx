@@ -8,7 +8,7 @@ import type { Layer } from "@deck.gl/core";
 import { Home, Pause, Play, Route, SkipBack } from "lucide-react";
 
 import { MapLibreMap } from "@/components/maps/maplibre-map";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { Segmented } from "@/components/risk/kit/surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CountryFlag } from "@/components/ui/country-flag";

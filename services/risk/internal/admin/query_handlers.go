@@ -136,6 +136,9 @@ func (s *Server) getDecision(ctx context.Context, c *app.RequestContext) (any, e
 		return nil, missing("决策不存在（流水写入有几秒延迟）")
 	}
 	r := rows[0]
+	if own := scopedApp(c); own > 0 && r.AppID != own {
+		return nil, missing("决策不存在")
+	}
 	var trace, props, device any
 	_ = json.Unmarshal([]byte(r.Trace), &trace)
 	_ = json.Unmarshal([]byte(r.Props), &props)
@@ -400,6 +403,15 @@ type disposeInput struct {
 	Level        string `json:"level"`
 	PublicReason string `json:"publicReason"`
 	ReasonCode   string `json:"reasonCode"`
+	// scoped 应用作用域发起：设备与 IP 只拉黑本应用，不能封防火墙，封号不能升到全站
+	scoped bool
+}
+
+// limitTo 把一次处置限定在应用作用域内（own 为 0 表示平台作用域，不改）
+func (in *disposeInput) limitTo(own int64) {
+	if own > 0 {
+		in.AppID, in.scoped = own, true
+	}
 }
 
 // applyDispose 人工处置：名单类直接落库 + 索引；封号与防火墙发命令给主服务
@@ -409,9 +421,14 @@ func (s *Server) applyDispose(ctx context.Context, in disposeInput, source, by, 
 	}
 	result := map[string]any{}
 	var entries []lists.Entry
+	// 设备与 IP：平台作用域拉进全平台名单，应用作用域只对本应用生效
+	sharedApp := int64(0)
+	if in.scoped {
+		sharedApp, in.Level = in.AppID, "app"
+	}
 	for _, t := range in.Targets {
 		var listType, value string
-		appID := int64(0)
+		appID := sharedApp
 		switch t {
 		case "device":
 			listType, value = bundle.ListDevice, in.DeviceID
@@ -427,6 +444,10 @@ func (s *Server) applyDispose(ctx context.Context, in disposeInput, source, by, 
 			kind, target, val := "account_ban", "user", strconv.FormatInt(in.UserID, 10)
 			if t == "firewall" {
 				kind, target, val = "firewall_ban", "ip", in.IP
+			}
+			if t == "firewall" && in.scoped {
+				result[t] = "防火墙封禁由平台处置"
+				continue
 			}
 			if in.Kind != bundle.KindBlock {
 				result[t] = "只有拉黑才会封号 / 封 IP"
@@ -474,6 +495,7 @@ func (s *Server) dispose(ctx context.Context, c *app.RequestContext) (any, error
 	if err := bind(c, &in); err != nil {
 		return nil, err
 	}
+	in.limitTo(scopedApp(c))
 	res, err := s.applyDispose(ctx, in, "manual", operator(c), "")
 	if err != nil {
 		return nil, err
@@ -500,11 +522,16 @@ func (s *Server) reviewCase(ctx context.Context, c *app.RequestContext) (any, er
 	if err != nil {
 		return nil, err
 	}
+	own := scopedApp(c)
+	if own > 0 && cs.AppID != own {
+		return nil, missing("复核单不存在")
+	}
 	if err := s.Store.ReviewCase(ctx, id, in.Verdict, in.Note, operator(c)); err != nil {
 		return nil, bad(err.Error())
 	}
 	var res map[string]any
 	base := disposeInput{AppID: cs.AppID, UserID: cs.UserID, Account: cs.Account, DeviceID: cs.DeviceID, IP: cs.IP, Reason: "复核：" + in.Note}
+	base.limitTo(own)
 	switch {
 	case in.Verdict == "reject" && in.Dispose != nil:
 		d := *in.Dispose
@@ -512,6 +539,7 @@ func (s *Server) reviewCase(ctx context.Context, c *app.RequestContext) (any, er
 		if d.Reason == "" {
 			d.Reason = base.Reason
 		}
+		d.limitTo(own)
 		res, err = s.applyDispose(ctx, d, "review", operator(c), cs.DecisionID)
 	case in.Verdict == "approve" && in.Allow:
 		base.Kind, base.Targets, base.DurationSeconds = bundle.KindAllow, []string{"device", "user"}, 30*86400
@@ -559,13 +587,24 @@ func (s *Server) graph(ctx context.Context, c *app.RequestContext) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	own := scopedApp(c)
+	if own > 0 && !graph.InApp(center, own) {
+		return nil, missing("关系图里没有这个对象")
+	}
 	o := graph.ExpandOptions{Depth: min(max(qint(c, "depth", 2), 1), 3), Fanout: min(max(qint(c, "fanout", 40), 5), 200),
 		Max: min(max(qint(c, "max", 300), 20), 800), Subnets: string(c.Query("subnets")) == "1"}
 	// days：只看最近 N 天出现过的关系（0 或不传不限）
 	if d := qint(c, "days", 0); d > 0 {
 		o.Since = time.Now().Add(-time.Duration(min(d, 3650)) * 24 * time.Hour).Unix()
 	}
-	return s.Graph().ExpandWith(center, o)
+	g, err := s.Graph().ExpandWith(center, o)
+	if err != nil || own == 0 {
+		return g, err
+	}
+	if g = scopeGraph(g, own); g == nil {
+		return nil, missing("本应用没有用过这个对象")
+	}
+	return g, nil
 }
 
 type dayAction struct {
@@ -652,7 +691,11 @@ func (s *Server) profile(ctx context.Context, c *app.RequestContext) (any, error
 			return nil, errors.New("关系图未就绪")
 		}
 		// 与画像同一时间窗；网段不画（信息量少、点多）；共享 / 机房出口不往外展开
-		return s.Graph().ExpandWith(graph.UserVID(appID, uid), graph.ExpandOptions{Depth: 2, Fanout: 40, Max: 260, Since: since.Unix()})
+		g, err := s.Graph().ExpandWith(graph.UserVID(appID, uid), graph.ExpandOptions{Depth: 2, Fanout: 40, Max: 260, Since: since.Unix()})
+		if err != nil || scopedApp(c) == 0 {
+			return g, err
+		}
+		return scopeGraph(g, appID), nil
 	})
 	run("timeline", func() (any, error) {
 		var r []dayAction
@@ -752,6 +795,7 @@ func (s *Server) profile(ctx context.Context, c *app.RequestContext) (any, error
 	for i, d := range devices {
 		v := entityView{entityUse: d}
 		v.Lists, _ = s.Store.EntriesFor(ctx, bundle.ListDevice, d.Value)
+		v.Lists = ownEntries(v.Lists, appID)
 		_ = json.Unmarshal([]byte(d.Device), &v.Fingerprint)
 		devViews[i] = v
 		if s.Vector() == nil || vector.Empty(vector.Embed(d.Value)) {
@@ -812,6 +856,7 @@ func (s *Server) profile(ctx context.Context, c *app.RequestContext) (any, error
 	for _, p := range ips {
 		v := entityView{entityUse: p}
 		v.Lists, _ = s.Store.EntriesFor(ctx, bundle.ListIP, p.Value)
+		v.Lists = ownEntries(v.Lists, appID)
 		v.Net = &ipFlags{Kind: graph.NetKind(p.Value), Operator: string(netclass.Classify(p.Value)), ASName: netgeo.LookupIP(p.Value).ASName,
 			Hosting: graph.IsHosting(p.Value), Shared: graph.IsShared(p.Value, 0)}
 		ipViews = append(ipViews, v)

@@ -129,6 +129,7 @@ type Firewall struct {
 	exclusions []fw.Exclusion
 
 	geo      GeoResolver
+	appKeys  AppKeyResolver
 	geoCache *expirable.LRU[string, GeoInfo]
 	// observed 观察类事件去重：同一来源同一条规则一分钟只记一次，观察模式不至于把表写爆。
 	observed *expirable.LRU[string, struct{}]
@@ -211,7 +212,8 @@ func (f *Firewall) Handler() gin.HandlerFunc {
 		}
 		if f.banChecker != nil && (state.banExempt == nil || !state.banExempt.MatchString(path)) {
 			if ext, ok := f.banChecker.(ExtendedBanChecker); ok {
-				if dec, _ := ext.CheckBan(c.Request.Context(), ip); dec.Banned {
+				ctx := firewalldomain.WithApps(c.Request.Context(), func() []int64 { return f.requestApps(c) })
+				if dec, _ := ext.CheckBan(ctx, ip); dec.Banned {
 					f.applyBanMode(c, ip, dec, state)
 					return
 				}

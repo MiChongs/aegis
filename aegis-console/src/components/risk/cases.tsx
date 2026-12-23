@@ -4,9 +4,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, ClipboardCheck, ExternalLink, Hourglass, Inbox, Loader2, RotateCcw, ShieldCheck, ShieldX, XCircle } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
 import { ListPagination } from "@/components/payment/payment-list-parts";
-import { Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Segmented, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,6 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { CaseStats, DisposeInput, ListKind, RiskCase } from "@/lib/api/risk";
 import { useReviewCase, useRiskCaseStats, useRiskCases, useRiskScenes } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
@@ -115,7 +115,7 @@ export function RiskCases({ app }: { app?: number }) {
 
   return (
     <TabStack>
-      <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
+      <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
           <div className="flex min-h-12 min-w-0 flex-col gap-1">
             {busy ? (
@@ -163,7 +163,7 @@ export function RiskCases({ app }: { app?: number }) {
           <Input
             className="h-8 w-36"
             inputMode="numeric"
-            placeholder="用户编号"
+            placeholder="用户 ID"
             value={user}
             onChange={(e) => {
               setUser(e.target.value);
@@ -190,17 +190,16 @@ export function RiskCases({ app }: { app?: number }) {
       </section>
 
       {query.isError && !query.data ? (
-        <section className="rounded-2xl border border-border bg-card">
+        <section className="rounded-xl border border-border bg-card">
           <ErrorState error={query.error} onRetry={() => query.refetch()} />
         </section>
       ) : query.isLoading || stale ? (
         closed ? <ClosedSkeleton /> : <BoardSkeleton />
       ) : rows.length === 0 ? (
-        <section className="flex flex-col items-center rounded-2xl border border-border bg-card pb-6">
+        <section className="flex flex-col items-center rounded-xl border border-border bg-card pb-6">
           <CardEmpty
             icon={closed ? Inbox : CheckCircle2}
             title={filtered ? "没有符合条件的复核单" : closed ? "还没有结案记录" : "复核单已全部处理"}
-            description={filtered ? "可以清除筛选后再看" : closed ? "完成复核的单子会出现在这里" : "风控转人工复核时，新的复核单会出现在这里"}
           />
         </section>
       ) : (
@@ -211,7 +210,7 @@ export function RiskCases({ app }: { app?: number }) {
             <Board rows={rows} stats={stats} sceneName={sceneName} onOpen={setOpenCase} />
           )}
           {total > size ? (
-            <div className="overflow-hidden rounded-2xl border border-border bg-card">
+            <div className="overflow-hidden rounded-xl border border-border bg-card">
               <ListPagination page={page} totalPages={Math.max(1, Math.ceil(total / size))} total={total} unit="张" onPage={setPage} />
             </div>
           ) : null}
@@ -341,7 +340,7 @@ function Board({
   return (
     <div className="grid min-w-0 items-start gap-4 @2xl:grid-cols-2 @5xl:grid-cols-4">
       {columns.map((col) => (
-        <section key={col.key} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-muted/30 p-3">
+        <section key={col.key} className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-muted/30 p-3">
           <header className="flex items-center gap-2 px-1">
             <span aria-hidden className={cn("size-2.5 rounded-full", col.dot)} />
             <h3 className={cn("text-sm font-semibold", col.head)}>{col.label}</h3>
@@ -408,7 +407,7 @@ function BoardSkeleton() {
   return (
     <div className="grid min-w-0 items-start gap-4 @2xl:grid-cols-2 @5xl:grid-cols-4" aria-hidden>
       {COLUMNS.map((col, i) => (
-        <div key={col.key} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-muted/30 p-3">
+        <div key={col.key} className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-muted/30 p-3">
           <div className="flex items-center gap-2 px-1">
             <Skeleton className="size-2.5 rounded-full" />
             <Skeleton className="h-4 w-16" />
@@ -437,7 +436,7 @@ function BoardSkeleton() {
 
 function ClosedList({ rows, sceneName, onOpen }: { rows: RiskCase[]; sceneName: (k: string) => string; onOpen: (c: RiskCase) => void }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-border bg-card">
+    <section className="overflow-hidden rounded-xl border border-border bg-card">
       <ul className="divide-y">
         {rows.map((c) => {
           const v = c.verdict ? VERDICT[c.verdict] : null;
@@ -479,7 +478,7 @@ function ClosedList({ rows, sceneName, onOpen }: { rows: RiskCase[]; sceneName: 
 
 function ClosedSkeleton() {
   return (
-    <section className="overflow-hidden rounded-2xl border border-border bg-card" aria-hidden>
+    <section className="overflow-hidden rounded-xl border border-border bg-card" aria-hidden>
       <div className="divide-y">
         {Array.from({ length: 8 }).map((_, i) => (
           <div key={i} className="flex items-center gap-3 px-4 py-3 sm:px-5">
@@ -542,6 +541,9 @@ function CaseReview({ item, onClose }: { item: RiskCase; onClose: () => void }) 
   const appName = useAppName();
   const sceneName = useSceneName();
   const review = useReviewCase();
+  const { can, isPlatform } = useRiskScope();
+  const canReview = can("case.review");
+  const canDispose = can("dispose");
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [verdict, setVerdict] = useState<"approve" | "reject">("reject");
   const [allow, setAllow] = useState(false);
@@ -556,7 +558,7 @@ function CaseReview({ item, onClose }: { item: RiskCase; onClose: () => void }) 
   const created = when(item.createdAt);
   const w = waited(item.createdAt);
 
-  const effective = targets.filter((t) => targetAvailable(item, t) && !(TARGETS.find((x) => x.value === t)?.severe && kind !== "block"));
+  const effective = !canDispose ? [] : targets.filter((t) => targetAvailable(item, t) && !(TARGETS.find((x) => x.value === t)?.severe && kind !== "block"));
   const toggle = (t: Target, on: boolean) => setTargets((cur) => (on ? [...new Set([...cur, t])] : cur.filter((x) => x !== t)));
   const severe = verdict === "reject" && effective.some((t) => t === "ban_account" || t === "firewall");
   const durationLabel = DURATION_PRESETS.find((d) => String(d.seconds) === duration)?.label ?? "";
@@ -578,7 +580,7 @@ function CaseReview({ item, onClose }: { item: RiskCase; onClose: () => void }) 
         id: item.id,
         verdict,
         note: note.trim(),
-        allow: verdict === "approve" ? allow : undefined,
+        allow: verdict === "approve" && canDispose ? allow : undefined,
         dispose: verdict === "reject" && effective.length > 0 ? { kind, targets: effective, durationSeconds: Number(duration), reason: note.trim() } : undefined,
       },
       {
@@ -655,7 +657,7 @@ function CaseReview({ item, onClose }: { item: RiskCase; onClose: () => void }) 
 
         {result !== undefined ? (
           <DisposeResult result={result} />
-        ) : item.status === "closed" ? (
+        ) : item.status !== "closed" && !canReview ? null : item.status === "closed" ? (
           <ReviewSection title="复核结论">
             <div className="flex min-w-0 flex-col gap-3 rounded-xl border p-3 sm:p-4">
               <div className="flex flex-wrap items-center gap-2">
@@ -697,18 +699,17 @@ function CaseReview({ item, onClose }: { item: RiskCase; onClose: () => void }) 
 
               {verdict === "approve" ? (
                 <Label className="flex items-start gap-3 rounded-xl border p-3 text-sm font-normal">
-                  <Checkbox className="mt-0.5" checked={allow} onCheckedChange={(v) => setAllow(v === true)} disabled={!item.deviceId && !item.userId} />
+                  <Checkbox className="mt-0.5" checked={allow} onCheckedChange={(v) => setAllow(v === true)} disabled={!canDispose || (!item.deviceId && !item.userId)} />
                   <span className="flex flex-col gap-0.5">
                     <span>同时加入白名单 30 天</span>
-                    <span className="text-xs text-muted-foreground">这台设备和这位用户在期限内直接放行</span>
                   </span>
                 </Label>
-              ) : (
+              ) : !canDispose ? null : (
                 <div className="flex min-w-0 flex-col gap-3 rounded-xl border p-3 sm:p-4">
                   <div className="flex min-w-0 flex-col gap-2">
                     <span className="text-xs text-muted-foreground">处置对象</span>
                     <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-                      {TARGETS.map((t) => {
+                      {TARGETS.filter((t) => isPlatform || t.value !== "firewall").map((t) => {
                         const value = targetValue(item, t.value);
                         const disabled = !value || (t.severe && kind !== "block");
                         const checked = targets.includes(t.value) && !disabled;
@@ -763,7 +764,7 @@ function CaseReview({ item, onClose }: { item: RiskCase; onClose: () => void }) 
 
               <div className="flex min-w-0 flex-col gap-1.5">
                 <span className="text-xs text-muted-foreground">复核说明</span>
-                <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="记录判断依据，便于日后追溯" />
+                <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
               </div>
 
               <p
@@ -780,7 +781,7 @@ function CaseReview({ item, onClose }: { item: RiskCase; onClose: () => void }) 
       </div>
 
       <DialogFooter>
-        {pending ? (
+        {pending && canReview ? (
           <>
             <Button variant="ghost" onClick={onClose}>
               取消
