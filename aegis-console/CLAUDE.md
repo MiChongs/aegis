@@ -1103,23 +1103,28 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 
 ## 交易中心（/commerce）
 
-六个页签同步到 URL（`?tab=overview|orders|refunds|wallet|vip|wallet-config`）。
-`wallet-config` 是唯一的配置页签：钱包设置与充值档位只服务于钱包，放在流水旁边比放进应用「支付」更好找（契约见后端 docs/wallet.md）：
+八个页签：`?tab=overview|finance|orders|refunds|wallet|vip|reconcile|wallet-config`（最后一个是「设置」，键沿用旧深链）。
+应用、页签、报表视图、时间范围、对比期、粒度、币种与列表初始筛选都在 URL 里（nuqs，`commerce-state.ts`）。
+后端口径见 [docs/finance.md](../docs/finance.md)。
 
 | 文件 | 职责 |
 |---|---|
-| `(console)/commerce/page.tsx` | 页面骨架、应用与时间窗选择、Tab 路由 |
-| `components/commerce/commerce-overview-panel.tsx` | 概览：只做取数、骨架与栅格装配（三行：资金流向 + 订单健康 / 交易趋势 / 钱包资金池 + 渠道与凭证） |
-| `components/commerce/overview/money-flow-card.tsx` | 资金流向：实收净额大数字、付费用户 / 客单价 / 退款率 / 待支付，已支付 → 退款 → 实收的瀑布图 |
-| `components/commerce/overview/order-health-card.tsx` | 订单健康：环图中心是支付成功率，状态按固定顺序列笔数与金额 |
-| `components/commerce/overview/trend-card.tsx` | 交易趋势：四个汇总格即切换器，进项朝上、出项朝下（`stackOffset="sign"`），净额虚线 |
-| `components/commerce/overview/wallet-pool-card.tsx` | 钱包资金池：待兑付余额（时点值）+ 按流水类型左出右进的双向条形 |
-| `components/commerce/overview/channel-card.tsx` | 支付渠道排行：柱尾写金额与占比；配置键用序号（渠道标识可能带点号，进不了 CSS 变量名） |
-| `components/commerce/overview/receipt-card.tsx` | 凭证能力：语言 / 默认语言 / 字体，缺中日韩字体时给 Alert |
-| `components/commerce/overview/overview-shared.tsx` | 金额提示框（读数据行上的 `<key>Raw` 原始字符串）、`ChartColorScope`（用 shadcn `ChartStyle` 让图外色点也能用 `--color-*`）、刷新转圈 |
+| `(console)/commerce/page.tsx` | 页面骨架、应用选择、页签路由；概览与财务报表共用 `FinanceTab` 的一次取数 |
+| `components/commerce/commerce-state.ts` | URL 状态、页签与报表视图目录、范围预设、`OpenLedger`（报表下钻到明细） |
+| `components/commerce/finance/finance-kit.tsx` | 面板、统计带、环比、排行条形图与**报表配色** |
+| `components/commerce/finance/finance-charts.tsx` | 趋势、瀑布、累计、预测、金额分布、付款时段热力图 |
+| `components/commerce/finance/finance-toolbar.tsx` | 范围、对比期与粒度、币种 |
+| `components/commerce/finance/finance-overview.tsx` | 概览 |
+| `components/commerce/finance/finance-report.tsx` / `finance-tables.tsx` | 财务报表八个视图与通用数据表 |
+| `components/commerce/finance/export-dialog.tsx` | 导出报表（Excel / PDF / CSV）与列表导出按钮，要 `app:commerce:export` |
+| `components/commerce/finance/reconcile-panel.tsx` | 账务自查与渠道账单比对 |
+| `components/commerce/finance/finance-settings-section.tsx` | 渠道费率、税率、月度目标，要 `app:commerce:write` |
+| `components/commerce/ledger/ledger-frame.tsx` | 四张明细列表共用的表格外壳与单元格 |
+| `lib/api/finance.ts` / `lib/finance-hooks.ts` | 报表、设置、对账与导出的接口和 hooks |
+| `components/commerce/overview/overview-shared.tsx` | 金额提示框等图表小件（函数概览也在用） |
 | `components/commerce/commerce-charts.tsx` | 图表外壳 `ChartCard` 与**配色目录**（资金 / 订单状态 / 流水类型 / 分类色轮） |
 | `components/commerce/commerce-range-picker.tsx` | 时间窗：预设 + 日历范围，对外只吐 `{start, end}` |
-| `components/commerce/wallet-transactions-panel.tsx` | 钱包流水台：筛选、凭证下载与寄送、调账入口 |
+| `components/commerce/wallet-transactions-panel.tsx` | 余额流水：统计带、筛选、凭证下载与寄送、调账入口 |
 | `components/commerce/wallet-adjust-dialog.tsx` | 管理员调账（用户选择器 + 方向开关 + 面额/理由预设） |
 | `components/commerce/user-picker.tsx` | 用户选择器（服务端搜索 + 300ms 防抖） |
 | `components/commerce/currency-select.tsx` | 币种选择（常用表 + 表外代码直接可用） |
@@ -1127,12 +1132,12 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 | `components/commerce/receipt-email-dialog.tsx` | 凭证寄送弹窗（订单与流水共用，收件人一键填入） |
 | `components/commerce/vip-transactions-panel.tsx` | 会员开通记录 |
 | `components/commerce/commerce-format.tsx` | 金额 / 方向 / 类型徽标的**统一口径** |
-| `components/commerce/wallet-config-panel.tsx` | 钱包设置页签容器，按 `app:wallet:config` 判只读 |
+| `components/commerce/wallet-config-panel.tsx` | 设置页签：财务设置 + 钱包设置 + 充值档位，各按自己的权限点判只读 |
 | `components/commerce/wallet-settings-section.tsx` | 充值开关与范围、兑换开关与额度、说明文字（兑换比例只读，在「交易设置」改） |
 | `components/commerce/wallet-packages-section.tsx` / `wallet-package-editor.tsx` / `wallet-package-sort-list.tsx` | 充值档位：列表与销售统计、编辑对话框、拖拽排序 |
 | `components/commerce/wallet-config-fields.tsx` | 钱包设置的小表单部件、金额校验、档位状态徽标 |
-| `components/payment/payment-orders-panel.tsx` | 订单台（原本写好却没有任何页面挂载） |
-| `components/payment/payment-refunds-panel.tsx` | 退款台（同上） |
+| `components/payment/payment-orders-panel.tsx` | 订单列表（应用「支付」页也用） |
+| `components/payment/payment-refunds-panel.tsx` | 退款列表（同上） |
 | `lib/api/commerce.ts` / `lib/commerce-hooks.ts` | 交易域 API 与 React Query hooks |
 | `lib/use-debounced-value.ts` | 防抖取值，替代「输入框 + 查询按钮」 |
 
@@ -1163,20 +1168,17 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
   由 `ChartContainer` 注入成 `var(--color-<key>)`。**不要在组件里写死十六进制色** ——
   深色模式下要么刺眼要么看不见。
 - **进项与出项必须分色系**，否则「收了 10 万」和「退了 10 万」在图上一模一样。
-- 趋势图分「收入 / 钱包」两组切换，而不是六条线挤在一张图上：
-  六条线的图看起来很全，但没有人能从里面读出结论。
-- **实收净额画成虚线**：它是算出来的，不是一笔一笔真实发生的资金。
+- 趋势图一次只画一个指标，本期柱、对比期虚线；要看别的指标用切换器。
 - 坐标轴金额用紧凑写法（`12.8万`），写全位数会把刻度挤成一团。
-- 粒度（日 / 周 / 月）由**服务端**按跨度决定并下发标签，前端不选也不推断 ——
-  让前端选粒度的结果是「拉了两年、按天分桶、七百个点」。
+- 粒度默认由**服务端**按跨度决定，手动选的粒度也由服务端校验，前端不自己分桶。
 
 五条硬约束：
 
 1. **与 `/apps/{appKey}?tab=payment` 的分工是「运营 vs 配置」**：那边是渠道密钥、限额、
    积分兑换率这类应用配置，这里是**已经发生的**资金记录。同一件事只有一个入口。
-2. **五个页签合起来才是完整的资金视图。** 订单只覆盖走支付渠道的钱；余额直购会员、
+2. **订单、退款、余额流水、会员记录合起来才是完整的资金视图。** 订单只覆盖走支付渠道的钱；余额直购会员、
    业务消费、管理员调账**不产生订单**，只在钱包流水里；退款是反向资金流，
-   不看它算出来的实收永远偏高。少看一个页签就会得出错误结论。
+   不看它算出来的实收永远偏高。少看一处就会得出错误结论。
 3. **金额一律按字符串处理**（后端 `shopspring/decimal`），`formatMoney()` 只做展示格式化。
    转 `number` 会丢分。格式化与类型徽标集中在 `commerce-format.tsx`：各面板各写一份，
    同一笔钱在概览页和流水页就会显示成两个数字，而对账的人无从判断哪个是对的。
@@ -1185,17 +1187,11 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 5. **凭证 PDF 走 `fetch` 拿 blob 再触发下载**（`lib/api/commerce.ts` 的 `downloadPdf`）：
    两条管理端下载都是 **POST + Bearer**，裸 `<a href>` 发出的请求不带任何头，后端会 401。
 
-概览里的求和、客单价、退款率一律经 `commerce-format.tsx` 的 `toCents` / `sumMoney` / `divideMoney` / `moneyRatio`
-按「分」用 BigInt 算，只有喂给图表的坐标值才转 `number`；提示框显示的仍是原始字符串。
-换时间窗时概览沿用上一份数据（`placeholderData` 只在同一应用内生效，换应用不沿用），卡片右上角转圈。
+报表里的数字全部由服务端算好，前端只展示：合计、占比、环比不在页面上重算，否则会与导出的 Excel 对不上。
+只有喂给图表的坐标值才转 `number`，提示框显示原始字符串。换范围时沿用上一份数据并变淡，换应用不沿用。
 
-概览刻意用**一个**接口取齐订单 + 钱包 + 趋势 + 凭证能力（`/commerce/overview`）：
-这四段数据在页面上是一起呈现的，分开拉会出现「订单已刷新、退款还是上一个时间窗」
-这种自相矛盾的画面，而人会照着它做决定。
-
-时间窗与凭证语言提在**页面级**：它们对每个页签都成立，放到各面板里会让人
-切页签时反复设置同一件事。各口径的时间列不同（实收按到账、退款按退款成功、
-钱包按流水时间），所以订单页与概览的笔数可能对不上；这是口径差异，界面上不另加脚注。
+概览与财务报表读**同一份** `finance` 报表。订单列表按下单时间筛选，报表按到账时间归日，所以笔数可能对不上；
+这是口径差异，界面上不另加脚注。
 
 ## 会员区块（/apps/{appKey}?tab=vip）
 

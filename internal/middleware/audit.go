@@ -679,6 +679,11 @@ func extractResponseSnippet(raw []byte, statusCode int) (string, string, string)
 	if len(raw) == 0 {
 		return "", "", ""
 	}
+	// 文件下载（Excel、PDF、图片）不留正文：没有可读内容，而且 0x00 在 PostgreSQL 的文本列里
+	// 不合法，会让整条审计写不进去。
+	if bytes.IndexByte(raw, 0) >= 0 || bytes.HasPrefix(raw, []byte("%PDF-")) {
+		return "[二进制内容]", "", ""
+	}
 	snippet := textutil.TruncateBytes(string(raw), maxAuditResponseSnippet)
 	if len(snippet) < len(raw) {
 		snippet += "...<truncated>"

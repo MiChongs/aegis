@@ -453,6 +453,38 @@ func (r *Repository) ListPaymentRefundsByOrder(ctx context.Context, orderID int6
 	return collectPaymentRefunds(rows)
 }
 
+// paymentRefundWhere 管理端退款筛选的条件，列表与导出共用。列名带别名 f
+func paymentRefundWhere(appID int64, query paymentdomain.RefundListQuery) (string, []any) {
+	args := []any{appID}
+	where := ` WHERE f.appid = $1`
+	if status := strings.TrimSpace(query.Status); status != "" {
+		args = append(args, status)
+		where += fmt.Sprintf(" AND f.status = $%d", len(args))
+	}
+	if method := strings.TrimSpace(query.Method); method != "" {
+		args = append(args, method)
+		where += fmt.Sprintf(" AND f.payment_method = $%d", len(args))
+	}
+	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
+		args = append(args, "%"+keyword+"%")
+		where += fmt.Sprintf(" AND (f.refund_no ILIKE $%d OR f.order_no ILIKE $%d OR f.provider_refund_no ILIKE $%d)",
+			len(args), len(args), len(args))
+	}
+	column := "f.created_at"
+	if query.BySettledAt {
+		column = "COALESCE(f.refunded_at, f.updated_at)"
+	}
+	if query.Start != nil {
+		args = append(args, *query.Start)
+		where += fmt.Sprintf(" AND %s >= $%d", column, len(args))
+	}
+	if query.End != nil {
+		args = append(args, *query.End)
+		where += fmt.Sprintf(" AND %s < $%d", column, len(args))
+	}
+	return where, args
+}
+
 // ListPaymentRefundsByApp 管理端分页查询退款单
 func (r *Repository) ListPaymentRefundsByApp(ctx context.Context, appID int64, query paymentdomain.RefundListQuery) ([]paymentdomain.Refund, int64, error) {
 	page := query.Page
@@ -464,30 +496,15 @@ func (r *Repository) ListPaymentRefundsByApp(ctx context.Context, appID int64, q
 		limit = 20
 	}
 
-	args := []any{appID}
-	where := ` WHERE appid = $1`
-	if status := strings.TrimSpace(query.Status); status != "" {
-		args = append(args, status)
-		where += fmt.Sprintf(" AND status = $%d", len(args))
-	}
-	if method := strings.TrimSpace(query.Method); method != "" {
-		args = append(args, method)
-		where += fmt.Sprintf(" AND payment_method = $%d", len(args))
-	}
-	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
-		args = append(args, "%"+keyword+"%")
-		where += fmt.Sprintf(" AND (refund_no ILIKE $%d OR order_no ILIKE $%d OR provider_refund_no ILIKE $%d)",
-			len(args), len(args), len(args))
-	}
-
+	where, args := paymentRefundWhere(appID, query)
 	var total int64
-	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM payment_refunds`+where, args...).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM payment_refunds f`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
 	args = append(args, limit, (page-1)*limit)
 	rows, err := r.pool.Query(ctx,
-		`SELECT `+paymentRefundColumns+` FROM payment_refunds`+where+
+		`SELECT `+paymentRefundColumns+` FROM payment_refunds f`+where+
 			fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)),
 		args...)
 	if err != nil {

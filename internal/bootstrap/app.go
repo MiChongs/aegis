@@ -931,6 +931,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Dashboard:       dashboardService,
 		AdminEvents:     adminEventService,
 		Report:          reportService,
+		Finance:         service.NewFinanceService(log, pg, appService, paymentService, reportService),
 		DeviceMarketing: deviceMarketingService,
 		MemoryManager:   memoryManager,
 		DatabaseManager: databaseManager,

@@ -2,15 +2,16 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeftRight, CircleAlert, Loader2, RotateCcw, Save, Settings2, Wallet } from "lucide-react";
+import { CircleAlert, Loader2, RotateCcw, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { Section, StateBlock, errorMessage } from "@/components/users/detail/kit";
+import { StateBlock, errorMessage } from "@/components/users/detail/kit";
 import { compareDecimal, isPositiveDecimal } from "@/components/users/detail/user-assets-adjust";
 import type { WalletSettings, WalletSettingsView } from "@/lib/api/types";
 import { useUpdateWalletSettingsMutation, useWalletSettingsQuery } from "@/lib/commerce-hooks";
+import { Panel } from "./finance/finance-kit";
 import { AmountInput, WalletField, WalletToggleRow, moneyProblem } from "./wallet-config-fields";
 
 const NOTICE_MAX = 500;
@@ -85,20 +86,20 @@ export function WalletSettingsSection({ appKey, canConfig }: { appKey: string; c
 
   if (query.isLoading) {
     return (
-      <Section title="钱包设置" icon={Settings2} tone="primary">
+      <Panel title="钱包设置">
         <div className="grid gap-4 lg:grid-cols-2">
           <Skeleton className="h-48 w-full rounded-xl" />
           <Skeleton className="h-48 w-full rounded-xl" />
         </div>
-      </Section>
+      </Panel>
     );
   }
 
   if (!query.data) {
     return (
-      <Section title="钱包设置" icon={Settings2} tone="primary">
+      <Panel title="钱包设置">
         <StateBlock kind="error" description={errorMessage(query.error, "钱包设置加载失败")} onRetry={() => query.refetch()} />
-      </Section>
+      </Panel>
     );
   }
 
@@ -150,51 +151,41 @@ function WalletSettingsForm({
   };
 
   return (
-    <Section
+    <Panel
       title="钱包设置"
-      icon={Settings2}
-      tone="primary"
-      description={canConfig ? "控制用户端的余额充值与余额兑换积分，保存后立即生效" : "当前账号没有修改钱包设置的权限，仅可查看"}
-      actions={
+      action={
         canConfig ? (
-          <>
+          <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" disabled={!dirty || mutation.isPending} onClick={() => setDraft(saved)}>
               <RotateCcw />
               还原
             </Button>
             <Button size="sm" disabled={!dirty || problems.length > 0 || mutation.isPending} onClick={save}>
               {mutation.isPending ? <Loader2 className="animate-spin" /> : <Save />}
-              保存设置
+              保存
             </Button>
-          </>
-        ) : null
-      }
-      footer={
-        dirty && problems.length ? (
-          <p className="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
-            <CircleAlert className="size-3.5 shrink-0" />
-            {problems[0]}
-          </p>
+          </div>
         ) : null
       }
     >
-      <div className="grid gap-6 lg:grid-cols-2">
+      {dirty && problems.length ? (
+        <p role="alert" className="mb-4 flex items-center gap-1.5 text-xs text-destructive">
+          <CircleAlert className="size-3.5 shrink-0" />
+          {problems[0]}
+        </p>
+      ) : null}
+      <div className="grid gap-x-8 gap-y-6 lg:grid-cols-2">
         {/* 充值 */}
         <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Wallet className="size-4 text-muted-foreground" />
-            余额充值
-          </div>
+          <h4 className="text-xs text-muted-foreground">余额充值</h4>
           <WalletToggleRow
             label="开放充值"
-            hint="关闭后用户端不能发起余额充值，已支付的订单照常入账"
             checked={draft.rechargeEnabled}
             disabled={readOnly}
             onChange={(value) => patch("rechargeEnabled", value)}
           />
           <WalletToggleRow
             label="允许自定义金额"
-            hint="关闭后只能按充值档位购买"
             checked={draft.customAmountEnabled}
             disabled={readOnly || !draft.rechargeEnabled}
             onChange={(value) => patch("customAmountEnabled", value)}
@@ -219,18 +210,13 @@ function WalletSettingsForm({
               />
             </WalletField>
           </div>
-          <p className="text-xs text-muted-foreground">单笔范围只约束自定义金额，按档位充值不受此限。</p>
         </div>
 
         {/* 兑换 */}
         <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <ArrowLeftRight className="size-4 text-muted-foreground" />
-            余额兑换积分
-          </div>
+          <h4 className="text-xs text-muted-foreground">余额兑换积分</h4>
           <WalletToggleRow
             label="开放兑换"
-            hint="只有充值余额（本金）能兑换，赠送余额不能兑换"
             checked={draft.exchangeEnabled}
             disabled={readOnly}
             onChange={(value) => patch("exchangeEnabled", value)}
@@ -242,13 +228,9 @@ function WalletSettingsForm({
                 1 {currency} = {view.rate.toLocaleString("zh-CN")} 积分
               </span>
             </div>
-            <p className="max-w-64 text-xs text-muted-foreground">
-              比例与币种和在线购买积分共用，在应用
-              <Link href={`/apps/${encodeURIComponent(appKey)}?tab=payment`} className="mx-0.5 text-foreground underline-offset-2 hover:underline">
-                支付
-              </Link>
-              的「交易设置」里修改
-            </p>
+            <Link href={`/apps/${encodeURIComponent(appKey)}?tab=payment`} className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+              修改
+            </Link>
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <WalletField label="单笔下限">
@@ -281,13 +263,11 @@ function WalletSettingsForm({
               />
             </WalletField>
           </div>
-          <p className="text-xs text-muted-foreground">额度按每人兑换掉的本金计算，留空表示不限；每日按应用默认时区的自然日统计。</p>
         </div>
 
         {/* 说明 */}
         <WalletField
           label="钱包页说明"
-          hint="显示在用户端钱包页底部，如充值须知、到账说明，可留空"
           counter={`${noticeLength}/${NOTICE_MAX}`}
           className="lg:col-span-2"
         >
@@ -296,11 +276,10 @@ function WalletSettingsForm({
             rows={3}
             maxLength={NOTICE_MAX}
             disabled={readOnly}
-            placeholder="例如：充值金额不支持提现；赠送余额只能消费，不能兑换积分。"
             onChange={(event) => patch("notice", event.target.value)}
           />
         </WalletField>
       </div>
-    </Section>
+    </Panel>
   );
 }

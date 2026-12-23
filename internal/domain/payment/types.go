@@ -590,8 +590,12 @@ type RefundListQuery struct {
 	Status  string
 	Method  string
 	Keyword string
-	Page    int
-	Limit   int
+	// Start / End 按创建时间的半开区间 [Start, End)；BySettledAt 时按退款成功时间
+	Start       *time.Time
+	End         *time.Time
+	BySettledAt bool
+	Page        int
+	Limit       int
 }
 
 // RefundListResult 退款单分页结果
@@ -808,4 +812,16 @@ type UserPayMethods struct {
 	Items []UserPayMethod `json:"items"`
 	// DefaultKey 默认那一项的 Key；默认配置不可用时为空。
 	DefaultKey string `json:"defaultKey,omitempty"`
+}
+
+// OrderFilter 管理端订单筛选。Start / End 为半开区间 [Start, End)，按下单时间；
+// ByPaidAt 时按付款时间
+type OrderFilter struct {
+	Status   string
+	Method   string
+	Keyword  string
+	UserID   int64
+	Start    *time.Time
+	End      *time.Time
+	ByPaidAt bool
 }

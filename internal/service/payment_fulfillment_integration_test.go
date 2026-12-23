@@ -232,7 +232,7 @@ func TestPaymentFulfillmentIntegration(t *testing.T) {
 	if o := reload(legacyVip.OrderNo); o.FulfillmentStatus != paymentdomain.FulfillmentNone || o.FulfillmentState != paymentdomain.FulfillmentStateUnrecognized {
 		t.Fatalf("老订单不该被自动补，且应标成 unrecognized：%+v", o)
 	}
-	items, total, err := pg.ListPaymentOrdersByApp(ctx, appB, paymentdomain.OrderFilterUnfulfilled, "", "", 0, 1, 50)
+	items, total, err := pg.ListPaymentOrdersByApp(ctx, appB, paymentdomain.OrderFilter{Status: paymentdomain.OrderFilterUnfulfilled}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestPaymentFulfillmentIntegration(t *testing.T) {
 	if got := cash(bob); !got.Equal(cashBefore) {
 		t.Fatalf("标记已处理不该动余额：%s → %s", cashBefore, got)
 	}
-	if _, total, _ := pg.ListPaymentOrdersByApp(ctx, appB, paymentdomain.OrderFilterUnfulfilled, "", "", 0, 1, 50); total != 0 {
+	if _, total, _ := pg.ListPaymentOrdersByApp(ctx, appB, paymentdomain.OrderFilter{Status: paymentdomain.OrderFilterUnfulfilled}, 1, 50); total != 0 {
 		t.Fatalf("处理完后「待履约」应为空，还剩 %d", total)
 	}
 	_, err = pay.AdminFulfillOrder(ctx, appB, plainGoods.OrderNo, AdminFulfillRequest{Operator: "tester"})

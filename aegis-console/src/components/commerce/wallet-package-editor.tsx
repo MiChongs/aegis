@@ -192,11 +192,9 @@ function EditorBody({
     <>
       <DialogHeader>
         <DialogTitle className="text-base">{editing ? "编辑充值档位" : "新建充值档位"}</DialogTitle>
-        <DialogDescription>
-          {editing
-            ? `已售 ${(editing.stat?.orders ?? 0).toLocaleString("zh-CN")} 笔。修改只影响之后的订单，已下的订单按下单时的快照履约。`
-            : "充值金额进入充值余额（本金），赠送部分进入赠送余额，只能消费，不能兑换积分。"}
-        </DialogDescription>
+        {editing?.stat?.orders ? (
+          <DialogDescription>已售 {editing.stat.orders.toLocaleString("zh-CN")} 笔</DialogDescription>
+        ) : null}
       </DialogHeader>
 
       <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto pr-1">
@@ -204,8 +202,7 @@ function EditorBody({
           <Input
             value={form.title}
             maxLength={TITLE_MAX}
-            placeholder="例如：充 100 送 20"
-            onChange={(event) => patch("title", event.target.value)}
+                        onChange={(event) => patch("title", event.target.value)}
           />
         </WalletField>
 
@@ -227,7 +224,7 @@ function EditorBody({
             <Input value={form.badge} maxLength={BADGE_MAX} placeholder="不显示" onChange={(event) => patch("badge", event.target.value)} />
             <QuickChips items={BADGE_PRESETS} value={form.badge.trim()} onPick={(value) => patch("badge", value)} />
           </WalletField>
-          <WalletField label="每人限购" hint="留空不限；首充专享设为 1。退款不让出名额">
+          <WalletField label="每人限购">
             <AmountInput value={form.perUserLimit} suffix="次" placeholder="不限" integer onChange={(value) => patch("perUserLimit", value)} />
             <QuickChips items={["1"]} value={form.perUserLimit} onPick={(value) => patch("perUserLimit", value)} render={() => "首充专享"} />
           </WalletField>
@@ -244,10 +241,10 @@ function EditorBody({
         </WalletField>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <WalletField label="开始时间" hint="留空即立即开始">
+          <WalletField label="开始时间">
             <DateTimeInput value={form.startsAt} onChange={(value) => patch("startsAt", value)} />
           </WalletField>
-          <WalletField label="结束时间" hint="留空即长期有效；结束后不再下发">
+          <WalletField label="结束时间">
             <DateTimeInput value={form.endsAt} onChange={(value) => patch("endsAt", value)} />
           </WalletField>
         </div>

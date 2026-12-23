@@ -18,14 +18,15 @@ import {
   verticalListSortingStrategy
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowDownUp, ArrowUp, GripVertical, Loader2, Save } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Section, errorMessage } from "@/components/users/detail/kit";
+import { errorMessage } from "@/components/users/detail/kit";
 import { Button } from "@/components/ui/button";
 import type { AdminWalletPackage } from "@/lib/api/types";
 import { useReorderWalletPackagesMutation } from "@/lib/commerce-hooks";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "./commerce-format";
+import { Panel } from "./finance/finance-kit";
 import { WalletPackageStatusBadge } from "./wallet-config-fields";
 
 /**
@@ -77,14 +78,11 @@ export function WalletPackageSortList({
   };
 
   return (
-    <Section
+    <Panel
       flush
       title="调整档位顺序"
-      icon={ArrowDownUp}
-      tone="primary"
-      description="拖动手柄排序，或聚焦手柄后用方向键与空格。用户端按这个顺序展示档位。"
-      actions={
-        <>
+      action={
+        <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={onDone} disabled={mutation.isPending}>
             取消
           </Button>
@@ -92,12 +90,12 @@ export function WalletPackageSortList({
             {mutation.isPending ? <Loader2 className="animate-spin" /> : <Save />}
             保存顺序
           </Button>
-        </>
+        </div>
       }
     >
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={order} strategy={verticalListSortingStrategy}>
-          <ol className="flex flex-col divide-y">
+          <ol className="flex flex-col divide-y border-t">
             {rows.map((item, index) => (
               <SortableRow
                 key={item.id}
@@ -112,7 +110,7 @@ export function WalletPackageSortList({
           </ol>
         </SortableContext>
       </DndContext>
-    </Section>
+    </Panel>
   );
 }
 

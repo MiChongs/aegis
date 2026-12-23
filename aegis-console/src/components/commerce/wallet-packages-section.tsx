@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDownUp, Eye, EyeOff, Gift, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowDownUp, Eye, EyeOff, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +14,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useNow } from "@/components/users/ban-form";
-import { RecordTable, Section, StateBlock, errorMessage, type Column } from "@/components/users/detail/kit";
+import { RecordTable, errorMessage, type Column } from "@/components/users/detail/kit";
 import { ConfirmActionDialog } from "@/components/users/detail/records/records-shared";
 import { isPositiveDecimal } from "@/components/users/detail/user-assets-adjust";
 import type { AdminWalletPackage, WalletPackagePayload } from "@/lib/api/types";
@@ -25,6 +25,7 @@ import {
 } from "@/lib/commerce-hooks";
 import { formatDateTimeMinute } from "@/lib/datetime";
 import { formatMoney } from "./commerce-format";
+import { Blank, Panel } from "./finance/finance-kit";
 import {
   WALLET_PACKAGE_STATE_LABEL,
   WalletPackageStatusBadge,
@@ -116,13 +117,13 @@ export function WalletPackagesSection({
 
   if (query.isLoading) {
     return (
-      <Section title="充值档位" icon={Gift} tone="violet">
+      <Panel title="充值档位">
         <div className="flex flex-col gap-3">
           {[0, 1, 2].map((index) => (
             <Skeleton key={index} className="h-12 w-full rounded-lg" />
           ))}
         </div>
-      </Section>
+      </Panel>
     );
   }
 
@@ -139,7 +140,7 @@ export function WalletPackagesSection({
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate font-medium">{row.title}</span>
             {row.badge ? (
-              <span className="shrink-0 rounded bg-violet-500/10 px-1.5 text-[11px] leading-[18px] text-violet-600 dark:text-violet-400">
+              <span className="shrink-0 rounded bg-muted px-1.5 text-[11px] leading-[18px] text-muted-foreground">
                 {row.badge}
               </span>
             ) : null}
@@ -233,23 +234,20 @@ export function WalletPackagesSection({
       : [])
   ];
 
-  const description = items.length
-    ? `共 ${items.length} 个，${STATE_ORDER.filter((key) => counts[key])
-        .map((key) => `${WALLET_PACKAGE_STATE_LABEL[key]} ${counts[key]}`)
-        .join("，")}。销售按已付款订单统计`
-    : "按固定金额充值，可附赠余额与积分";
+  const summary = STATE_ORDER.filter((key) => counts[key])
+    .map((key) => `${WALLET_PACKAGE_STATE_LABEL[key]} ${counts[key]}`)
+    .join("，");
 
   return (
     <>
-      <Section
+      <Panel
         flush
         title="充值档位"
-        icon={Gift}
-        tone="violet"
-        description={description}
-        actions={
-          canConfig ? (
-            <>
+        action={
+          <div className="flex items-center gap-2">
+            {summary ? <span className="mr-1 hidden text-xs text-muted-foreground tabular-nums md:inline">{summary}</span> : null}
+            {canConfig ? (
+              <>
               <Button variant="outline" size="sm" disabled={items.length < 2} onClick={() => setSorting(true)}>
                 <ArrowDownUp />
                 调整顺序
@@ -258,10 +256,12 @@ export function WalletPackagesSection({
                 <Plus />
                 新建档位
               </Button>
-            </>
-          ) : null
+              </>
+            ) : null}
+          </div>
         }
       >
+        <div className="border-t">
         <RecordTable
           columns={columns}
           rows={items}
@@ -271,23 +271,10 @@ export function WalletPackagesSection({
           onRetry={() => query.refetch()}
           onRowClick={canConfig ? (row) => setEditor({ mode: "edit", item: row }) : undefined}
           minWidth={760}
-          empty={
-            <StateBlock
-              icon={Gift}
-              title="还没有充值档位"
-              description="档位是固定金额的充值选项，可以附赠余额与积分，例如「充 100 送 20」。没有档位时用户只能按自定义金额充值。"
-              action={
-                canConfig ? (
-                  <Button size="sm" onClick={() => setEditor({ mode: "create", sortOrder: nextSortOrder })}>
-                    <Plus />
-                    新建第一个档位
-                  </Button>
-                ) : null
-              }
-            />
-          }
+          empty={<Blank>暂无充值档位</Blank>}
         />
-      </Section>
+        </div>
+      </Panel>
 
       <WalletPackageEditor appKey={appKey} target={editor} currency={currency} onClose={() => setEditor(null)} />
 
@@ -295,11 +282,7 @@ export function WalletPackagesSection({
         open={Boolean(pendingDelete)}
         onOpenChange={(open) => (!open && !deleteMutation.isPending ? setPendingDelete(null) : undefined)}
         title={`删除「${pendingDelete?.title ?? ""}」？`}
-        description={
-          pendingDelete && pendingDelete.stat?.orders
-            ? `该档位已售 ${pendingDelete.stat.orders.toLocaleString("zh-CN")} 笔。删除后用户端立即不可见，已下的订单按下单时的快照履约，不受影响。只想暂时不卖可以改为下架。`
-            : "删除后用户端立即不可见，已下的订单按下单时的快照履约，不受影响。只想暂时不卖可以改为下架。"
-        }
+        description="删除后用户端立即不可见，已下的订单不受影响"
         confirmLabel="确认删除"
         destructive
         pending={deleteMutation.isPending}

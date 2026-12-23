@@ -88,6 +88,7 @@ type Handler struct {
 	storageResource *service.StorageResourceService
 	userMaster      *service.UserMasterService
 	report          *service.ReportService
+	finance         *service.FinanceService
 	risk            *service.RiskService
 	deviceMarketing *service.DeviceMarketingService
 	platformBanner  *service.PlatformBannerService

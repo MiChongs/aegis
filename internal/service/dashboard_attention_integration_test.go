@@ -154,7 +154,7 @@ VALUES ($1, $2, $3, 'admin', $4, 'x', $1, $5) RETURNING id`, no, kind, appA, adm
 	if q := queues["number_application"]; q.Count != 1 || len(q.Items) != 1 || q.Items[0].Title != "66" || q.Items[0].AppKey != "zzatta" {
 		t.Fatalf("短号申请：%+v", q)
 	}
-	_, unfulfilledTotal, err := repo.ListPaymentOrdersByApp(ctx, appA, paymentdomain.OrderFilterUnfulfilled, "", "", 0, 1, 20)
+	_, unfulfilledTotal, err := repo.ListPaymentOrdersByApp(ctx, appA, paymentdomain.OrderFilter{Status: paymentdomain.OrderFilterUnfulfilled}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}

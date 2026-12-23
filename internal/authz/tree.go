@@ -725,8 +725,14 @@ func permissionTree() []PermissionNode {
 
 		dir("commerce", "交易", "wallet", ScopeAppOnly,
 			menu("app.commerce", "交易设置", "store", ScopeAppOnly,
+				act("app:commerce:export", "导出与账单对账", LegacyAppRead, routes(
+					rt(mRead, pApp+"/commerce/finance/export"), rt(mRead, pApp+"/commerce/export"),
+					rt(mPost, pApp+"/commerce/reconciliation/statement"),
+				)),
 				act("app:commerce:read", "查看", LegacyAppRead, routes(under(mRead, pApp+"/commerce"))),
-				act("app:commerce:write", "编辑", LegacyAppWrite, routes(rt(mWrite, pApp+"/commerce"))),
+				act("app:commerce:write", "编辑", LegacyAppWrite, routes(
+					rt(mWrite, pApp+"/commerce"), rt(mPut, pApp+"/commerce/finance/settings"),
+				)),
 			),
 			menu("app.wallet", "钱包", "wallet", ScopeAppOnly,
 				act("app:wallet:read", "查看", LegacyAppRead, routes(under(mRead, pApp+"/wallet"))),

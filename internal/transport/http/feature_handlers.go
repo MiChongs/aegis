@@ -93,8 +93,11 @@ type AdminPaymentOrderListRequest struct {
 	Method  string `json:"payment_method" form:"payment_method"`
 	Keyword string `json:"keyword" form:"keyword"`
 	UserID  int64  `json:"user_id" form:"user_id"`
-	Page    int    `json:"page" form:"page"`
-	Limit   int    `json:"limit" form:"limit"`
+	// Start / End 下单时间窗 [start, end)，RFC3339
+	Start string `json:"start" form:"start"`
+	End   string `json:"end" form:"end"`
+	Page  int    `json:"page" form:"page"`
+	Limit int    `json:"limit" form:"limit"`
 }
 
 // AdminPaymentOrderDetailRequest 管理端订单详情请求
@@ -114,6 +117,8 @@ func (h *Handler) AdminPaymentOrderList(c *gin.Context) {
 		Method:  req.Method,
 		Keyword: req.Keyword,
 		UserID:  req.UserID,
+		Start:   parseTimeWindow(req.Start),
+		End:     parseTimeWindow(req.End),
 		Page:    req.Page,
 		Limit:   req.Limit,
 	})

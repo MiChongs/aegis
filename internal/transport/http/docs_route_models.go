@@ -185,7 +185,12 @@ func generatedRouteModels() map[string]any {
 		routeKey("PUT", "/api/admin/apps/{appkey}/cloud-storage/config"):                                                   SaveCloudStorageConfigRequest{},          // AdminSaveCloudStorageConfig
 		routeKey("GET", "/api/admin/apps/{appkey}/cloud-storage/users"):                                                    CloudStorageUserListQuery{},              // AdminCloudStorageUsers
 		routeKey("PUT", "/api/admin/apps/{appkey}/commerce"):                                                               app.CommerceSettings{},                   // UpdateAdminAppCommerceSettings
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/export"):                                                        FinanceListExportParams{},                // AdminFinanceListExport
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/finance"):                                                       FinanceQueryParams{},                     // AdminFinanceReport
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/finance/export"):                                                FinanceExportParams{},                    // AdminFinanceReportExport
+		routeKey("PUT", "/api/admin/apps/{appkey}/commerce/finance/settings"):                                              FinanceSettingsRequest{},                 // UpdateAdminFinanceSettings
 		routeKey("GET", "/api/admin/apps/{appkey}/commerce/overview"):                                                      AdminWalletStatsQuery{},                  // AdminAppCommerceOverview
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/reconciliation"):                                                FinanceReconcileParams{},                 // AdminFinanceReconcile
 		routeKey("PUT", "/api/admin/apps/{appkey}/cosmetics/item-order"):                                                   CosmeticOrderRequest{},                   // AdminReorderCosmeticItems
 		routeKey("POST", "/api/admin/apps/{appkey}/cosmetics/items"):                                                       CosmeticItemRequest{},                    // AdminCreateCosmeticItem
 		routeKey("PUT", "/api/admin/apps/{appkey}/cosmetics/items/{itemId}"):                                               CosmeticItemRequest{},                    // AdminUpdateCosmeticItem

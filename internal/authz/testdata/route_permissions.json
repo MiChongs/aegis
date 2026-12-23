@@ -1492,7 +1492,42 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/export",
+    "permission": "app:commerce:export",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/finance",
+    "permission": "app:commerce:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/finance/export",
+    "permission": "app:commerce:export",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/finance/settings",
+    "permission": "app:commerce:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/commerce/overview",
+    "permission": "app:commerce:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/reconciliation",
     "permission": "app:commerce:read",
     "appScoped": true,
     "unmapped": false
@@ -6014,6 +6049,13 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/apps/:appkey/commerce/reconciliation/statement",
+    "permission": "app:commerce:export",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/apps/:appkey/cosmetics/assets",
     "permission": "app:cosmetic:write",
     "appScoped": true,
@@ -9340,6 +9382,13 @@
   {
     "method": "PUT",
     "path": "/api/admin/apps/:appkey/commerce",
+    "permission": "app:commerce:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/commerce/finance/settings",
     "permission": "app:commerce:write",
     "appScoped": true,
     "unmapped": false

@@ -15,3 +15,4 @@ export * from "./email";
 export * from "./captcha";
 export * from "./device-marketing";
 export * from "./commerce";
+export * from "./finance";

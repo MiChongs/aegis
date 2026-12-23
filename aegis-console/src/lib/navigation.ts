@@ -203,10 +203,13 @@ export const navigationGroups: NavigationGroup[] = [
         summary: "订单与流水",
         children: [
           { title: "概览", tab: "overview" },
+          { title: "财务报表", tab: "finance" },
           { title: "订单", tab: "orders" },
           { title: "退款", tab: "refunds" },
-          { title: "钱包流水", tab: "wallet" },
-          { title: "会员", tab: "vip" }
+          { title: "余额流水", tab: "wallet" },
+          { title: "会员记录", tab: "vip" },
+          { title: "对账", tab: "reconcile" },
+          { title: "设置", tab: "wallet-config" }
         ]
       }
     ]

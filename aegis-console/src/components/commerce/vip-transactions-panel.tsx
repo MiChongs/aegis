@@ -1,122 +1,97 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Crown, RefreshCw } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useAdminVipTransactionsQuery } from "@/lib/admin-hooks";
 import { formatVipExpireAfter, formatVipTerm, vipSourceLabel } from "@/components/apps/vip/vip-shared";
-import { formatMoney, formatTime } from "./commerce-format";
+import { Badge } from "@/components/ui/badge";
+import { useAdminVipTransactionsQuery } from "@/lib/admin-hooks";
+import type { VipTransaction } from "@/lib/api/types";
+import { useAppKeyPermissionChecker } from "@/lib/app-permission-hooks";
+import { formatTime } from "./commerce-format";
+import { browserTimeZone } from "./commerce-state";
+import { ExportListButton } from "./finance/export-dialog";
+import { Dash } from "./finance/finance-tables";
+import { CodeText, LedgerFrame, TimeText, UserLink, type LedgerColumn } from "./ledger/ledger-frame";
+import { UserPicker, type PickedUser } from "./user-picker";
+
+const PAGE_SIZE = 20;
 
 /**
- * 会员开通记录。
- *
- * 与订单页并列而不是合并：余额直购走的是 `wallet` 渠道，**不产生支付订单**，
- * 在订单页一条都看不到。只看订单会以为会员卖得很差。
- *
- * 渠道名、时长与到期的口径取自会员区块的 `vip-shared`：同一条记录在两处叫法不同，
- * 对账的人无从判断是不是同一件事。
+ * 会员开通记录。余额直购、赠送、卡密开通都不产生支付订单，在订单页看不到。
+ * 渠道名、时长与到期的口径取自会员区块的 `vip-shared`，同一条记录两处叫法一致。
  */
-export function VipTransactionsPanel({ appId }: { appId?: number | null }) {
+export function VipTransactionsPanel({ appId, appKey }: { appId?: number | null; appKey?: string | null }) {
   const [page, setPage] = useState(1);
-  const query = useAdminVipTransactionsQuery(appId, { page, limit: 20 });
+  const [user, setUser] = useState<PickedUser | null>(null);
+  const query = useAdminVipTransactionsQuery(appId, { userId: user?.id, page, limit: PAGE_SIZE });
+  const can = useAppKeyPermissionChecker(appKey);
 
-  const items = query.data?.items ?? [];
-  const total = query.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / 20));
+  function pick(next: PickedUser | null) {
+    setUser(next);
+    setPage(1);
+  }
+
+  const columns: LedgerColumn<VipTransaction>[] = [
+    {
+      key: "plan",
+      label: "套餐",
+      className: "max-w-52",
+      cell: (item) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium">{item.planName}</p>
+          <CodeText value={item.transactionNo} label="流水号" />
+        </div>
+      )
+    },
+    {
+      key: "user",
+      label: "用户",
+      hide: "md",
+      cell: (item) => (
+        <UserLink onClick={() => pick({ id: item.userId })}>
+          <span className="font-mono text-xs">#{item.userId}</span>
+        </UserLink>
+      )
+    },
+    { key: "source", label: "来源", cell: (item) => <Badge variant="outline">{vipSourceLabel(item.payChannel)}</Badge> },
+    { key: "term", label: "时长", right: true, cell: (item) => <span className="whitespace-nowrap tabular-nums">{formatVipTerm(item)}</span> },
+    { key: "amount", label: "金额", right: true, cell: (item) => <span className="font-medium tabular-nums"><Dash value={item.payAmount} /></span> },
+    { key: "order", label: "关联订单", hide: "xl", className: "max-w-44", cell: (item) => <CodeText value={item.relatedOrderNo} label="订单号" /> },
+    {
+      key: "expire",
+      label: "到期",
+      hide: "lg",
+      cell: (item) =>
+        item.revokedAt ? (
+          <Badge variant="secondary">已作废</Badge>
+        ) : (
+          <span className="whitespace-nowrap text-muted-foreground tabular-nums">{formatVipExpireAfter(item, formatTime)}</span>
+        )
+    },
+    { key: "time", label: "开通时间", hide: "md", cell: (item) => <TimeText value={item.createdAt} /> }
+  ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-end gap-2">
-        <span className="text-xs tabular-nums text-muted-foreground">共 {total} 条</span>
-        <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => void query.refetch()}>
-          <RefreshCw className="size-3" />
-          刷新
-        </Button>
-      </div>
-
-      {query.isLoading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <Skeleton key={index} className="h-10 w-full rounded-lg" />
-          ))}
+    <LedgerFrame
+      noun="会员记录"
+      unit="条"
+      query={query}
+      columns={columns}
+      rowKey={(item) => item.id}
+      page={page}
+      onPage={setPage}
+      pageSize={PAGE_SIZE}
+      filtered={Boolean(user)}
+      onClear={() => pick(null)}
+      filters={
+        <div className="w-56">
+          <UserPicker appKey={appKey} value={user} onChange={pick} placeholder="全部用户" />
         </div>
-      ) : items.length === 0 ? (
-        <div className="py-12 text-center text-sm text-muted-foreground">暂无会员开通记录</div>
-      ) : (
-        <div className="overflow-x-auto rounded-xl border">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead>流水号</TableHead>
-                <TableHead>用户</TableHead>
-                <TableHead>套餐</TableHead>
-                <TableHead className="text-right">时长</TableHead>
-                <TableHead className="text-right">金额</TableHead>
-                <TableHead>来源</TableHead>
-                <TableHead>到期时间</TableHead>
-                <TableHead>开通时间</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="font-mono text-xs">{item.transactionNo}</TableCell>
-                  <TableCell className="text-xs tabular-nums text-muted-foreground">UID-{item.userId}</TableCell>
-                  <TableCell className="max-w-40 truncate text-xs">
-                    <span className="flex items-center gap-1.5">
-                      <Crown className="size-3 text-amber-500" />
-                      {item.planName}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-xs tabular-nums">{formatVipTerm(item)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs tabular-nums">{formatMoney(item.payAmount)}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="text-[10px]">
-                      {vipSourceLabel(item.payChannel)}
-                    </Badge>
-                    {item.relatedOrderNo ? (
-                      <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">{item.relatedOrderNo}</span>
-                    ) : null}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{formatVipExpireAfter(item, formatTime)}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{formatTime(item.createdAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-
-      {totalPages > 1 && (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 text-xs"
-            disabled={page <= 1}
-            onClick={() => setPage((value) => value - 1)}
-          >
-            <ChevronLeft className="size-3" />
-            上一页
-          </Button>
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {page} / {totalPages}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 text-xs"
-            disabled={page >= totalPages}
-            onClick={() => setPage((value) => value + 1)}
-          >
-            下一页
-            <ChevronRight className="size-3" />
-          </Button>
-        </div>
-      )}
-    </div>
+      }
+      actions={
+        appKey && can("app:commerce:export") ? (
+          <ExportListButton appKey={appKey} query={{ dataset: "vip", tz: browserTimeZone(), userId: user?.id }} />
+        ) : null
+      }
+    />
   );
 }

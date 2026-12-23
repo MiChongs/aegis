@@ -237,7 +237,12 @@ GET	/api/admin/apps/:appkey/cloud-storage/config	AdminCloudStorageConfig
 GET	/api/admin/apps/:appkey/cloud-storage/stats	AdminCloudStorageStats
 GET	/api/admin/apps/:appkey/cloud-storage/users	AdminCloudStorageUsers
 GET	/api/admin/apps/:appkey/commerce	AdminAppCommerceSettings
+GET	/api/admin/apps/:appkey/commerce/export	AdminFinanceListExport
+GET	/api/admin/apps/:appkey/commerce/finance	AdminFinanceReport
+GET	/api/admin/apps/:appkey/commerce/finance/export	AdminFinanceReportExport
+GET	/api/admin/apps/:appkey/commerce/finance/settings	AdminFinanceSettings
 GET	/api/admin/apps/:appkey/commerce/overview	AdminAppCommerceOverview
+GET	/api/admin/apps/:appkey/commerce/reconciliation	AdminFinanceReconcile
 GET	/api/admin/apps/:appkey/content/overview	AdminContentOverview
 GET	/api/admin/apps/:appkey/cosmetics/assets	AdminListCosmeticAssets
 GET	/api/admin/apps/:appkey/cosmetics/catalog	AdminCosmeticCatalog
@@ -1135,6 +1140,7 @@ POST	/api/admin/apps/:appkey/client-control/rules/:ruleId/enable	AdminEnableClie
 POST	/api/admin/apps/:appkey/client-control/rules/reorder	AdminReorderClientControlRules
 POST	/api/admin/apps/:appkey/client-control/simulate	AdminSimulateClientControl
 POST	/api/admin/apps/:appkey/cloud-storage/purge-expired	AdminPurgeExpiredCloudTrash
+POST	/api/admin/apps/:appkey/commerce/reconciliation/statement	AdminFinanceStatement
 POST	/api/admin/apps/:appkey/cosmetics/assets	AdminUploadCosmeticAsset
 POST	/api/admin/apps/:appkey/cosmetics/items	AdminCreateCosmeticItem
 POST	/api/admin/apps/:appkey/cosmetics/items/:itemId/duplicate	AdminDuplicateCosmeticItem
@@ -1849,6 +1855,7 @@ PUT	/api/admin/apps/:appkey/client-control/rules/:ruleId	AdminUpdateClientContro
 PUT	/api/admin/apps/:appkey/client-control/settings	AdminUpdateClientControlSettings
 PUT	/api/admin/apps/:appkey/cloud-storage/config	AdminSaveCloudStorageConfig
 PUT	/api/admin/apps/:appkey/commerce	UpdateAdminAppCommerceSettings
+PUT	/api/admin/apps/:appkey/commerce/finance/settings	UpdateAdminFinanceSettings
 PUT	/api/admin/apps/:appkey/cosmetics/item-order	AdminReorderCosmeticItems
 PUT	/api/admin/apps/:appkey/cosmetics/items/:itemId	AdminUpdateCosmeticItem
 PUT	/api/admin/apps/:appkey/cosmetics/items/:itemId/draft	AdminSaveCosmeticDraft

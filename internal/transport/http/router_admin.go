@@ -216,6 +216,14 @@ func registerAdminAppRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		admin.POST("/apps/:appkey/wallet/receipt/email", h.AdminAppWalletReceiptEmail)
 		// 交易概览：订单 + 钱包 + 凭证能力一次取齐（分开拉会出现时间窗对不上的画面）
 		admin.GET("/apps/:appkey/commerce/overview", h.AdminAppCommerceOverview)
+		// 财务报表、导出与对账（docs/finance.md）
+		admin.GET("/apps/:appkey/commerce/finance", h.AdminFinanceReport)
+		admin.GET("/apps/:appkey/commerce/finance/export", h.AdminFinanceReportExport)
+		admin.GET("/apps/:appkey/commerce/finance/settings", h.AdminFinanceSettings)
+		admin.PUT("/apps/:appkey/commerce/finance/settings", h.UpdateAdminFinanceSettings)
+		admin.GET("/apps/:appkey/commerce/export", h.AdminFinanceListExport)
+		admin.GET("/apps/:appkey/commerce/reconciliation", h.AdminFinanceReconcile)
+		admin.POST("/apps/:appkey/commerce/reconciliation/statement", h.AdminFinanceStatement)
 		admin.GET("/apps/:appkey/functions", h.AdminListAppFunctions)
 		admin.POST("/apps/:appkey/functions", h.AdminCreateAppFunction)
 		// 能力目录 / KV 浏览器挂在应用下而不是某个函数下：前者是全局静态目录，

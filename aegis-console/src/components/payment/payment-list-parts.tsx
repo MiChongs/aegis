@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -173,4 +174,33 @@ function pageWindow(current: number, total: number): Array<number | "…"> {
     out.push(p);
   });
   return out;
+}
+
+/** 支付方式筛选，空串为全部 */
+export function MethodSelect({
+  methods,
+  value,
+  onChange,
+  allLabel = "全部支付方式"
+}: {
+  methods: Array<{ method: string; name: string }>;
+  value: string;
+  onChange: (value: string) => void;
+  allLabel?: string;
+}) {
+  return (
+    <Select value={value || "__all__"} onValueChange={(next) => onChange(next === "__all__" ? "" : next)}>
+      <SelectTrigger className="h-9 w-40" aria-label="支付方式">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__all__">{allLabel}</SelectItem>
+        {methods.map((item) => (
+          <SelectItem key={item.method} value={item.method}>
+            {item.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
 }

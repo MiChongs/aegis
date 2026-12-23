@@ -1437,7 +1437,7 @@ export function useAdminOrderRefundsQuery(appId?: number | null, orderNo?: strin
 
 export function useAdminPaymentRefundsQuery(
   appId?: number | null,
-  filters?: { status?: string; payment_method?: string; keyword?: string; page?: number; limit?: number }
+  filters?: { status?: string; payment_method?: string; keyword?: string; start?: string; end?: string; page?: number; limit?: number }
 ) {
   const token = useAdminToken();
   return useQuery({
@@ -1496,7 +1496,16 @@ export function useAdminPaymentConfigsQuery(appId?: number | null, paymentMethod
 
 export function useAdminPaymentOrdersQuery(
   appId?: number | null,
-  filters?: { status?: string; payment_method?: string; keyword?: string; user_id?: number; page?: number; limit?: number }
+  filters?: {
+    status?: string;
+    payment_method?: string;
+    keyword?: string;
+    user_id?: number;
+    start?: string;
+    end?: string;
+    page?: number;
+    limit?: number;
+  }
 ) {
   const token = useAdminToken();
   return useQuery({
