@@ -89,7 +89,23 @@ export type AIGatewayMemberTier = {
   maxConcurrent: number;
 };
 
-export type AIGatewayWelcome = { enabled: boolean; amount: string; validityDays: number };
+export type AIGatewayWelcome = {
+  enabled: boolean;
+  amount: string;
+  validityDays: number;
+  minAccountHours: number;
+  requireOAuth: boolean;
+  ipDailyLimit: number;
+  deviceDailyLimit: number;
+  appDailyLimit: number;
+};
+
+export type AIGatewayDisconnectGuard = {
+  enabled: boolean;
+  windowMinutes: number;
+  threshold: number;
+  cooldownMinutes: number;
+};
 
 export type AIGatewayStoreSettings = { enabled: boolean; notice: string };
 
@@ -199,6 +215,7 @@ export type AIGatewaySettings = {
   /** 免费额度加价：用周期额度与赠送批次付款时按倍率消耗。 */
   freeQuota?: AIGatewayFreeQuota;
   welcome?: AIGatewayWelcome;
+  disconnectGuard?: AIGatewayDisconnectGuard;
   store?: AIGatewayStoreSettings;
   /** 通用会员买额度包的折扣（0.85 = 85 折）与多送比例（0.1 = 多送 10%）。 */
   vipPackDiscount?: string;
@@ -379,6 +396,7 @@ export type AIGatewayProfile = {
 
 /** 暂扣那一刻的计费口径；pricing 是倍率分解与命中的时段。 */
 export type AIGatewayBillingSnapshot = {
+  disconnectGuard?: AIGatewayDisconnectGuard;
   sources?: AIGatewaySourceKey[];
   walletRate?: string;
   timezone?: string;
@@ -409,6 +427,7 @@ export type AIGatewayRequest = {
   reserved: string;
   holds: AIGatewayHold[];
   billing?: AIGatewayBillingSnapshot;
+  cooldownUntil?: string;
   clampMaxTokens?: number;
   inputTokens: number;
   outputTokens: number;
@@ -568,6 +587,9 @@ export type AIGatewayKey = {
 export type AIGatewayKeyParams = { userId?: number; status?: string; page?: number; limit?: number };
 
 export type AIGatewayStats = {
+  welcomeClaims: number;
+  disconnects: number;
+  coolingUsers: number;
   days: number;
   requests: number;
   succeeded: number;
@@ -630,7 +652,7 @@ export type AIGatewayOverview = {
   rpm: number;
   maxConcurrent: number;
   maxKeysPerUser: number;
-  welcome?: { enabled: boolean; amount: string; validityDays: number; claimable: boolean; claimedAt?: string | null };
+  welcome?: { enabled: boolean; amount: string; validityDays: number; claimable: boolean; claimedAt?: string | null; reason?: string };
   store?: { enabled: boolean };
   baseUrl: string;
 };

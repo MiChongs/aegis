@@ -172,8 +172,25 @@ unitPrice    = finalPrice / totalPoints × 10000                              �
 
 ## 新人礼
 
-`settings.welcome = {enabled, amount, validityDays}`：每个用户可领一次（`POST /ai/welcome`），得到一个 `welcome` 批次。
-领取记在 `ai_gateway_accounts.welcome_claimed_at`。
+每个账号可领取一次（`POST /ai/welcome`），得到一个 `welcome` 批次。账号的领取时间只能约束本账号，
+所以「AI 中转 → 设置 → 新人礼」还提供应用、设备和地址的每日名额。使用 `settings.welcome` 配置。
+
+| 字段 | 含义 | 缺省值 |
+|---|---|---|
+| `enabled`、`amount`、`validityDays` | 是否开放、每份额度、有效天数（0 为永久） | 关闭、0、30 |
+| `minAccountHours` | 注册满多少小时可领，最多 8760 小时 | 0 |
+| `requireOAuth` | 需在当前应用绑定第三方账号，以 `oauth_bindings` 为准 | 关闭 |
+| `ipDailyLimit` | 同一客户端 IP 每日份数 | 3 |
+| `deviceDailyLimit` | 同一登录设备每日份数 | 1 |
+| `appDailyLimit` | 整个应用每日份数 | 100 |
+
+每日上限为 0 表示不限，最多 1000000 份。现有设置缺少字段时采用表中缺省值。设备编号来自登录会话，
+地址来自本次请求，使用反向代理时须正确配置可信代理。启用相应限制时缺少标识会拒绝领取。设备编号可能变化，
+同一网络地址也可能由多人共用，因此应用总量独立生效。迁移 `000221_ai_gateway_protection` 在账户表保存
+领取时的地址和设备摘要，历史领取仍计入应用总量。每日按应用时区的自然日统计。
+
+`GET /ai/overview` 的 `welcome.claimable` 与发放共用条件，受限时 `welcome.reason` 给出提示。
+领取事务锁定用户、额度账户和当前应用的设置行，重新读取条件并检查名额，领取时间、批次和流水一起提交。
 
 ## 额度商店
 
@@ -353,6 +370,7 @@ unitPrice    = finalPrice / totalPoints × 10000                              �
 | 40241 | 404 | 额度批次不存在 |
 | 40242 | 409 | 请求编号已用于另一笔购买或发放 |
 | 40243 | 403 | 额度包仅限会员（或指定档位）购买 |
+| 40244 | 403 | 尚未满足领取条件或当日名额已用完 |
 
 ## 代码位置
 

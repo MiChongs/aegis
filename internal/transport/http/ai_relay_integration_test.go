@@ -445,7 +445,11 @@ func TestAIRelayHTTPIntegration(t *testing.T) {
 	if err := json.Unmarshal(body, &job); err != nil || resp.StatusCode != 202 {
 		t.Fatalf("提交慢任务失败：%d %s", resp.StatusCode, body)
 	}
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-upstream.slowStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待上游接收异步任务超时")
+	}
 	resp, body = do("DELETE", "/api/ai/v1/jobs/"+job.ID, "", nil, bearer)
 	if err := json.Unmarshal(body, &job); err != nil || job.Status != aigateway.JobCanceled || job.Error == nil || job.Error.Code != "job_canceled" {
 		t.Fatalf("取消后应为 canceled：%d %s", resp.StatusCode, body)
@@ -453,7 +457,7 @@ func TestAIRelayHTTPIntegration(t *testing.T) {
 	if after := integral(); after != before {
 		t.Fatalf("取消的任务不应扣费：%d → %d", before, after)
 	}
-	if canceled, _ := gw.GetRequest(ctx, appID, job.ID); canceled.Status != aigateway.StatusFailed {
+	if canceled, err := gw.GetRequest(ctx, appID, job.ID); err != nil || canceled.Status != aigateway.StatusFailed || canceled.ErrorCode != "client_closed" {
 		t.Fatalf("取消的调用应已放回：%+v", canceled)
 	}
 
@@ -574,10 +578,11 @@ func resetRelayTestDatabase(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 }
 
 type relayFakeUpstream struct {
-	server *httptest.Server
-	mu     sync.Mutex
-	fields map[string]string
-	files  map[string]string
+	slowStarted chan struct{}
+	server      *httptest.Server
+	mu          sync.Mutex
+	fields      map[string]string
+	files       map[string]string
 }
 
 func (f *relayFakeUpstream) field(key string) string {
@@ -594,7 +599,7 @@ func (f *relayFakeUpstream) file(key string) string {
 
 func newRelayFakeUpstream(t *testing.T) *relayFakeUpstream {
 	t.Helper()
-	fake := &relayFakeUpstream{fields: map[string]string{}, files: map[string]string{}}
+	fake := &relayFakeUpstream{fields: map[string]string{}, files: map[string]string{}, slowStarted: make(chan struct{}, 1)}
 	fake.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("x-request-id", "up-123")
@@ -624,6 +629,7 @@ func newRelayFakeUpstream(t *testing.T) *relayFakeUpstream {
 		}
 		switch {
 		case strings.Contains(payload.Prompt, "slow cat"):
+			fake.slowStarted <- struct{}{}
 			select {
 			case <-r.Context().Done():
 			case <-time.After(10 * time.Second):

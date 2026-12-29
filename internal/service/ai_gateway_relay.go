@@ -131,6 +131,8 @@ func elapsedMs(started time.Time) int {
 	return int(ms)
 }
 
+var errAIGatewayClientClosed = errors.New("上游请求已发出，客户端在收到结果前断开")
+
 func aiGatewayErrorCode(err error) string {
 	var upstream *aiUpstreamError
 	var appErr *apperrors.AppError
@@ -142,8 +144,10 @@ func aiGatewayErrorCode(err error) string {
 		return "upstream_error"
 	case errors.As(err, &appErr):
 		return strconv.Itoa(appErr.Code)
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, errAIGatewayClientClosed):
 		return "client_closed"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	}
@@ -159,7 +163,7 @@ func aiGatewayErrorMessage(err error) string {
 		return appErr.Message
 	}
 	if errors.Is(err, context.Canceled) {
-		return "客户端在收到结果前断开"
+		return "请求已取消"
 	}
 	return err.Error()
 }
@@ -239,14 +243,19 @@ func (s *AIGatewayService) RelayChat(ctx context.Context, principal *AIGatewayPr
 			call.finish(ctx, s.release(ctx, reserved.RequestNo, err, channel, started), nil, aidomain.FinishError)
 			return nil, err
 		}
-		aborted := in.Stream && (clientGone || ctx.Err() != nil)
+		disconnected := clientGone || errors.Is(ctx.Err(), context.Canceled)
+		aborted := in.Stream && disconnected
 		if output := aigateway.EstimateChatOutput(&delivered); aborted && output > 0 {
 			meters := aigateway.Meters{InputTokens: estimate.InputTokens, OutputTokens: output}
 			record, _ := s.settle(ctx, reserved.RequestNo, aigateway.StatusAborted, meters, true, channel, request.Model, started)
 			call.finish(ctx, record, chatTraceResponse(&delivered, hide, true), "client-closed")
 			return nil, err
 		}
-		record := s.release(ctx, reserved.RequestNo, err, channel, started)
+		cause := err
+		if disconnected && call.trace.sent.Load() {
+			cause = errAIGatewayClientClosed
+		}
+		record := s.release(ctx, reserved.RequestNo, cause, channel, started)
 		var partial aigateway.TraceContent
 		if in.Stream && (delivered.Text != "" || delivered.Reasoning != "" || len(delivered.ToolCalls) > 0) {
 			partial = chatTraceResponse(&delivered, hide, true)
@@ -296,6 +305,7 @@ type preparedPassthrough struct {
 	requestNo   string
 	call        *aiGatewayCall
 	sanitize    aigateway.SanitizeOptions
+	async       bool
 }
 
 func (s *AIGatewayService) preparePassthrough(ctx context.Context, principal *AIGatewayPrincipal, in AIGatewayPassthroughInput) (*preparedPassthrough, error) {
@@ -336,7 +346,11 @@ func (s *AIGatewayService) executePassthrough(ctx context.Context, p *preparedPa
 		channel = response.Channel
 	}
 	if err != nil {
-		call.finish(ctx, s.release(ctx, p.requestNo, err, channel, started), nil, aidomain.FinishError)
+		cause := err
+		if errors.Is(ctx.Err(), context.Canceled) && call.trace.sent.Load() && (!p.async || s.jobs.wasCanceled(p.requestNo)) {
+			cause = errAIGatewayClientClosed
+		}
+		call.finish(ctx, s.release(ctx, p.requestNo, cause, channel, started), nil, aidomain.FinishError)
 		return nil, err
 	}
 	traced := aigateway.SanitizeJSON(response.Body, response.ContentType, p.sanitize)

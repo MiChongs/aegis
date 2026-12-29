@@ -24,6 +24,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useAIGatewayRequestQuery, useRefundAIGatewayRequestMutation } from "@/lib/ai-gateway-hooks";
+import { settlementBasis } from "@/lib/ai-gateway-protection";
 import { ApiError } from "@/lib/api/client";
 import type { AIGatewayAttempt, AIGatewayHold, AIGatewayRequest, AIGatewaySourceKey } from "@/lib/api/ai-gateway";
 import { formatDateTime, parseInstant } from "@/lib/datetime";
@@ -84,6 +85,8 @@ function RequestDetail({
   const elapsed = running ? Math.max(now - created, 0) : record.latencyMs;
   const firstToken = running ? record.live?.firstTokenMs : record.firstTokenMs;
   const attempts = record.trace?.attempts ?? [];
+  const guard = record.billing?.disconnectGuard;
+  const cooling = (parseInstant(record.cooldownUntil)?.getTime() ?? 0) > now;
 
   return (
     <>
@@ -123,6 +126,17 @@ function RequestDetail({
 
       <Section title="计费">
         <div className="divide-y divide-border">
+          <DetailRow label="结算依据">{settlementBasis(record)}</DetailRow>
+          {guard ? (
+            <DetailRow label="调用时的中断保护">
+              {guard.enabled ? `${guard.windowMinutes} 分钟内 ${guard.threshold} 次，暂停 ${guard.cooldownMinutes} 分钟` : "未开启"}
+            </DetailRow>
+          ) : null}
+          {!loading ? (
+            <DetailRow label="当前账号限制">
+              {cooling ? `冷却至 ${formatDateTime(record.cooldownUntil)}` : "未处于冷却期"}
+            </DetailRow>
+          ) : null}
           <DetailRow label="用量">
             {describeUsage(record)}
             {record.usageEstimated ? "（估算）" : ""}

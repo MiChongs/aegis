@@ -159,6 +159,7 @@ func (s *AIGatewayService) SubmitJob(ctx context.Context, principal *AIGatewayPr
 		prepared.call.finish(ctx, s.release(ctx, prepared.requestNo, cause, nil, now), nil, aidomain.FinishError)
 		return nil, false, cause
 	}
+	prepared.async = true
 	jobCtx, cancel := context.WithTimeout(context.Background(), aiGatewayJobTimeout)
 	s.jobs.add(prepared.requestNo, cancel)
 	go s.runJob(jobCtx, cancel, prepared, in)

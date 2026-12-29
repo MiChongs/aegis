@@ -633,9 +633,14 @@ func (s Settings) Pricing(member MemberBenefit, level int, model, kind string, n
 
 // WelcomeGift 新人礼：每人可领一次的限期额度。
 type WelcomeGift struct {
-	Enabled      bool            `json:"enabled"`
-	Amount       decimal.Decimal `json:"amount"`
-	ValidityDays int             `json:"validityDays"`
+	Enabled          bool            `json:"enabled"`
+	Amount           decimal.Decimal `json:"amount"`
+	ValidityDays     int             `json:"validityDays"`
+	MinAccountHours  int             `json:"minAccountHours"`
+	RequireOAuth     bool            `json:"requireOAuth"`
+	IPDailyLimit     int             `json:"ipDailyLimit"`
+	DeviceDailyLimit int             `json:"deviceDailyLimit"`
+	AppDailyLimit    int             `json:"appDailyLimit"`
 }
 
 // StoreSettings 额度商店。
@@ -675,6 +680,9 @@ func normalizeBillingPlan(out *Settings) error {
 	}
 	if out.Welcome.ValidityDays < 0 || out.Welcome.ValidityDays > 3650 {
 		return invalid("新人礼有效天数应在 0-3650 之间（0 为永久）")
+	}
+	if err := out.validateProtection(); err != nil {
+		return err
 	}
 	out.Store.Notice = strings.TrimSpace(out.Store.Notice)
 	if len([]rune(out.Store.Notice)) > 2000 {

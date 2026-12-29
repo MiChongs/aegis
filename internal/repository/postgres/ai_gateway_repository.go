@@ -30,11 +30,19 @@ var (
 // GetAIGatewaySettings 应用的网关设置；没保存过返回默认值。
 // 存量 JSON 解到默认值上：以后新增的字段对老配置自动取默认，不会是零值。
 func (r *Repository) GetAIGatewaySettings(ctx context.Context, appID int64) (*aigateway.Settings, error) {
+	return aiGatewaySettingsQ(ctx, r.pool, appID, false)
+}
+
+func aiGatewaySettingsQ(ctx context.Context, q queryExecutor, appID int64, lock bool) (*aigateway.Settings, error) {
 	settings := aigateway.DefaultSettings()
 	var raw []byte
 	var updatedBy *string
 	var updatedAt time.Time
-	err := r.pool.QueryRow(ctx, `SELECT settings, updated_by, updated_at FROM ai_gateway_settings WHERE appid = $1`, appID).
+	query := `SELECT settings, updated_by, updated_at FROM ai_gateway_settings WHERE appid = $1`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	err := q.QueryRow(ctx, query, appID).
 		Scan(&raw, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &settings, nil
@@ -699,9 +707,15 @@ func (r *Repository) AIGatewayStats(ctx context.Context, appID int64, days int, 
   COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(images), 0),
   COALESCE(SUM(charged) FILTER (WHERE status IN ('succeeded', 'aborted')), 0),
   COALESCE(SUM(shortfall) FILTER (WHERE status IN ('succeeded', 'aborted')), 0),
-  COALESCE(SUM(charged) FILTER (WHERE status = 'refunded'), 0)
+  COALESCE(SUM(charged) FILTER (WHERE status = 'refunded'), 0),
+  COUNT(*) FILTER (WHERE status='failed' AND error_code='client_closed')
 FROM ai_gateway_requests WHERE appid = $1 AND created_at >= $2`, appID, since).Scan(&stats.Requests, &stats.Succeeded,
-		&stats.Failed, &stats.Users, &stats.InputTokens, &stats.OutputTokens, &stats.Images, &charged, &shortfall, &refunded); err != nil {
+		&stats.Failed, &stats.Users, &stats.InputTokens, &stats.OutputTokens, &stats.Images, &charged, &shortfall, &refunded, &stats.Disconnects); err != nil {
+		return nil, err
+	}
+	if err := r.pool.QueryRow(ctx, `SELECT
+  (SELECT count(*) FROM ai_gateway_accounts WHERE appid=$1 AND welcome_claimed_at >= $2),
+  (SELECT count(*) FROM ai_gateway_accounts WHERE appid=$1 AND cooldown_until > $3)`, appID, since, now).Scan(&stats.WelcomeClaims, &stats.CoolingUsers); err != nil {
 		return nil, err
 	}
 	stats.Charged = aigateway.MicroToPoints(charged)
