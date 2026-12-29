@@ -347,6 +347,7 @@ func (c *aiLLMClient) geminiChat(ctx context.Context, cfg aidomain.Config, meta 
 	result := &aidomain.ChatResponse{FinishReason: aidomain.FinishOther}
 	var streamErr error
 	emit := func(event aidomain.StreamEvent) {
+		event.Usage = result.Usage
 		if streamErr != nil {
 			return
 		}
@@ -413,11 +414,12 @@ func aggregateGeminiChunk(result *aidomain.ChatResponse, chunk *genai.GenerateCo
 		result.Model = chunk.ModelVersion
 	}
 	if usage := chunk.UsageMetadata; usage != nil {
-		result.Usage = aidomain.Usage{
-			InputTokens:  int64(usage.PromptTokenCount),
-			OutputTokens: int64(usage.CandidatesTokenCount) + int64(usage.ThoughtsTokenCount),
-			TotalTokens:  int64(usage.TotalTokenCount),
-		}
+		result.Usage.MergeSnapshot(aidomain.Usage{
+			CacheReadTokens: int64(usage.CachedContentTokenCount),
+			InputTokens:     int64(usage.PromptTokenCount),
+			OutputTokens:    int64(usage.CandidatesTokenCount) + int64(usage.ThoughtsTokenCount),
+			TotalTokens:     int64(usage.TotalTokenCount),
+		})
 	}
 	for _, candidate := range chunk.Candidates {
 		if candidate == nil {

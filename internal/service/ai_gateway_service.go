@@ -116,6 +116,8 @@ func mapAIGatewayError(err error) error {
 		return aiGatewayError(40205, http.StatusForbidden, "该模型仅限会员使用")
 	case errors.Is(err, pgrepo.ErrAIGatewayRateLimited):
 		return aiGatewayError(40211, http.StatusTooManyRequests, "请求过于频繁，请稍后再试")
+	case errors.Is(err, pgrepo.ErrAIGatewayCooling):
+		return apperrors.NewPublic(40245, http.StatusTooManyRequests, "近期多次中断 AI 请求，请稍后再试")
 	case errors.Is(err, pgrepo.ErrAIGatewayConcurrency):
 		return aiGatewayError(40212, http.StatusTooManyRequests, "同时进行的请求过多，请等前面的请求完成")
 	case errors.Is(err, pgrepo.ErrAIGatewayDailyLimit):
@@ -289,6 +291,15 @@ func (s *AIGatewayService) CreateModel(ctx context.Context, appID int64, in aiga
 	return created, mapAIGatewayError(err)
 }
 
+// ModelEditDefaults 旧客户端省略缓存价格时保留现值，显式 null 恢复跟随输入价。
+func (s *AIGatewayService) ModelEditDefaults(ctx context.Context, appID, modelID int64) (aigateway.ModelInput, error) {
+	current, err := s.pg.GetAIGatewayModel(ctx, appID, modelID)
+	if err != nil {
+		return aigateway.ModelInput{}, mapAIGatewayError(err)
+	}
+	return aigateway.ModelInput{CacheReadPrice: current.CacheReadPrice, CacheWritePrice: current.CacheWritePrice}, nil
+}
+
 // UpdateModel 修改模型。进行中的调用按暂扣时的价格结算。
 func (s *AIGatewayService) UpdateModel(ctx context.Context, appID, modelID int64, in aigateway.ModelInput) (*aigateway.Model, error) {
 	// 没传能力声明的（旧版控制台、脚本）沿用原来的，不把已配好的能力冲成默认值。
@@ -330,6 +341,10 @@ func (s *AIGatewayService) GetRequest(ctx context.Context, appID int64, requestN
 		return nil, err
 	}
 	record.Trace = trace
+	record.CooldownUntil, err = s.pg.AIGatewayCooldown(ctx, appID, record.UserID)
+	if err != nil {
+		return nil, err
+	}
 	return record, nil
 }
 
@@ -379,14 +394,18 @@ func (s *AIGatewayService) Stats(ctx context.Context, appID int64, days int, tim
 	if days > 180 {
 		days = 180
 	}
+	settings, err := s.pg.GetAIGatewaySettings(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(timezone) == "" {
-		settings, err := s.pg.GetAIGatewaySettings(ctx, appID)
-		if err != nil {
-			return nil, err
-		}
 		timezone = settings.Timezone
 	}
-	return s.pg.AIGatewayStats(ctx, appID, days, timezone, s.now())
+	stats, err := s.pg.AIGatewayStats(ctx, appID, days, timezone, s.now())
+	if err == nil && !settings.DisconnectGuard.Enabled {
+		stats.CoolingUsers = 0
+	}
+	return stats, err
 }
 
 // UserOverview 管理端查看某个用户的网关账户（与用户自己看到的总览同一份）。
@@ -438,7 +457,18 @@ func (s *AIGatewayService) Overview(ctx context.Context, session *authdomain.Ses
 	if err != nil {
 		return nil, err
 	}
-	return s.overview(ctx, session.AppID, session.UserID, *settings)
+	out, err := s.overview(ctx, session.AppID, session.UserID, *settings)
+	if err != nil || !out.Welcome.Claimable {
+		return out, err
+	}
+	identity := aigateway.NewWelcomeIdentity(session.AppID, session.IP, session.DeviceID)
+	reason, err := s.pg.AIWelcomeRestriction(ctx, session.AppID, session.UserID, *settings, identity, s.now())
+	if err != nil {
+		return nil, err
+	}
+	out.Welcome.Claimable = reason == ""
+	out.Welcome.Reason = reason
+	return out, nil
 }
 
 func (s *AIGatewayService) overview(ctx context.Context, appID, userID int64, settings aigateway.Settings) (*aigateway.Overview, error) {
@@ -699,6 +729,8 @@ func redactAIGatewayRequestForUser(record *aigateway.Request) {
 	record.ConfigName = ""
 	record.UpstreamRequestID = ""
 	record.Trace = nil
+	record.Billing.DisconnectGuard = nil
+	record.CooldownUntil = nil
 	record.Live = nil
 }
 

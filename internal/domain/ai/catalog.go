@@ -103,6 +103,8 @@ const (
 	KeyAPIVersion   = "apiVersion"
 	// KeyMaxContextChars 自动压缩阈值（估算字符数）。留空用平台默认。
 	KeyMaxContextChars = "maxContextChars"
+	KeyRPM             = "rpm"
+	KeyMaxConcurrent   = "maxConcurrent"
 )
 
 type FieldOption struct {
@@ -203,6 +205,14 @@ func commonFields(apiKeyRequired bool, baseURLHelp string) []ConfigField {
 		{
 			Key: KeyDefaultModel, Label: "默认型号", Type: FieldText,
 			Group: GroupEndpoint, Help: "留空时取「可用型号」的第一行",
+		},
+		{
+			Key: KeyRPM, Label: "每分钟请求上限", Type: FieldNumber, Group: GroupAdvanced,
+			Help: "通道最近 60 秒可发出的请求数，平台共享通道合计所有应用。留空或 0 表示不限，最多 1000000。",
+		},
+		{
+			Key: KeyMaxConcurrent, Label: "并发请求上限", Type: FieldNumber, Group: GroupAdvanced,
+			Help: "通道同时处理的请求数，包含流式调用和后台任务。留空或 0 表示不限，最多 10000。",
 		},
 		{
 			Key: KeyExtraHeaders, Label: "附加请求头", Type: FieldKV,

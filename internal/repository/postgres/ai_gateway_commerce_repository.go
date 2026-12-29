@@ -21,23 +21,25 @@ import (
 // 凡是动批次的事务都先锁 users 行，与暂扣 / 结算彼此串行。
 
 var (
-	ErrAIGatewayPackageNotFound   = errors.New("ai gateway: package not found")
-	ErrAIGatewayPackageInUse      = errors.New("ai gateway: package has orders")
-	ErrAIGatewayPriceChanged      = errors.New("ai gateway: package price changed")
-	ErrAIGatewayWalletShort       = errors.New("ai gateway: wallet balance insufficient")
-	ErrAIGatewayOrderNotFound     = errors.New("ai gateway: order not found")
-	ErrAIGatewayOrderNotRefund    = errors.New("ai gateway: order not refundable")
-	ErrAIGatewayOrderLotBusy      = errors.New("ai gateway: order lot is held by a request")
-	ErrAIGatewayWelcomeClaimed    = errors.New("ai gateway: welcome gift not available")
-	ErrAIGatewayLotNotFound       = errors.New("ai gateway: lot not found")
-	ErrAIGatewayRequestIDReused   = errors.New("ai gateway: request id reused")
-	ErrAIGatewayLotUnavailable    = errors.New("ai gateway: lot already ended")
+	ErrAIGatewayPackageNotFound = errors.New("ai gateway: package not found")
+	ErrAIGatewayPackageInUse    = errors.New("ai gateway: package has orders")
+	ErrAIGatewayPriceChanged    = errors.New("ai gateway: package price changed")
+	ErrAIGatewayWalletShort     = errors.New("ai gateway: wallet balance insufficient")
+	ErrAIGatewayOrderNotFound   = errors.New("ai gateway: order not found")
+	ErrAIGatewayOrderNotRefund  = errors.New("ai gateway: order not refundable")
+	ErrAIGatewayOrderLotBusy    = errors.New("ai gateway: order lot is held by a request")
+	ErrAIGatewayWelcomeClaimed  = errors.New("ai gateway: welcome gift not available")
+	ErrAIGatewayLotNotFound     = errors.New("ai gateway: lot not found")
+	ErrAIGatewayRequestIDReused = errors.New("ai gateway: request id reused")
+	ErrAIGatewayLotUnavailable  = errors.New("ai gateway: lot already ended")
 )
 
 // AIGatewayUnavailableError 额度包此刻不能买（Reason 见 aigateway.Reason*）。
 type AIGatewayUnavailableError struct{ Reason string }
 
-func (e *AIGatewayUnavailableError) Error() string { return "ai gateway: package unavailable: " + e.Reason }
+func (e *AIGatewayUnavailableError) Error() string {
+	return "ai gateway: package unavailable: " + e.Reason
+}
 
 // ── 批次的底层操作 ──
 
@@ -899,9 +901,8 @@ func (r *Repository) RevokeAIGatewayLot(ctx context.Context, appID, lotID int64,
 	return revoked, nil
 }
 
-// ClaimAIGatewayWelcome 领新人礼：每人一次。
-func (r *Repository) ClaimAIGatewayWelcome(ctx context.Context, appID, userID int64, gift aigateway.WelcomeGift) (*aigateway.WelcomeResult, error) {
-	now := time.Now()
+// ClaimAIGatewayWelcome 同一应用的领取在设置行上串行，名额检查与批次发放同事务提交。
+func (r *Repository) ClaimAIGatewayWelcome(ctx context.Context, appID, userID int64, identity aigateway.WelcomeIdentity) (*aigateway.WelcomeResult, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, err
@@ -915,14 +916,28 @@ func (r *Repository) ClaimAIGatewayWelcome(ctx context.Context, appID, userID in
 	if err != nil {
 		return nil, err
 	}
+	settings, err := aiGatewaySettingsQ(ctx, tx, appID, true)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	gift := settings.Welcome
 	var claimed *time.Time
 	if err := tx.QueryRow(ctx, `SELECT welcome_claimed_at FROM ai_gateway_accounts WHERE user_id = $1`, userID).Scan(&claimed); err != nil {
 		return nil, err
 	}
-	if claimed != nil || !gift.Enabled || gift.Amount.Sign() <= 0 {
+	if claimed != nil || !settings.Enabled || !gift.Enabled || gift.Amount.Sign() <= 0 {
 		return nil, ErrAIGatewayWelcomeClaimed
 	}
-	if _, err := tx.Exec(ctx, `UPDATE ai_gateway_accounts SET welcome_claimed_at = $2, updated_at = NOW() WHERE user_id = $1`, userID, now); err != nil {
+	reason, err := aiWelcomeRestrictionQ(ctx, tx, appID, userID, *settings, identity, now)
+	if err != nil {
+		return nil, err
+	}
+	if reason != "" {
+		return nil, &AIWelcomeRestrictedError{Reason: reason}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE ai_gateway_accounts SET welcome_claimed_at = $2, welcome_ip_hash=$3,
+welcome_device_hash=$4, updated_at = NOW() WHERE user_id = $1`, userID, now, identity.IPHash, identity.DeviceHash); err != nil {
 		return nil, err
 	}
 	lot, err := grantAIGatewayLotTx(ctx, ledger, aigateway.LotGrantInput{

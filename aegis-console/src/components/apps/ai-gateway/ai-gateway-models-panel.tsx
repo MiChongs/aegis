@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { SectionCard } from "@/components/apps/app-config-primitives";
 import { AIGatewayCatalogSheet } from "@/components/apps/ai-gateway/ai-gateway-catalog-sheet";
 import { AIGatewayModelSheet, seedModelDraft, type ModelDraft } from "@/components/apps/ai-gateway/ai-gateway-model-sheet";
-import { PRICE_LABEL, formatPoints } from "@/components/apps/ai-gateway/ai-gateway-shared";
+import { PRICE_LABEL } from "@/components/apps/ai-gateway/ai-gateway-shared";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,17 +23,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAIGatewayCatalogQuery, useAIGatewayModelsQuery, useDeleteAIGatewayModelMutation } from "@/lib/ai-gateway-hooks";
 import { useAIChannelQuery } from "@/lib/ai-hooks";
 import { ApiError } from "@/lib/api/client";
-import type { AIGatewayKindMeta, AIGatewayModel, AIGatewayPriceKey } from "@/lib/api/ai-gateway";
+import type { AIGatewayKindMeta, AIGatewayModel } from "@/lib/api/ai-gateway";
+import { ALL_PRICES, cacheField, formatInputPrice } from "@/lib/ai-cache-pricing";
 
-const ALL_PRICES: AIGatewayPriceKey[] = ["inputPrice", "outputPrice", "requestPrice", "imagePrice", "charPrice", "minutePrice"];
-
-/** 列表里的一句话价格：只列这一种类会用到、且不为 0 的价格项。 */
+/** 缓存价格要区分免费和沿用输入价。 */
 function priceSummary(model: AIGatewayModel, kinds: AIGatewayKindMeta[]) {
   if (model.free) return "免费";
   const keys = kinds.find((item) => item.key === model.kind)?.prices ?? ALL_PRICES;
   const parts = keys
-    .filter((key) => Number(model[key]) > 0)
-    .map((key) => `${PRICE_LABEL[key].label} ${formatPoints(model[key])}`);
+    .filter((key) => Number(model[key]) > 0 || (cacheField(key) && (model[key] != null || Number(model.inputPrice) > 0)))
+    .map((key) => `${PRICE_LABEL[key].label} ${formatInputPrice(model[key])}`);
   const tiers = Object.keys(model.imagePrices ?? {}).length;
   if (tiers > 0) parts.push(`${tiers} 档分档价`);
   return parts.join(" · ") || "—";

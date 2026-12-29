@@ -1,6 +1,7 @@
 package aigateway
 
 import (
+	"aegis/internal/domain/ai"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 var ErrEmptyResult = errors.New("上游没有返回任何结果")
 
 type openAIUsage struct {
+	ai.OpenAICacheUsage
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
 	TotalTokens      int64 `json:"total_tokens"`
@@ -54,6 +56,11 @@ func (u *openAIUsage) output() int64 {
 	return u.CompletionTokens
 }
 
+func (u *openAIUsage) withCache(m Meters) Meters {
+	m.CacheReadTokens, m.CacheWriteTokens = u.Counts(m.InputTokens)
+	return m
+}
+
 // MeterEmbeddings 嵌入：usage.prompt_tokens。
 func MeterEmbeddings(body []byte, estimate Meters) (Meters, bool, error) {
 	var payload struct {
@@ -67,7 +74,7 @@ func MeterEmbeddings(body []byte, estimate Meters) (Meters, bool, error) {
 		return Meters{}, false, ErrEmptyResult
 	}
 	if tokens := payload.Usage.input(); tokens > 0 {
-		return Meters{InputTokens: tokens}, false, nil
+		return payload.Usage.withCache(Meters{InputTokens: tokens}), false, nil
 	}
 	return Meters{InputTokens: estimate.InputTokens}, true, nil
 }
@@ -94,6 +101,7 @@ func MeterImages(body []byte, size, quality string) (Meters, bool, error) {
 	if payload.Usage != nil {
 		meters.InputTokens = payload.Usage.input()
 		meters.OutputTokens = payload.Usage.output()
+		meters = payload.Usage.withCache(meters)
 	}
 	return meters, false, nil
 }
@@ -119,7 +127,7 @@ func MeterTranscription(contentType string, body []byte, estimate Meters) (Meter
 					return Meters{AudioMillis: int64(payload.Usage.Seconds * 1000)}, false, nil
 				}
 				if in, out := payload.Usage.input(), payload.Usage.output(); in > 0 || out > 0 {
-					return Meters{InputTokens: in, OutputTokens: out}, false, nil
+					return payload.Usage.withCache(Meters{InputTokens: in, OutputTokens: out}), false, nil
 				}
 			}
 			if payload.Duration > 0 {
@@ -176,7 +184,7 @@ func MeterRerank(body []byte, estimate Meters) (Meters, bool, error) {
 		return Meters{}, false, ErrEmptyResult
 	}
 	if tokens := payload.Usage.input(); tokens > 0 {
-		return Meters{InputTokens: tokens}, false, nil
+		return payload.Usage.withCache(Meters{InputTokens: tokens}), false, nil
 	}
 	if payload.Meta != nil {
 		if payload.Meta.Tokens != nil && payload.Meta.Tokens.InputTokens > 0 {

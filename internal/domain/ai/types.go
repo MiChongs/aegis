@@ -237,14 +237,16 @@ const (
 
 // ContentPart 一条消息里的一个分片。
 type ContentPart struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	CacheTTL string `json:"cacheTtl,omitempty"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
 	// ImageURL http(s) 地址或 data: URL；两种线上协议都收。
 	ImageURL string `json:"imageUrl,omitempty"`
 }
 
 // ToolCall 模型发起的一次工具调用。
 type ToolCall struct {
+	CacheTTL  string          `json:"cacheTtl,omitempty"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
@@ -296,6 +298,7 @@ func (m ChatMessage) PlainText() string {
 
 // Tool 暴露给模型的一个工具。InputSchema 是 JSON Schema。
 type Tool struct {
+	CacheTTL    string          `json:"cacheTtl,omitempty"`
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
@@ -311,10 +314,14 @@ const (
 
 // ChatRequest 一次统一格式的对话请求。
 type ChatRequest struct {
-	Model    string        `json:"model"`
-	System   string        `json:"system,omitempty"`
-	Messages []ChatMessage `json:"messages"`
-	Tools    []Tool        `json:"tools,omitempty"`
+	SystemBlocks         []ContentPart `json:"-"`
+	PromptCacheKey       string        `json:"promptCacheKey,omitempty"`
+	PromptCacheRetention string        `json:"promptCacheRetention,omitempty"`
+	CacheTTL             string        `json:"cacheTtl,omitempty"`
+	Model                string        `json:"model"`
+	System               string        `json:"system,omitempty"`
+	Messages             []ChatMessage `json:"messages"`
+	Tools                []Tool        `json:"tools,omitempty"`
 	// ToolChoice 空串等价 auto。
 	ToolChoice  string   `json:"toolChoice,omitempty"`
 	MaxTokens   int      `json:"maxTokens,omitempty"`
@@ -428,12 +435,17 @@ func (r *ReasoningConfig) EffectiveEffort() string {
 
 // Usage 一次调用的用量。
 type Usage struct {
-	InputTokens  int64 `json:"inputTokens"`
-	OutputTokens int64 `json:"outputTokens"`
-	TotalTokens  int64 `json:"totalTokens"`
+	// 输入总数包含读写缓存的部分。
+	CacheReadTokens  int64 `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens,omitempty"`
+	InputTokens      int64 `json:"inputTokens"`
+	OutputTokens     int64 `json:"outputTokens"`
+	TotalTokens      int64 `json:"totalTokens"`
 }
 
 func (u *Usage) Add(other Usage) {
+	u.CacheReadTokens += other.CacheReadTokens
+	u.CacheWriteTokens += other.CacheWriteTokens
 	u.InputTokens += other.InputTokens
 	u.OutputTokens += other.OutputTokens
 	u.TotalTokens += other.TotalTokens
@@ -478,7 +490,9 @@ const (
 
 // StreamEvent 统一格式的流式增量。终态不走事件 —— ChatStream 返回聚合好的 ChatResponse。
 type StreamEvent struct {
-	Type string `json:"type"`
+	// 部分上游在首个增量前已给出输入明细，中断时仍可按缓存用量结算。
+	Usage Usage  `json:"-"`
+	Type  string `json:"type"`
 	// Delta 正文/思考/入参的文本增量。
 	Delta string `json:"delta,omitempty"`
 	// ToolIndex / ToolID / ToolName 标识这段增量属于哪次工具调用。

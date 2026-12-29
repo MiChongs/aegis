@@ -26,7 +26,7 @@ import {
 import { toast } from "sonner";
 import { AIBrandBadge } from "@/components/ai/ai-brand-icon";
 import { SheetBlock, ToggleTile } from "@/components/ai/ai-sheet-parts";
-import { PRICE_LABEL, formatPoints } from "@/components/apps/ai-gateway/ai-gateway-shared";
+import { PRICE_LABEL } from "@/components/apps/ai-gateway/ai-gateway-shared";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,6 +50,7 @@ import {
 } from "@/lib/ai-gateway-hooks";
 import { useAIChannelQuery, useAIProviderCatalogQuery, useFetchAIDraftModelsMutation } from "@/lib/ai-hooks";
 import { ApiError } from "@/lib/api/client";
+import { ALL_PRICES, cacheField, cachePriceInput, cachePriceValue, formatInputPrice } from "@/lib/ai-cache-pricing";
 import type { AIResolution } from "@/lib/api/ai";
 import {
   AI_REASONING_EFFORTS,
@@ -66,7 +67,6 @@ const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 /** 与后端图片分档键同一条规则：尺寸、质量或「质量:尺寸」。 */
 const IMAGE_KEY_RE = /^([a-z0-9]{1,16}:)?[a-z0-9x]{1,16}$/;
 const DECIMAL_RE = /^\d+(\.\d{1,6})?$/;
-const ALL_PRICES: AIGatewayPriceKey[] = ["inputPrice", "outputPrice", "requestPrice", "imagePrice", "charPrice", "minutePrice"];
 
 const EFFORT_LABEL: Record<AIReasoningEffort, string> = {
   none: "关闭",
@@ -134,7 +134,7 @@ export function seedModelDraft(model?: AIGatewayModel, kind = "chat"): ModelDraf
     enabled: model?.enabled ?? true,
     vipOnly: model?.vipOnly ?? false,
     free: model?.free ?? false,
-    prices: Object.fromEntries(ALL_PRICES.map((key) => [key, model ? trimZero(model[key]) : ""])) as Record<
+    prices: Object.fromEntries(ALL_PRICES.map((key) => [key, cacheField(key) ? cachePriceInput(model?.[key]) : trimZero(model?.[key])])) as Record<
       AIGatewayPriceKey,
       string
     >,
@@ -361,6 +361,8 @@ function ModelSheetBody({
       vipOnly: draft.vipOnly,
       free: draft.free,
       ...prices,
+      cacheReadPrice: used.has("cacheReadPrice") ? cachePriceValue(draft.prices.cacheReadPrice) : null,
+      cacheWritePrice: used.has("cacheWritePrice") ? cachePriceValue(draft.prices.cacheWritePrice) : null,
       imagePrices,
       maxOutputTokens: draft.kind === "chat" ? Number(draft.maxOutputTokens) || 0 : 0,
       ...(draft.kind === "chat"
@@ -643,7 +645,7 @@ function ModelSheetBody({
           <SheetBlock
             icon={<Coins className="size-4" />}
             title="价格"
-            aside={<span className="text-xs text-muted-foreground">单位：点（1 点 = 1 积分）</span>}
+            aside={<span className="text-xs text-muted-foreground">单位为 AI 额度</span>}
           >
             <div className="space-y-4">
               <ToggleTile label="免费" checked={draft.free} onChange={(value) => patch({ free: value })} />
@@ -654,7 +656,7 @@ function ModelSheetBody({
                       <Input
                         className="h-9 font-mono text-xs"
                         inputMode="decimal"
-                        placeholder="0"
+                        placeholder={cacheField(key) ? "留空沿用输入价，0 为免费" : "0"}
                         value={draft.prices[key]}
                         aria-invalid={draft.prices[key] !== "" && !DECIMAL_RE.test(draft.prices[key])}
                         onChange={(event) => patch({ prices: { ...draft.prices, [key]: event.target.value.trim() } })}
@@ -843,7 +845,11 @@ function ImageTiers({ tiers, onChange }: { tiers: TierDraft[]; onChange: (tiers:
 function PricePreview({ draft, usedPrices }: { draft: ModelDraft; usedPrices: AIGatewayPriceKey[] }) {
   const price = (key: AIGatewayPriceKey) => (usedPrices.includes(key) ? Number(draft.prices[key]) || 0 : 0);
   const scenarios: Record<string, { label: string; cost: number }> = {
-    chat: { label: "1,000 输入 + 500 输出 token", cost: (1000 * price("inputPrice") + 500 * price("outputPrice")) / 1e6 },
+    chat: {
+      label: "普通输入 300、缓存读取 600、写入 100、输出 500 token",
+      cost: (300 * price("inputPrice") + 600 * Number(draft.prices.cacheReadPrice || draft.prices.inputPrice || 0)
+        + 100 * Number(draft.prices.cacheWritePrice || draft.prices.inputPrice || 0) + 500 * price("outputPrice")) / 1e6
+    },
     embedding: { label: "1,000 token", cost: (1000 * price("inputPrice")) / 1e6 },
     image: { label: "1 张图", cost: price("imagePrice") + (1000 * price("inputPrice") + 4160 * price("outputPrice")) / 1e6 },
     speech: { label: "1,000 字", cost: (1000 * price("charPrice")) / 1e6 },
@@ -857,7 +863,7 @@ function PricePreview({ draft, usedPrices }: { draft: ModelDraft; usedPrices: AI
     <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-xs">
       <Calculator className="size-3.5 text-muted-foreground" />
       <span className="text-muted-foreground">一次调用（{scenario.label}）约</span>
-      <span className="font-mono text-sm font-semibold">{formatPoints(total)}</span>
+      <span className="font-mono text-sm font-semibold">{formatInputPrice(Math.ceil(total * 1e6) / 1e6)}</span>
       <span className="text-muted-foreground">点，再乘以用户的会员与等级倍率</span>
     </div>
   );

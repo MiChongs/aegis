@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { Activity, Boxes, CircleAlert, Coins, Hourglass, Link2, Settings2, TriangleAlert, Users } from "lucide-react";
+import { Activity, Boxes, CircleAlert, Coins, Gift, Hourglass, Link2, Settings2, TriangleAlert, Unplug, Users } from "lucide-react";
 import { StatusDot } from "@/components/apps/app-config-primitives";
 import { CopyButton } from "@/components/apps/auth-protocol/auth-protocol-shared";
-import { SOURCE_LABEL, formatPoints, formatTokens } from "@/components/apps/ai-gateway/ai-gateway-shared";
+import { InputCostBreakdown, SOURCE_LABEL, formatPoints, formatTokens } from "@/components/apps/ai-gateway/ai-gateway-shared";
 import { buildChartConfig, ChartCard, type ThemedColor } from "@/components/commerce/commerce-charts";
 import { StatTile } from "@/components/content/content-shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -136,6 +136,21 @@ export function AIGatewayOverviewPanel({
           hint={stats?.images ? `${stats.images} 张图` : undefined}
         />
       </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <StatTile label="新人礼领取" icon={Gift} value={stats?.welcomeClaims ?? "—"}
+          hint={settings?.welcome?.enabled
+            ? `近 ${days} 天 · ${settings.welcome.appDailyLimit ? `每日最多 ${settings.welcome.appDailyLimit} 份` : "每日总量不限"}`
+            : `近 ${days} 天 · 当前未开放`} />
+        <StatTile label="收到结果前中断" icon={Unplug} value={stats?.disconnects ?? "—"}
+          hint={`近 ${days} 天 · 含主动取消的任务`} />
+        <StatTile label="当前冷却账号" icon={Hourglass} value={stats?.coolingUsers ?? "—"}
+          hint={settings?.disconnectGuard?.enabled
+            ? `${settings.disconnectGuard.windowMinutes} 分钟内 ${settings.disconnectGuard.threshold} 次，暂停 ${settings.disconnectGuard.cooldownMinutes} 分钟`
+            : "中断保护未开启"} />
+      </div>
+
+      <InputCostBreakdown usage={stats} days={days} />
 
       {stats && (Number(stats.shortfall) > 0 || stats.reservedNow > 0) ? (
         <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-xl border border-border bg-card px-4 py-3 text-xs">

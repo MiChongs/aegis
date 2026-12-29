@@ -134,27 +134,29 @@ type KindMeta struct {
 
 // 价格项键。
 const (
-	PriceInput   = "inputPrice"
-	PriceOutput  = "outputPrice"
-	PriceRequest = "requestPrice"
-	PriceImage   = "imagePrice"
-	PriceChar    = "charPrice"
-	PriceMinute  = "minutePrice"
+	PriceInput      = "inputPrice"
+	PriceCacheRead  = "cacheReadPrice"
+	PriceCacheWrite = "cacheWritePrice"
+	PriceOutput     = "outputPrice"
+	PriceRequest    = "requestPrice"
+	PriceImage      = "imagePrice"
+	PriceChar       = "charPrice"
+	PriceMinute     = "minutePrice"
 )
 
 var kindCatalog = []KindMeta{
 	{Key: KindChat, Label: "对话", Endpoints: []string{EndpointChat, EndpointMessages},
-		Prices: []string{PriceInput, PriceOutput, PriceRequest}},
+		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceOutput, PriceRequest}},
 	{Key: KindEmbedding, Label: "向量嵌入", Endpoints: []string{EndpointEmbeddings},
-		Prices: []string{PriceInput, PriceRequest}},
+		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceRequest}},
 	{Key: KindImage, Label: "图像生成", Endpoints: []string{EndpointImageGenerate, EndpointImageEdit},
-		Prices: []string{PriceImage, PriceInput, PriceOutput, PriceRequest}},
+		Prices: []string{PriceImage, PriceInput, PriceCacheRead, PriceCacheWrite, PriceOutput, PriceRequest}},
 	{Key: KindSpeech, Label: "语音合成", Endpoints: []string{EndpointSpeech},
 		Prices: []string{PriceChar, PriceRequest}},
 	{Key: KindTranscription, Label: "语音转写", Endpoints: []string{EndpointTranscription, EndpointTranslation},
-		Prices: []string{PriceMinute, PriceInput, PriceOutput, PriceRequest}},
+		Prices: []string{PriceMinute, PriceInput, PriceCacheRead, PriceCacheWrite, PriceOutput, PriceRequest}},
 	{Key: KindRerank, Label: "重排序", Endpoints: []string{EndpointRerank},
-		Prices: []string{PriceInput, PriceRequest}},
+		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceRequest}},
 }
 
 // Kinds 模型种类目录。
@@ -243,8 +245,9 @@ type Settings struct {
 	// FreeQuota 用免费额度（周期额度与赠送的限期批次）付款时按倍率消耗，见 free_quota.go。
 	FreeQuota FreeQuotaPricing `json:"freeQuota"`
 	// Welcome 新人礼；Store 额度商店。
-	Welcome WelcomeGift   `json:"welcome"`
-	Store   StoreSettings `json:"store"`
+	Welcome         WelcomeGift     `json:"welcome"`
+	DisconnectGuard DisconnectGuard `json:"disconnectGuard"`
+	Store           StoreSettings   `json:"store"`
 
 	// WalletRate 余额直付：每 1 点（额度）扣多少元。
 	WalletRate decimal.Decimal `json:"walletRate"`
@@ -286,7 +289,8 @@ func DefaultSettings() Settings {
 		MemberTiers:       []MemberTier{},
 		TimePricing:       TimePricing{Stacking: StackMultiply, Windows: []TimeWindow{}},
 		FreeQuota:         FreeQuotaPricing{Multiplier: decimal.NewFromInt(1), Models: []string{}, Kinds: []string{}},
-		Welcome:           WelcomeGift{Amount: decimal.Zero, ValidityDays: 30},
+		Welcome:           WelcomeGift{Amount: decimal.Zero, ValidityDays: 30, IPDailyLimit: 3, DeviceDailyLimit: 1, AppDailyLimit: 100},
+		DisconnectGuard:   DisconnectGuard{Enabled: true, WindowMinutes: 5, Threshold: 3, CooldownMinutes: 15},
 		Store:             StoreSettings{Enabled: true},
 		WalletRate:        decimal.RequireFromString("0.001"),
 		DailySpendLimit:   decimal.Zero,
@@ -437,6 +441,8 @@ type ModelInput struct {
 	VipOnly         bool                       `json:"vipOnly"`
 	Free            bool                       `json:"free"`
 	InputPrice      decimal.Decimal            `json:"inputPrice"`
+	CacheReadPrice  *decimal.Decimal           `json:"cacheReadPrice"`
+	CacheWritePrice *decimal.Decimal           `json:"cacheWritePrice"`
 	OutputPrice     decimal.Decimal            `json:"outputPrice"`
 	RequestPrice    decimal.Decimal            `json:"requestPrice"`
 	ImagePrice      decimal.Decimal            `json:"imagePrice"`
@@ -630,9 +636,10 @@ type Charge struct {
 // BillingSnapshot 暂扣那一刻的计费口径。结算、放回与退款都按它来，
 // 调用进行中管理员改了扣费顺序、折算比例或额度，不影响这一笔。
 type BillingSnapshot struct {
-	Sources    []string        `json:"sources"`
-	WalletRate decimal.Decimal `json:"walletRate"`
-	Timezone   string          `json:"timezone"`
+	DisconnectGuard *DisconnectGuard `json:"disconnectGuard,omitempty"`
+	Sources         []string         `json:"sources"`
+	WalletRate      decimal.Decimal  `json:"walletRate"`
+	Timezone        string           `json:"timezone"`
 	// Quotas 各周期额度的上限（微点）。
 	Quotas map[string]int64 `json:"quotas,omitempty"`
 	// SpendLimit 每日消费上限（微点）与暂扣时所在的那一天。
@@ -680,6 +687,7 @@ type Request struct {
 	Billing        BillingSnapshot `json:"billing"`
 	ClampMaxTokens int             `json:"clampMaxTokens,omitempty"`
 	Meters
+	InputCosts     InputCosts      `json:"inputCosts"`
 	UsageEstimated bool            `json:"usageEstimated"`
 	Cost           decimal.Decimal `json:"cost"`
 	Charged        decimal.Decimal `json:"charged"`
@@ -696,7 +704,8 @@ type Request struct {
 	// ConfigName 实际使用的通道名（联表取，通道删了就空）。
 	ConfigName string `json:"configName,omitempty"`
 	// Trace 追踪详情：只有管理端的单条查询带。
-	Trace *Trace `json:"trace,omitempty"`
+	Trace         *Trace     `json:"trace,omitempty"`
+	CooldownUntil *time.Time `json:"cooldownUntil,omitempty"`
 	// Live 进行中调用的实时进度：只在实时推送里有。
 	Live         *LiveProgress `json:"live,omitempty"`
 	RefundReason string        `json:"refundReason,omitempty"`
@@ -867,6 +876,7 @@ type ExpiringCredit struct {
 
 // WelcomeView 新人礼对这位用户的状态。
 type WelcomeView struct {
+	Reason       string          `json:"reason,omitempty"`
 	Enabled      bool            `json:"enabled"`
 	Amount       decimal.Decimal `json:"amount"`
 	ValidityDays int             `json:"validityDays"`
@@ -970,22 +980,28 @@ type CreditAdjustResult struct {
 
 // Stats 应用级统计。金额单位为点。
 type Stats struct {
-	Days          int             `json:"days"`
-	Requests      int64           `json:"requests"`
-	Succeeded     int64           `json:"succeeded"`
-	Failed        int64           `json:"failed"`
-	Users         int64           `json:"users"`
-	InputTokens   int64           `json:"inputTokens"`
-	OutputTokens  int64           `json:"outputTokens"`
-	Images        int64           `json:"images"`
-	Charged       decimal.Decimal `json:"charged"`
-	Shortfall     decimal.Decimal `json:"shortfall"`
-	Refunded      decimal.Decimal `json:"refunded"`
-	BySource      []SourceTotal   `json:"bySource"`
-	ByModel       []ModelTotal    `json:"byModel"`
-	Daily         []DailyTotal    `json:"daily"`
-	ReservedNow   int64           `json:"reservedNow"`
-	CreditBalance decimal.Decimal `json:"creditBalance"`
+	CacheReadTokens  int64           `json:"cacheReadTokens"`
+	CacheWriteTokens int64           `json:"cacheWriteTokens"`
+	InputCosts       InputCosts      `json:"inputCosts"`
+	WelcomeClaims    int64           `json:"welcomeClaims"`
+	Disconnects      int64           `json:"disconnects"`
+	CoolingUsers     int64           `json:"coolingUsers"`
+	Days             int             `json:"days"`
+	Requests         int64           `json:"requests"`
+	Succeeded        int64           `json:"succeeded"`
+	Failed           int64           `json:"failed"`
+	Users            int64           `json:"users"`
+	InputTokens      int64           `json:"inputTokens"`
+	OutputTokens     int64           `json:"outputTokens"`
+	Images           int64           `json:"images"`
+	Charged          decimal.Decimal `json:"charged"`
+	Shortfall        decimal.Decimal `json:"shortfall"`
+	Refunded         decimal.Decimal `json:"refunded"`
+	BySource         []SourceTotal   `json:"bySource"`
+	ByModel          []ModelTotal    `json:"byModel"`
+	Daily            []DailyTotal    `json:"daily"`
+	ReservedNow      int64           `json:"reservedNow"`
+	CreditBalance    decimal.Decimal `json:"creditBalance"`
 }
 
 // SourceTotal 按来源汇总的扣费。
@@ -998,11 +1014,13 @@ type SourceTotal struct {
 
 // ModelTotal 按模型汇总。
 type ModelTotal struct {
-	Model        string          `json:"model"`
-	Requests     int64           `json:"requests"`
-	InputTokens  int64           `json:"inputTokens"`
-	OutputTokens int64           `json:"outputTokens"`
-	Charged      decimal.Decimal `json:"charged"`
+	CacheReadTokens  int64           `json:"cacheReadTokens"`
+	CacheWriteTokens int64           `json:"cacheWriteTokens"`
+	Model            string          `json:"model"`
+	Requests         int64           `json:"requests"`
+	InputTokens      int64           `json:"inputTokens"`
+	OutputTokens     int64           `json:"outputTokens"`
+	Charged          decimal.Decimal `json:"charged"`
 }
 
 // DailyTotal 按日汇总。

@@ -219,6 +219,9 @@ func (s *AIProviderService) Save(ctx context.Context, mutation aidomain.ConfigMu
 		}
 	}
 
+	if err := validateAIChannelLimits(item); err != nil {
+		return nil, err
+	}
 	saved, err := s.pg.UpsertAIProviderConfig(ctx, item)
 	if err != nil {
 		if strings.Contains(err.Error(), "uq_ai_provider_configs_scope_name") {
@@ -340,10 +343,20 @@ func (s *AIProviderService) testConfig(ctx context.Context, config aidomain.Conf
 	defer cancel()
 
 	started := time.Now()
-	response, err := s.client.Chat(testCtx, config, aidomain.ChatRequest{
-		Model:     model,
-		Messages:  []aidomain.ChatMessage{aidomain.TextMessage(aidomain.RoleUser, "ping，请只回复 pong")},
-		MaxTokens: 512,
+	limits := config
+	if config.ID > 0 {
+		stored, err := s.loadConfig(testCtx, config.AppID, config.ID)
+		if err != nil {
+			return nil, err
+		}
+		limits = *stored
+	}
+	response, err := runAIProviderAttempt(testCtx, s, limits, func(attempt context.Context) (*aidomain.ChatResponse, error) {
+		return s.client.Chat(attempt, config, aidomain.ChatRequest{
+			Model:     model,
+			Messages:  []aidomain.ChatMessage{aidomain.TextMessage(aidomain.RoleUser, "ping，请只回复 pong")},
+			MaxTokens: 512,
+		})
 	})
 	elapsed := time.Since(started).Milliseconds()
 	if err != nil {
@@ -524,13 +537,12 @@ func (s *AIProviderService) dispatch(ctx context.Context, args aiChatArgs,
 
 		trace := aiTraceFrom(ctx)
 		trace.beginAttempt(channel, request.Model)
-		var response *aidomain.ChatResponse
-		var err error
-		if onEvent != nil {
-			response, err = s.client.ChatStream(ctx, channel.Config, request, wrapped)
-		} else {
-			response, err = s.client.Chat(ctx, channel.Config, request)
-		}
+		response, err := runAIProviderAttempt(ctx, s, channel.Config, func(attempt context.Context) (*aidomain.ChatResponse, error) {
+			if onEvent != nil {
+				return s.client.ChatStream(attempt, channel.Config, request, wrapped)
+			}
+			return s.client.Chat(attempt, channel.Config, request)
+		})
 		trace.endAttempt(ctx, err)
 		if err == nil {
 			return response, channel, nil
@@ -538,7 +550,10 @@ func (s *AIProviderService) dispatch(ctx context.Context, args aiChatArgs,
 		lastErr = err
 
 		if ctx.Err() != nil {
-			return nil, nil, err
+			return nil, channel, err
+		}
+		if aiChannelLimited(err) {
+			continue
 		}
 		var upstream *aiUpstreamError
 		retryable := errors.As(err, &upstream) && upstream.Retryable
