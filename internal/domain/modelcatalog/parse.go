@@ -3,6 +3,7 @@ package modelcatalog
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,10 +47,10 @@ type modelsDevModel struct {
 		Output  int `json:"output"`
 	} `json:"limit"`
 	Cost *struct {
-		Input      float64 `json:"input"`
-		Output     float64 `json:"output"`
-		CacheRead  float64 `json:"cache_read"`
-		CacheWrite float64 `json:"cache_write"`
+		Input      float64  `json:"input"`
+		Output     float64  `json:"output"`
+		CacheRead  *float64 `json:"cache_read"`
+		CacheWrite *float64 `json:"cache_write"`
 	} `json:"cost"`
 	Knowledge   string `json:"knowledge"`
 	ReleaseDate string `json:"release_date"`
@@ -92,7 +93,7 @@ func ParseModelsDev(raw []byte) ([]Entry, error) {
 			}
 			if model.Cost != nil {
 				entry.Cost = &Cost{Input: model.Cost.Input, Output: model.Cost.Output,
-					CacheRead: model.Cost.CacheRead, CacheWrite: model.Cost.CacheWrite}
+					CacheRead: cacheCost(model.Cost.CacheRead, 1), CacheWrite: cacheCost(model.Cost.CacheWrite, 1)}
 			}
 			if entry.Reasoning {
 				for _, option := range model.ReasoningOptions {
@@ -249,7 +250,7 @@ func ParseOpenRouter(raw []byte) (own []Entry, fill []Entry, err error) {
 		}
 		cost := &Cost{
 			Input: perMillion(model.Pricing.Prompt), Output: perMillion(model.Pricing.Completion),
-			CacheRead: perMillion(model.Pricing.CacheRead), CacheWrite: perMillion(model.Pricing.CacheWrite),
+			CacheRead: cachePerMillion(model.Pricing.CacheRead), CacheWrite: cachePerMillion(model.Pricing.CacheWrite),
 			Request: parseFloat(model.Pricing.Request), Image: parseFloat(model.Pricing.Image),
 		}
 		if !cost.Empty() {
@@ -287,8 +288,8 @@ type liteLLMModel struct {
 	MaxTokens           int      `json:"max_tokens"`
 	InputCost           float64  `json:"input_cost_per_token"`
 	OutputCost          float64  `json:"output_cost_per_token"`
-	CacheReadCost       float64  `json:"cache_read_input_token_cost"`
-	CacheWriteCost      float64  `json:"cache_creation_input_token_cost"`
+	CacheReadCost       *float64 `json:"cache_read_input_token_cost"`
+	CacheWriteCost      *float64 `json:"cache_creation_input_token_cost"`
 	ImageCost           float64  `json:"output_cost_per_image"`
 	SupportsVision      bool     `json:"supports_vision"`
 	SupportsTools       bool     `json:"supports_function_calling"`
@@ -343,7 +344,7 @@ func ParseLiteLLM(raw []byte) ([]Entry, error) {
 			Sources:          []string{SourceLiteLLM},
 		}
 		cost := &Cost{Input: model.InputCost * 1e6, Output: model.OutputCost * 1e6,
-			CacheRead: model.CacheReadCost * 1e6, CacheWrite: model.CacheWriteCost * 1e6, Image: model.ImageCost}
+			CacheRead: cacheCost(model.CacheReadCost, 1e6), CacheWrite: cacheCost(model.CacheWriteCost, 1e6), Image: model.ImageCost}
 		entry.Cost = roundCost(cost)
 		entry.Key = entry.Provider + "/" + entry.Model
 		out = append(out, entry)
@@ -391,9 +392,28 @@ func firstPositive(values ...int) int {
 	return 0
 }
 
+func cachePerMillion(raw string) *float64 {
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil {
+		return nil
+	}
+	return cacheCost(&value, 1e6)
+}
+
+func cacheCost(value *float64, multiplier float64) *float64 {
+	if value == nil || *value < 0 {
+		return nil
+	}
+	rounded := math.Round(*value*multiplier*1e6) / 1e6
+	if math.IsNaN(rounded) || math.IsInf(rounded, 0) || (*value > 0 && rounded == 0) {
+		return nil
+	}
+	return &rounded
+}
+
 func parseFloat(value string) float64 {
 	number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	if err != nil || number < 0 {
+	if err != nil || number < 0 || math.IsNaN(number) || math.IsInf(number, 0) {
 		return 0
 	}
 	return number

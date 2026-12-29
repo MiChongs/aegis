@@ -62,7 +62,9 @@ func ResolveUsageRange(name string, now time.Time, loc *time.Location) (string, 
 
 // UsageTotals 时间段内的合计。金额单位为点。
 type UsageTotals struct {
-	Requests int64 `json:"requests"`
+	CacheReadTokens  int64 `json:"cacheReadTokens"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens"`
+	Requests         int64 `json:"requests"`
 	// Succeeded 成功（含之后被退款的）；Aborted 流式中途断开、按已生成内容计费；
 	// Failed 失败与过期，不扣费；Pending 进行中。
 	Succeeded int64 `json:"succeeded"`
@@ -90,17 +92,21 @@ type UsageTotals struct {
 
 // UsagePoint 一个时间桶。
 type UsagePoint struct {
-	Time         time.Time       `json:"time"`
-	Requests     int64           `json:"requests"`
-	Failed       int64           `json:"failed"`
-	InputTokens  int64           `json:"inputTokens"`
-	OutputTokens int64           `json:"outputTokens"`
-	Charged      decimal.Decimal `json:"charged"`
+	CacheReadTokens  int64           `json:"cacheReadTokens"`
+	CacheWriteTokens int64           `json:"cacheWriteTokens"`
+	Time             time.Time       `json:"time"`
+	Requests         int64           `json:"requests"`
+	Failed           int64           `json:"failed"`
+	InputTokens      int64           `json:"inputTokens"`
+	OutputTokens     int64           `json:"outputTokens"`
+	Charged          decimal.Decimal `json:"charged"`
 }
 
 // UsageGroup 按某个维度（模型 / 密钥 / 接口）的分组合计。
 type UsageGroup struct {
-	Key string `json:"key"`
+	CacheReadTokens  int64  `json:"cacheReadTokens"`
+	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	Key              string `json:"key"`
 	// Label 展示名：密钥为名称（删掉的密钥为空，客户端用尾号），其余为空。
 	Label        string          `json:"label,omitempty"`
 	Hint         string          `json:"hint,omitempty"`

@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useAIGatewayCatalogQuery, useAIGatewaySettingsQuery, useSaveAIGatewaySettingsMutation } from "@/lib/ai-gateway-hooks";
+import { disconnectLimits, protectionDraft, protectionError, welcomeLimits } from "@/lib/ai-gateway-protection";
 import { ApiError } from "@/lib/api/client";
 import type { AIGatewaySettings, AIGatewaySourceKey } from "@/lib/api/ai-gateway";
 import { formatDateTime } from "@/lib/datetime";
@@ -23,7 +24,7 @@ type LevelDraft = { uid: string; level: string; multiplier: string };
  * 会员倍率与会员额度、时段价格归「计费方案」视图管；这里保存时以服务端设置为底，那些字段原样带回去。
  * 积分（integral）已不是扣费来源（AI 额度与积分不互通），旧设置里残留的也不再显示、保存时去掉。
  */
-type Draft = {
+type Draft = ReturnType<typeof protectionDraft> & {
   scope: string;
   enabled: boolean;
   allowSessionToken: boolean;
@@ -81,6 +82,7 @@ function seedDraft(scope: string, settings: AIGatewaySettings | undefined, allSo
     welcomeEnabled: settings?.welcome?.enabled ?? false,
     welcomeAmount: trim(settings?.welcome?.amount),
     welcomeDays: String(settings?.welcome?.validityDays ?? 30),
+    ...protectionDraft(settings),
     storeEnabled: settings?.store?.enabled ?? false,
     storeNotice: settings?.store?.notice ?? "",
     dailySpendLimit: trim(settings?.dailySpendLimit),
@@ -155,6 +157,11 @@ export function AIGatewaySettingsPanel({
       toast.error("新人礼有效天数需为非负整数（0 为永久）");
       return;
     }
+    const error = protectionError(current);
+    if (error) {
+      toast.error(error);
+      return;
+    }
     if (current.storeNotice.length > 2000) {
       toast.error("购买须知最多 2000 字");
       return;
@@ -179,7 +186,18 @@ export function AIGatewaySettingsPanel({
         welcome: {
           enabled: current.welcomeEnabled,
           amount: current.welcomeAmount.trim() || "0",
-          validityDays: Number(current.welcomeDays) || 0
+          validityDays: Number(current.welcomeDays) || 0,
+          requireOAuth: current.requireOAuth,
+          minAccountHours: Number(current.minAccountHours),
+          ipDailyLimit: Number(current.ipDailyLimit),
+          deviceDailyLimit: Number(current.deviceDailyLimit),
+          appDailyLimit: Number(current.appDailyLimit)
+        },
+        disconnectGuard: {
+          enabled: current.guardEnabled,
+          threshold: Number(current.threshold),
+          windowMinutes: Number(current.windowMinutes),
+          cooldownMinutes: Number(current.cooldownMinutes)
         },
         store: { enabled: current.storeEnabled, notice: current.storeNotice },
         dailySpendLimit: current.dailySpendLimit.trim() || "0",
@@ -340,6 +358,17 @@ export function AIGatewaySettingsPanel({
                 </Button>
               ))}
             </div>
+            <SwitchRow label="需绑定第三方账号" checked={current.requireOAuth} disabled={!current.welcomeEnabled}
+              onChange={(value) => patch({ requireOAuth: value })} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              {welcomeLimits.map(({ key, ...field }) => (
+                <NumberField key={key} {...field} min={0} disabled={!current.welcomeEnabled}
+                  value={current[key]} onChange={(value) => patch({ [key]: value })} />
+              ))}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              0 表示不限。每日名额按应用时区重置。设置设备上限后，需要能识别当前登录设备才能领取。
+            </p>
           </div>
         </SectionCard>
 
@@ -366,6 +395,20 @@ export function AIGatewaySettingsPanel({
           </div>
         </SectionCard>
       </div>
+
+      <SectionCard icon={<Gauge className="size-4" />} title="中断保护"
+        description="请求已发给上游，用户在收到结果前断开或取消任务时累计次数。同一账号的所有密钥和登录设备共同计数。">
+        <div className="space-y-4">
+          <SwitchRow label="达到次数后暂停调用" hint="冷却期间拒绝新请求，结束后重新计数"
+            checked={current.guardEnabled} onChange={(value) => patch({ guardEnabled: value })} />
+          <div className="grid gap-4 sm:grid-cols-3">
+            {disconnectLimits.map(({ key, ...field }) => (
+              <NumberField key={key} {...field} min={1} disabled={!current.guardEnabled}
+                value={current[key]} onChange={(value) => patch({ [key]: value })} />
+            ))}
+          </div>
+        </div>
+      </SectionCard>
 
       <SectionCard
         icon={<Gauge className="size-4" />}

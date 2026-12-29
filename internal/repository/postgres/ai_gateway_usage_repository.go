@@ -50,6 +50,7 @@ func (r *Repository) AIGatewayUserUsage(ctx context.Context, query aigateway.Usa
   COUNT(*) FILTER (WHERE r.status = 'reserved'),
   COUNT(*) FILTER (WHERE r.stream),
   COALESCE(SUM(r.input_tokens), 0), COALESCE(SUM(r.output_tokens), 0), COALESCE(SUM(r.images), 0),
+  COALESCE(SUM(r.cache_read_tokens),0), COALESCE(SUM(r.cache_write_tokens),0),
   COALESCE(SUM(r.characters), 0), COALESCE(SUM(r.audio_ms), 0),
   COALESCE(SUM(r.charged) FILTER (WHERE r.status IN ('succeeded', 'aborted')), 0),
   COALESCE(SUM(r.charged) FILTER (WHERE r.status = 'refunded'), 0),
@@ -60,7 +61,7 @@ func (r *Repository) AIGatewayUserUsage(ctx context.Context, query aigateway.Usa
   COALESCE(ROUND(AVG(r.first_token_ms) FILTER (WHERE r.first_token_ms > 0)), 0)::int
 FROM ai_gateway_requests r WHERE `+clause, args...).Scan(&totals.Requests, &totals.Succeeded, &totals.Aborted,
 		&totals.Failed, &totals.Refunded, &totals.Pending, &totals.Streamed, &totals.InputTokens, &totals.OutputTokens,
-		&totals.Images, &totals.Characters, &totals.AudioMs, &charged, &refund, &shortfall, &totals.AvgLatencyMs,
+		&totals.Images, &totals.CacheReadTokens, &totals.CacheWriteTokens, &totals.Characters, &totals.AudioMs, &charged, &refund, &shortfall, &totals.AvgLatencyMs,
 		&totals.P95LatencyMs, &totals.AvgFirstTokenMs); err != nil {
 		return nil, err
 	}
@@ -74,6 +75,7 @@ FROM ai_gateway_requests r WHERE `+clause, args...).Scan(&totals.Requests, &tota
 	rows, err := r.pool.Query(ctx, fmt.Sprintf(`SELECT date_trunc($%d::text, r.created_at AT TIME ZONE $%d::text) AT TIME ZONE $%d::text,
   COUNT(*), COUNT(*) FILTER (WHERE r.status IN ('failed', 'expired')),
   COALESCE(SUM(r.input_tokens), 0), COALESCE(SUM(r.output_tokens), 0),
+  COALESCE(SUM(r.cache_read_tokens),0), COALESCE(SUM(r.cache_write_tokens),0),
   COALESCE(SUM(r.charged) FILTER (WHERE r.status IN ('succeeded', 'aborted')), 0)
 FROM ai_gateway_requests r WHERE %s GROUP BY 1 ORDER BY 1`, b, tz, tz, clause), seriesArgs...)
 	if err != nil {
@@ -83,7 +85,7 @@ FROM ai_gateway_requests r WHERE %s GROUP BY 1 ORDER BY 1`, b, tz, tz, clause), 
 	for rows.Next() {
 		var point aigateway.UsagePoint
 		var micro int64
-		if err := rows.Scan(&point.Time, &point.Requests, &point.Failed, &point.InputTokens, &point.OutputTokens, &micro); err != nil {
+		if err := rows.Scan(&point.Time, &point.Requests, &point.Failed, &point.InputTokens, &point.OutputTokens, &point.CacheReadTokens, &point.CacheWriteTokens, &micro); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -102,7 +104,8 @@ FROM ai_gateway_requests r WHERE %s GROUP BY 1 ORDER BY 1`, b, tz, tz, clause), 
   COUNT(*), COUNT(*) FILTER (WHERE r.status IN ('failed', 'expired')),
   COALESCE(SUM(r.input_tokens), 0), COALESCE(SUM(r.output_tokens), 0), COALESCE(SUM(r.images), 0),
   COALESCE(SUM(r.charged) FILTER (WHERE r.status IN ('succeeded', 'aborted')), 0),
-  COALESCE(ROUND(AVG(r.latency_ms) FILTER (WHERE r.status <> 'reserved' AND r.latency_ms > 0)), 0)::int
+  COALESCE(ROUND(AVG(r.latency_ms) FILTER (WHERE r.status <> 'reserved' AND r.latency_ms > 0)), 0)::int,
+  COALESCE(SUM(r.cache_read_tokens),0), COALESCE(SUM(r.cache_write_tokens),0)
 FROM ai_gateway_requests r %s WHERE %s GROUP BY 1 ORDER BY 9 DESC, 4 DESC, 1 LIMIT 200`, column, label, hint, join, clause), args...)
 		if err != nil {
 			return nil, err
@@ -113,7 +116,7 @@ FROM ai_gateway_requests r %s WHERE %s GROUP BY 1 ORDER BY 9 DESC, 4 DESC, 1 LIM
 			var item aigateway.UsageGroup
 			var micro int64
 			if err := rows.Scan(&item.Key, &item.Label, &item.Hint, &item.Requests, &item.Failed, &item.InputTokens,
-				&item.OutputTokens, &item.Images, &micro, &item.AvgLatencyMs); err != nil {
+				&item.OutputTokens, &item.Images, &micro, &item.AvgLatencyMs, &item.CacheReadTokens, &item.CacheWriteTokens); err != nil {
 				return nil, err
 			}
 			item.Charged = aigateway.MicroToPoints(micro)

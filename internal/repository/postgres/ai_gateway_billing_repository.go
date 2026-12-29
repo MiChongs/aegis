@@ -77,13 +77,14 @@ const (
 
 // aiGatewayLedger 一次网关事务锁住的用户侧状态。
 type aiGatewayLedger struct {
-	tx        pgx.Tx
-	appID     int64
-	userID    int64
-	integral  int64
-	vipExpire *time.Time
-	lifetime  *time.Time
-	account   aigateway.Account
+	tx            pgx.Tx
+	appID         int64
+	userID        int64
+	integral      int64
+	vipExpire     *time.Time
+	lifetime      *time.Time
+	account       aigateway.Account
+	cooldownUntil *time.Time
 
 	walletLocked bool
 	walletCents  int64
@@ -105,9 +106,9 @@ func lockAIGatewayUserTx(ctx context.Context, tx pgx.Tx, appID, userID int64) (*
 	}
 	account := &ledger.account
 	account.AppID, account.UserID = appID, userID
-	if err := tx.QueryRow(ctx, `SELECT credit, credit_frozen, integral_carry, wallet_carry, total_spent, total_requests
+	if err := tx.QueryRow(ctx, `SELECT credit, credit_frozen, integral_carry, wallet_carry, total_spent, total_requests,cooldown_until
 FROM ai_gateway_accounts WHERE user_id = $1 FOR UPDATE`, userID).Scan(&account.Credit, &account.CreditFrozen,
-		&account.IntegralCarry, &account.WalletCarry, &account.TotalSpent, &account.TotalRequests); err != nil {
+		&account.IntegralCarry, &account.WalletCarry, &account.TotalSpent, &account.TotalRequests, &ledger.cooldownUntil); err != nil {
 		return nil, err
 	}
 	return ledger, nil
@@ -346,6 +347,9 @@ WHERE user_id = $1 AND idempotency_key = $2 AND status NOT IN ('failed', 'expire
 			return nil, err
 		}
 	}
+	if settings.DisconnectGuard.Enabled && ledger.cooldownUntil != nil && now.Before(*ledger.cooldownUntil) {
+		return nil, ErrAIGatewayCooling
+	}
 	// 并发与频率在锁住用户行之后数：同一用户的暂扣彼此串行，数出来的就是准数。会员档位可以放宽这两项。
 	if maxConcurrent := settings.EffectiveConcurrency(member); maxConcurrent > 0 {
 		var inFlight int
@@ -394,16 +398,18 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 	// 倍率在暂扣这一刻定下（含时段），快照进记录：调用跨过时段边界也按开始时的价格结算。
 	breakdown := settings.Pricing(member, profile.Level, in.Model.Model, in.Model.Kind, now)
 	factor := breakdown.Total
-	estimate := aigateway.CostMicro(in.Model.Price, in.Estimate, factor)
+	reservationPrice := in.Model.Price.ReservationPrice()
+	estimate := aigateway.CostMicro(reservationPrice, in.Estimate, factor)
 	loc := settings.Location()
 	snapshot := aigateway.BillingSnapshot{
-		Sources:    slices.Clone(settings.Sources),
-		WalletRate: settings.WalletRate,
-		Timezone:   settings.Timezone,
-		Quotas:     map[string]int64{},
-		Profile:    profile,
-		Member:     &member,
-		Pricing:    &breakdown,
+		DisconnectGuard: &settings.DisconnectGuard,
+		Sources:         slices.Clone(settings.Sources),
+		WalletRate:      settings.WalletRate,
+		Timezone:        settings.Timezone,
+		Quotas:          map[string]int64{},
+		Profile:         profile,
+		Member:          &member,
+		Pricing:         &breakdown,
 	}
 	// 免费额度加价：周期额度与赠送批次能付的价格按倍率折算（见 aigateway/free_quota.go），倍率同样快照下来。
 	freeQuota := settings.FreeQuotaMultiplier(in.Model.Model, in.Model.Kind)
@@ -469,12 +475,12 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 	clamp := 0
 	if need > budget {
 		if in.Clampable {
-			maxOutput := aigateway.MaxAffordableOutput(in.Model.Price, in.Estimate, factor, budget)
+			maxOutput := aigateway.MaxAffordableOutput(reservationPrice, in.Estimate, factor, budget)
 			if maxOutput >= aigateway.MinOutputTokens && maxOutput < in.Estimate.OutputTokens {
 				clamped := in.Estimate
 				clamped.OutputTokens = maxOutput
 				clamp = int(min(maxOutput, int64(math.MaxInt32)))
-				need = aigateway.CostMicro(in.Model.Price, clamped, factor)
+				need = aigateway.CostMicro(reservationPrice, clamped, factor)
 			}
 		}
 		if need > budget {
@@ -774,6 +780,7 @@ func (r *Repository) SettleAIGatewayRequest(ctx context.Context, in aigateway.Se
 		}
 	}
 
+	in.Meters = in.Meters.NormalizeTokens()
 	cost := aigateway.CostMicro(req.Price, in.Meters, req.Factor)
 	consumed, overflow := aigateway.AllocateCost(holds, cost)
 	freeQuota := snapshot.FreeQuotaMultiplierOf()
@@ -1016,10 +1023,10 @@ WHERE id = $1`, req.KeyID, reservedRelease, charged); err != nil {
 config_id = CASE WHEN $4::bigint > 0 THEN $4 ELSE config_id END, provider = CASE WHEN $5 <> '' THEN $5 ELSE provider END,
 input_tokens = $6, output_tokens = $7, images = $8, characters = $9, audio_ms = $10, usage_estimated = $11,
 cost = $12, charged = $13, shortfall = $14, charges = $15, integral_txn_no = $16, wallet_txn_no = $17,
-latency_ms = $18, settled_at = $19
+latency_ms = $18, settled_at = $19, cache_read_tokens=$20, cache_write_tokens=$21
 WHERE id = $1`, req.ID, status, upstreamModel, in.ConfigID, in.Provider, in.Meters.InputTokens, in.Meters.OutputTokens,
 		in.Meters.Images, in.Meters.Characters, in.Meters.AudioMillis, in.UsageEstimated, cost, charged, shortfall,
-		chargesJSON, nullableString(integralTxnNo), nullableString(walletTxnNo), in.LatencyMs, now); err != nil {
+		chargesJSON, nullableString(integralTxnNo), nullableString(walletTxnNo), in.LatencyMs, now, in.Meters.CacheReadTokens, in.Meters.CacheWriteTokens); err != nil {
 		return nil, err
 	}
 	settled, err := lockAIGatewayRequestTx(ctx, tx, req.RequestNo, 0)
@@ -1116,10 +1123,15 @@ func (r *Repository) ReleaseAIGatewayRequest(ctx context.Context, in aigateway.R
 	}
 	if _, err := tx.Exec(ctx, `UPDATE ai_gateway_requests SET status = $2, error_code = $3, error_message = $4,
 config_id = CASE WHEN $5::bigint > 0 THEN $5 ELSE config_id END, provider = CASE WHEN $6 <> '' THEN $6 ELSE provider END,
-latency_ms = $7, settled_at = NOW()
+latency_ms = $7, settled_at = statement_timestamp()
 WHERE id = $1`, req.ID, status, truncateColumn(in.ErrorCode, 64), truncateColumn(in.ErrorMessage, 1000),
 		in.ConfigID, in.Provider, in.LatencyMs); err != nil {
 		return nil, err
+	}
+	if guard := req.Billing.DisconnectGuard; status == aigateway.StatusFailed && in.ErrorCode == "client_closed" && guard != nil && guard.Enabled {
+		if err := ledger.recordDisconnect(ctx, *guard); err != nil {
+			return nil, err
+		}
 	}
 	released, err := lockAIGatewayRequestTx(ctx, tx, req.RequestNo, 0)
 	if err != nil {

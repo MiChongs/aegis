@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,7 @@ type aiTrace struct {
 	current     int
 	firstToken  time.Duration
 	outputChars int64
+	sent        atomic.Bool
 	onChange    func(kind string)
 }
 
@@ -68,6 +70,7 @@ func (t *aiTrace) beginAttempt(channel *resolvedChannel, model string) {
 		return
 	}
 	t.mu.Lock()
+	t.sent.Store(false)
 	attempt := aigateway.Attempt{Seq: len(t.attempts) + 1, Model: model, Status: aigateway.AttemptRunning, StartedAt: time.Now()}
 	if channel != nil {
 		attempt.ConfigID, attempt.ConfigName = channel.Config.ID, channel.Config.Name
@@ -230,10 +233,17 @@ func (t aiTraceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			attempt.RequestBytes += req.ContentLength
 		}
 	})
-	response, err := t.base.RoundTrip(req)
+	// 连接建立前取消的请求未发给上游，不能计入中断窗口。
+	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		if info.Err == nil {
+			trace.sent.Store(true)
+		}
+	}})
+	response, err := t.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		return response, err
 	}
+	trace.sent.Store(true)
 	trace.withAttempt(index, func(attempt *aigateway.Attempt) {
 		attempt.HTTPStatus = response.StatusCode
 		attempt.HeadersMs = max(int(time.Since(sent).Milliseconds()), 1)

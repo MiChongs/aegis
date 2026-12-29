@@ -52,7 +52,9 @@ func (h *Handler) aiGatewaySession(c *gin.Context) (*authdomain.Session, bool) {
 	if !h.aiGatewayReady(c) {
 		return nil, false
 	}
-	return session, true
+	current := *session
+	current.IP = c.ClientIP()
+	return &current, true
 }
 
 func aiGatewayRequestQuery(c *gin.Context) aigateway.RequestQuery {
@@ -278,7 +280,13 @@ func (h *Handler) AdminSaveAIGatewaySettings(c *gin.Context) {
 	if !ok || !h.aiGatewayReady(c) {
 		return
 	}
-	var req aigateway.Settings
+	current, err := h.aiGateway.GetSettings(c.Request.Context(), appID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	// 旧版控制台保存其它设置时保留已配置的领取条件和中断保护。
+	req := aigateway.Settings{DisconnectGuard: current.DisconnectGuard, Welcome: current.Welcome}
 	if err := bind(c, &req); err != nil {
 		h.writeError(c, err)
 		return
@@ -335,7 +343,11 @@ func (h *Handler) AdminUpdateAIGatewayModel(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req aigateway.ModelInput
+	req, err := h.aiGateway.ModelEditDefaults(c.Request.Context(), appID, modelID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
 	if err := bind(c, &req); err != nil {
 		h.writeError(c, err)
 		return

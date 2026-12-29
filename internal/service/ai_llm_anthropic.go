@@ -63,11 +63,16 @@ func (c *aiLLMClient) anthropicClient(cfg aidomain.Config, meta aidomain.Provide
 	return anthropic.NewClient(options...), nil
 }
 
-// buildAnthropicParams 把统一请求翻成 SDK 的 Messages 参数。
-//
-// Anthropic 有两条 OpenAI 没有的硬约束，都在这里消化：
-//  1. max_tokens 必填 —— 缺省给一个宽裕值；
-//  2. user / assistant 必须交替 —— 工具结果是 user 角色，连续同角色消息要合并。
+func anthropicCache(ttl string) anthropic.CacheControlEphemeralParam {
+	if ttl == "" {
+		return anthropic.CacheControlEphemeralParam{}
+	}
+	control := anthropic.NewCacheControlEphemeralParam()
+	control.TTL = anthropic.CacheControlEphemeralTTL(ttl)
+	return control
+}
+
+// buildAnthropicParams 补充必填的 max_tokens 并合并相邻的同角色消息，保留各内容块的缓存设置。
 func buildAnthropicParams(req aidomain.ChatRequest) anthropic.MessageNewParams {
 	messages := make([]anthropic.MessageParam, 0, len(req.Messages))
 	push := func(role anthropic.MessageParamRole, blocks ...anthropic.ContentBlockParamUnion) {
@@ -86,12 +91,17 @@ func buildAnthropicParams(req aidomain.ChatRequest) anthropic.MessageNewParams {
 		switch item.Role {
 		case aidomain.RoleTool:
 			content := item.PlainText()
+			var ttl string
+			if len(item.Content) > 0 {
+				ttl = item.Content[0].CacheTTL
+			}
 			if content == "" {
 				content = "(空结果)"
 			}
 			push(anthropic.MessageParamRoleUser, anthropic.ContentBlockParamUnion{
 				OfToolResult: &anthropic.ToolResultBlockParam{
-					ToolUseID: item.ToolCallID,
+					CacheControl: anthropicCache(ttl),
+					ToolUseID:    item.ToolCallID,
 					Content: []anthropic.ToolResultBlockParamContentUnion{
 						{OfText: &anthropic.TextBlockParam{Text: content}},
 					},
@@ -108,8 +118,13 @@ func buildAnthropicParams(req aidomain.ChatRequest) anthropic.MessageNewParams {
 					blocks = append(blocks, anthropic.NewThinkingBlock(block.Signature, block.Text))
 				}
 			}
-			if text := item.PlainText(); text != "" {
-				blocks = append(blocks, anthropic.NewTextBlock(text))
+			for _, part := range item.Content {
+				if part.Type != aidomain.PartText || part.Text == "" {
+					continue
+				}
+				block := anthropic.NewTextBlock(part.Text)
+				block.OfText.CacheControl = anthropicCache(part.CacheTTL)
+				blocks = append(blocks, block)
 			}
 			for _, call := range item.ToolCalls {
 				var input any = map[string]any{}
@@ -119,7 +134,9 @@ func buildAnthropicParams(req aidomain.ChatRequest) anthropic.MessageNewParams {
 						input = parsed
 					}
 				}
-				blocks = append(blocks, anthropic.NewToolUseBlock(call.ID, input, call.Name))
+				block := anthropic.NewToolUseBlock(call.ID, input, call.Name)
+				block.OfToolUse.CacheControl = anthropicCache(call.CacheTTL)
+				blocks = append(blocks, block)
 			}
 			push(anthropic.MessageParamRoleAssistant, blocks...)
 		default:
@@ -127,10 +144,16 @@ func buildAnthropicParams(req aidomain.ChatRequest) anthropic.MessageNewParams {
 			for _, part := range item.Content {
 				switch part.Type {
 				case aidomain.PartImage:
-					blocks = append(blocks, anthropicImageBlock(part.ImageURL))
+					block := anthropicImageBlock(part.ImageURL)
+					if block.OfImage != nil {
+						block.OfImage.CacheControl = anthropicCache(part.CacheTTL)
+					}
+					blocks = append(blocks, block)
 				default:
 					if part.Text != "" {
-						blocks = append(blocks, anthropic.NewTextBlock(part.Text))
+						block := anthropic.NewTextBlock(part.Text)
+						block.OfText.CacheControl = anthropicCache(part.CacheTTL)
+						blocks = append(blocks, block)
 					}
 				}
 			}
@@ -147,6 +170,7 @@ func buildAnthropicParams(req aidomain.ChatRequest) anthropic.MessageNewParams {
 		MaxTokens: int64(maxTokens),
 		Messages:  messages,
 	}
+	params.CacheControl = anthropicCache(req.CacheTTL)
 	system := strings.TrimSpace(req.System)
 	// Anthropic 没有 response_format 开关，JSON 模式翻译成 system 里的硬约束。
 	if req.JSONMode {
@@ -157,14 +181,19 @@ func buildAnthropicParams(req aidomain.ChatRequest) anthropic.MessageNewParams {
 			system += "\n\n" + jsonRule
 		}
 	}
-	if system != "" {
+	if len(req.SystemBlocks) > 0 && !req.JSONMode {
+		for _, block := range req.SystemBlocks {
+			params.System = append(params.System, anthropic.TextBlockParam{Text: block.Text, CacheControl: anthropicCache(block.CacheTTL)})
+		}
+	} else if system != "" {
 		params.System = []anthropic.TextBlockParam{{Text: system}}
 	}
 	if len(req.Tools) > 0 {
 		for _, tool := range req.Tools {
 			toolParam := anthropic.ToolParam{
-				Name:        tool.Name,
-				InputSchema: anthropicInputSchema(tool.InputSchema),
+				CacheControl: anthropicCache(tool.CacheTTL),
+				Name:         tool.Name,
+				InputSchema:  anthropicInputSchema(tool.InputSchema),
 			}
 			if tool.Description != "" {
 				toolParam.Description = anthropic.String(tool.Description)
@@ -351,17 +380,19 @@ func (c *aiLLMClient) anthropicChat(ctx context.Context, cfg aidomain.Config, me
 	return consumeAnthropicStream(stream, meta.Provider, onEvent)
 }
 
+func anthropicUsage(input, read, write, output int64) aidomain.Usage {
+	read, write, output = max(0, read), max(0, write), max(0, output)
+	total := max(0, input) + read + write
+	return aidomain.Usage{InputTokens: total, OutputTokens: output, CacheReadTokens: read, CacheWriteTokens: write, TotalTokens: total + output}
+}
+
 func anthropicResponseFromMessage(message *anthropic.Message) *aidomain.ChatResponse {
 	result := &aidomain.ChatResponse{
 		ID:           message.ID,
 		Model:        string(message.Model),
 		FinishReason: normalizeAnthropicFinish(string(message.StopReason)),
 		FinishRaw:    anthropicFinishRaw(string(message.StopReason)),
-		Usage: aidomain.Usage{
-			InputTokens:  message.Usage.InputTokens,
-			OutputTokens: message.Usage.OutputTokens,
-			TotalTokens:  message.Usage.InputTokens + message.Usage.OutputTokens,
-		},
+		Usage:        anthropicUsage(message.Usage.InputTokens, message.Usage.CacheReadInputTokens, message.Usage.CacheCreationInputTokens, message.Usage.OutputTokens),
 	}
 	var text, reasoning strings.Builder
 	for _, block := range message.Content {
@@ -407,6 +438,11 @@ func consumeAnthropicStream(stream *anthropicsse.Stream[anthropic.MessageStreamE
 	thinking := map[int]*aidomain.ThinkingBlock{}
 	thinkingOrder := make([]int, 0, 1)
 	sawStop, sawMessageStop := false, false
+	deliver := onEvent
+	onEvent = func(event aidomain.StreamEvent) error {
+		event.Usage = result.Usage
+		return deliver(event)
+	}
 
 	for stream.Next() {
 		event := stream.Current()
@@ -417,7 +453,8 @@ func consumeAnthropicStream(stream *anthropicsse.Stream[anthropic.MessageStreamE
 		case "message_start":
 			result.ID = event.Message.ID
 			result.Model = string(event.Message.Model)
-			result.Usage.InputTokens = event.Message.Usage.InputTokens
+			u := event.Message.Usage
+			result.Usage = anthropicUsage(u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.OutputTokens)
 		case "content_block_start":
 			switch event.ContentBlock.Type {
 			case "thinking":
@@ -474,9 +511,10 @@ func consumeAnthropicStream(stream *anthropicsse.Stream[anthropic.MessageStreamE
 				result.FinishReason = normalizeAnthropicFinish(string(event.Delta.StopReason))
 				result.FinishRaw = anthropicFinishRaw(string(event.Delta.StopReason))
 			}
-			if event.Usage.OutputTokens > 0 {
-				result.Usage.OutputTokens = event.Usage.OutputTokens
-			}
+			u := event.Usage
+			prev := result.Usage
+			result.Usage = anthropicUsage(max(prev.InputTokens-prev.CacheReadTokens-prev.CacheWriteTokens, u.InputTokens),
+				max(prev.CacheReadTokens, u.CacheReadInputTokens), max(prev.CacheWriteTokens, u.CacheCreationInputTokens), max(prev.OutputTokens, u.OutputTokens))
 		}
 	}
 	if err := stream.Err(); err != nil {

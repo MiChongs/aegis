@@ -37,10 +37,11 @@ const (
 
 // Cost 美元单价：每百万 token（或每百万字符 / 每张图 / 每分钟，按 Kind 理解）。
 type Cost struct {
-	Input      float64 `json:"input,omitempty"`
-	Output     float64 `json:"output,omitempty"`
-	CacheRead  float64 `json:"cacheRead,omitempty"`
-	CacheWrite float64 `json:"cacheWrite,omitempty"`
+	Input  float64 `json:"input,omitempty"`
+	Output float64 `json:"output,omitempty"`
+	// nil 表示来源没有报价，显式 0 表示该项免费。
+	CacheRead  *float64 `json:"cacheRead,omitempty"`
+	CacheWrite *float64 `json:"cacheWrite,omitempty"`
 	// Image 每张图（生图模型）。
 	Image float64 `json:"image,omitempty"`
 	// Request 每次调用。
@@ -49,7 +50,7 @@ type Cost struct {
 
 // Empty 一个价格都没有。
 func (c *Cost) Empty() bool {
-	return c == nil || (c.Input == 0 && c.Output == 0 && c.CacheRead == 0 && c.CacheWrite == 0 && c.Image == 0 && c.Request == 0)
+	return c == nil || (c.Input == 0 && c.Output == 0 && c.CacheRead == nil && c.CacheWrite == nil && c.Image == 0 && c.Request == 0)
 }
 
 // Budget 思考预算的上下限（token），0 表示没说。

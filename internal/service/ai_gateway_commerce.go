@@ -17,10 +17,13 @@ import (
 
 // AI 额度的收费面：价格方案（时段、会员档位）、额度商店、额度批次、新人礼与经营统计。规格见 docs/ai-billing.md。
 
-// mapAIGatewayCommerceError 额度商店与批次的哨兵错误 → 402xx（40232–40243）。
+// mapAIGatewayCommerceError 额度商店与批次的哨兵错误 → 402xx。
 func mapAIGatewayCommerceError(err error) error {
 	var unavailable *pgrepo.AIGatewayUnavailableError
+	var restricted *pgrepo.AIWelcomeRestrictedError
 	switch {
+	case errors.As(err, &restricted):
+		return aiGatewayError(40244, http.StatusForbidden, restricted.Reason)
 	case errors.As(err, &unavailable):
 		if unavailable.Reason == aigateway.ReasonMembersOnly || unavailable.Reason == aigateway.ReasonTierRequired {
 			return aiGatewayError(40243, http.StatusForbidden, aigateway.ReasonMessage(unavailable.Reason))
@@ -345,7 +348,8 @@ func (s *AIGatewayService) ClaimWelcome(ctx context.Context, session *authdomain
 	if !settings.Enabled {
 		return nil, aiGatewayError(40202, http.StatusForbidden, "AI 服务未开启")
 	}
-	result, err := s.pg.ClaimAIGatewayWelcome(ctx, session.AppID, session.UserID, settings.Welcome)
+	identity := aigateway.NewWelcomeIdentity(session.AppID, session.IP, session.DeviceID)
+	result, err := s.pg.ClaimAIGatewayWelcome(ctx, session.AppID, session.UserID, identity)
 	return result, mapAIGatewayError(err)
 }
 

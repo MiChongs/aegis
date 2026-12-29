@@ -134,6 +134,12 @@ func buildOpenAIParams(req aidomain.ChatRequest, provider string) openai.ChatCom
 		Model:    shared.ChatModel(req.Model),
 		Messages: messages,
 	}
+	if req.PromptCacheKey != "" {
+		params.PromptCacheKey = openai.String(req.PromptCacheKey)
+	}
+	if req.PromptCacheRetention != "" {
+		params.PromptCacheRetention = openai.ChatCompletionNewParamsPromptCacheRetention(req.PromptCacheRetention)
+	}
 	if len(req.Tools) > 0 {
 		for _, tool := range req.Tools {
 			parameters := shared.FunctionParameters{}
@@ -376,15 +382,20 @@ func (c *aiLLMClient) openAIChat(ctx context.Context, cfg aidomain.Config, meta 
 	return consumeOpenAIStream(stream, meta.Provider, onEvent, probe.Done)
 }
 
+func openAIUsage(u openai.CompletionUsage) aidomain.Usage {
+	var cache aidomain.OpenAICacheUsage
+	_ = json.Unmarshal([]byte(u.RawJSON()), &cache)
+	cache.Prompt.Cached = max(cache.Prompt.Cached, u.PromptTokensDetails.CachedTokens)
+	read, write := cache.Counts(u.PromptTokens)
+	return aidomain.Usage{InputTokens: max(u.PromptTokens, 0), OutputTokens: max(u.CompletionTokens, 0), TotalTokens: u.TotalTokens,
+		CacheReadTokens: read, CacheWriteTokens: write}
+}
+
 func openAIResponseFromCompletion(completion *openai.ChatCompletion) *aidomain.ChatResponse {
 	result := &aidomain.ChatResponse{
-		ID:    completion.ID,
-		Model: completion.Model,
-		Usage: aidomain.Usage{
-			InputTokens:  completion.Usage.PromptTokens,
-			OutputTokens: completion.Usage.CompletionTokens,
-			TotalTokens:  completion.Usage.TotalTokens,
-		},
+		ID:           completion.ID,
+		Model:        completion.Model,
+		Usage:        openAIUsage(completion.Usage),
 		FinishReason: aidomain.FinishOther,
 	}
 	if len(completion.Choices) > 0 {
@@ -433,6 +444,7 @@ func consumeOpenAIStream(stream *openaisse.Stream[openai.ChatCompletionChunk], p
 	ordered := make([]*toolBuffer, 0, 2)
 	sawFinish := false
 	emit := func(event aidomain.StreamEvent) error {
+		event.Usage = result.Usage
 		if err := onEvent(event); err != nil {
 			return &aiUpstreamError{Provider: provider, Message: err.Error(), Retryable: true}
 		}
@@ -460,11 +472,7 @@ func consumeOpenAIStream(stream *openaisse.Stream[openai.ChatCompletionChunk], p
 			result.Model = chunk.Model
 		}
 		if chunk.JSON.Usage.Valid() {
-			result.Usage = aidomain.Usage{
-				InputTokens:  chunk.Usage.PromptTokens,
-				OutputTokens: chunk.Usage.CompletionTokens,
-				TotalTokens:  chunk.Usage.TotalTokens,
-			}
+			result.Usage.MergeSnapshot(openAIUsage(chunk.Usage))
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Delta.Content != "" {

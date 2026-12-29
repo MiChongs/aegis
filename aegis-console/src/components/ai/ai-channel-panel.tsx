@@ -271,6 +271,8 @@ function ConfigCard({
 }) {
   const capabilities = AI_CAPABILITY_LABELS.filter((c) => meta?.capabilities?.[c.key]);
   const modelCount = parseModels(config.settings?.models).length;
+  const rpm = Number(config.settings?.rpm);
+  const concurrent = Number(config.settings?.maxConcurrent);
   const defaultModel = config.settings?.defaultModel || parseModels(config.settings?.models)[0];
   return (
     <button
@@ -306,6 +308,10 @@ function ConfigCard({
         {modelCount > 1 ? <span className="shrink-0">· {modelCount} 个型号</span> : null}
       </span>
 
+      <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+        <span>每分钟 {rpm > 0 ? `${rpm} 次` : "不限"}</span>
+        <span>并发 {concurrent > 0 ? `${concurrent} 个` : "不限"}</span>
+      </span>
       {capabilities.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {capabilities.map((c) => (
