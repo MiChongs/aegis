@@ -68,6 +68,19 @@ async fn reply_status_assign() {
 }
 
 #[tokio::test]
+async fn proposal_phase_and_comment() {
+    let h = Harness::new().await;
+    h.call("tickets_set_proposal_phase", json!({"ticket_id": 7, "phase": "done", "note": "已上线"})).await;
+    let req = h.last();
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.path, "/api/admin/tickets/7/proposal-phase");
+    assert_eq!(req.body(), json!({"phase": "done", "note": "已上线"}));
+    h.call_error("tickets_set_proposal_phase", json!({"ticket_id": 7, "phase": "resolved"})).await;
+    h.call("tickets_proposal_comment", json!({"ticket_id": 7, "content": "收到", "quote_id": "35"})).await;
+    assert_eq!(h.last().body(), json!({"content": "收到", "quoteId": "35"}));
+}
+
+#[tokio::test]
 async fn watch_bulk_delete() {
     let h = Harness::new().await;
     h.call("tickets_watch", json!({"ticket_id": 7, "watch": false})).await;

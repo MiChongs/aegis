@@ -2,7 +2,7 @@
 
 > 由 `tests/tools_doc.rs` 生成，勿手改：`AEGIS_UPDATE_TOOLS_DOC=1 cargo test --test tools_doc`。
 
-共 778 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
+共 779 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
 
 ## admins（20）
 
@@ -880,7 +880,7 @@
 | `store_stats` | 读 | 积分商城概览与按天趋势：兑换笔数、人数、消耗积分、待发放、上架商品数、今日与取消笔数、热门商品。 |
 | `store_update_item` | 写 | 修改商品。只传要改的字段（后端是整体覆盖，这里先取现有商品再合并）。已兑出的记录是快照，不受影响；改价立即对新兑换生效。 |
 
-## tickets（26）
+## tickets（27）
 
 工单与反馈：检索、详情、建单、回复与内部备注、状态流转、指派、关注、批量处理、统计，以及分类 / 处理组 / SLA / 快捷回复配置。
 
@@ -908,7 +908,8 @@
 | `tickets_save_queue_policy` | 写 | 修改应用的排队策略（整体覆盖，先用 tickets_queue policy_only=true 读出现值再改）。开启时已在待受理、无人认领的单会被补进队列， |
 | `tickets_save_quick_reply` | 写 | 新建或修改快捷回复。 |
 | `tickets_save_sla_policy` | 写 | 新建或修改 SLA 策略。 |
-| `tickets_set_status` | 写 | 修改工单状态（受理、等待中、解决、不采纳、关闭、重开）。改为 rejected 时 reason 即不采纳理由，会告知反馈人。 |
+| `tickets_set_proposal_phase` | 写 | 修改新功能提议阶段，返回更新后的提议详情。公开范围和投票期限随阶段变化。 |
+| `tickets_set_status` | 写 | 修改普通工单或反馈状态。新功能提议请使用 tickets_set_proposal_phase。 |
 | `tickets_stats` | 读 | 工单统计：各状态数量、SLA、满意度；可附带趋势与受理人排行、我的待办数。 |
 | `tickets_update` | 写 | 修改工单标题、分类、优先级、标签或锁定状态（只传要改的）。 |
 | `tickets_watch` | 写 | 关注 / 取消关注工单，或整体设置关注人。 |
