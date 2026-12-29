@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Building2, Crown, LayoutGrid } from "lucide-react";
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
 import { useAuthStore } from "@/lib/auth-store";
+import { feedbackSettingsScope } from "@/lib/feedback-routing";
 import { useTicketAppsQuery } from "@/lib/ticket-hooks";
 import {
   Select,
@@ -23,7 +24,7 @@ import { cn } from "@/lib/utils";
 // 配置范围：平台级（appid 0）或某个应用。
 //
 // 应用列表合并两路：工单应用汇总（后端已把我创建的排在前面、带 owned 标记）与应用列表（补上还没有工单的应用）。
-// 选中值放在地址栏 ?scope=，刷新与分享链接都能落回同一个范围；没写时默认第一个我创建的应用，没有则平台级。
+// 设置中选择的范围用 scope 保存。进入设置时沿用当前应用，全部应用时默认选择首个自建应用。
 
 export type ScopeApp = { id: number; name: string; owned: boolean; active?: number };
 
@@ -50,10 +51,9 @@ export function useSettingsScope() {
   const others = useMemo(() => apps.filter((app) => !app.owned), [apps]);
   const loading = appsQuery.isLoading || summaryQuery.isLoading;
 
-  const raw = searchParams.get("scope");
-  const parsed = raw === null ? null : Number(raw);
+  const parsed = feedbackSettingsScope(searchParams.get("scope"), searchParams.get("app"));
   const fallback = owned[0]?.id ?? 0;
-  const appId = parsed !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  const appId = parsed ?? fallback;
 
   const setAppId = useCallback(
     (next: number) => {
@@ -65,7 +65,7 @@ export function useSettingsScope() {
   );
 
   const current = appId === 0 ? null : apps.find((app) => app.id === appId) ?? null;
-  return { appId, setAppId, owned, others, current, loading, resolved: raw !== null || !loading };
+  return { appId, setAppId, owned, others, current, loading, resolved: parsed !== null || !loading };
 }
 
 export function ScopePicker({

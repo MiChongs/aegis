@@ -103,7 +103,7 @@ export function DeskProposals() {
               <Lightbulb />
             </EmptyMedia>
             <EmptyTitle>{phase ? `没有${PROPOSAL_PHASE_LABEL[phase]}的提议` : "还没有新功能提议"}</EmptyTitle>
-            <EmptyDescription>用户在公开提议分类下提交的反馈会出现在这里。分类的公开开关在「分类与快捷回复」里。</EmptyDescription>
+            <EmptyDescription>用户提交的公开提议会显示在这里。可在「设置」顶部管理提议提交，在「设置 → 分类」中选择公开的分类。</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (

@@ -128,9 +128,7 @@ func NewNotifyHub(log *zap.Logger, pg *pgrepo.Repository, cfg config.Config,
 		httpClient: egress.NewClient(egress.Profile{Name: "notify.webhook", Timeout: notifyHTTPTimeout}),
 		email:      email,
 		realtime:   realtime,
-		// 只认 CONSOLE_BASE_URL：留空即用相对路径（/tickets?id=N），同源部署天然可用。
-		// 这里曾误用 DocsPortalURL（默认 /developers），导致通知链接变成
-		// /developers/tickets?id=N —— 点进去必然 404。
+		// 控制台链接使用 CONSOLE_BASE_URL，留空时使用同源相对路径（如 /feedback?id=N）。
 		consoleBaseURL: strings.TrimRight(strings.TrimSpace(cfg.ConsoleBaseURL), "/"),
 		rateState:      make(map[int64]*notifyRateWindow),
 		tokenCache:     make(map[string]notifyCachedToken),

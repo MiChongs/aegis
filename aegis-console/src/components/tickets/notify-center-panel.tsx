@@ -24,8 +24,7 @@ import { TemplatesSection } from "./notify/notify-templates";
 // 管理员在这里决定「哪个事件 → 投到哪个渠道 → 用什么模板 → 什么条件下静默」。
 // 渠道配置表单完全由后端 /catalog 的元数据驱动，新增一种 IM 时前端零改动。
 //
-// 顶部是近 7 天投递健康，下面左侧分节、右侧内容；分节记在地址栏 ?section=，
-// 其余参数（tab 等）原样保留。
+// 设置使用 section，通知出口的子页面单独使用 notify。
 
 const SECTIONS = ["channels", "subscriptions", "templates", "deliveries"] as const;
 type Section = (typeof SECTIONS)[number];
@@ -45,14 +44,14 @@ export function NotifyCenterPanel() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const raw = searchParams.get("section");
+  const raw = searchParams.get("notify");
   const section: Section = SECTIONS.includes(raw as Section) ? (raw as Section) : "channels";
 
   const go = useCallback(
     (next: Section) => {
       const params = new URLSearchParams(searchParams.toString());
-      if (next === "channels") params.delete("section");
-      else params.set("section", next);
+      if (next === "channels") params.delete("notify");
+      else params.set("notify", next);
       const query = params.toString();
       router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
     },
@@ -73,12 +72,13 @@ export function NotifyCenterPanel() {
 
   return (
     <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">通知出口由平台统一管理，切换上方应用不会改变通知配置范围。</p>
       <NotifyHealthStrip />
 
-      <div className="grid gap-4 lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start">
+      <div className="grid min-w-0 grid-cols-1 gap-4">
         <nav
           aria-label="通知出口分节"
-          className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:sticky lg:top-20 lg:mx-0 lg:flex-col lg:overflow-visible lg:p-0"
+          className="flex gap-1 overflow-x-auto p-1"
         >
           {SECTIONS.map((key) => {
             const meta = SECTION_META[key];
@@ -92,7 +92,7 @@ export function NotifyCenterPanel() {
                 onClick={() => go(key)}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "relative flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left transition-colors lg:w-full",
+                  "relative flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left transition-colors lg:flex-1",
                   active ? "text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 )}
               >

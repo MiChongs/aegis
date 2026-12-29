@@ -1,5 +1,6 @@
 import type { KitTone } from "@/components/apps/detail/app-detail-kit";
 import type { AttentionApp, AttentionGroup, AttentionItem, AttentionQueue, AttentionQueueKey } from "@/lib/api/attention";
+import { feedbackDeskHref } from "@/lib/feedback-routing";
 
 /**
  * 待处理队列目录：名称、紧急标签、补充说明与跳转地址；图标按分组取（色调 + 分组首字）。
@@ -46,15 +47,15 @@ export const ATTENTION_QUEUES: Record<AttentionQueueKey, QueueMeta> = {
     label: "工单待受理",
     urgent: (n) => `超时 ${fmt(n)}`,
     facets: (q) => facetList([["未指派", q.facets?.unassigned], ["我受理", q.facets?.mine]]),
-    href: (app, q) => withApp(q.urgent > 0 ? "/tickets?view=overdue" : "/tickets?view=open", app),
-    itemHref: (item) => `/tickets?id=${encodeURIComponent(item.id)}`
+    href: (app, q) => withApp(feedbackDeskHref("ticket", { view: q.urgent > 0 ? "overdue" : "open" }), app),
+    itemHref: (item) => feedbackDeskHref("ticket", { id: item.id })
   },
   feedback_open: {
     label: "意见反馈待受理",
     urgent: (n) => `超时 ${fmt(n)}`,
     facets: (q) => facetList([["未指派", q.facets?.unassigned], ["我受理", q.facets?.mine]]),
-    href: (app, q) => withApp(q.urgent > 0 ? "/feedback?view=overdue" : "/feedback?view=open", app),
-    itemHref: (item) => `/feedback?id=${encodeURIComponent(item.id)}`
+    href: (app, q) => withApp(feedbackDeskHref("feedback", { view: q.urgent > 0 ? "overdue" : "open" }), app),
+    itemHref: (item) => feedbackDeskHref("feedback", { id: item.id })
   },
   number_application: {
     label: "短号申请",

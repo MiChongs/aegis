@@ -38,7 +38,7 @@ type AdminInboxItem struct {
 	Status     string         `json:"status"`
 	Resource   string         `json:"resource,omitempty"`
 	ResourceID string         `json:"resourceId,omitempty"`
-	// Link 为控制台内部相对路径（如 /tickets?id=42），前端直接用 next/link 跳转
+	// Link 为控制台内部相对路径（如 /feedback?kind=ticket&id=42），前端直接用 next/link 跳转
 	Link      string         `json:"link,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
 	CreatedAt time.Time      `json:"createdAt"`

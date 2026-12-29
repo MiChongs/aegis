@@ -1,7 +1,14 @@
 "use client";
 
-import { Suspense } from "react";
+import { createContext, Suspense, useContext } from "react";
 import { useSearchParams } from "next/navigation";
+
+// 导航链接可沿用当前页的应用范围。保留已有的 Suspense 边界，收藏仍使用固定地址。
+const ActiveSearch = createContext<ReturnType<typeof useSearchParams> | null>(null);
+
+export function useActiveSearch() {
+  return useContext(ActiveSearch);
+}
 
 /**
  * 给组件补上当前 `?tab=`。
@@ -16,8 +23,12 @@ export function withActiveTab<P extends { activeTab: string | null }>(Tree: Reac
   type OuterProps = Omit<P, "activeTab">;
 
   function WithTab(props: OuterProps) {
-    const activeTab = useSearchParams().get("tab");
-    return <Tree {...(props as P)} activeTab={activeTab} />;
+    const search = useSearchParams();
+    return (
+      <ActiveSearch.Provider value={search}>
+        <Tree {...(props as P)} activeTab={search.get("tab")} />
+      </ActiveSearch.Provider>
+    );
   }
 
   function Wrapped(props: OuterProps) {

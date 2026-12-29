@@ -36,6 +36,7 @@ const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 const ASSIGNEES = ["me", "none"] as const;
 
 const parsers = {
+  kind: parseAsStringLiteral(["feedback", "ticket"] as const).withDefault("feedback"),
   /** 打开的那一条 */
   id: parseAsInteger,
   view: parseAsStringLiteral(DESK_VIEWS).withDefault("active"),

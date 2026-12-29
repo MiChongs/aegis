@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useActiveSearch } from "@/components/layout/with-active-tab";
 import { useEffect, useMemo } from "react";
 import { AnimatePresence, LayoutGroup, motion, Reorder, useDragControls, useReducedMotion } from "motion/react";
 import { ChevronDown, ChevronRight, GripVertical, Star } from "lucide-react";
@@ -308,6 +309,7 @@ function NavItemRow({
 }) {
   const Icon = item.icon;
   const children = item.children;
+  const search = useActiveSearch();
   const showChildren = !!children?.length && expanded;
   const currentTab = activeChildTab(pathname, item, activeTab);
 
@@ -369,7 +371,7 @@ function NavItemRow({
                   >
                     {childActive ? <ActiveChildBar layoutId={`child-bar-${item.href}`} /> : null}
                     <Link
-                      href={href}
+                      href={active ? childHref(item, child, search) : href}
                       onClick={onNavigate}
                       className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-xs"
                     >

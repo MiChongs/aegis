@@ -423,7 +423,7 @@ func mapFeedbackRewardError(err error) error {
 	case errors.As(err, &limitErr):
 		return apperrors.New(errCodeFeedbackRewardLimit, http.StatusUnprocessableEntity, limitErr.Error())
 	case errors.Is(err, ticketdomain.ErrRewardDisabled):
-		return apperrors.New(errCodeFeedbackRewardDisabled, http.StatusUnprocessableEntity, "该应用未开启反馈奖励，请先在「工单配置 → 反馈奖励」里开启")
+		return apperrors.New(errCodeFeedbackRewardDisabled, http.StatusUnprocessableEntity, "该应用未开启反馈奖励，请在「意见反馈 → 设置 → 反馈奖励」中开启")
 	case errors.Is(err, ticketdomain.ErrRewardPoints):
 		return apperrors.New(40000, http.StatusBadRequest, fmt.Sprintf("奖励积分须在 1 到 %d 之间", ticketdomain.RewardMaxPoints))
 	case errors.Is(err, pgrepo.ErrFeedbackRewardExists):
