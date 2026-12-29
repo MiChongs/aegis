@@ -220,7 +220,8 @@ export function useNumberApplicationsQuery(appKey: string | null | undefined, pa
     queryKey: [KEY.applications, token, appKey, params.status ?? "", params.q ?? "", params.page ?? 1, params.limit ?? 20],
     queryFn: () => listNumberApplications(token as string, appKey as string, params),
     enabled: Boolean(token && appKey),
-    placeholderData: keepPreviousData
+    placeholderData: (data, previous) =>
+      previous?.queryKey[1] === token && previous?.queryKey[2] === appKey ? data : undefined
   });
 }
 
