@@ -171,14 +171,20 @@ func (s *AIProviderService) Passthrough(ctx context.Context, appID, configID int
 		channel := &usable[i]
 		trace := aiTraceFrom(ctx)
 		trace.beginAttempt(channel, req.Model)
-		status, contentType, body, err := s.client.passthrough(ctx, channel.Config, channel.Meta, req)
+		response, err := runAIProviderAttempt(ctx, s, channel.Config, func(attempt context.Context) (*aiPassthroughResponse, error) {
+			status, contentType, body, err := s.client.passthrough(attempt, channel.Config, channel.Meta, req)
+			return &aiPassthroughResponse{Status: status, ContentType: contentType, Body: body, Channel: channel}, err
+		})
 		trace.endAttempt(ctx, err)
 		if err == nil {
-			return &aiPassthroughResponse{Status: status, ContentType: contentType, Body: body, Channel: channel}, nil
+			return response, nil
 		}
 		lastErr = err
 		if ctx.Err() != nil {
-			return nil, err
+			return &aiPassthroughResponse{Channel: channel}, err
+		}
+		if aiChannelLimited(err) {
+			continue
 		}
 		var upstream *aiUpstreamError
 		if !errors.As(err, &upstream) || !upstream.Retryable {

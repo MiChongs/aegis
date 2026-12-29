@@ -19,6 +19,16 @@
 事务 `internal/repository/postgres/ai_gateway_billing_repository.go`，编排 `internal/service/ai_gateway_relay.go`，
 调用面 `internal/transport/http/ai_relay_handlers.go`，迁移 `000113_ai_gateway`。
 
+## AI 服务通道限额
+
+应用与平台的「AI 服务 → 通道配置」共用供应商目录。每条通道的高级选项提供 `rpm`（最近 60 秒请求数，最多 1000000）与
+`maxConcurrent`（同时处理的请求数，最多 10000），留空或 0 表示不限。通道卡片显示已保存的上限。
+共享通道的所有应用共用名额。用户中转、应用网关、智能体、远程函数、已保存通道的连通性测试都按每次上游尝试计数。
+流式对话占用到结束，图像等后台任务占用到上游返回。达到上限时按通道顺序继续选择，指定通道或全部受限时返回 429（40519），放回用户暂扣。
+
+迁移 `000220_ai_provider_limits` 增加通道调用记录。PostgreSQL 在通道行上串行检查和登记，发出请求前结束事务。
+并发名额每 30 秒续期，调用结束立即释放，异常退出后两分钟到期。后续请求清理超过统计窗口且已结束的记录。
+
 ## 接入
 
 ```python
