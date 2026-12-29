@@ -46,6 +46,11 @@ func (h *Handler) AdminProposalPolicy(c *gin.Context) {
 		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
 		return
 	}
+	var query AppIDQuery
+	if err := c.ShouldBindQuery(&query); err != nil || query.AppID <= 0 {
+		response.Error(c, http.StatusBadRequest, 40000, "请指定应用")
+		return
+	}
 	var req ProposalPolicyRequest
 	if c.Request.Method == http.MethodPut {
 		if err := bind(c, &req); err != nil || req.Enabled == nil {
@@ -53,13 +58,12 @@ func (h *Handler) AdminProposalPolicy(c *gin.Context) {
 			return
 		}
 	}
-	appID := queryInt64Default(c, "appid", 0)
-	enabled, err := h.ticket.ProposalPolicy(c.Request.Context(), session, appID, req.Enabled)
+	enabled, err := h.ticket.ProposalPolicy(c.Request.Context(), session, query.AppID, req.Enabled)
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
-	response.Success(c, http.StatusOK, "操作成功", gin.H{"appid": appID, "enabled": enabled})
+	response.Success(c, http.StatusOK, "操作成功", gin.H{"appid": query.AppID, "enabled": enabled})
 }
 
 // AppListProposals 新功能提议列表

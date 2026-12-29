@@ -17,6 +17,14 @@ func bindProposalBody(method, body string, target any) error {
 }
 
 func TestProposalPolicyBinding(t *testing.T) {
+	const path = "/api/admin/tickets/proposal-policy"
+	models := generatedRouteModels()
+	if _, ok := models[routeKey(http.MethodGet, path)].(AppIDQuery); !ok {
+		t.Fatal("读取提议开关需要 appid 查询参数")
+	}
+	if _, ok := models[routeKey(http.MethodPut, path)].(ProposalPolicyRequest); !ok {
+		t.Fatal("修改提议开关需要 enabled 请求正文")
+	}
 	var req ProposalPolicyRequest
 	if err := bindProposalBody(http.MethodPut, `{"enabled":false}`, &req); err != nil || req.Enabled == nil || *req.Enabled {
 		t.Fatalf("关闭提交时应读取到 false，得到 %+v，错误 %v", req, err)
