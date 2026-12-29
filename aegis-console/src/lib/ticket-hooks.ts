@@ -378,8 +378,8 @@ export function useCreateProposalCommentMutation() {
   const token = useToken();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { id: number; content: string; imageIds: number[] }) =>
-      createProposalComment(token as string, args.id, { content: args.content, imageIds: args.imageIds }),
+      mutationFn: ({ id, ...payload }: { id: number; content: string; imageIds: number[]; quoteId?: string }) =>
+        createProposalComment(token as string, id, payload),
     onSuccess: () => invalidateProposalComments(qc)
   });
 }

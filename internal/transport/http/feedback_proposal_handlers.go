@@ -220,6 +220,7 @@ type ProposalCommentListQuery struct {
 
 // ProposalCommentRequest 发评论：正文与配图 ID（先按图片上传）。正文与配图至少有一样。
 type ProposalCommentRequest struct {
+	QuoteID  *int64  `json:"quoteId,string,omitempty"`
 	Content  string  `json:"content"`
 	ImageIDs []int64 `json:"imageIds"`
 }
@@ -284,7 +285,7 @@ func (h *Handler) AppCreateProposalComment(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	view, err := h.ticket.CreateProposalComment(c.Request.Context(), session, proposalID, service.ProposalCommentInput{Content: req.Content, ImageIDs: req.ImageIDs})
+	view, err := h.ticket.CreateProposalComment(c.Request.Context(), session, proposalID, service.ProposalCommentInput(req))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -403,7 +404,7 @@ func (h *Handler) AdminCreateProposalComment(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	item, err := h.ticket.CreateOfficialProposalComment(c.Request.Context(), session, ticketID, service.ProposalCommentInput{Content: req.Content, ImageIDs: req.ImageIDs})
+	item, err := h.ticket.CreateOfficialProposalComment(c.Request.Context(), session, ticketID, service.ProposalCommentInput(req))
 	if err != nil {
 		h.writeError(c, err)
 		return

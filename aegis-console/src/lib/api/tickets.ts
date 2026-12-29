@@ -263,6 +263,7 @@ export function listProposals(token: string, params: ProposalListParams = {}) {
 export type ProposalCommentRole = "" | "author" | "official";
 
 export type ProposalComment = {
+  quote?: { id: string; authorName: string; content: string; imageCount: number };
   id: number;
   content: string;
   images: TicketAttachment[];
@@ -314,7 +315,7 @@ export function listProposalComments(token: string, id: number, params: Proposal
 }
 
 /** 以官方身份发评论；配图先经 uploadTicketAttachment 上传，不带 ticketId */
-export function createProposalComment(token: string, id: number, payload: { content: string; imageIds: number[] }) {
+export function createProposalComment(token: string, id: number, payload: { content: string; imageIds: number[]; quoteId?: string }) {
   return apiRequest<ProposalComment>(`/api/admin/tickets/${id}/proposal-comments`, {
     method: "POST",
     token,

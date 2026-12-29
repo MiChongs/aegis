@@ -135,6 +135,12 @@
 发官方评论与删除评论都在时间线记一条（`proposal_comment`、`proposal_comment_deleted`）。
 MCP 工具 `tickets_proposal_comments`、`tickets_proposal_comment`、`tickets_delete_proposal_comment`。
 
+### 引用补充建议
+
+提议人和有回复权限的处理人在评论区选择「引用」，可预览、取消并发送图文回复。两端创建评论时可传字符串 `quoteId`。普通用户仍可直接发表评论、点赞、举报。引用操作沿用投票中和待做两个阶段，官方评论继续置顶。
+
+迁移 000219 用 `quote_id` 关联同一应用、同一提议的公开评论。服务端写入时锁定原评论，跨提议或已删除返回 40482，普通用户请求引用返回 40316。读取时按当前署名生成一层 `quote` 摘要，含字符串 `id`、`authorName`、前 160 字 `content` 和 `imageCount`，官方以应用名署名。删除原评论后保留回复并清除引用。反馈私信和内部备注独立保存。
+
 ## 管理端
 
 `GET /api/admin/tickets/proposals?appid=&phase=&sort=&page=&limit=`：可见范围内的全部提议（含未通过、已结束），
