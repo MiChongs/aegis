@@ -177,6 +177,9 @@ func (s *TicketService) Detail(ctx context.Context, access *admindomain.AccessCo
 		if err := s.attachProposalStats(ctx, item); err != nil {
 			s.log.Warn("读取提议票数失败", zap.Int64("ticketId", ticketID), zap.Error(err))
 		}
+		if item.Proposal != nil {
+			item.Events = proposalTimeline(item.Events)
+		}
 	}
 	return item, nil
 }
@@ -571,6 +574,9 @@ func (s *TicketService) ReplyByAdmin(ctx context.Context, access *admindomain.Ac
 		next = "" // 内部备注不改变对外状态
 	}
 	if next != "" {
+		if err := s.requireOrdinaryStatus(ctx, item); err != nil {
+			return nil, err
+		}
 		if _, ok := ticketdomain.ValidStatuses[next]; !ok {
 			return nil, apperrors.New(40000, http.StatusBadRequest, "无效的工单状态")
 		}
@@ -824,10 +830,27 @@ func (s *TicketService) Assign(ctx context.Context, access *admindomain.AccessCo
 	return refreshed, nil
 }
 
-// ChangeStatus 状态流转。resolved 时可带解决方案，作为一条对外消息落库。
+func (s *TicketService) requireOrdinaryStatus(ctx context.Context, item *ticketdomain.Ticket) error {
+	if item.Kind != ticketdomain.KindFeedback {
+		return nil
+	}
+	proposal, err := s.pg.IsProposal(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	if proposal {
+		return apperrors.New(40974, http.StatusConflict, "请在新功能提议中修改提议阶段")
+	}
+	return nil
+}
+
+// ChangeStatus 修改普通工单或反馈的状态。
 func (s *TicketService) ChangeStatus(ctx context.Context, access *admindomain.AccessContext, ticketID int64, cmd ticketdomain.StatusCommand) (*ticketdomain.Ticket, error) {
 	item, _, actions, err := s.requireTicketAccess(ctx, access, ticketID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOrdinaryStatus(ctx, item); err != nil {
 		return nil, err
 	}
 	next := strings.TrimSpace(strings.ToLower(cmd.Status))
