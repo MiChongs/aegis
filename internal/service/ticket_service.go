@@ -480,6 +480,9 @@ func (s *TicketService) create(ctx context.Context, cmd ticketdomain.CreateComma
 		return nil, err
 	}
 	item, err := s.pg.CreateTicket(ctx, cmd, ticketNo, firstDue, resolveDue, policyID)
+	if errors.Is(err, pgrepo.ErrProposalSubmissionPaused) {
+		return nil, apperrors.New(40973, http.StatusConflict, "暂时停止接收新功能提议")
+	}
 	if err != nil {
 		return nil, mapTicketAttachmentError(err)
 	}

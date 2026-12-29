@@ -410,6 +410,16 @@ func (r *Repository) CreateTicket(ctx context.Context, cmd ticketdomain.CreateCo
 		}
 	}()
 
+	if cmd.ProposalVotingEndsAt != nil {
+		// 与管理员修改开关互斥，读到开启后直到提议和首票提交才释放行锁。
+		var enabled bool
+		if err := tx.QueryRow(ctx, "SELECT proposal_submission_enabled FROM apps WHERE id = $1 FOR SHARE", cmd.AppID).Scan(&enabled); err != nil {
+			return nil, err
+		}
+		if !enabled {
+			return nil, ErrProposalSubmissionPaused
+		}
+	}
 	metadataJSON, _ := json.Marshal(orEmptyMap(cmd.Metadata))
 	tags := cmd.Tags
 	if tags == nil {

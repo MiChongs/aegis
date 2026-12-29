@@ -35,6 +35,33 @@ type AdminProposalListQuery struct {
 	Limit int    `form:"limit"`
 }
 
+type ProposalPolicyRequest struct {
+	Enabled *bool `json:"enabled" binding:"required"`
+}
+
+// AdminProposalPolicy 查看或修改指定应用的新功能提议提交开关。
+func (h *Handler) AdminProposalPolicy(c *gin.Context) {
+	session, ok := adminAccessSession(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
+		return
+	}
+	var req ProposalPolicyRequest
+	if c.Request.Method == http.MethodPut {
+		if err := bind(c, &req); err != nil || req.Enabled == nil {
+			response.Error(c, http.StatusBadRequest, 40000, "请指定是否允许提交新功能提议")
+			return
+		}
+	}
+	appID := queryInt64Default(c, "appid", 0)
+	enabled, err := h.ticket.ProposalPolicy(c.Request.Context(), session, appID, req.Enabled)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "操作成功", gin.H{"appid": appID, "enabled": enabled})
+}
+
 // AppListProposals 新功能提议列表
 // GET /api/v1/apps/:appkey/feedback/proposals
 func (h *Handler) AppListProposals(c *gin.Context) {

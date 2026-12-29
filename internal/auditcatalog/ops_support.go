@@ -24,6 +24,8 @@ func init() {
 		View("GET /api/admin/tickets/:ticketId/reward", "查看反馈奖励", "意见反馈"),
 		Write("POST /api/admin/tickets/:ticketId/reward", "发放反馈奖励积分", "意见反馈", SeverityHigh),
 		Write("POST /api/admin/tickets/:ticketId/reward/revoke", "撤回反馈奖励积分", "意见反馈", SeverityHigh),
+		View("GET /api/admin/tickets/proposal-policy", "查看新功能提议设置", ""),
+		Write("PUT /api/admin/tickets/proposal-policy", "修改新功能提议设置", "新功能提议设置", SeverityMedium),
 		View("GET /api/admin/tickets/reward-policy", "查看反馈奖励策略", ""),
 		Write("PUT /api/admin/tickets/reward-policy", "修改反馈奖励策略", "反馈奖励策略", SeverityMedium),
 		View("GET /api/admin/tickets/queue-policy", "查看排队策略", ""),

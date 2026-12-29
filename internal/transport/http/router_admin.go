@@ -987,6 +987,8 @@ func registerAdminModuleRoutes(router *gin.Engine, h *Handler, deps RouterDeps) 
 		adminTickets.GET("/queue", h.AdminTicketQueue)
 		adminTickets.POST("/queue/claim", h.AdminClaimQueuedTicket)
 		adminTickets.POST("/queue/dispatch", h.AdminDispatchTicketQueue)
+		adminTickets.GET("/proposal-policy", h.AdminProposalPolicy)
+		adminTickets.PUT("/proposal-policy", h.AdminProposalPolicy)
 		adminTickets.GET("/proposals", h.AdminListProposals)
 
 		adminTickets.GET("/categories", h.AdminListTicketCategories)

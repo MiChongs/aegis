@@ -73,11 +73,12 @@ type ProposalDetail struct {
 
 // ProposalList 提议分页。
 type ProposalList struct {
-	Items      []ProposalSummary `json:"items"`
-	Page       int               `json:"page"`
-	Limit      int               `json:"limit"`
-	Total      int64             `json:"total"`
-	TotalPages int               `json:"totalPages"`
+	SubmissionPaused bool              `json:"submissionPaused"`
+	Items            []ProposalSummary `json:"items"`
+	Page             int               `json:"page"`
+	Limit            int               `json:"limit"`
+	Total            int64             `json:"total"`
+	TotalPages       int               `json:"totalPages"`
 }
 
 // AdminProposalList 管理端提议分页：工单（带 proposal 区块）+ 各阶段条数。
@@ -130,7 +131,11 @@ func (s *TicketService) ListProposals(ctx context.Context, session *authdomain.S
 	for i := range rows {
 		items = append(items, proposalSummary(&rows[i], session.UserID, now))
 	}
-	return &ProposalList{Items: items, Page: page, Limit: limit, Total: total, TotalPages: totalPages(total, limit)}, nil
+	enabled, err := s.pg.ProposalSubmissionEnabled(ctx, session.AppID)
+	if err != nil {
+		return nil, err
+	}
+	return &ProposalList{SubmissionPaused: !enabled, Items: items, Page: page, Limit: limit, Total: total, TotalPages: totalPages(total, limit)}, nil
 }
 
 // ProposalDetail 一条提议。不公开的（未通过、已结束）只有提议人自己还能看到。

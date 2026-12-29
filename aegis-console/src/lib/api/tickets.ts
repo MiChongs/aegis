@@ -298,6 +298,14 @@ export type ProposalCommentList = {
   canComment: boolean;
 };
 
+export function proposalPolicy(token: string, appid: number, enabled?: boolean) {
+  return apiRequest<{ appid: number; enabled: boolean }>(`/api/admin/tickets/proposal-policy${buildQuery({ appid })}`, {
+    token,
+    method: enabled === undefined ? "GET" : "PUT",
+    body: enabled === undefined ? undefined : JSON.stringify({ enabled })
+  });
+}
+
 export function listProposalComments(token: string, id: number, params: ProposalCommentParams = {}) {
   return apiRequest<ProposalCommentList>(
     `/api/admin/tickets/${id}/proposal-comments${buildQuery({ ...params, reported: params.reported ? "true" : undefined })}`,

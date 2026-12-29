@@ -15,6 +15,12 @@
 
 用户端分类接口 `GET /feedback/categories` 的每项带 `proposal`，客户端据此在提交前提示「提交后所有用户都能看到」。
 
+## 按应用暂停提交
+
+在工单配置的「分类」中选定应用，使用「允许提交新功能提议」。管理接口为 `GET /api/admin/tickets/proposal-policy?appid=…` 和同地址的 `PUT`，写入正文为 `{"enabled":false}`。读取需该应用的工单查看或配置权限，修改需配置权限。
+
+`apps.proposal_submission_enabled` 默认开启。关闭后，提议列表与公开提议分类返回 `submissionPaused: true`。客户端保留入口和分类，提示「暂时停止接收新功能提议」。提交事务检查应用开关并持有共享行锁，暂停时返回 40973，不创建工单、提议或首票。普通反馈、已有提议的浏览、投票和评论规则保持不变。
+
 ## 数据
 
 | 表 | 内容 |
