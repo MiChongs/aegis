@@ -207,7 +207,6 @@ export function useTicketStatsQuery(appid?: number, kind?: TicketKind, proposals
   });
 }
 
-/** 按应用汇总的计数，工作台左侧应用栏与配置页的应用选择器共用；proposals=exclude 不算新功能提议 */
 export function useProposalPolicy(appid: number) {
   const token = useToken();
   const client = useQueryClient();
@@ -228,6 +227,7 @@ export function useProposalPolicy(appid: number) {
   return { query, save };
 }
 
+/** 按应用汇总的计数，工作台左侧应用栏与配置页的应用选择器共用；proposals=exclude 不算新功能提议 */
 export function useTicketAppsQuery(kind?: TicketKind, proposals?: "exclude") {
   const token = useToken();
   return useQuery({
