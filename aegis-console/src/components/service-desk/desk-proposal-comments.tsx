@@ -59,7 +59,7 @@ export function ProposalCommentsButton({ ticket }: { ticket: TicketItem }) {
             <DialogTitle>评论</DialogTitle>
             <DialogDescription>同应用的用户都能看到。官方评论以应用名署名，排在最前。</DialogDescription>
           </DialogHeader>
-          {open ? <CommentsBody ticket={ticket} /> : null}
+          {open ? <CommentsBody key={ticket.id} ticket={ticket} /> : null}
         </DialogContent>
       </Dialog>
     </>
@@ -71,6 +71,7 @@ function CommentsBody({ ticket }: { ticket: TicketItem }) {
   const [reported, setReported] = useState(false);
   const [page, setPage] = useState(1);
   const [pendingDelete, setPendingDelete] = useState<ProposalComment | null>(null);
+  const [quote, setQuote] = useState<ProposalComment | null>(null);
   const query = useProposalCommentsQuery(ticket.id, { sort, reported, page, limit: PAGE_SIZE });
   const deleteMut = useDeleteProposalCommentMutation();
   const data = query.data;
@@ -130,7 +131,8 @@ function CommentsBody({ ticket }: { ticket: TicketItem }) {
         ) : (
           <ul className="divide-y">
             {data.items.map((item) => (
-              <CommentRow key={item.id} item={item} canDelete={canDelete} onDelete={() => setPendingDelete(item)} />
+              <CommentRow key={item.id} item={item} canDelete={canDelete} onDelete={() => setPendingDelete(item)}
+                onQuote={data.canComment && ticket.permissions?.reply ? () => setQuote(item) : undefined} />
             ))}
           </ul>
         )}
@@ -150,7 +152,11 @@ function CommentsBody({ ticket }: { ticket: TicketItem }) {
       </div>
 
       {data?.canComment && ticket.permissions?.reply ? (
-        <OfficialComposer ticket={ticket} onSent={() => setPage(1)} />
+        <OfficialComposer ticket={ticket} quote={quote} onCancel={() => setQuote(null)} onSent={() => {
+          setPage(1);
+          setReported(false);
+          setQuote(null);
+        }} />
       ) : (
         <p className="border-t px-6 py-3 text-sm text-muted-foreground">
           {data && !data.canComment ? "这条提议已上线或不再公开，只能看、不能再评论。" : "你没有回复这条提议的权限，不能发官方评论。"}
@@ -175,6 +181,7 @@ function CommentsBody({ ticket }: { ticket: TicketItem }) {
                 if (!pendingDelete) return;
                 try {
                   await deleteMut.mutateAsync({ id: ticket.id, commentId: pendingDelete.id });
+                  if (quote?.id === pendingDelete.id) setQuote(null);
                   notify.success("评论已删除");
                 } catch (error) {
                   notify.error(error instanceof ApiError ? error.message : "删除失败");
@@ -191,7 +198,7 @@ function CommentsBody({ ticket }: { ticket: TicketItem }) {
   );
 }
 
-function CommentRow({ item, canDelete, onDelete }: { item: ProposalComment; canDelete: boolean; onDelete: () => void }) {
+function CommentRow({ item, canDelete, onDelete, onQuote }: { item: ProposalComment; canDelete: boolean; onDelete: () => void; onQuote?: () => void }) {
   const official = item.role === "official";
   return (
     <li className="flex gap-3 py-3">
@@ -213,6 +220,11 @@ function CommentRow({ item, canDelete, onDelete }: { item: ProposalComment; canD
             {formatRelativeTime(item.createdAt)}
           </span>
         </div>
+        {item.quote ? (
+          <blockquote className="line-clamp-3 border-l-2 pl-2 text-sm break-words text-muted-foreground">
+            {item.quote.authorName} · {item.quote.content}{item.quote.imageCount > 0 ? ` [图片 × ${item.quote.imageCount}]` : ""}
+          </blockquote>
+        ) : null}
         {item.content ? <p className="text-sm break-words whitespace-pre-wrap">{item.content}</p> : null}
         {item.images.length ? (
           <ImageGrid
@@ -227,6 +239,7 @@ function CommentRow({ item, canDelete, onDelete }: { item: ProposalComment; canD
             <ThumbsUp className="size-3.5" />
             {item.likeCount}
           </span>
+          {onQuote ? <Button size="sm" variant="ghost" onClick={onQuote}>引用</Button> : null}
           {item.reportCount > 0 ? (
             <span className="flex items-center gap-1 text-destructive">
               <Flag className="size-3.5" />
@@ -244,7 +257,9 @@ function CommentRow({ item, canDelete, onDelete }: { item: ProposalComment; canD
   );
 }
 
-function OfficialComposer({ ticket, onSent }: { ticket: TicketItem; onSent: () => void }) {
+function OfficialComposer({ ticket, quote, onCancel, onSent }: {
+  ticket: TicketItem; quote: ProposalComment | null; onCancel: () => void; onSent: () => void
+}) {
   const [content, setContent] = useState("");
   const [images, setImages] = useState<TicketAttachment[]>([]);
   const [uploading, setUploading] = useState(0);
@@ -277,7 +292,7 @@ function OfficialComposer({ ticket, onSent }: { ticket: TicketItem; onSent: () =
   const send = async () => {
     if (!canSend) return;
     try {
-      await createMut.mutateAsync({ id: ticket.id, content: content.trim(), imageIds: images.map((image) => image.id) });
+      await createMut.mutateAsync({ id: ticket.id, content: content.trim(), imageIds: images.map((image) => image.id), quoteId: quote?.id.toString() });
       setContent("");
       setImages([]);
       onSent();
@@ -289,6 +304,12 @@ function OfficialComposer({ ticket, onSent }: { ticket: TicketItem; onSent: () =
 
   return (
     <div className="space-y-2 border-t px-6 py-3">
+      {quote ? (
+        <div className="flex items-center gap-2 border-l-2 pl-2 text-sm text-muted-foreground">
+          <span className="line-clamp-2 min-w-0 flex-1 break-words">{authorLabel(quote)} · {excerpt(quote)}</span>
+          <Button size="sm" variant="ghost" onClick={onCancel} disabled={createMut.isPending}>取消引用</Button>
+        </div>
+      ) : null}
       <Textarea
         rows={3}
         value={content}

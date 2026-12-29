@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, FolderTree, ListPlus, Pencil, Plus, Save, X } from 
 import { notify } from "@/lib/notify";
 import {
   useDeleteTicketCategoryMutation,
+  useProposalPolicy,
   useSaveTicketCategoryMutation,
   useTicketCategoriesQuery,
   useTicketGroupsQuery,
@@ -111,6 +112,28 @@ function optionalId(value: string) {
   return value === "none" ? undefined : Number(value);
 }
 
+function ProposalSwitch({ appId }: { appId: number }) {
+  const { query, save } = useProposalPolicy(appId);
+  if (query.isError) return <SectionError error={query.error} onRetry={() => void query.refetch()} />;
+  if (!query.data) return <ListSkeleton />;
+  return (
+    <SwitchRow
+      title="允许提交新功能提议"
+      description="关闭后，用户仍可浏览已有提议，按原有规则投票和评论。"
+      control={
+        <Switch
+          aria-label="允许提交新功能提议"
+          checked={query.data.enabled}
+          disabled={save.isPending}
+          onCheckedChange={(enabled) => save.mutate(enabled, {
+            onError: (error) => reportError(error, "保存提议设置失败")
+          })}
+        />
+      }
+    />
+  );
+}
+
 export function CategorySection({ appId }: { appId: number }) {
   const query = useTicketCategoriesQuery(appId);
   const groupsQuery = useTicketGroupsQuery(appId);
@@ -215,6 +238,7 @@ export function CategorySection({ appId }: { appId: number }) {
         }
       />
 
+      {appId > 0 && filter !== "ticket" ? <ProposalSwitch key={appId} appId={appId} /> : null}
       {query.isLoading ? (
         <ListSkeleton />
       ) : query.isError ? (

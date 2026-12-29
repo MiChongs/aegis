@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -73,11 +74,12 @@ type ProposalDetail struct {
 
 // ProposalList 提议分页。
 type ProposalList struct {
-	Items      []ProposalSummary `json:"items"`
-	Page       int               `json:"page"`
-	Limit      int               `json:"limit"`
-	Total      int64             `json:"total"`
-	TotalPages int               `json:"totalPages"`
+	SubmissionPaused bool              `json:"submissionPaused"`
+	Items            []ProposalSummary `json:"items"`
+	Page             int               `json:"page"`
+	Limit            int               `json:"limit"`
+	Total            int64             `json:"total"`
+	TotalPages       int               `json:"totalPages"`
 }
 
 // AdminProposalList 管理端提议分页：工单（带 proposal 区块）+ 各阶段条数。
@@ -130,7 +132,11 @@ func (s *TicketService) ListProposals(ctx context.Context, session *authdomain.S
 	for i := range rows {
 		items = append(items, proposalSummary(&rows[i], session.UserID, now))
 	}
-	return &ProposalList{Items: items, Page: page, Limit: limit, Total: total, TotalPages: totalPages(total, limit)}, nil
+	enabled, err := s.pg.ProposalSubmissionEnabled(ctx, session.AppID)
+	if err != nil {
+		return nil, err
+	}
+	return &ProposalList{SubmissionPaused: !enabled, Items: items, Page: page, Limit: limit, Total: total, TotalPages: totalPages(total, limit)}, nil
 }
 
 // ProposalDetail 一条提议。不公开的（未通过、已结束）只有提议人自己还能看到。
@@ -337,11 +343,54 @@ func (s *TicketService) attachProposalStats(ctx context.Context, item *ticketdom
 	return nil
 }
 
+// proposalTimeline 兼容早期把同一次操作记成工单状态和提议阶段两条事件的详情。
+// 保留原始审计数据，只将同一处理人紧邻的状态说明合并到阶段事件。
+func proposalTimeline(events []ticketdomain.Event) []ticketdomain.Event {
+	out := make([]ticketdomain.Event, 0, len(events))
+	for i := 0; i < len(events); i++ {
+		e := events[i]
+		if e.Event != ticketdomain.EventStatusChanged && e.Event != ticketdomain.EventReopened {
+			out = append(out, e)
+			continue
+		}
+		_, reason, _ := strings.Cut(e.Summary, "：")
+		if i+1 < len(events) {
+			next := events[i+1]
+			if next.Event == ticketdomain.EventProposalPhase && next.ActorType == e.ActorType &&
+				next.ActorID != nil && e.ActorID != nil && *next.ActorID == *e.ActorID &&
+				!next.CreatedAt.Before(e.CreatedAt) && next.CreatedAt.Sub(e.CreatedAt) < time.Minute {
+				if reason != "" {
+					next.Summary += "：" + reason
+				}
+				out = append(out, next)
+				i++
+				continue
+			}
+		}
+		// 早期单独从工单入口处理的记录，只展示当时可确定的结论或说明。
+		e.Event, e.FromValue = ticketdomain.EventProposalPhase, ""
+		switch e.ToValue {
+		case ticketdomain.StatusResolved:
+			e.ToValue, e.Summary = ticketdomain.ProposalDone, "提议阶段 已上线"
+		case ticketdomain.StatusClosed, ticketdomain.StatusRejected, ticketdomain.StatusCancelled:
+			e.ToValue, e.Summary = ticketdomain.ProposalClosed, "提议阶段 已结束"
+		default:
+			if reason == "" {
+				continue
+			}
+			e.ToValue, e.Summary = "", "提议处理说明"
+		}
+		if reason != "" {
+			e.Summary += "：" + reason
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // SetProposalPhase 处理人在提议页把一条提议改到某个阶段（规则见 ticketdomain.ProposalPhaseCommand）。
 //
-// 先记结论与截止时刻，再按需改工单状态：改状态走 ChangeStatus，权限、重开、通知提议人、
-// 解决说明与不采纳理由的留言都和服务台里改状态一致。改状态失败时结论已经写下，
-// 处理人重试同一个阶段即可（两步都是幂等的）。
+// 工单字段供原有权限、奖励和统计使用。时间线和通知只记录提议阶段。
 func (s *TicketService) SetProposalPhase(ctx context.Context, access *admindomain.AccessContext, ticketID int64, cmd ticketdomain.ProposalPhaseCommand) error {
 	item, _, actions, err := s.requireTicketAccess(ctx, access, ticketID)
 	if err != nil {
@@ -368,7 +417,7 @@ func (s *TicketService) SetProposalPhase(ctx context.Context, access *admindomai
 		endVoting   bool
 		reopenUntil *time.Time
 		status      string
-		statusCmd   ticketdomain.StatusCommand
+		solution    string
 	)
 	finished := ticketdomain.IsFinished(item.Status)
 	switch phase {
@@ -386,51 +435,60 @@ func (s *TicketService) SetProposalPhase(ctx context.Context, access *admindomai
 	case ticketdomain.ProposalDone:
 		decision = votes.Decision
 		status = ticketdomain.StatusResolved
-		statusCmd.Solution = note
+		solution = note
 	case ticketdomain.ProposalDeclined:
 		decision, endVoting = ticketdomain.ProposalDecisionDeclined, true
 		status = ticketdomain.StatusRejected
-		statusCmd.Reason = note
 	case ticketdomain.ProposalClosed:
 		status = ticketdomain.StatusClosed
-		statusCmd.Reason = note
 	}
-	// 已上线的（已解决、解决后关闭）直接关闭仍带着解决时间，还是已上线：先重开再关闭
-	reopenFirst := phase == ticketdomain.ProposalClosed && before == ticketdomain.ProposalDone
-
-	// 权限与 ChangeStatus 同一套：已有结论的改回进行中算重开，其余算改状态。先判定再写，免得结论写了状态却改不了
-	if reopenFirst || (finished && status != "" && !ticketdomain.IsFinished(status)) {
-		if !actions.Reopen {
-			return apperrors.New(40311, http.StatusForbidden, "无权重开该工单")
-		}
-	} else if !actions.ChangeStatus {
+	reopen := finished && status != "" && !ticketdomain.IsFinished(status)
+	// 已上线的提议仍可回复，权限由 ChangeStatus 表示。终态提议改用 Reopen。
+	if !actions.ChangeStatus && !actions.Reopen {
 		return apperrors.New(40311, http.StatusForbidden, "无权修改该提议")
 	}
 
-	if err := s.pg.SetProposalDecision(ctx, ticketID, decision, now, endVoting, reopenUntil); err != nil {
-		return err
+	adminID := access.AdminID
+	summary := "提议阶段 " + ticketdomain.ProposalPhaseLabel(before) + " → " + ticketdomain.ProposalPhaseLabel(phase)
+	if note != "" && solution == "" {
+		summary += "：" + note
 	}
-	if reopenFirst {
-		if _, err := s.ChangeStatus(ctx, access, ticketID, ticketdomain.StatusCommand{Status: ticketdomain.StatusProcessing}); err != nil {
-			return err
-		}
-		item.Status = ticketdomain.StatusProcessing
-	}
-	if status != "" && status != item.Status {
-		statusCmd.Status = status
-		if _, err := s.ChangeStatus(ctx, access, ticketID, statusCmd); err != nil {
-			return err
-		}
-	}
-
-	// 时间线记一条阶段变化（状态变化另有 ChangeStatus 记的那条）
-	if before != phase {
-		adminID := access.AdminID
-		_ = s.pg.AddTicketEvent(ctx, ticketdomain.Event{
+	err = s.pg.ApplyProposalPhase(ctx, pgrepo.ProposalTransition{
+		PreviousStatus: item.Status, Status: status, Decision: decision, Solution: solution,
+		Now: now, EndVoting: endVoting, ReopenUntil: reopenUntil,
+		Reopen: reopen || (finished && phase != before && (before == ticketdomain.ProposalDone || phase == ticketdomain.ProposalDone)),
+		Event: ticketdomain.Event{
 			TicketID: ticketID, Event: ticketdomain.EventProposalPhase, ActorType: "admin", ActorID: &adminID,
 			ActorName: adminDisplayName(access), FromValue: before, ToValue: phase,
-			Summary: "提议阶段 " + ticketdomain.ProposalPhaseLabel(before) + " → " + ticketdomain.ProposalPhaseLabel(phase),
-		})
+			Summary: summary,
+		},
+	})
+	if errors.Is(err, pgrepo.ErrProposalPhaseChanged) {
+		return apperrors.New(40975, http.StatusConflict, err.Error())
+	}
+	if err != nil || before == phase {
+		return err
+	}
+	if reopen {
+		s.recomputeSLA(ctx, ticketID, item.CategoryID, item.Priority, now)
+	}
+	if status != "" && (status != item.Status || before == ticketdomain.ProposalDone) && s.notify != nil {
+		refreshed, err := s.pg.GetTicketByID(ctx, ticketID)
+		if err != nil || refreshed == nil {
+			return err
+		}
+		key := ticketEventClosed
+		vars := map[string]any{}
+		if reopen {
+			key = ticketEventReopened
+		} else if phase == ticketdomain.ProposalDone {
+			key = ticketEventResolved
+			vars["solution"] = excerpt(solution, 200)
+		} else if phase == ticketdomain.ProposalDeclined {
+			vars["reason"] = note
+		}
+		refreshed.Proposal = &ticketdomain.ProposalStats{Phase: phase, PhaseText: ticketdomain.ProposalPhaseLabel(phase)}
+		s.emitTicketEventAs(ctx, refreshed, key, ticketActor{AdminID: &adminID}, vars)
 	}
 	return nil
 }

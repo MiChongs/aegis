@@ -34,10 +34,10 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api-client";
-import type { TicketAppSummary } from "@/lib/api/tickets";
-import { NUMBER_GRANT, type NumberApplication, type NumberApplicationStatus } from "@/lib/api/user-number";
+import { numberApplicationApps, type NumberApplicationApp } from "@/lib/number-application-apps";
+import { NUMBER_GRANT, NUMBER_READ, type NumberApplication, type NumberApplicationStatus } from "@/lib/api/user-number";
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
-import { useAppPermissionChecker } from "@/lib/permissions";
+import { useAppAccessFilter, useAppPermissionChecker, usePermissionsLoading } from "@/lib/permissions";
 import { useTicketAppsQuery } from "@/lib/ticket-hooks";
 import {
   useApproveNumberApplicationMutation,
@@ -81,8 +81,14 @@ const URL_OPTIONS = { history: "replace", clearOnDefault: true } as const;
 export function DeskNumberApplications() {
   const [scopeApp, setScopeApp] = useAppScope();
   const appsQuery = useTicketAppsQuery("feedback");
-  const apps = useMemo(() => (appsQuery.data ?? []).filter((app) => app.appid > 0), [appsQuery.data]);
-  const appId = scopeApp !== undefined && scopeApp > 0 ? scopeApp : apps[0]?.appid;
+  const adminApps = useAdminAppsQuery();
+  const canRead = useAppAccessFilter(NUMBER_READ);
+  const permissionsLoading = usePermissionsLoading();
+  const loading = permissionsLoading || appsQuery.isLoading || adminApps.isLoading;
+  const apps = useMemo(() => numberApplicationApps(appsQuery.data ?? [], adminApps.data ?? [], canRead),
+    [appsQuery.data, adminApps.data, canRead]);
+  const current = loading ? undefined : apps.find((app) => app.appid === scopeApp) ?? apps[0];
+  const appId = current?.appid;
 
   const [status, setStatus] = useQueryState("nstatus", parseAsStringLiteral(STATUS_FILTERS).withDefault("pending").withOptions(URL_OPTIONS));
   const [keyword, setKeyword] = useQueryState("nq", parseAsString.withDefault("").withOptions(URL_OPTIONS));
@@ -97,9 +103,7 @@ export function DeskNumberApplications() {
   }, [typed, keyword, setKeyword, setPage]);
 
   const appKey = appId ? String(appId) : null;
-  // 应用页与用户详情页按 appKey 寻址；工单的应用汇总没带时从应用列表里补
-  const adminApps = useAdminAppsQuery();
-  const linkKey = apps.find((app) => app.appid === appId)?.appKey || adminApps.data?.find((app) => app.id === appId)?.appKey || null;
+  const linkKey = current?.appKey || null;
   const query = useNumberApplicationsQuery(appKey, {
     status: status === "all" ? "" : status,
     q: keyword || undefined,
@@ -141,7 +145,7 @@ export function DeskNumberApplications() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <AppPicker apps={apps} loading={appsQuery.isLoading} value={appId} onChange={pickApp} />
+        <AppPicker apps={apps} loading={loading} value={appId} onChange={pickApp} />
         <nav aria-label="申请状态" className="flex flex-wrap items-center gap-0.5 rounded-xl bg-muted/70 p-1">
           {STATUSES.map((key) => (
             <StatusTab key={key} active={status === key} label={STATUS_LABEL[key]} count={counts[key] ?? 0} onClick={() => pickStatus(key)} />
@@ -184,7 +188,11 @@ export function DeskNumberApplications() {
         <BatchBar appKey={appKey} ids={selected} onDone={() => setSelected([])} onClear={() => setSelected([])} />
       ) : null}
 
-      {query.isError ? (
+      {!loading && !appKey && (adminApps.isError || appsQuery.isError) ? (
+        <ErrorBlock onRetry={() => void Promise.all([adminApps.refetch(), appsQuery.refetch()])} />
+      ) : !loading && !appKey ? (
+        <Empty><EmptyHeader><EmptyTitle>暂无可查看短号申请的应用</EmptyTitle></EmptyHeader></Empty>
+      ) : query.isError ? (
         <ErrorBlock onRetry={() => void query.refetch()} />
       ) : query.isLoading || !appKey ? (
         <div className="flex flex-col gap-2">
@@ -254,14 +262,14 @@ function AppPicker({
   value,
   onChange
 }: {
-  apps: TicketAppSummary[];
+  apps: NumberApplicationApp[];
   loading: boolean;
   value: number | undefined;
   onChange: (next: number) => void;
 }) {
   const owned = apps.filter((app) => app.owned);
   const others = apps.filter((app) => !app.owned);
-  const renderItem = (app: TicketAppSummary) => (
+  const renderItem = (app: NumberApplicationApp) => (
     <SelectItem key={app.appid} value={String(app.appid)}>
       {app.appName || `应用 #${app.appid}`}
     </SelectItem>

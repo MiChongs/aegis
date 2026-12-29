@@ -203,6 +203,12 @@ export function usePermissionChecker(): (
   );
 }
 
+/** 按同一权限筛选多个应用。 */
+export function useAppAccessFilter(permission: string) {
+  const ctx = useContext(PermissionContext);
+  return useCallback((id: number) => evaluate(ctx, permission, id), [ctx, permission]);
+}
+
 /** 按某个应用判定的检查函数（应用详情页、应用用户等页面用）。 */
 export function useAppPermissionChecker(
   appId?: number | null,

@@ -55,6 +55,7 @@ routes! {
     QUEUE_DISPATCH = POST "/api/admin/tickets/queue/dispatch";
     QUEUE_PIN = POST "/api/admin/tickets/:ticketId/queue/pin";
     PROPOSALS = GET "/api/admin/tickets/proposals";
+    PROPOSAL_PHASE = POST "/api/admin/tickets/:ticketId/proposal-phase";
     PROPOSAL_COMMENTS = GET "/api/admin/tickets/:ticketId/proposal-comments";
     PROPOSAL_COMMENT_CREATE = POST "/api/admin/tickets/:ticketId/proposal-comments";
     PROPOSAL_COMMENT_DELETE = DELETE "/api/admin/tickets/:ticketId/proposal-comments/:commentId";
@@ -664,7 +665,7 @@ pub struct ProposalsParams {
     /// 只看某个应用（appKey 或应用 ID），空为可见的全部
     #[serde(default)]
     pub app: String,
-    /// voting 投票中 / planned 待做（期满想要多）/ done 已上线（已解决）/ declined 未通过 / closed 已结束（不采纳、撤销）
+    /// voting 投票中 / planned 待做 / done 已上线 / declined 未通过 / closed 已结束
     #[serde(default)]
     #[schemars(extend("enum" = ["voting", "planned", "done", "declined", "closed", null]))]
     pub phase: Option<String>,
@@ -676,6 +677,19 @@ pub struct ProposalsParams {
     pub page: Page,
     #[serde(default)]
     pub limit: Limit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProposalPhaseParams {
+    /// 提议 ID
+    #[schemars(range(min = 1))]
+    pub ticket_id: i64,
+    /// voting 投票中 / planned 待做 / done 已上线 / declined 未通过 / closed 已结束
+    #[schemars(extend("enum" = ["voting", "planned", "done", "declined", "closed"]))]
+    pub phase: String,
+    /// 处理说明。上线说明和未通过理由会通知提议人
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -704,6 +718,9 @@ pub struct ProposalCommentParams {
     /// 评论正文，1000 字内
     #[schemars(length(min = 1, max = 1000))]
     pub content: String,
+    /// 同一提议下的原评论 ID
+    #[serde(default)]
+    pub quote_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -852,6 +869,7 @@ impl AegisServer {
     }
 
     /// 回复工单或添加内部备注。对提单人可见的回复发出前，先让用户确认内容。
+    /// 回复提议时省略 next_status，阶段由 tickets_set_proposal_phase 单独处理。
     #[tool(meta = kind::write())]
     async fn tickets_reply(&self, Parameters(p): Parameters<ReplyParams>) -> ToolResult {
         Ok(Reply(
@@ -865,7 +883,8 @@ impl AegisServer {
         ))
     }
 
-    /// 修改工单状态（受理、等待中、解决、不采纳、关闭、重开）。改为 rejected 时 reason 即不采纳理由，会告知反馈人。
+    /// 修改普通工单或反馈状态。新功能提议请使用 tickets_set_proposal_phase。
+    /// 改为 rejected 时 reason 会告知反馈人。
     #[tool(meta = kind::write())]
     async fn tickets_set_status(&self, Parameters(p): Parameters<SetStatusParams>) -> ToolResult {
         Ok(Reply(
@@ -1100,7 +1119,7 @@ impl AegisServer {
 
     /// 新功能提议：公开分类下的反馈，同应用的用户投票 7 天，期满想要多于不想要进「待做」，否则不再公开。
     /// 每项是反馈工单加 proposal 区块（wantCount、unwantCount、votingEndsAt、phase、public）；phases 是各阶段条数。
-    /// 处理提议（回复、改状态）仍用 tickets_get / tickets_reply，标为已解决即公开为已上线。
+    /// 以 proposal.phase 为准。修改阶段用 tickets_set_proposal_phase，私下回复用 tickets_reply。
     #[tool(meta = kind::read())]
     async fn tickets_proposals(&self, Parameters(p): Parameters<ProposalsParams>) -> ToolResult {
         let appid = appid(&p.app).await?;
@@ -1110,6 +1129,20 @@ impl AegisServer {
                 .query(
                     q! {"appid" => appid, "phase" => p.phase, "sort" => p.sort, "page" => p.page, "limit" => p.limit},
                 )
+                .await?,
+        ))
+    }
+
+    /// 修改新功能提议阶段，返回更新后的提议详情。公开范围和投票期限随阶段变化。
+    #[tool(meta = kind::write())]
+    async fn tickets_set_proposal_phase(&self, Parameters(p): Parameters<ProposalPhaseParams>) -> ToolResult {
+        if !matches!(p.phase.as_str(), "voting" | "planned" | "done" | "declined" | "closed") {
+            fail!("无效的提议阶段");
+        }
+        Ok(Reply(
+            PROPOSAL_PHASE
+                .at(path! {"ticketId" => p.ticket_id})
+                .body(body! {"phase" => p.phase, "note" => p.note})
                 .await?,
         ))
     }
@@ -1132,7 +1165,10 @@ impl AegisServer {
     #[tool(meta = kind::write())]
     async fn tickets_proposal_comment(&self, Parameters(p): Parameters<ProposalCommentParams>) -> ToolResult {
         Ok(Reply(
-            PROPOSAL_COMMENT_CREATE.at(path! {"ticketId" => p.ticket_id}).body(body! {"content" => p.content}).await?,
+            PROPOSAL_COMMENT_CREATE
+                .at(path! {"ticketId" => p.ticket_id})
+                .body(body! {"content" => p.content, "quoteId" => p.quote_id})
+                .await?,
         ))
     }
 

@@ -85,6 +85,31 @@ VALUES ('pp-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 		t.Fatal(err)
 	}
 	first := created.ID
+	if enabled, err := svc.ProposalPolicy(ctx, admin, appID, nil); err != nil || !enabled {
+		t.Fatalf("默认允许提交：%v %v", enabled, err)
+	}
+	off := false
+	if _, err := svc.ProposalPolicy(ctx, &admindomain.AccessContext{}, appID, &off); errCode(err) != 40311 {
+		t.Fatalf("权限不足：%v", err)
+	}
+	if enabled, err := svc.ProposalPolicy(ctx, admin, appID, &off); err != nil || enabled {
+		t.Fatalf("暂停提交：%v %v", enabled, err)
+	}
+	if _, err := svc.CreateFeedback(ctx, sessB, FeedbackCreateInput{CategoryID: feature.ID, Title: "暂停", Content: "拒绝旧客户端提交"}); errCode(err) != 40973 {
+		t.Fatalf("暂停提交仍能新增提议：%v", err)
+	}
+	paused, err := svc.FeedbackCategories(ctx, sessA)
+	if err != nil || len(paused) != len(categories) {
+		t.Fatalf("分类仍可见：%v", err)
+	}
+	for _, category := range paused {
+		if category.SubmissionPaused != category.Proposal {
+			t.Fatalf("暂停范围：%+v", category)
+		}
+	}
+	if _, err := svc.CreateProposalComment(ctx, sessB, first, ProposalCommentInput{Content: "仍可评论"}); err != nil {
+		t.Fatal(err)
+	}
 	plain, err := svc.CreateFeedback(ctx, sessA, FeedbackCreateInput{CategoryID: bug.ID, Title: "闪退", Content: "打开就闪退"})
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +125,9 @@ VALUES ('pp-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 			t.Fatal(err)
 		}
 		return result
+	}
+	if !list(sessA, "").SubmissionPaused || list(sessOther, "").SubmissionPaused {
+		t.Fatal("不同应用的提议开关应独立")
 	}
 	own := list(sessA, "").Items
 	if len(own) != 1 || own[0].ID != first || own[0].Participants != 1 || own[0].MyVote != "want" || !own[0].Mine ||
@@ -154,6 +182,10 @@ VALUES ('pp-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 	}
 
 	// ── 第二条（想要少）与第三条（会被不采纳）──
+	resume := true
+	if _, err := svc.ProposalPolicy(ctx, admin, appID, &resume); err != nil {
+		t.Fatal(err)
+	}
 	second, err := svc.CreateFeedback(ctx, sessB, FeedbackCreateInput{CategoryID: feature.ID, Title: "红米 K100 Pro", Content: "适配红米 K100 Pro"})
 	if err != nil {
 		t.Fatal(err)

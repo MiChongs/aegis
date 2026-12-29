@@ -73,7 +73,8 @@ type FeedbackCategory struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Proposal 公开提议：在这个分类下提交的反馈进入「新功能提议」，同应用的用户都能看到并投票
-	Proposal bool `json:"proposal"`
+	Proposal         bool `json:"proposal"`
+	SubmissionPaused bool `json:"submissionPaused,omitempty"`
 }
 
 // FeedbackCategoryRef 反馈所属分类的摘要。
@@ -183,12 +184,16 @@ func (s *TicketService) FeedbackCategories(ctx context.Context, session *authdom
 	if err != nil {
 		return nil, err
 	}
+	enabled, err := s.pg.ProposalSubmissionEnabled(ctx, session.AppID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]FeedbackCategory, 0, len(items))
 	for _, item := range items {
 		if item.Kind != ticketdomain.KindFeedback || !item.UserSubmittable {
 			continue
 		}
-		out = append(out, FeedbackCategory{ID: item.ID, Key: item.Key, Name: item.Name, Description: item.Description, Proposal: item.Proposal})
+		out = append(out, FeedbackCategory{ID: item.ID, Key: item.Key, Name: item.Name, Description: item.Description, Proposal: item.Proposal, SubmissionPaused: item.Proposal && !enabled})
 	}
 	sortFeedbackCategories(out, items)
 	return out, nil

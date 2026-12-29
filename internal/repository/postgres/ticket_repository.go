@@ -410,6 +410,16 @@ func (r *Repository) CreateTicket(ctx context.Context, cmd ticketdomain.CreateCo
 		}
 	}()
 
+	if cmd.ProposalVotingEndsAt != nil {
+		// 与管理员修改开关互斥，读到开启后直到提议和首票提交才释放行锁。
+		var enabled bool
+		if err := tx.QueryRow(ctx, "SELECT proposal_submission_enabled FROM apps WHERE id = $1 FOR SHARE", cmd.AppID).Scan(&enabled); err != nil {
+			return nil, err
+		}
+		if !enabled {
+			return nil, ErrProposalSubmissionPaused
+		}
+	}
 	metadataJSON, _ := json.Marshal(orEmptyMap(cmd.Metadata))
 	tags := cmd.Tags
 	if tags == nil {
@@ -591,7 +601,9 @@ func (r *Repository) AssignTicket(ctx context.Context, id int64, assigneeID *int
 		UPDATE tickets
 		SET assignee_admin_id = $2::bigint,
 		    group_id = $3::bigint,
-		    status = CASE WHEN status = 'open' AND $2::bigint IS NOT NULL THEN 'processing' ELSE status END,
+		    status = CASE WHEN status = 'open' AND $2::bigint IS NOT NULL
+		        AND NOT EXISTS (SELECT 1 FROM feedback_proposals fp WHERE fp.ticket_id = tickets.id)
+		        THEN 'processing' ELSE status END,
 		    updated_at = NOW()
 		WHERE id = $1::bigint`, id, assigneeID, groupID)
 	return err
@@ -602,7 +614,11 @@ func (r *Repository) AssignTicket(ctx context.Context, id int64, assigneeID *int
 // `$2::text` 的标注不可省：同一参数既赋值给 varchar 列（推导为 varchar），
 // 又与裸字面量比较（推导为 text），两次推导冲突会让整条语句报 42P08。
 func (r *Repository) UpdateTicketStatus(ctx context.Context, id int64, status string, reopen bool) error {
-	_, err := r.pool.Exec(ctx, `
+	return updateTicketStatus(ctx, r.pool, id, status, reopen)
+}
+
+func updateTicketStatus(ctx context.Context, db queryExecutor, id int64, status string, reopen bool) error {
+	_, err := db.Exec(ctx, `
 		UPDATE tickets
 		SET status = $2::text,
 		    resolved_at = CASE WHEN $2::text = 'resolved' THEN NOW() WHEN $3::boolean THEN NULL ELSE resolved_at END,
@@ -773,13 +789,18 @@ func (r *Repository) AddTicketMessage(ctx context.Context, input AddTicketMessag
 	if err != nil {
 		return nil, err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback(ctx)
-		}
-	}()
+	defer func() { _ = tx.Rollback(ctx) }()
+	message, err := addTicketMessage(ctx, tx, input)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return message, nil
+}
 
+func addTicketMessage(ctx context.Context, tx pgx.Tx, input AddTicketMessageInput) (*ticketdomain.Message, error) {
 	contentType := strings.TrimSpace(input.ContentType)
 	if contentType == "" {
 		contentType = "text"
@@ -827,6 +848,7 @@ func (r *Repository) AddTicketMessage(ctx context.Context, input AddTicketMessag
 			    last_message_role = $2::text,
 			    first_responded_at = CASE WHEN $3::boolean AND first_responded_at IS NULL THEN NOW() ELSE first_responded_at END,
 			    status = CASE
+			        WHEN EXISTS (SELECT 1 FROM feedback_proposals fp WHERE fp.ticket_id = tickets.id) THEN status
 			        WHEN $4::text <> '' THEN $4::text
 			        WHEN status = 'open' AND $3::boolean THEN 'processing'
 			        WHEN status IN ('resolved','pending') AND NOT $3::boolean THEN 'processing'
@@ -842,12 +864,7 @@ func (r *Repository) AddTicketMessage(ctx context.Context, input AddTicketMessag
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	committed = true
-
-	row := r.pool.QueryRow(ctx, "SELECT "+ticketMessageColumns+" FROM ticket_messages WHERE id = $1", messageID)
+	row := tx.QueryRow(ctx, "SELECT "+ticketMessageColumns+" FROM ticket_messages WHERE id = $1", messageID)
 	return scanTicketMessage(row)
 }
 
@@ -1140,8 +1157,12 @@ func (r *Repository) GetTicketAttachment(ctx context.Context, id int64) (*ticket
 
 // AddTicketEvent 追加时间线条目。
 func (r *Repository) AddTicketEvent(ctx context.Context, item ticketdomain.Event) error {
+	return addTicketEvent(ctx, r.pool, item)
+}
+
+func addTicketEvent(ctx context.Context, db queryExecutor, item ticketdomain.Event) error {
 	metadataJSON, _ := json.Marshal(orEmptyMap(item.Metadata))
-	_, err := r.pool.Exec(ctx,
+	_, err := db.Exec(ctx,
 		`INSERT INTO ticket_events (ticket_id, event, actor_type, actor_id, actor_name, from_value, to_value, summary, metadata)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		item.TicketID, item.Event, item.ActorType, item.ActorID, item.ActorName,

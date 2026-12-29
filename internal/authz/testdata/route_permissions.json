@@ -4761,6 +4761,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/tickets/proposal-policy",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/tickets/proposals",
     "permission": "",
     "appScoped": false,
@@ -9929,6 +9936,13 @@
     "method": "PUT",
     "path": "/api/admin/tickets/groups/:id/members",
     "permission": "ticket:manage",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/tickets/proposal-policy",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },

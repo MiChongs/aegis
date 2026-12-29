@@ -89,7 +89,9 @@ Streamable HTTP，路径默认 `/mcp`（`--path` 改）。每个客户端在请�
 
 ## 工具
 
-共 696 个，按领域分 31 个模块加通用层，工具名前缀即模块：完整清单见 [TOOLS.md](TOOLS.md)（测试生成）。
+共 697 个，按领域分 31 个模块加通用层，工具名前缀即模块：完整清单见 [TOOLS.md](TOOLS.md)（测试生成）。
+
+新功能提议以 `proposal.phase` 为准，通过 `tickets_set_proposal_phase` 修改阶段。普通反馈通过 `tickets_set_status` 改状态。官方公开引用时给 `tickets_proposal_comment` 传入字符串 `quote_id`。
 
 | 模块 | 覆盖 |
 |---|---|

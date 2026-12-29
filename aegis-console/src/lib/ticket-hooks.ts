@@ -29,6 +29,7 @@ import {
   listTicketSLAPolicies,
   listTickets,
   listProposals,
+  proposalPolicy,
   listProposalComments,
   createProposalComment,
   deleteProposalComment,
@@ -206,6 +207,26 @@ export function useTicketStatsQuery(appid?: number, kind?: TicketKind, proposals
   });
 }
 
+export function useProposalPolicy(appid: number) {
+  const token = useToken();
+  const client = useQueryClient();
+  const queryKey = ["ticket-proposal-policy", token, appid];
+  const query = useQuery({
+    queryKey,
+    queryFn: () => proposalPolicy(token!, appid),
+    enabled: Boolean(token && appid > 0)
+  });
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => proposalPolicy(token!, appid, enabled),
+    onSuccess: async (data) => {
+      const key = ["ticket-proposal-policy", token, data.appid];
+      await client.cancelQueries({ queryKey: key });
+      client.setQueryData(key, data);
+    }
+  });
+  return { query, save };
+}
+
 /** 按应用汇总的计数，工作台左侧应用栏与配置页的应用选择器共用；proposals=exclude 不算新功能提议 */
 export function useTicketAppsQuery(kind?: TicketKind, proposals?: "exclude") {
   const token = useToken();
@@ -357,8 +378,8 @@ export function useCreateProposalCommentMutation() {
   const token = useToken();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { id: number; content: string; imageIds: number[] }) =>
-      createProposalComment(token as string, args.id, { content: args.content, imageIds: args.imageIds }),
+      mutationFn: ({ id, ...payload }: { id: number; content: string; imageIds: number[]; quoteId?: string }) =>
+        createProposalComment(token as string, id, payload),
     onSuccess: () => invalidateProposalComments(qc)
   });
 }
