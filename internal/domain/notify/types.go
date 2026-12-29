@@ -281,7 +281,7 @@ type Event struct {
 	Level   string `json:"level"`
 	Title   string `json:"title"`
 	Summary string `json:"summary"`
-	// Link 面向「处理侧」的控制台深链（如 /tickets?id=42）。
+	// Link 面向处理人的控制台深链（如 /feedback?kind=ticket&id=42）。
 	// IM / 邮件 / 管理员收件箱用它；绝不能下发给应用用户。
 	Link string `json:"link,omitempty"`
 	// UserLink 面向「提单人」的应用侧路径（如 /feedback/42）。

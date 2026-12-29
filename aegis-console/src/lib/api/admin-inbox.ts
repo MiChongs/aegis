@@ -19,7 +19,7 @@ export type AdminInboxItem = {
   status: AdminInboxStatus;
   resource?: string;
   resourceId?: string;
-  /** 控制台内部相对路径，如 /tickets?id=42 */
+  /** 控制台内部相对路径，如 /feedback?kind=ticket&id=42 */
   link?: string;
   metadata?: Record<string, unknown>;
   createdAt: string;

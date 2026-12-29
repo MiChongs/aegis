@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useActiveSearch } from "@/components/layout/with-active-tab";
 import { LayoutGroup } from "motion/react";
 import { PanelLeftClose, Search, Star } from "lucide-react";
 import { PINNED_SECTION_KEY } from "@/components/layout/sidebar/nav-rail";
@@ -99,6 +100,7 @@ export function NavPanel({
   onNavigate?: () => void;
 }) {
   const toggleSidebar = useSidebarStore((s) => s.toggle);
+  const search = useActiveSearch();
   const metaKey = useMetaKeyLabel();
   const pinnedMode = selectedKey === PINNED_SECTION_KEY;
 
@@ -167,7 +169,7 @@ export function NavPanel({
                         >
                           {childActive ? <ActiveChildBar layoutId="panel-child-bar" /> : null}
                           <Link
-                            href={href}
+                            href={childHref(activeItem, child, search)}
                             onClick={onNavigate}
                             className="flex min-w-0 flex-1 items-center px-2 py-1.5 text-[13px]"
                           >

@@ -460,19 +460,15 @@ func ticketEventVars(item *ticketdomain.Ticket, extra map[string]any) map[string
 	return vars
 }
 
-// ticketConsoleLink 拼出控制台详情地址：反馈落在 /feedback，其余落在 /tickets。
+// 管理端通知统一进入意见反馈，内部工单显式指定类型。
 func (s *TicketService) ticketConsoleLink(ticketID int64, kind string) string {
 	base := ""
 	if s.notify != nil {
 		base = s.notify.consoleBaseURL
 	}
-	page := "/tickets"
-	if kind == ticketdomain.KindFeedback {
-		page = "/feedback"
-	}
-	path := fmt.Sprintf("%s?id=%d", page, ticketID)
-	if base == "" {
-		return path
+	path := fmt.Sprintf("/feedback?id=%d", ticketID)
+	if kind != ticketdomain.KindFeedback {
+		path = fmt.Sprintf("/feedback?kind=ticket&id=%d", ticketID)
 	}
 	return base + path
 }

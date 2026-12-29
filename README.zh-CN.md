@@ -501,7 +501,7 @@ flowchart LR
 | `/commerce` | 订单、退款、钱包流水、会员、凭证、人工审核 |
 | `/functions`、`/workflows` | 远程函数工作台（编辑、检查、试跑、发布、回滚）与工作流画布 |
 | `/storage`、`/templates`、`/plugins` | 存储管理、消息模板、插件系统 |
-| `/tickets`、`/feedback` | 工单中心、通知出口、意见反馈 |
+| `/feedback` | 意见反馈、内部工单、新功能提议、短号申请、统计分析、设置与通知出口 |
 | `/risk-control` | 风控平台：总览、决策流水、复核、名单、场景工作台、特征、行为模式、模型、系统 |
 | `/security`、`/traffic` | 安全运行态与流量管理 |
 | `/platform`、`/platform-banners`、`/configuration` | 平台治理、平台横幅、**平台级配置的唯一归属地** |

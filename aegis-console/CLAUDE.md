@@ -35,7 +35,7 @@
 | pinyin-pro | ^3.29.5（命令面板的拼音检索，**动态 import 按需加载**，见下方侧边栏一节） |
 | screenfull | ^6.0.2（顶栏全屏开关；跨浏览器前缀差异交给它，见下方顶栏一节） |
 | auto-skeleton-react | ^1.0.6（自动骨架屏，按子树真实 DOM 量出骨架；**只经 `components/ui/auto-skeleton.tsx` 使用**，见下方骨架屏一节） |
-| nuqs | 2.10.3（地址栏状态；`/tickets` 与 `/feedback` 用，`NuqsAdapter` 包在这两页里，见下方「服务台」一节） |
+| nuqs | 2.10.3（意见反馈 `/feedback` 通过 `NuqsAdapter` 管理地址栏状态） |
 | use-stick-to-bottom | 1.1.6（会话流贴底跟随，服务台详情用） |
 | react-photo-view | 1.2.7（图片查看器底座，**只经 `components/ui/image-lightbox.tsx` 使用**，见下方「图片查看器」一节） |
 | @tiptap/markdown | 3.35.1（Tiptap 的 Markdown 读写；**版本必须与 `@tiptap/core` 完全一致**，它的 peer 是精确版本号） |
@@ -702,7 +702,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:8088
 新增导航时注意：
 
 - **三级子项只能挂在「Tab 同步到 URL」的页面上**（当前为 `/apps`、`/users`、`/reports`、`/storage`、`/functions`、
-  `/tickets`、`/commerce`、`/configuration`、`/security`、`/risk-control`，即 `const tab = searchParams.get("tab")` + `router.replace(...?tab=)` 那套写法）。
+  `/feedback`、`/commerce`、`/configuration`、`/security`、`/risk-control` 等，页签由 `?tab=` 指定）。
   若某页 Tab 只存在于组件 state，登记子项后链接点了不会切面板。
   `children` 数组的**首项必须是该页默认 Tab**，否则无 `?tab=` 时高亮会错位。
 - 分组鉴权用 `usePermissionChecker()` 批量过滤（Hook 不能在列表里逐项调用）。
@@ -939,7 +939,7 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 
 | 目标 | 地址栏参数 |
 |---|---|
-| `/tickets`、`/feedback` | `view=open|overdue`、`app=应用 ID`、`id=工单 ID`（服务台原有） |
+| `/feedback` | `view=open|overdue`、`app=应用 ID`、`id=记录 ID`，内部工单带 `kind=ticket` |
 | `/feedback?tab=numbers` | `nstatus=pending`、`app=应用 ID`（原有） |
 | `/commerce` | `app=appKey`；订单台 `status=unfulfilled|review`、`q=订单号`；退款台 `status=failed|processing`、`q=退款单号` |
 | `/risk-control` | `tab=cases|appeals`、`app=应用 ID`（原有）；封禁申诉 `queue=open|suggested` |
@@ -971,7 +971,7 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 2. **按钮显隐一律读 `access.permissions`**（`GET /organizations/{orgId}` 随详情下发），
    不要在前端按 `orgRole` 推断 —— 自定义角色与部门范围限定都会让前端算错。
 3. **当前组织由 URL 单一驱动**，不要用 `useEffect` 把 `?org=` 同步进本地 state
-   （与工单中心同一约束：既触发 `react-hooks/set-state-in-effect`，也让深链与页面内点击走两条路径）。
+   （与反馈台同一约束，既触发 `react-hooks/set-state-in-effect`，也让深链与页面内点击走两条路径）。
 4. **枚举与权限目录来自 `/org-metadata`**，不要在前端硬编码角色名、部门类型、审批场景 ——
    后端新增权限点时前端应当零改动。
 
@@ -1706,14 +1706,12 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 只有后者说明素材有问题。点击数依赖客户端调 `POST /api/v1/apps/{appKey}/banners/{id}/click`
 上报，官方 SDK 是 `content.reportBannerClick()`。
 
-## 服务台：工单中心（/tickets）与意见反馈（/feedback）
+## 意见反馈（/feedback）
 
 反馈就是 `kind=feedback` 的工单，接口与 hooks 全部复用工单那套（`lib/api/tickets.ts`、`lib/ticket-hooks.ts`）。
-两页共用同一套服务台组件 `components/service-desk/`，差别只在 `DeskProvider` 给的 kind
-（名词「工单 / 反馈」、对方称呼「提单人 / 反馈人」、深链落点由 `desk-context.tsx` 决定，组件里不写死）。
+反馈台和统计分析通过 `kind` 切换用户反馈和内部工单。`DeskProvider` 传递当前类型，新功能提议使用反馈上下文。
 
-页签（`?tab=`，工作台是默认值不写进地址栏）：工单中心 = 工作台 / 统计分析 `analytics` / 工单配置 `settings` / 通知出口 `notify`；
-意见反馈 = 反馈台 / 统计分析，「分类与快捷回复」直接跳 `/tickets?tab=settings`。旧书签 `?tab=inbox|mine` 落到工作台。
+页签由 `lib/feedback-routing.ts` 统一登记，包含反馈台、新功能提议、短号申请、统计分析和设置。历史 `/tickets` 链接通过 `legacyTicketsHref` 转入对应位置。
 
 工作台四栏：**应用栏 | 收件箱 | 会话 | 资料栏**。
 
@@ -1729,7 +1727,8 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 
 | 文件 | 职责 |
 |---|---|
-| `(console)/tickets/page.tsx`、`(console)/feedback/page.tsx` | 只挂 `NuqsAdapter`、边界与页签清单 |
+| `(console)/feedback/page.tsx` | 挂载 `NuqsAdapter`、错误边界和反馈台 |
+| `(console)/tickets/page.tsx` | 兼容旧链接，保留历史记录、应用范围和筛选条件 |
 | `service-desk/desk-page.tsx` | 页面外壳：标题、页签胶囊、快捷键、「新建」；工作台页签锁满屏高度 |
 | `service-desk/desk-context.tsx` | `DeskProvider` / `useDesk()` / `deskLink()` |
 | `service-desk/desk-state.ts` | 地址栏状态（nuqs）与「状态 → 列表接口参数」 |
@@ -1755,9 +1754,9 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `service-desk/desk-proposals.tsx` | 意见反馈的「新功能提议」页签（`?tab=proposals&phase=&psort=&ppage=&pid=`，应用范围 `?app=` 与统计分析共用）：按阶段筛选的列表，点一行在右侧抽屉打开详情（`DeskThread`） |
 | `service-desk/desk-proposal-comments.tsx` | 提议的评论：页头「评论 N」按钮与对话框（列表、只看被举报的、删除、官方评论框） |
 | `service-desk/desk-proposal-phase.tsx` | 提议的五个阶段：阶段胶囊 `ProposalPhaseMenu`、改阶段入口 `useProposalPhaseRequest`（已上线 / 未通过 / 已结束先确认并可填说明）、票数条 `VotePanel` |
-| `tickets/ticket-analytics.tsx` | 统计分析（两页共用，`kind` 必传；趋势与处理人绩效也按 kind 分开） |
-| `tickets/ticket-settings-panel.tsx` + `tickets/settings/` | 工单配置：配置范围（`?scope=`，我创建的应用在前）+ 分类 / 处理组 / SLA / 快捷回复 / 反馈奖励 / 排队（`?section=`） |
-| `tickets/notify-center-panel.tsx` + `tickets/notify/` | 通知出口：投递健康 + 渠道 / 订阅矩阵 / 模板 / 投递记录（`?section=`） |
+| `tickets/ticket-analytics.tsx` | 统计分析，趋势与处理人绩效按 `kind` 分开 |
+| `tickets/ticket-settings-panel.tsx` + `tickets/settings/` | 顶部选择应用（`scope` 优先于 `app`）并管理「允许提交新功能提议」，下方分节（`section`）管理分类、处理组、SLA、快捷回复、反馈奖励、排队和通知出口 |
+| `tickets/notify-center-panel.tsx` + `tickets/notify/` | 通知出口（`section=notify`）下的渠道、订阅、模板和投递记录由 `notify` 指定 |
 | `tickets/ticket-shared.tsx` | 状态与优先级标记、时间 / 时长 / 到期格式化、`PersonAvatar`、`copyText` |
 | `tickets/ticket-attachments.tsx` | 附件：图片走 `ImageGrid`（查看器），其余为下载条 |
 
@@ -1784,7 +1783,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 9. **导航项不挂 `permission`**：可见范围由后端按「权限点 + 应用作用域 + 处理组归属」推导，仅仅是处理组成员的管理员也必须能看到入口。
    渠道配置表单由 `/api/admin/notify/catalog` 元数据动态渲染，不要把渠道字段硬编码回组件里。
 
-通知深链：后端 `ticketConsoleLink` 按 kind 拼 `/feedback?id=` 或 `/tickets?id=`。
+后端 `ticketConsoleLink` 为反馈生成 `/feedback?id=`，为内部工单生成 `/feedback?kind=ticket&id=`。
 
 **搜索**（语法与接口见后端 `docs/ticket-search.md`）：地址栏 `q` 是一整句搜索（关键词 + `键:值` 条件），原样作为 `keyword` 交给后端解析，
 前端不另判条件是否合法。语法目录取元数据接口的 `search`（`useTicketSearchSyntax()`），条件取值建议走 `GET /api/admin/tickets/search/suggest`（`useTicketSearchSuggestQuery`），
@@ -1824,11 +1823,11 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 能不能发只看后端给的 `permissions.reward` / `revokeReward` 与 `reward.ineligible`；建议积分、本次最多可发（`maxGrantable`）、今日 / 本月已领都由后端算，
 前端只预填与提示。每次打开发放 / 撤回弹窗生成一个 `requestId`（`newRewardRequestId()`），连点只落一笔。
 撤回弹窗的「余额不足时扣到 0」对应 `allowPartial`；不勾时余额不够后端整笔拒绝（40009）。
-策略在「工单配置 → 反馈奖励」（`tickets/settings/reward-section.tsx`，`?section=reward`），只有应用范围有内容。
+策略在「意见反馈 → 设置 → 反馈奖励」（`tickets/settings/reward-section.tsx`，`section=reward`），只有应用范围有内容。
 写操作同样只走 `use-desk-actions.ts`（`grantReward` / `revokeReward`）。
 
 **排队**（后端 `docs/ticket-queue.md`，接口 `lib/api/ticket-queue.ts`、hooks `lib/ticket-queue-hooks.ts`）：按应用配置，默认关闭。
-策略在「工单配置 → 排队」（`tickets/settings/queue-section.tsx`，`?section=queue`），数据流照反馈奖励：以 `updatedAt` 为 key 播种表单，保存后用返回值写回缓存。
+策略在「意见反馈 → 设置 → 排队」（`tickets/settings/queue-section.tsx`，`section=queue`），用 `updatedAt` 作为表单 key，保存后用返回值更新缓存。
 会员通道的档位取该应用现有的会员档位（`useAdminVipTiersQuery`），列表顺序即档位高低，同档位不能重复；提前量只在 `weighted` 模式显示。
 工作台里收件箱头部的「排队队列」按钮（或应用概览里的同名按钮）把详情区切成队列视图（`?queue=true`，要选具体应用），从队列点开一条、关掉后回到队列；
 「领取下一张」成功即打开领到的单，40469 提示「队列里没有可领取的单」。收件箱行有 `queuePosition` 时出「排队第 N 位」，排序多一项「排队顺序」（`sortBy=queue`）；

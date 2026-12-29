@@ -502,7 +502,7 @@ See [docs/app-integration.md](docs/app-integration.md) for the full specificatio
 | `/commerce` | Orders, refunds, wallet transactions, memberships, receipts, manual review |
 | `/functions`, `/workflows` | Remote function workbench (edit, check, dry run, publish, roll back) and the workflow canvas |
 | `/storage`, `/templates`, `/plugins` | Storage management, message templates, plugin system |
-| `/tickets`, `/feedback` | Ticket center, notification outlets, feedback |
+| `/feedback` | User feedback, internal tickets, feature proposals, short-number requests, analytics, settings and notifications |
 | `/risk-control` | Risk platform: overview, decision log, reviews, lists, scenario workbench, features, behavior patterns, models, system |
 | `/security`, `/traffic` | Security runtime state and traffic management |
 | `/platform`, `/platform-banners`, `/configuration` | Platform governance, platform banners, and **the single home for platform-level configuration** |

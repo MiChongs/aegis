@@ -248,7 +248,7 @@ export const capabilityGroups: HomeCapabilityGroup[] = [
       { icon: Images, title: "Banner", description: "按展示位分组并支持拖拽排序，直接呈现当前投放状态" },
       { icon: Megaphone, title: "公告", description: "应用公告支持富文本并在写入时净化，平台公告直达控制台" },
       { icon: Rocket, title: "版本发布", description: "多渠道灰度与强制更新检查" },
-      { icon: LifeBuoy, title: "工单中心", description: "分类、处理组、SLA 与快捷回复，可见范围由服务端推导" },
+      { icon: LifeBuoy, title: "意见反馈", description: "处理用户反馈、内部工单、新功能提议和短号申请" },
       { icon: Send, title: "通知出口", description: "渠道、事件订阅、模板与投递记录，渠道字段由服务端元数据驱动" },
       { icon: Bell, title: "实时推送", description: "站内信与 WebSocket 推送，未读角标由服务端事件驱动" },
     ],
