@@ -24,7 +24,6 @@ import { ApiError } from "@/lib/api/client";
 import type {
   AIGatewayKindMeta,
   AIGatewayModel,
-  AIGatewayPriceKey,
   AIGatewayPricingPreviewPayload,
   AIGatewaySettings,
   AIGatewayTimelineSegment
@@ -33,7 +32,7 @@ import { formatDateTimeMinute, fromLocalInputValue, parseInstant, toLocalInputVa
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
-const ALL_PRICES: AIGatewayPriceKey[] = ["inputPrice", "outputPrice", "requestPrice", "imagePrice", "charPrice", "minutePrice"];
+import { ALL_PRICES, effectivePrice, formatInputPrice } from "@/lib/ai-cache-pricing";
 
 /**
  * 价格模拟：挑一个模型、一种身份、一个时刻，按**草稿**设置（还没保存的改动也算）调 `POST /pricing/preview`，
@@ -189,14 +188,14 @@ export function PriceSimulator({
                 ) : (
                   <div className="divide-y">
                     {priceKeys.map((key) => {
-                      const base = Number(model[key]) || 0;
-                      const final = preview.price ? Number(preview.price[key]) || 0 : base * total;
+                      const base = effectivePrice(model, key);
+                      const final = preview.price ? effectivePrice(preview.price, key) : base * total;
                       return (
                         <div key={key} className="grid grid-cols-[5rem_minmax(0,1fr)_auto] items-center gap-2 py-2 text-xs">
                           <span className="text-muted-foreground">{PRICE_LABEL[key].label}</span>
                           <span className="flex items-baseline gap-2 font-mono tabular-nums">
-                            {final !== base ? <span className="text-muted-foreground line-through">{formatPoints(base)}</span> : null}
-                            <span className="text-sm font-semibold">{formatPoints(final)}</span>
+                            {final !== base ? <span className="text-muted-foreground line-through">{formatInputPrice(base)}</span> : null}
+                            <span className="text-sm font-semibold">{formatInputPrice(final)}</span>
                           </span>
                           <span className="text-[10px] text-muted-foreground">{PRICE_LABEL[key].unit.replace("点", "额度")}</span>
                         </div>

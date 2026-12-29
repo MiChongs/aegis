@@ -115,9 +115,11 @@ type openAIGatewayMessage struct {
 }
 
 type openAIGatewayRequest struct {
-	Model    string                 `json:"model"`
-	Messages []openAIGatewayMessage `json:"messages"`
-	Tools    []struct {
+	PromptCacheKey       string                 `json:"prompt_cache_key"`
+	PromptCacheRetention string                 `json:"prompt_cache_retention"`
+	Model                string                 `json:"model"`
+	Messages             []openAIGatewayMessage `json:"messages"`
+	Tools                []struct {
 		Type     string `json:"type"`
 		Function struct {
 			Name        string          `json:"name"`
@@ -233,10 +235,12 @@ func (h *Handler) AppAIChatCompletions(c *gin.Context) {
 
 func openAIGatewayToChatRequest(req openAIGatewayRequest) (aidomain.ChatRequest, error) {
 	out := aidomain.ChatRequest{
-		Model:       strings.TrimSpace(req.Model),
-		MaxTokens:   req.MaxTokens,
-		Temperature: req.Temperature,
-		TopP:        req.TopP,
+		PromptCacheKey:       strings.TrimSpace(req.PromptCacheKey),
+		PromptCacheRetention: strings.TrimSpace(req.PromptCacheRetention),
+		Model:                strings.TrimSpace(req.Model),
+		MaxTokens:            req.MaxTokens,
+		Temperature:          req.Temperature,
+		TopP:                 req.TopP,
 	}
 	if out.MaxTokens == 0 {
 		out.MaxTokens = req.MaxCompletionTokens
@@ -411,11 +415,7 @@ func openAIGatewayResponse(result *aidomain.ChatResponse) gin.H {
 			"index": 0, "message": message,
 			"finish_reason": openAIGatewayFinish(result),
 		}},
-		"usage": gin.H{
-			"prompt_tokens":     result.Usage.InputTokens,
-			"completion_tokens": result.Usage.OutputTokens,
-			"total_tokens":      result.Usage.TotalTokens,
-		},
+		"usage": openAIGatewayUsage(result.Usage),
 	}
 }
 
@@ -527,29 +527,42 @@ func streamOpenAIChat(c *gin.Context, model string, run aiStreamRunner, errorBod
 	_ = writeChunk(gin.H{
 		"id": id, "object": "chat.completion.chunk", "created": created,
 		"model": finalModel, "choices": []gin.H{},
-		"usage": gin.H{
-			"prompt_tokens":     result.Usage.InputTokens,
-			"completion_tokens": result.Usage.OutputTokens,
-			"total_tokens":      result.Usage.TotalTokens,
-		},
+		"usage": openAIGatewayUsage(result.Usage),
 	})
 	_ = stream.write([]byte("data: [DONE]\n\n"))
 }
 
 // ═══════════════════════ Anthropic Messages 入站 ═══════════════════════
 
+func openAIGatewayUsage(u aidomain.Usage) gin.H {
+	return gin.H{"prompt_tokens": u.InputTokens, "completion_tokens": u.OutputTokens, "total_tokens": u.TotalTokens,
+		"prompt_tokens_details": gin.H{"cached_tokens": u.CacheReadTokens, "cache_write_tokens": u.CacheWriteTokens}}
+}
+
+func anthropicGatewayUsage(u aidomain.Usage) gin.H {
+	return gin.H{"input_tokens": max(0, u.InputTokens-u.CacheReadTokens-u.CacheWriteTokens), "output_tokens": u.OutputTokens,
+		"cache_read_input_tokens": u.CacheReadTokens, "cache_creation_input_tokens": u.CacheWriteTokens}
+}
+
+type anthropicCacheControl struct {
+	Type string `json:"type"`
+	TTL  string `json:"ttl"`
+}
+
 type anthropicGatewayRequest struct {
-	Model    string          `json:"model"`
-	System   json.RawMessage `json:"system"`
-	Messages []struct {
+	CacheControl *anthropicCacheControl `json:"cache_control"`
+	Model        string                 `json:"model"`
+	System       json.RawMessage        `json:"system"`
+	Messages     []struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	} `json:"messages"`
 	MaxTokens int `json:"max_tokens"`
 	Tools     []struct {
-		Name        string          `json:"name"`
-		Description string          `json:"description"`
-		InputSchema json.RawMessage `json:"input_schema"`
+		Name         string                 `json:"name"`
+		Description  string                 `json:"description"`
+		InputSchema  json.RawMessage        `json:"input_schema"`
+		CacheControl *anthropicCacheControl `json:"cache_control"`
 	} `json:"tools"`
 	ToolChoice *struct {
 		Type string `json:"type"`
@@ -599,7 +612,22 @@ func (h *Handler) AppAIMessages(c *gin.Context) {
 }
 
 func anthropicGatewayToChatRequest(req anthropicGatewayRequest) (aidomain.ChatRequest, error) {
+	var cacheErr error
+	cacheTTL := func(control *anthropicCacheControl) string {
+		if control == nil {
+			return ""
+		}
+		if control.Type != "ephemeral" || (control.TTL != "" && control.TTL != "5m" && control.TTL != "1h") {
+			cacheErr = apperrors.New(40000, http.StatusBadRequest, "缓存类型或有效期不受支持")
+			return ""
+		}
+		if control.TTL == "" {
+			return "5m"
+		}
+		return control.TTL
+	}
 	out := aidomain.ChatRequest{
+		CacheTTL:    cacheTTL(req.CacheControl),
 		Model:       strings.TrimSpace(req.Model),
 		MaxTokens:   req.MaxTokens,
 		Temperature: req.Temperature,
@@ -613,14 +641,16 @@ func anthropicGatewayToChatRequest(req anthropicGatewayRequest) (aidomain.ChatRe
 			out.System = text
 		} else {
 			var blocks []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+				Type         string                 `json:"type"`
+				Text         string                 `json:"text"`
+				CacheControl *anthropicCacheControl `json:"cache_control"`
 			}
 			if json.Unmarshal(req.System, &blocks) == nil {
 				var builder strings.Builder
 				for _, block := range blocks {
 					if block.Type == "text" {
 						builder.WriteString(block.Text)
+						out.SystemBlocks = append(out.SystemBlocks, aidomain.ContentPart{Type: aidomain.PartText, Text: block.Text, CacheTTL: cacheTTL(block.CacheControl)})
 					}
 				}
 				out.System = builder.String()
@@ -630,6 +660,7 @@ func anthropicGatewayToChatRequest(req anthropicGatewayRequest) (aidomain.ChatRe
 	for _, tool := range req.Tools {
 		out.Tools = append(out.Tools, aidomain.Tool{
 			Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
+			CacheTTL: cacheTTL(tool.CacheControl),
 		})
 	}
 	if req.ToolChoice != nil {
@@ -654,17 +685,18 @@ func anthropicGatewayToChatRequest(req anthropicGatewayRequest) (aidomain.ChatRe
 	out.Reasoning = reasoning
 
 	type anthropicBlock struct {
-		Type      string          `json:"type"`
-		Text      string          `json:"text"`
-		Thinking  string          `json:"thinking"`
-		Signature string          `json:"signature"`
-		Data      string          `json:"data"`
-		ID        string          `json:"id"`
-		Name      string          `json:"name"`
-		Input     json.RawMessage `json:"input"`
-		ToolUseID string          `json:"tool_use_id"`
-		Content   json.RawMessage `json:"content"`
-		Source    struct {
+		CacheControl *anthropicCacheControl `json:"cache_control"`
+		Type         string                 `json:"type"`
+		Text         string                 `json:"text"`
+		Thinking     string                 `json:"thinking"`
+		Signature    string                 `json:"signature"`
+		Data         string                 `json:"data"`
+		ID           string                 `json:"id"`
+		Name         string                 `json:"name"`
+		Input        json.RawMessage        `json:"input"`
+		ToolUseID    string                 `json:"tool_use_id"`
+		Content      json.RawMessage        `json:"content"`
+		Source       struct {
 			Type      string `json:"type"`
 			URL       string `json:"url"`
 			MediaType string `json:"media_type"`
@@ -704,7 +736,7 @@ func anthropicGatewayToChatRequest(req anthropicGatewayRequest) (aidomain.ChatRe
 				switch block.Type {
 				case "text":
 					if block.Text != "" {
-						item.Content = append(item.Content, aidomain.ContentPart{Type: aidomain.PartText, Text: block.Text})
+						item.Content = append(item.Content, aidomain.ContentPart{Type: aidomain.PartText, Text: block.Text, CacheTTL: cacheTTL(block.CacheControl)})
 					}
 				case "tool_use":
 					arguments := block.Input
@@ -712,7 +744,7 @@ func anthropicGatewayToChatRequest(req anthropicGatewayRequest) (aidomain.ChatRe
 						arguments = json.RawMessage("{}")
 					}
 					item.ToolCalls = append(item.ToolCalls, aidomain.ToolCall{
-						ID: block.ID, Name: block.Name, Arguments: arguments,
+						ID: block.ID, Name: block.Name, Arguments: arguments, CacheTTL: cacheTTL(block.CacheControl),
 					})
 				case "thinking":
 					item.Reasoning += block.Thinking
@@ -737,23 +769,26 @@ func anthropicGatewayToChatRequest(req anthropicGatewayRequest) (aidomain.ChatRe
 			case "tool_result":
 				out.Messages = append(out.Messages, aidomain.ChatMessage{
 					Role: aidomain.RoleTool, ToolCallID: block.ToolUseID,
-					Content: []aidomain.ContentPart{{Type: aidomain.PartText, Text: blockText(block.Content)}},
+					Content: []aidomain.ContentPart{{Type: aidomain.PartText, Text: blockText(block.Content), CacheTTL: cacheTTL(block.CacheControl)}},
 				})
 			case "image":
 				imageURL := block.Source.URL
 				if block.Source.Type == "base64" && block.Source.Data != "" {
 					imageURL = "data:" + block.Source.MediaType + ";base64," + block.Source.Data
 				}
-				user.Content = append(user.Content, aidomain.ContentPart{Type: aidomain.PartImage, ImageURL: imageURL})
+				user.Content = append(user.Content, aidomain.ContentPart{Type: aidomain.PartImage, ImageURL: imageURL, CacheTTL: cacheTTL(block.CacheControl)})
 			case "text":
 				if block.Text != "" {
-					user.Content = append(user.Content, aidomain.ContentPart{Type: aidomain.PartText, Text: block.Text})
+					user.Content = append(user.Content, aidomain.ContentPart{Type: aidomain.PartText, Text: block.Text, CacheTTL: cacheTTL(block.CacheControl)})
 				}
 			}
 		}
 		if len(user.Content) > 0 {
 			out.Messages = append(out.Messages, user)
 		}
+	}
+	if cacheErr != nil {
+		return out, cacheErr
 	}
 	return out, nil
 }
@@ -811,10 +846,7 @@ func anthropicGatewayResponse(result *aidomain.ChatResponse) gin.H {
 		"id": id, "type": "message", "role": "assistant",
 		"model": result.Model, "content": content,
 		"stop_reason": anthropicGatewayFinish(result), "stop_sequence": nil,
-		"usage": gin.H{
-			"input_tokens":  result.Usage.InputTokens,
-			"output_tokens": result.Usage.OutputTokens,
-		},
+		"usage": anthropicGatewayUsage(result.Usage),
 	}
 }
 
@@ -866,6 +898,7 @@ func streamAnthropicChat(c *gin.Context, model string, run aiStreamRunner, error
 	}
 
 	started := false
+	var inputUsage aidomain.Usage
 	ensureStart := func() error {
 		if started {
 			return nil
@@ -876,13 +909,14 @@ func streamAnthropicChat(c *gin.Context, model string, run aiStreamRunner, error
 			"message": gin.H{
 				"id": id, "type": "message", "role": "assistant", "model": model,
 				"content": []gin.H{}, "stop_reason": nil, "stop_sequence": nil,
-				"usage": gin.H{"input_tokens": 0, "output_tokens": 0},
+				"usage": anthropicGatewayUsage(inputUsage),
 			},
 		})
 	}
 
 	result, err := run(stream.Begin,
 		func(event aidomain.StreamEvent) error {
+			inputUsage = event.Usage
 			if err := ensureStart(); err != nil {
 				return err
 			}
@@ -935,7 +969,7 @@ func streamAnthropicChat(c *gin.Context, model string, run aiStreamRunner, error
 	_ = writeEvent("message_delta", gin.H{
 		"type":  "message_delta",
 		"delta": gin.H{"stop_reason": anthropicGatewayFinish(result), "stop_sequence": nil},
-		"usage": gin.H{"output_tokens": result.Usage.OutputTokens},
+		"usage": anthropicGatewayUsage(result.Usage),
 	})
 	_ = writeEvent("message_stop", gin.H{"type": "message_stop"})
 }

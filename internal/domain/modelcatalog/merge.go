@@ -100,8 +100,8 @@ func roundCost(cost *Cost) *Cost {
 		return nil
 	}
 	round := func(value float64) float64 { return math.Round(value*1e6) / 1e6 }
-	return &Cost{Input: round(cost.Input), Output: round(cost.Output), CacheRead: round(cost.CacheRead),
-		CacheWrite: round(cost.CacheWrite), Image: round(cost.Image), Request: round(cost.Request)}
+	return &Cost{Input: round(cost.Input), Output: round(cost.Output), CacheRead: cacheCost(cost.CacheRead, 1),
+		CacheWrite: cacheCost(cost.CacheWrite, 1), Image: round(cost.Image), Request: round(cost.Request)}
 }
 
 // ── 名字规整与匹配 ──

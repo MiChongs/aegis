@@ -539,13 +539,17 @@ func applyCatalogEntry(model aigateway.Model, entry modelcatalog.Entry, fields [
 		}
 		switch model.Kind {
 		case aigateway.KindChat:
-			price("inputPrice", &next.InputPrice, entry.Cost.Input)
-			price("outputPrice", &next.OutputPrice, entry.Cost.Output)
+			if entry.Cost.Input > 0 || entry.Cost.Output > 0 || (entry.Cost.CacheRead == nil && entry.Cost.CacheWrite == nil) {
+				price("inputPrice", &next.InputPrice, entry.Cost.Input)
+				price("outputPrice", &next.OutputPrice, entry.Cost.Output)
+			}
 			if entry.Cost.Request > 0 {
 				price("requestPrice", &next.RequestPrice, entry.Cost.Request)
 			}
 		case aigateway.KindEmbedding:
-			price("inputPrice", &next.InputPrice, entry.Cost.Input)
+			if entry.Cost.Input > 0 || (entry.Cost.CacheRead == nil && entry.Cost.CacheWrite == nil) {
+				price("inputPrice", &next.InputPrice, entry.Cost.Input)
+			}
 		case aigateway.KindImage:
 			if entry.Cost.Image > 0 {
 				price("imagePrice", &next.ImagePrice, entry.Cost.Image)
@@ -555,9 +559,28 @@ func applyCatalogEntry(model aigateway.Model, entry modelcatalog.Entry, fields [
 				price("outputPrice", &next.OutputPrice, entry.Cost.Output)
 			}
 		}
+		cachePrice := func(field string, current **decimal.Decimal, usd *float64) {
+			if usd == nil || *usd < 0 || model.Kind == aigateway.KindSpeech {
+				return
+			}
+			target := convert(*usd)
+			if *usd > 0 && target.IsZero() {
+				return
+			}
+			if *current != nil && (*current).Equal(target) {
+				return
+			}
+			from := "跟随输入价"
+			if *current != nil {
+				from = (*current).String()
+			}
+			change(field, from, target.String())
+			*current = &target
+		}
+		cachePrice(aigateway.PriceCacheRead, &next.CacheReadPrice, entry.Cost.CacheRead)
+		cachePrice(aigateway.PriceCacheWrite, &next.CacheWritePrice, entry.Cost.CacheWrite)
 		// 目录说它免费：价格全为 0 时必须显式标记免费，否则保存会被拒。
-		allZero := next.InputPrice.IsZero() && next.OutputPrice.IsZero() && next.RequestPrice.IsZero() &&
-			next.ImagePrice.IsZero() && next.CharPrice.IsZero() && next.MinutePrice.IsZero() && len(next.ImagePrices) == 0
+		allZero := !next.HasAnyPrice()
 		if allZero && !next.Free {
 			change("free", false, true)
 			next.Free = true

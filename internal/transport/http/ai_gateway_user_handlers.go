@@ -343,7 +343,11 @@ func (h *Handler) AdminUpdateAIGatewayModel(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req aigateway.ModelInput
+	req, err := h.aiGateway.ModelEditDefaults(c.Request.Context(), appID, modelID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
 	if err := bind(c, &req); err != nil {
 		h.writeError(c, err)
 		return

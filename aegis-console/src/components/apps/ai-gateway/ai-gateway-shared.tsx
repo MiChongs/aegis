@@ -1,9 +1,12 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
+import { effectivePrice, formatInputPrice, inputRows } from "@/lib/ai-cache-pricing";
 import type {
   AIGatewayAttemptStatus,
   AIGatewayCharge,
+  AIGatewayInputUsage,
+  AIGatewayPrice,
   AIGatewayPriceKey,
   AIGatewayRequestStatus,
   AIGatewaySourceKey
@@ -65,7 +68,9 @@ export const SOURCE_LABEL: Record<AIGatewaySourceKey, string> = {
 };
 
 export const PRICE_LABEL: Record<AIGatewayPriceKey, { label: string; unit: string }> = {
-  inputPrice: { label: "输入", unit: "点 / 百万 token" },
+  inputPrice: { label: "普通输入", unit: "点 / 百万 token" },
+  cacheReadPrice: { label: "缓存读取", unit: "点 / 百万 token" },
+  cacheWritePrice: { label: "缓存写入", unit: "点 / 百万 token" },
   outputPrice: { label: "输出", unit: "点 / 百万 token" },
   requestPrice: { label: "每次调用", unit: "点" },
   imagePrice: { label: "每张图", unit: "点" },
@@ -83,6 +88,41 @@ export function formatPoints(value?: string | number | null) {
 
 export function formatMicro(micro: number) {
   return formatPoints(micro / MICRO_PER_POINT);
+}
+
+export function InputCostBreakdown({ usage, price, days }: {
+  usage?: AIGatewayInputUsage;
+  price?: AIGatewayPrice;
+  days?: number;
+}) {
+  if (!usage?.inputCosts || (!usage.inputTokens && !days)) return null;
+  return (
+    <div className="space-y-3 rounded-xl border border-border bg-card px-4 py-3 text-xs">
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <span className="font-medium">{days ? `近 ${days} 天的输入费用` : "输入费用"}</span>
+        <span className="text-muted-foreground">
+          {days ? "含已退款调用，按调用时的倍率计算" : "单价为基础价，费用已计入倍率，整笔合计后取整"}
+        </span>
+      </div>
+      <dl className="grid gap-3 sm:grid-cols-3">
+        {inputRows(usage).map(({ key, tokens, cost }) => {
+          const amount = Number(cost);
+          return (
+            <div key={key} className="min-w-0 space-y-1 break-words tabular-nums">
+              <dt className="text-muted-foreground">{PRICE_LABEL[key].label}</dt>
+              <dd className="text-sm font-semibold">{tokens.toLocaleString("zh-CN")} token</dd>
+              <dd>{amount > 0 && amount < 1e-8 ? "< 0.00000001" : amount.toLocaleString("zh-CN", { maximumFractionDigits: 8 })} 点</dd>
+              {price ? (
+                <dd className="text-muted-foreground">
+                  {formatInputPrice(effectivePrice(price, key))} 点 / 百万 token{price[key] == null ? "（沿用输入价）" : ""}
+                </dd>
+              ) : null}
+            </div>
+          );
+        })}
+      </dl>
+    </div>
+  );
 }
 
 export function formatTokens(value: number) {

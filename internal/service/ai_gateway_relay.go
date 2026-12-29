@@ -212,6 +212,7 @@ func (s *AIGatewayService) RelayChat(ctx context.Context, principal *AIGatewayPr
 	var wrapped func(aidomain.StreamEvent) error
 	if in.Stream {
 		wrapped = func(event aidomain.StreamEvent) error {
+			delivered.Usage.MergeSnapshot(event.Usage)
 			// 先累计再写出：这段内容上游已经生成（上游照样计费），写给客户端失败也算在内。
 			switch event.Type {
 			case aidomain.StreamText:
@@ -247,6 +248,9 @@ func (s *AIGatewayService) RelayChat(ctx context.Context, principal *AIGatewayPr
 		aborted := in.Stream && disconnected
 		if output := aigateway.EstimateChatOutput(&delivered); aborted && output > 0 {
 			meters := aigateway.Meters{InputTokens: estimate.InputTokens, OutputTokens: output}
+			if u := delivered.Usage; u.InputTokens > 0 {
+				meters.InputTokens, meters.CacheReadTokens, meters.CacheWriteTokens = u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens
+			}
 			record, _ := s.settle(ctx, reserved.RequestNo, aigateway.StatusAborted, meters, true, channel, request.Model, started)
 			call.finish(ctx, record, chatTraceResponse(&delivered, hide, true), "client-closed")
 			return nil, err
@@ -264,7 +268,8 @@ func (s *AIGatewayService) RelayChat(ctx context.Context, principal *AIGatewayPr
 		return nil, err
 	}
 
-	meters := aigateway.Meters{InputTokens: response.Usage.InputTokens, OutputTokens: response.Usage.OutputTokens}
+	meters := aigateway.Meters{InputTokens: response.Usage.InputTokens, OutputTokens: response.Usage.OutputTokens,
+		CacheReadTokens: response.Usage.CacheReadTokens, CacheWriteTokens: response.Usage.CacheWriteTokens}
 	estimated := false
 	if meters.InputTokens <= 0 && meters.OutputTokens <= 0 {
 		meters = aigateway.Meters{InputTokens: estimate.InputTokens, OutputTokens: aigateway.EstimateChatOutput(response)}

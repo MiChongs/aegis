@@ -8,6 +8,7 @@ import { FactorChain, WindowHitLine } from "@/components/apps/ai-gateway/ai-gate
 import {
   AttemptStatusBadge,
   ENDPOINT_LABEL,
+  InputCostBreakdown,
   RequestStatusBadge,
   SOURCE_LABEL,
   describeCharge,
@@ -125,6 +126,7 @@ function RequestDetail({
       </Section>
 
       <Section title="计费">
+        <InputCostBreakdown usage={record} price={record.price} />
         <div className="divide-y divide-border">
           <DetailRow label="结算依据">{settlementBasis(record)}</DetailRow>
           {guard ? (

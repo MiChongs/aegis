@@ -134,6 +134,10 @@ Gemini 不给调用编号时合成的编号带随机段，不会在对话之间�
 `keys` 给某个模型手动指定条目；`allowFuzzy` 允许按「相近」同步。目录的最大输出写进 `capabilities.maxOutput`（声明），
 **不**写 `maxOutputTokens`：后者是网关的输出上限，没带 `max_tokens` 的请求按它暂扣，设成 128K 会让每次调用都暂扣一大笔。
 
+勾选价格时，后台同时预览并导入目录中明确提供的缓存读取和写入单价。models.dev 按百万 token 报价，
+OpenRouter 和 LiteLLM 的每 token 报价先换算到百万 token。缺少某项报价时保留模型原有设置。
+目录里的零报价和手动填写的 `0` 都表示该项免费。更新模型时省略缓存价格字段保留原值，显式发送 `null` 恢复沿用输入价。
+
 设置 `catalogAutoSync`：每次刷新出新快照后，把这个应用的对话模型按目录更新能力与名称说明（只跟精确与去后缀的匹配，不动价格）。
 
 App 端 `GET /api/v1/apps/{appKey}/ai/catalog/lookup?models=a,b&providers=openai`（免登录，一次 200 个，Kotlin `client.ai.catalogLookup`）：
@@ -225,14 +229,34 @@ Cloudflare 约 100 秒读超时），推理模型出第一个字前可能想上�
 | 价格项 | 单位 |
 |---|---|
 | `inputPrice` / `outputPrice` | 点 / 百万 token（数值上恰好等于「微点 / token」） |
+| `cacheReadPrice` / `cacheWritePrice` | 缓存读取、写入各自的点数 / 百万 token，分别留空时沿用输入价 |
 | `requestPrice` | 点 / 次 |
 | `imagePrice` + `imagePrices` | 点 / 张；分档键 `1024x1024`、`hd`、`hd:1024x1792`，按「质量:尺寸 > 尺寸 > 质量 > 默认」取 |
 | `charPrice` | 点 / 百万字符 |
 | `minutePrice` | 点 / 分钟音频 |
 
-最终价格 = 计量 × 单价 × **倍率**，向上取整到 1 微点。倍率 = 全局倍率 ×（会员时）会员倍率 × 等级倍率
-（`levelMultipliers` 取用户等级满足的最高一档）。模型的 `upstreamModel` 是发给上游的名字，
-`configId` 非 0 时钉死一条通道、不回退。暂扣时把价格与倍率**快照**进调用记录，调用进行中改价不影响这一笔。
+各项计量乘以对应单价，合计后应用全局、会员、等级和时段倍率，整笔向上取整到 1 微点。
+模型的 `upstreamModel` 是发给上游的名字，`configId` 非 0 时只使用指定通道。
+暂扣时保存价格与倍率，调用进行中改价不影响这一笔。
+
+### 提示词缓存
+
+上游负责缓存提示词。中转按上游返回的用量结算，客户端提交的命中数量不参与扣费。网关内部的
+`inputTokens` 包含 `cacheReadTokens` 和 `cacheWriteTokens`。普通输入为总输入减去读取和写入。
+
+| 协议 | 请求与用量 |
+|---|---|
+| OpenAI 兼容 | 对话透传 `prompt_cache_key`、`prompt_cache_retention`。从 `prompt_tokens_details` 或 `input_tokens_details` 读取 `cached_tokens`、`cache_write_tokens`，兼容 DeepSeek 的 `prompt_cache_hit_tokens`。同一项的多个字段只计一次。 |
+| Anthropic Messages | 支持请求级、系统文本、工具和消息块的 `cache_control`，类型为 `ephemeral`，有效期为 `5m` 或 `1h`。普通输入 `input_tokens` 加上 `cache_read_input_tokens` 和 `cache_creation_input_tokens` 得到总输入。对外响应仍分三项返回。 |
+| Gemini | 从 `promptTokenCount` 中区分 `cachedContentTokenCount`。 |
+
+流式调用合并上游累计用量，保留较早分片中的缓存明细。已生成内容后发生中断时，已知的输入和缓存数量参与结算，
+输出按已生成内容估算。上游没有提供缓存数量时，已报告或估算的输入按普通输入计费。
+嵌入、图片、转写和重排响应提供兼容的 token 用量时，也使用相同的计算方式。
+
+调用详情与概览返回 `inputCosts.ordinary`、`inputCosts.read` 和 `inputCosts.write`，单位为点，
+已计入倍率，保留整笔取整前的精度。概览包含已退款调用产生的用量和原始费用。用户端 `GET /ai/usage` 的
+合计、趋势和分组均提供缓存读取和写入数量。
 
 ## 扣费来源
 
@@ -434,7 +458,7 @@ go test ./internal/service -run 'LiveHub|AITrace'   # 实时推送的分发与�
 
 - `/v1/responses`、`/v1/completions`（旧版补全）、实时语音（Realtime）、视频生成接口。
 - 调用记录与追踪没有自动清理，量大后需要按 `created_at` 归档或分区。
-- 缓存命中与推理 token 没有单独计量（统一协议的 `Usage` 只有输入、输出与合计；推理 token 含在输出里）。
+- 推理 token 计入输出，按输出单价结算。
 - 思考签名只记在本实例内存，多实例的续轮可能退化为不开思考（见「思考」）。
 - 进程退出时只主动中止在途的**对话**（流式与非流式）；同步的原样转发（图像、语音等）仍等 `SHUTDOWN_TIMEOUT`，
   被硬切时暂扣按 `HoldTTL`（30 分钟）过期放回。进程崩溃（非正常退出）时流式暂扣仍要等 `StreamHoldTTL`（2 小时）

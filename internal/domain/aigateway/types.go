@@ -134,27 +134,29 @@ type KindMeta struct {
 
 // 价格项键。
 const (
-	PriceInput   = "inputPrice"
-	PriceOutput  = "outputPrice"
-	PriceRequest = "requestPrice"
-	PriceImage   = "imagePrice"
-	PriceChar    = "charPrice"
-	PriceMinute  = "minutePrice"
+	PriceInput      = "inputPrice"
+	PriceCacheRead  = "cacheReadPrice"
+	PriceCacheWrite = "cacheWritePrice"
+	PriceOutput     = "outputPrice"
+	PriceRequest    = "requestPrice"
+	PriceImage      = "imagePrice"
+	PriceChar       = "charPrice"
+	PriceMinute     = "minutePrice"
 )
 
 var kindCatalog = []KindMeta{
 	{Key: KindChat, Label: "对话", Endpoints: []string{EndpointChat, EndpointMessages},
-		Prices: []string{PriceInput, PriceOutput, PriceRequest}},
+		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceOutput, PriceRequest}},
 	{Key: KindEmbedding, Label: "向量嵌入", Endpoints: []string{EndpointEmbeddings},
-		Prices: []string{PriceInput, PriceRequest}},
+		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceRequest}},
 	{Key: KindImage, Label: "图像生成", Endpoints: []string{EndpointImageGenerate, EndpointImageEdit},
-		Prices: []string{PriceImage, PriceInput, PriceOutput, PriceRequest}},
+		Prices: []string{PriceImage, PriceInput, PriceCacheRead, PriceCacheWrite, PriceOutput, PriceRequest}},
 	{Key: KindSpeech, Label: "语音合成", Endpoints: []string{EndpointSpeech},
 		Prices: []string{PriceChar, PriceRequest}},
 	{Key: KindTranscription, Label: "语音转写", Endpoints: []string{EndpointTranscription, EndpointTranslation},
-		Prices: []string{PriceMinute, PriceInput, PriceOutput, PriceRequest}},
+		Prices: []string{PriceMinute, PriceInput, PriceCacheRead, PriceCacheWrite, PriceOutput, PriceRequest}},
 	{Key: KindRerank, Label: "重排序", Endpoints: []string{EndpointRerank},
-		Prices: []string{PriceInput, PriceRequest}},
+		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceRequest}},
 }
 
 // Kinds 模型种类目录。
@@ -439,6 +441,8 @@ type ModelInput struct {
 	VipOnly         bool                       `json:"vipOnly"`
 	Free            bool                       `json:"free"`
 	InputPrice      decimal.Decimal            `json:"inputPrice"`
+	CacheReadPrice  *decimal.Decimal           `json:"cacheReadPrice"`
+	CacheWritePrice *decimal.Decimal           `json:"cacheWritePrice"`
 	OutputPrice     decimal.Decimal            `json:"outputPrice"`
 	RequestPrice    decimal.Decimal            `json:"requestPrice"`
 	ImagePrice      decimal.Decimal            `json:"imagePrice"`
@@ -683,6 +687,7 @@ type Request struct {
 	Billing        BillingSnapshot `json:"billing"`
 	ClampMaxTokens int             `json:"clampMaxTokens,omitempty"`
 	Meters
+	InputCosts     InputCosts      `json:"inputCosts"`
 	UsageEstimated bool            `json:"usageEstimated"`
 	Cost           decimal.Decimal `json:"cost"`
 	Charged        decimal.Decimal `json:"charged"`
@@ -975,25 +980,28 @@ type CreditAdjustResult struct {
 
 // Stats 应用级统计。金额单位为点。
 type Stats struct {
-	WelcomeClaims int64           `json:"welcomeClaims"`
-	Disconnects   int64           `json:"disconnects"`
-	CoolingUsers  int64           `json:"coolingUsers"`
-	Days          int             `json:"days"`
-	Requests      int64           `json:"requests"`
-	Succeeded     int64           `json:"succeeded"`
-	Failed        int64           `json:"failed"`
-	Users         int64           `json:"users"`
-	InputTokens   int64           `json:"inputTokens"`
-	OutputTokens  int64           `json:"outputTokens"`
-	Images        int64           `json:"images"`
-	Charged       decimal.Decimal `json:"charged"`
-	Shortfall     decimal.Decimal `json:"shortfall"`
-	Refunded      decimal.Decimal `json:"refunded"`
-	BySource      []SourceTotal   `json:"bySource"`
-	ByModel       []ModelTotal    `json:"byModel"`
-	Daily         []DailyTotal    `json:"daily"`
-	ReservedNow   int64           `json:"reservedNow"`
-	CreditBalance decimal.Decimal `json:"creditBalance"`
+	CacheReadTokens  int64           `json:"cacheReadTokens"`
+	CacheWriteTokens int64           `json:"cacheWriteTokens"`
+	InputCosts       InputCosts      `json:"inputCosts"`
+	WelcomeClaims    int64           `json:"welcomeClaims"`
+	Disconnects      int64           `json:"disconnects"`
+	CoolingUsers     int64           `json:"coolingUsers"`
+	Days             int             `json:"days"`
+	Requests         int64           `json:"requests"`
+	Succeeded        int64           `json:"succeeded"`
+	Failed           int64           `json:"failed"`
+	Users            int64           `json:"users"`
+	InputTokens      int64           `json:"inputTokens"`
+	OutputTokens     int64           `json:"outputTokens"`
+	Images           int64           `json:"images"`
+	Charged          decimal.Decimal `json:"charged"`
+	Shortfall        decimal.Decimal `json:"shortfall"`
+	Refunded         decimal.Decimal `json:"refunded"`
+	BySource         []SourceTotal   `json:"bySource"`
+	ByModel          []ModelTotal    `json:"byModel"`
+	Daily            []DailyTotal    `json:"daily"`
+	ReservedNow      int64           `json:"reservedNow"`
+	CreditBalance    decimal.Decimal `json:"creditBalance"`
 }
 
 // SourceTotal 按来源汇总的扣费。
@@ -1006,11 +1014,13 @@ type SourceTotal struct {
 
 // ModelTotal 按模型汇总。
 type ModelTotal struct {
-	Model        string          `json:"model"`
-	Requests     int64           `json:"requests"`
-	InputTokens  int64           `json:"inputTokens"`
-	OutputTokens int64           `json:"outputTokens"`
-	Charged      decimal.Decimal `json:"charged"`
+	CacheReadTokens  int64           `json:"cacheReadTokens"`
+	CacheWriteTokens int64           `json:"cacheWriteTokens"`
+	Model            string          `json:"model"`
+	Requests         int64           `json:"requests"`
+	InputTokens      int64           `json:"inputTokens"`
+	OutputTokens     int64           `json:"outputTokens"`
+	Charged          decimal.Decimal `json:"charged"`
 }
 
 // DailyTotal 按日汇总。

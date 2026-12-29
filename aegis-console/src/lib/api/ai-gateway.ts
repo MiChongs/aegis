@@ -27,6 +27,8 @@ export type AIGatewaySourceMeta = {
 
 export type AIGatewayPriceKey =
   | "inputPrice"
+  | "cacheReadPrice"
+  | "cacheWritePrice"
   | "outputPrice"
   | "requestPrice"
   | "imagePrice"
@@ -239,6 +241,8 @@ export type AIGatewayCatalog = {
 };
 
 export type AIGatewayPrice = {
+  cacheReadPrice?: string | null;
+  cacheWritePrice?: string | null;
   inputPrice: string;
   outputPrice: string;
   requestPrice: string;
@@ -360,6 +364,8 @@ export type AIGatewayModelPayload = {
   enabled: boolean;
   vipOnly: boolean;
   free: boolean;
+  cacheReadPrice?: string | null;
+  cacheWritePrice?: string | null;
   inputPrice: string;
   outputPrice: string;
   requestPrice: string;
@@ -405,7 +411,14 @@ export type AIGatewayBillingSnapshot = {
 };
 export type AIGatewayCharge = AIGatewayHold & { txnNo?: string };
 
-export type AIGatewayRequest = {
+export type AIGatewayInputUsage = {
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  inputCosts: { ordinary: string; read: string; write: string };
+};
+
+export type AIGatewayRequest = AIGatewayInputUsage & {
   id: number;
   requestNo: string;
   appid: number;
@@ -429,7 +442,6 @@ export type AIGatewayRequest = {
   billing?: AIGatewayBillingSnapshot;
   cooldownUntil?: string;
   clampMaxTokens?: number;
-  inputTokens: number;
   outputTokens: number;
   images: number;
   imageSize?: string;
@@ -586,7 +598,7 @@ export type AIGatewayKey = {
 
 export type AIGatewayKeyParams = { userId?: number; status?: string; page?: number; limit?: number };
 
-export type AIGatewayStats = {
+export type AIGatewayStats = AIGatewayInputUsage & {
   welcomeClaims: number;
   disconnects: number;
   coolingUsers: number;
@@ -595,14 +607,13 @@ export type AIGatewayStats = {
   succeeded: number;
   failed: number;
   users: number;
-  inputTokens: number;
   outputTokens: number;
   images: number;
   charged: string;
   shortfall: string;
   refunded: string;
   bySource: Array<{ source: AIGatewaySourceKey; amount: string; units: number }>;
-  byModel: Array<{ model: string; requests: number; inputTokens: number; outputTokens: number; charged: string }>;
+  byModel: Array<{ model: string; requests: number; inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number; charged: string }>;
   daily: Array<{ date: string; requests: number; failed: number; charged: string }>;
   reservedNow: number;
   creditBalance: string;

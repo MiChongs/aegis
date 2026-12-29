@@ -5,7 +5,7 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Activity, Boxes, CircleAlert, Coins, Gift, Hourglass, Link2, Settings2, TriangleAlert, Unplug, Users } from "lucide-react";
 import { StatusDot } from "@/components/apps/app-config-primitives";
 import { CopyButton } from "@/components/apps/auth-protocol/auth-protocol-shared";
-import { SOURCE_LABEL, formatPoints, formatTokens } from "@/components/apps/ai-gateway/ai-gateway-shared";
+import { InputCostBreakdown, SOURCE_LABEL, formatPoints, formatTokens } from "@/components/apps/ai-gateway/ai-gateway-shared";
 import { buildChartConfig, ChartCard, type ThemedColor } from "@/components/commerce/commerce-charts";
 import { StatTile } from "@/components/content/content-shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -149,6 +149,8 @@ export function AIGatewayOverviewPanel({
             ? `${settings.disconnectGuard.windowMinutes} 分钟内 ${settings.disconnectGuard.threshold} 次，暂停 ${settings.disconnectGuard.cooldownMinutes} 分钟`
             : "中断保护未开启"} />
       </div>
+
+      <InputCostBreakdown usage={stats} days={days} />
 
       {stats && (Number(stats.shortfall) > 0 || stats.reservedNow > 0) ? (
         <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-xl border border-border bg-card px-4 py-3 text-xs">

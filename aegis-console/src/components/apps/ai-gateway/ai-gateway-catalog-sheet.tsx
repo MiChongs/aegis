@@ -46,6 +46,8 @@ const FIELD_LABEL: Record<string, string> = {
   displayName: "显示名",
   description: "说明",
   inputPrice: "输入单价",
+  cacheReadPrice: "缓存读取单价",
+  cacheWritePrice: "缓存写入单价",
   outputPrice: "输出单价",
   requestPrice: "每次调用",
   imagePrice: "每张图",
@@ -388,6 +390,8 @@ function EntryPicker({
             <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
               {entry.contextLength ? `${Math.round(entry.contextLength / 1000)}K` : ""}
               {entry.cost?.input !== undefined ? ` $${entry.cost.input}/${entry.cost.output ?? 0}` : ""}
+              {entry.cost?.cacheRead !== undefined ? ` · 读 $${entry.cost.cacheRead}` : ""}
+              {entry.cost?.cacheWrite !== undefined ? ` · 写 $${entry.cost.cacheWrite}` : ""}
             </span>
           </button>
         ))}

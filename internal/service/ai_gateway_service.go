@@ -291,6 +291,15 @@ func (s *AIGatewayService) CreateModel(ctx context.Context, appID int64, in aiga
 	return created, mapAIGatewayError(err)
 }
 
+// ModelEditDefaults 旧客户端省略缓存价格时保留现值，显式 null 恢复跟随输入价。
+func (s *AIGatewayService) ModelEditDefaults(ctx context.Context, appID, modelID int64) (aigateway.ModelInput, error) {
+	current, err := s.pg.GetAIGatewayModel(ctx, appID, modelID)
+	if err != nil {
+		return aigateway.ModelInput{}, mapAIGatewayError(err)
+	}
+	return aigateway.ModelInput{CacheReadPrice: current.CacheReadPrice, CacheWritePrice: current.CacheWritePrice}, nil
+}
+
 // UpdateModel 修改模型。进行中的调用按暂扣时的价格结算。
 func (s *AIGatewayService) UpdateModel(ctx context.Context, appID, modelID int64, in aigateway.ModelInput) (*aigateway.Model, error) {
 	// 没传能力声明的（旧版控制台、脚本）沿用原来的，不把已配好的能力冲成默认值。

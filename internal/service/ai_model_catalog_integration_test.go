@@ -19,7 +19,7 @@ const catalogModelsDevFixture = `{
   "gpt-5": {"id": "gpt-5", "name": "GPT-5", "description": "旗舰推理模型", "reasoning": true, "tool_call": true,
    "reasoning_options": [{"type": "effort", "values": ["minimal", "low", "medium", "high"]}],
    "modalities": {"input": ["text", "image"], "output": ["text"]},
-   "limit": {"context": 400000, "output": 128000}, "cost": {"input": 1.25, "output": 10}}
+   "limit": {"context": 400000, "output": 128000}, "cost": {"input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5}}
  }},
  "deepseek": {"id": "deepseek", "models": {
   "deepseek-chat": {"id": "deepseek-chat", "name": "DeepSeek Chat", "tool_call": true,
@@ -132,6 +132,9 @@ func TestAIModelCatalogIntegration(t *testing.T) {
 	}
 	if !updated.InputPrice.Equal(decimal.NewFromInt(125)) || !updated.OutputPrice.Equal(decimal.NewFromInt(1000)) {
 		t.Fatalf("prices = %s %s", updated.InputPrice, updated.OutputPrice)
+	}
+	if updated.CacheReadPrice == nil || updated.CacheWritePrice == nil || updated.CacheReadPrice.String() != "12.5" || updated.CacheWritePrice.String() != "150" {
+		t.Fatalf("目录缓存单价 %v %v", updated.CacheReadPrice, updated.CacheWritePrice)
 	}
 	if updated.MaxOutputTokens != 0 {
 		t.Fatalf("catalog max output must not become the gateway cap: %d", updated.MaxOutputTokens)

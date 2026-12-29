@@ -398,7 +398,8 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 	// 倍率在暂扣这一刻定下（含时段），快照进记录：调用跨过时段边界也按开始时的价格结算。
 	breakdown := settings.Pricing(member, profile.Level, in.Model.Model, in.Model.Kind, now)
 	factor := breakdown.Total
-	estimate := aigateway.CostMicro(in.Model.Price, in.Estimate, factor)
+	reservationPrice := in.Model.Price.ReservationPrice()
+	estimate := aigateway.CostMicro(reservationPrice, in.Estimate, factor)
 	loc := settings.Location()
 	snapshot := aigateway.BillingSnapshot{
 		DisconnectGuard: &settings.DisconnectGuard,
@@ -474,12 +475,12 @@ WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, in.UserID).Scan(&current.Stat
 	clamp := 0
 	if need > budget {
 		if in.Clampable {
-			maxOutput := aigateway.MaxAffordableOutput(in.Model.Price, in.Estimate, factor, budget)
+			maxOutput := aigateway.MaxAffordableOutput(reservationPrice, in.Estimate, factor, budget)
 			if maxOutput >= aigateway.MinOutputTokens && maxOutput < in.Estimate.OutputTokens {
 				clamped := in.Estimate
 				clamped.OutputTokens = maxOutput
 				clamp = int(min(maxOutput, int64(math.MaxInt32)))
-				need = aigateway.CostMicro(in.Model.Price, clamped, factor)
+				need = aigateway.CostMicro(reservationPrice, clamped, factor)
 			}
 		}
 		if need > budget {
@@ -779,6 +780,7 @@ func (r *Repository) SettleAIGatewayRequest(ctx context.Context, in aigateway.Se
 		}
 	}
 
+	in.Meters = in.Meters.NormalizeTokens()
 	cost := aigateway.CostMicro(req.Price, in.Meters, req.Factor)
 	consumed, overflow := aigateway.AllocateCost(holds, cost)
 	freeQuota := snapshot.FreeQuotaMultiplierOf()
@@ -1021,10 +1023,10 @@ WHERE id = $1`, req.KeyID, reservedRelease, charged); err != nil {
 config_id = CASE WHEN $4::bigint > 0 THEN $4 ELSE config_id END, provider = CASE WHEN $5 <> '' THEN $5 ELSE provider END,
 input_tokens = $6, output_tokens = $7, images = $8, characters = $9, audio_ms = $10, usage_estimated = $11,
 cost = $12, charged = $13, shortfall = $14, charges = $15, integral_txn_no = $16, wallet_txn_no = $17,
-latency_ms = $18, settled_at = $19
+latency_ms = $18, settled_at = $19, cache_read_tokens=$20, cache_write_tokens=$21
 WHERE id = $1`, req.ID, status, upstreamModel, in.ConfigID, in.Provider, in.Meters.InputTokens, in.Meters.OutputTokens,
 		in.Meters.Images, in.Meters.Characters, in.Meters.AudioMillis, in.UsageEstimated, cost, charged, shortfall,
-		chargesJSON, nullableString(integralTxnNo), nullableString(walletTxnNo), in.LatencyMs, now); err != nil {
+		chargesJSON, nullableString(integralTxnNo), nullableString(walletTxnNo), in.LatencyMs, now, in.Meters.CacheReadTokens, in.Meters.CacheWriteTokens); err != nil {
 		return nil, err
 	}
 	settled, err := lockAIGatewayRequestTx(ctx, tx, req.RequestNo, 0)

@@ -81,7 +81,7 @@ ON CONFLICT (appid) DO UPDATE SET settings = EXCLUDED.settings, updated_by = EXC
 
 const aiGatewayModelColumns = `id, appid, model, upstream_model, kind, display_name, description, config_id, enabled, vip_only,
 free, input_price::text, output_price::text, request_price::text, image_price::text, image_prices, char_price::text,
-minute_price::text, max_output_tokens, capabilities, sort_order, created_at, updated_at`
+minute_price::text, max_output_tokens, capabilities, sort_order, created_at, updated_at, cache_read_price::text, cache_write_price::text`
 
 func scanAIGatewayModel(row interface{ Scan(dest ...any) error }) (*aigateway.Model, error) {
 	var item aigateway.Model
@@ -90,7 +90,7 @@ func scanAIGatewayModel(row interface{ Scan(dest ...any) error }) (*aigateway.Mo
 	if err := row.Scan(&item.ID, &item.AppID, &item.Model, &item.UpstreamModel, &item.Kind, &item.DisplayName,
 		&item.Description, &item.ConfigID, &item.Enabled, &item.VipOnly, &item.Free, &input, &output, &request, &image,
 		&imagePrices, &char, &minute, &item.MaxOutputTokens, &capabilities, &item.SortOrder, &item.CreatedAt,
-		&item.UpdatedAt); err != nil {
+		&item.UpdatedAt, &item.CacheReadPrice, &item.CacheWritePrice); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrAIGatewayModelNotFound
 		}
@@ -171,7 +171,8 @@ func aiGatewayModelArgs(m aigateway.Model) ([]any, error) {
 	}
 	return []any{m.Model, m.UpstreamModel, m.Kind, m.DisplayName, m.Description, m.ConfigID, m.Enabled, m.VipOnly,
 		m.Free, m.InputPrice.String(), m.OutputPrice.String(), m.RequestPrice.String(), m.ImagePrice.String(),
-		imagePrices, m.CharPrice.String(), m.MinutePrice.String(), m.MaxOutputTokens, m.SortOrder, capabilities}, nil
+		imagePrices, m.CharPrice.String(), m.MinutePrice.String(), m.MaxOutputTokens, m.SortOrder, capabilities,
+		m.CacheReadPrice, m.CacheWritePrice}, nil
 }
 
 func mapAIGatewayModelWriteError(err error) error {
@@ -190,8 +191,8 @@ func (r *Repository) CreateAIGatewayModel(ctx context.Context, appID int64, m ai
 	}
 	item, err := scanAIGatewayModel(r.pool.QueryRow(ctx, `INSERT INTO ai_gateway_models
 (model, upstream_model, kind, display_name, description, config_id, enabled, vip_only, free, input_price, output_price,
- request_price, image_price, image_prices, char_price, minute_price, max_output_tokens, sort_order, capabilities, appid)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+ request_price, image_price, image_prices, char_price, minute_price, max_output_tokens, sort_order, capabilities, cache_read_price,cache_write_price,appid)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 RETURNING `+aiGatewayModelColumns, append(args, appID)...))
 	if err != nil {
 		return nil, mapAIGatewayModelWriteError(err)
@@ -209,8 +210,8 @@ func (r *Repository) UpdateAIGatewayModel(ctx context.Context, appID, modelID in
 model = $1, upstream_model = $2, kind = $3, display_name = $4, description = $5, config_id = $6, enabled = $7,
 vip_only = $8, free = $9, input_price = $10, output_price = $11, request_price = $12, image_price = $13,
 image_prices = $14, char_price = $15, minute_price = $16, max_output_tokens = $17, sort_order = $18,
-capabilities = $19, updated_at = NOW()
-WHERE appid = $20 AND id = $21
+capabilities = $19, cache_read_price=$20,cache_write_price=$21, updated_at = NOW()
+WHERE appid = $22 AND id = $23
 RETURNING `+aiGatewayModelColumns, append(args, appID, modelID)...))
 	if err != nil {
 		return nil, mapAIGatewayModelWriteError(err)
@@ -436,7 +437,7 @@ WHERE appid = $1 AND user_id = $2 AND id = $3 AND status <> 'revoked'`, appID, u
 
 const aiGatewayRequestColumns = `r.id, r.request_no, r.appid, r.user_id, r.key_id, r.key_hint, r.auth_kind, r.endpoint, r.model,
 r.upstream_model, r.config_id, r.provider, r.stream, r.status, r.price, r.factor::text, r.estimate, r.reserved, r.holds,
-r.billing, r.clamp_max_tokens, r.input_tokens, r.output_tokens, r.images, r.characters, r.audio_ms, r.usage_estimated,
+r.billing, r.clamp_max_tokens, r.input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens, r.images, r.characters, r.audio_ms, r.usage_estimated,
 r.cost, r.charged, r.shortfall, r.charges, COALESCE(r.integral_txn_no, ''), COALESCE(r.wallet_txn_no, ''),
 r.error_code, r.error_message, COALESCE(r.client_ip, ''), COALESCE(r.user_agent, ''), r.latency_ms,
 COALESCE(r.refund_reason, ''), COALESCE(r.refunded_by, ''), r.refunded_at, r.created_at, r.expires_at, r.settled_at,
@@ -450,7 +451,7 @@ func scanAIGatewayRequest(row interface{ Scan(dest ...any) error }, extra ...any
 	dest := []any{&item.ID, &item.RequestNo, &item.AppID, &item.UserID, &item.KeyID, &item.KeyHint, &item.AuthKind,
 		&item.Endpoint, &item.Model, &item.UpstreamModel, &item.ConfigID, &item.Provider, &item.Stream, &item.Status,
 		&price, &factor, &item.EstimateMicro, &item.ReservedMicro, &holds, &billing, &item.ClampMaxTokens,
-		&item.InputTokens, &item.OutputTokens, &item.Images, &item.Characters, &item.AudioMillis, &item.UsageEstimated,
+		&item.InputTokens, &item.CacheReadTokens, &item.CacheWriteTokens, &item.OutputTokens, &item.Images, &item.Characters, &item.AudioMillis, &item.UsageEstimated,
 		&item.CostMicro, &item.ChargedMicro, &item.ShortfallMicro, &charges, &item.IntegralTxnNo, &item.WalletTxnNo,
 		&item.ErrorCode, &item.ErrorMessage, &item.ClientIP, &item.UserAgent, &item.LatencyMs, &item.RefundReason,
 		&item.RefundedBy, &item.RefundedAt, &item.CreatedAt, &item.ExpiresAt, &item.SettledAt,
@@ -481,6 +482,7 @@ func scanAIGatewayRequest(row interface{ Scan(dest ...any) error }, extra ...any
 	}
 	item.Kind = aigateway.EndpointKind(item.Endpoint)
 	item.Factor = decimal.RequireFromString(factor)
+	item.InputCosts = item.Price.InputCosts(item.Meters, item.Factor)
 	item.Estimate = aigateway.MicroToPoints(item.EstimateMicro)
 	item.Reserved = aigateway.MicroToPoints(item.ReservedMicro)
 	item.Cost = aigateway.MicroToPoints(item.CostMicro)
@@ -708,9 +710,17 @@ func (r *Repository) AIGatewayStats(ctx context.Context, appID int64, days int, 
   COALESCE(SUM(charged) FILTER (WHERE status IN ('succeeded', 'aborted')), 0),
   COALESCE(SUM(shortfall) FILTER (WHERE status IN ('succeeded', 'aborted')), 0),
   COALESCE(SUM(charged) FILTER (WHERE status = 'refunded'), 0),
-  COUNT(*) FILTER (WHERE status='failed' AND error_code='client_closed')
+  COUNT(*) FILTER (WHERE status='failed' AND error_code='client_closed'),
+  COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0),
+  COALESCE(SUM((input_tokens-cache_read_tokens-cache_write_tokens)*factor*(price->>'inputPrice')::numeric)
+    FILTER (WHERE NOT (price->>'free')::boolean),0) / 1000000,
+  COALESCE(SUM(cache_read_tokens*factor*COALESCE(price->>'cacheReadPrice',price->>'inputPrice')::numeric)
+    FILTER (WHERE NOT (price->>'free')::boolean),0) / 1000000,
+  COALESCE(SUM(cache_write_tokens*factor*COALESCE(price->>'cacheWritePrice',price->>'inputPrice')::numeric)
+    FILTER (WHERE NOT (price->>'free')::boolean),0) / 1000000
 FROM ai_gateway_requests WHERE appid = $1 AND created_at >= $2`, appID, since).Scan(&stats.Requests, &stats.Succeeded,
-		&stats.Failed, &stats.Users, &stats.InputTokens, &stats.OutputTokens, &stats.Images, &charged, &shortfall, &refunded, &stats.Disconnects); err != nil {
+		&stats.Failed, &stats.Users, &stats.InputTokens, &stats.OutputTokens, &stats.Images, &charged, &shortfall, &refunded, &stats.Disconnects,
+		&stats.CacheReadTokens, &stats.CacheWriteTokens, &stats.InputCosts.Ordinary, &stats.InputCosts.Read, &stats.InputCosts.Write); err != nil {
 		return nil, err
 	}
 	if err := r.pool.QueryRow(ctx, `SELECT
@@ -742,16 +752,17 @@ GROUP BY 1 ORDER BY 2 DESC`, appID, since)
 	rows.Close()
 
 	rows, err = r.pool.Query(ctx, `SELECT model, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+  COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0),
   COALESCE(SUM(charged) FILTER (WHERE status IN ('succeeded', 'aborted')), 0)
 FROM ai_gateway_requests WHERE appid = $1 AND created_at >= $2
-GROUP BY model ORDER BY 5 DESC, 2 DESC LIMIT 20`, appID, since)
+GROUP BY model ORDER BY 7 DESC, 2 DESC LIMIT 20`, appID, since)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var item aigateway.ModelTotal
 		var micro int64
-		if err := rows.Scan(&item.Model, &item.Requests, &item.InputTokens, &item.OutputTokens, &micro); err != nil {
+		if err := rows.Scan(&item.Model, &item.Requests, &item.InputTokens, &item.OutputTokens, &item.CacheReadTokens, &item.CacheWriteTokens, &micro); err != nil {
 			rows.Close()
 			return nil, err
 		}

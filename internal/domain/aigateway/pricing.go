@@ -17,8 +17,10 @@ import (
 // 「每个 token 多少微点」，计价不需要任何换算常数，也不会在乘除之间丢精度。
 type Price struct {
 	// InputPrice / OutputPrice 每百万输入 / 输出 token。
-	InputPrice  decimal.Decimal `json:"inputPrice"`
-	OutputPrice decimal.Decimal `json:"outputPrice"`
+	InputPrice      decimal.Decimal  `json:"inputPrice"`
+	CacheReadPrice  *decimal.Decimal `json:"cacheReadPrice"`
+	CacheWritePrice *decimal.Decimal `json:"cacheWritePrice"`
+	OutputPrice     decimal.Decimal  `json:"outputPrice"`
 	// RequestPrice 每次调用的固定价。
 	RequestPrice decimal.Decimal `json:"requestPrice"`
 	// ImagePrice 每张图的默认价；ImagePrices 按尺寸 / 质量覆盖。
@@ -34,13 +36,15 @@ type Price struct {
 
 // Meters 一次调用的计量。
 type Meters struct {
-	InputTokens  int64  `json:"inputTokens"`
-	OutputTokens int64  `json:"outputTokens"`
-	Images       int64  `json:"images"`
-	ImageSize    string `json:"imageSize,omitempty"`
-	ImageQuality string `json:"imageQuality,omitempty"`
-	Characters   int64  `json:"characters"`
-	AudioMillis  int64  `json:"audioMs"`
+	CacheReadTokens  int64  `json:"cacheReadTokens"`
+	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	InputTokens      int64  `json:"inputTokens"`
+	OutputTokens     int64  `json:"outputTokens"`
+	Images           int64  `json:"images"`
+	ImageSize        string `json:"imageSize,omitempty"`
+	ImageQuality     string `json:"imageQuality,omitempty"`
+	Characters       int64  `json:"characters"`
+	AudioMillis      int64  `json:"audioMs"`
 }
 
 var (
@@ -82,7 +86,8 @@ func (p Price) costMicroRaw(m Meters) decimal.Decimal {
 	}
 	total := p.RequestPrice.Mul(million)
 	// 每百万 token 的点数 = 每 token 的微点数。
-	total = total.Add(decimal.NewFromInt(m.InputTokens).Mul(p.InputPrice))
+	input := p.inputMicro(m)
+	total = total.Add(input.Ordinary).Add(input.Read).Add(input.Write)
 	total = total.Add(decimal.NewFromInt(m.OutputTokens).Mul(p.OutputPrice))
 	total = total.Add(decimal.NewFromInt(m.Characters).Mul(p.CharPrice))
 	if m.Images > 0 {
@@ -303,13 +308,15 @@ func NormalizeModel(in ModelInput) (Model, error) {
 		MaxOutputTokens: in.MaxOutputTokens,
 		SortOrder:       in.SortOrder,
 		Price: Price{
-			InputPrice:   in.InputPrice,
-			OutputPrice:  in.OutputPrice,
-			RequestPrice: in.RequestPrice,
-			ImagePrice:   in.ImagePrice,
-			CharPrice:    in.CharPrice,
-			MinutePrice:  in.MinutePrice,
-			Free:         in.Free,
+			InputPrice:      in.InputPrice,
+			CacheReadPrice:  in.CacheReadPrice,
+			CacheWritePrice: in.CacheWritePrice,
+			OutputPrice:     in.OutputPrice,
+			RequestPrice:    in.RequestPrice,
+			ImagePrice:      in.ImagePrice,
+			CharPrice:       in.CharPrice,
+			MinutePrice:     in.MinutePrice,
+			Free:            in.Free,
 		},
 	}
 	if !ValidModelName(out.Model) {
@@ -353,6 +360,16 @@ func NormalizeModel(in ModelInput) (Model, error) {
 			return out, err
 		}
 	}
+	for _, item := range []struct {
+		label string
+		price *decimal.Decimal
+	}{{"缓存读取单价", out.CacheReadPrice}, {"缓存写入单价", out.CacheWritePrice}} {
+		if item.price != nil {
+			if err := checkPrice(item.label, *item.price); err != nil {
+				return out, err
+			}
+		}
+	}
 	if len(in.ImagePrices) > 32 {
 		return out, invalid("图片分档价格最多 32 档")
 	}
@@ -382,6 +399,9 @@ func NormalizeModel(in ModelInput) (Model, error) {
 
 // HasAnyPrice 至少有一项价格大于 0。
 func (p Price) HasAnyPrice() bool {
+	if (p.CacheReadPrice != nil && p.CacheReadPrice.IsPositive()) || (p.CacheWritePrice != nil && p.CacheWritePrice.IsPositive()) {
+		return true
+	}
 	for _, value := range []decimal.Decimal{p.InputPrice, p.OutputPrice, p.RequestPrice, p.ImagePrice, p.CharPrice, p.MinutePrice} {
 		if value.Sign() > 0 {
 			return true
@@ -398,7 +418,9 @@ func (p Price) HasAnyPrice() bool {
 // Scaled 乘上倍率后的价格（给用户看的有效单价）。
 func (p Price) Scaled(factor decimal.Decimal) Price {
 	scale := func(value decimal.Decimal) decimal.Decimal { return value.Mul(factor).Round(6) }
+	read, write := scale(p.cachePrice(p.CacheReadPrice)), scale(p.cachePrice(p.CacheWritePrice))
 	out := Price{
+		CacheReadPrice: &read, CacheWritePrice: &write,
 		InputPrice: scale(p.InputPrice), OutputPrice: scale(p.OutputPrice),
 		RequestPrice: scale(p.RequestPrice), ImagePrice: scale(p.ImagePrice),
 		CharPrice: scale(p.CharPrice), MinutePrice: scale(p.MinutePrice), Free: p.Free,
