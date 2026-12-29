@@ -36,8 +36,18 @@ func ProposalCommentsOpen(phase string) bool {
 	return phase == ProposalVoting || phase == ProposalPlanned
 }
 
+// ProposalQuote 只返回一层公开摘要，原评论删除后随引用关系一起消失。
+type ProposalQuote struct {
+	ID         int64  `json:"id,string"`
+	AuthorName string `json:"authorName"`
+	Content    string `json:"content"`
+	ImageCount int    `json:"imageCount"`
+}
+
 // ProposalComment 一条评论（仓储层读出的原始数据，出网视图由服务层组装）。
 type ProposalComment struct {
+	QuoteID    *int64
+	Quote      *ProposalQuote
 	ID         int64
 	TicketID   int64
 	AppID      int64

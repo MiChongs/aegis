@@ -814,6 +814,7 @@ GET	/api/admin/tickets/categories	AdminListTicketCategories
 GET	/api/admin/tickets/export	ExportAdminTickets
 GET	/api/admin/tickets/groups	AdminListTicketGroups
 GET	/api/admin/tickets/metadata	AdminTicketMetadata
+GET	/api/admin/tickets/proposal-policy	AdminProposalPolicy
 GET	/api/admin/tickets/proposals	AdminListProposals
 GET	/api/admin/tickets/queue	AdminTicketQueue
 GET	/api/admin/tickets/queue-policy	AdminGetTicketQueuePolicy
@@ -2102,6 +2103,7 @@ PUT	/api/admin/tickets/:ticketId/watchers	AdminSetTicketWatchers
 PUT	/api/admin/tickets/categories/:id	AdminSaveTicketCategory
 PUT	/api/admin/tickets/groups/:id	AdminSaveTicketGroup
 PUT	/api/admin/tickets/groups/:id/members	AdminSetTicketGroupMembers
+PUT	/api/admin/tickets/proposal-policy	AdminProposalPolicy
 PUT	/api/admin/tickets/queue-policy	AdminSaveTicketQueuePolicy
 PUT	/api/admin/tickets/quick-replies/:id	AdminSaveTicketQuickReply
 PUT	/api/admin/tickets/reward-policy	AdminSaveFeedbackRewardPolicy

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -24,9 +25,14 @@ const proposalCommentColumns = `pc.id, pc.ticket_id, pc.appid, pc.author_type, p
 	(SELECT COUNT(*) FROM feedback_proposal_comment_likes l WHERE l.comment_id = pc.id),
 	EXISTS (SELECT 1 FROM feedback_proposal_comment_likes ml WHERE ml.comment_id = pc.id AND ml.user_id = $1),
 	(SELECT COUNT(*) FROM feedback_proposal_comment_reports rp WHERE rp.comment_id = pc.id),
-	pc.created_at`
+	pc.created_at, COALESCE(q.id, 0),
+	CASE WHEN q.author_type = 'admin' THEN COALESCE(ap.name, '') ELSE COALESCE(NULLIF(qup.nickname, ''), qu.account, '') END,
+	COALESCE(LEFT(q.content, 160), ''), (SELECT COUNT(*) FROM ticket_attachments qa WHERE qa.comment_id = q.id)`
 
 const proposalCommentJoins = ` FROM feedback_proposal_comments pc
+	LEFT JOIN feedback_proposal_comments q ON q.id = pc.quote_id AND q.ticket_id = pc.ticket_id AND q.appid = pc.appid
+	LEFT JOIN users qu ON qu.id = q.user_id
+	LEFT JOIN user_profiles qup ON qup.user_id = q.user_id
 	LEFT JOIN users u ON u.id = pc.user_id
 	LEFT JOIN user_profiles up ON up.user_id = pc.user_id
 	LEFT JOIN admin_accounts aa ON aa.id = pc.admin_id
@@ -37,10 +43,15 @@ const proposalCommentCountSQL = `(SELECT COUNT(*) FROM feedback_proposal_comment
 
 func scanProposalComment(row pgx.Row) (*ticketdomain.ProposalComment, error) {
 	item := &ticketdomain.ProposalComment{}
+	var quote ticketdomain.ProposalQuote
 	if err := row.Scan(&item.ID, &item.TicketID, &item.AppID, &item.AuthorType, &item.UserID, &item.AdminID,
 		&item.AuthorName, &item.AuthorRef.Raw, &item.AuthorRef.Email, &item.AuthorRef.Account,
-		&item.AppName, &item.Content, &item.LikeCount, &item.Liked, &item.ReportCount, &item.CreatedAt); err != nil {
+		&item.AppName, &item.Content, &item.LikeCount, &item.Liked, &item.ReportCount, &item.CreatedAt,
+		&quote.ID, &quote.AuthorName, &quote.Content, &quote.ImageCount); err != nil {
 		return nil, err
+	}
+	if quote.ID > 0 {
+		item.Quote = &quote
 	}
 	return item, nil
 }
@@ -139,6 +150,8 @@ func (r *Repository) attachProposalCommentImages(ctx context.Context, items []ti
 	return rows.Err()
 }
 
+var ErrProposalQuoteUnavailable = errors.New("引用的评论已不可用")
+
 // CreateProposalComment 发一条评论并挂上配图，返回评论 ID。
 //
 // 配图只认「尚未挂到任何地方」、类型为图片、由 owner 本人上传的附件；有一个对不上就返回
@@ -149,11 +162,22 @@ func (r *Repository) CreateProposalComment(ctx context.Context, item ticketdomai
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if item.QuoteID != nil {
+		var source int64
+		err := tx.QueryRow(ctx, `SELECT id FROM feedback_proposal_comments
+			WHERE id = $1 AND ticket_id = $2 AND appid = $3 FOR KEY SHARE`, *item.QuoteID, item.TicketID, item.AppID).Scan(&source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrProposalQuoteUnavailable
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 	var id int64
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO feedback_proposal_comments (ticket_id, appid, author_type, user_id, admin_id, content, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		item.TicketID, item.AppID, item.AuthorType, item.UserID, item.AdminID, item.Content, item.CreatedAt).Scan(&id); err != nil {
+		INSERT INTO feedback_proposal_comments (ticket_id, appid, author_type, user_id, admin_id, content, created_at, quote_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+		item.TicketID, item.AppID, item.AuthorType, item.UserID, item.AdminID, item.Content, item.CreatedAt, item.QuoteID).Scan(&id); err != nil {
 		return 0, err
 	}
 	if ids := distinctPositiveIDs(imageIDs); len(ids) > 0 {

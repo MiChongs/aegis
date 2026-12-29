@@ -140,12 +140,23 @@ VALUES ('pc-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 		t.Fatal(err)
 	}
 
+	quote := ProposalCommentInput{Content: "引用补充", QuoteID: &fromB.ID}
+	if _, err := svc.CreateProposalComment(ctx, sessC, proposalID, quote); errCode(err) != 40316 {
+		t.Fatalf("普通用户引用应被拒绝：%v", err)
+	}
+	byAuthor, err := svc.CreateProposalComment(ctx, sessA, proposalID, quote)
+	if err != nil || byAuthor.Quote == nil || byAuthor.Quote.AuthorName != "用户 B" || byAuthor.Quote.Content != fromB.Content || byAuthor.Quote.ImageCount != 1 {
+		t.Fatalf("提议人引用图文：%+v %v", byAuthor, err)
+	}
+	if err := svc.DeleteProposalComment(ctx, sessA, proposalID, byAuthor.ID); err != nil {
+		t.Fatal(err)
+	}
 	// ── 官方评论：置顶、以应用名署名、不带头像 ──
-	official, err := svc.CreateOfficialProposalComment(ctx, admin, proposalID, ProposalCommentInput{Content: "已排进下个版本"})
+	official, err := svc.CreateOfficialProposalComment(ctx, admin, proposalID, ProposalCommentInput{Content: "已排进下个版本", QuoteID: &fromB.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if official.Role != ticketdomain.CommentRoleOfficial || official.AuthorName != "产品经理" {
+	if official.Role != ticketdomain.CommentRoleOfficial || official.AuthorName != "产品经理" || official.Quote == nil || official.Quote.ID != fromB.ID {
 		t.Fatalf("管理端应看到官方评论与发评论的处理人，得到 %+v", official)
 	}
 	for _, sort := range []string{"hot", "latest"} {
@@ -225,6 +236,14 @@ VALUES ('pc-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 		t.Fatalf("管理端列表的评论数应为 3，得到 %+v", adminList.Items[0].Proposal)
 	}
 
+	other, err := svc.CreateFeedback(ctx, sessA, FeedbackCreateInput{CategoryID: feature.ID, Title: "另一个提议", Content: "引用范围"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateProposalComment(ctx, sessA, other.ID, quote); errCode(err) != 40482 {
+		t.Fatalf("跨提议引用：%v", err)
+	}
+
 	// ── 已上线后只能看 ──
 	if err := svc.SetProposalPhase(ctx, admin, proposalID, ticketdomain.ProposalPhaseCommand{Phase: ticketdomain.ProposalDone, Note: "已上线"}); err != nil {
 		t.Fatal(err)
@@ -245,6 +264,9 @@ VALUES ('pc-admin', 'x', '产品经理', TRUE) RETURNING id`).Scan(&adminID); er
 		t.Fatalf("自己的评论在已上线后仍能删，得到 %v", err)
 	}
 
+	if got := list(sessA, "hot").Items[0]; got.ID != official.ID || got.Quote != nil {
+		t.Fatalf("原评论删除后仅保留官方回复：%+v", got)
+	}
 	// ── 管理端删除：时间线留一条 ──
 	if err := svc.DeleteAdminProposalComment(ctx, admin, proposalID, fromA.ID); err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -30,10 +31,11 @@ const (
 
 // ProposalCommentView 用户端看到的一条评论。id 以字符串下发。
 type ProposalCommentView struct {
-	ID      int64                `json:"id,string"`
-	Content string               `json:"content"`
-	Images  []FeedbackAttachment `json:"images"`
-	Author  ProposalAuthor       `json:"author"`
+	Quote   *ticketdomain.ProposalQuote `json:"quote,omitempty"`
+	ID      int64                       `json:"id,string"`
+	Content string                      `json:"content"`
+	Images  []FeedbackAttachment        `json:"images"`
+	Author  ProposalAuthor              `json:"author"`
 	// Role 身份：author 提议人、official 官方、空串为其他用户
 	Role      string    `json:"role"`
 	LikeCount int64     `json:"likeCount"`
@@ -60,18 +62,20 @@ type ProposalCommentList struct {
 
 // ProposalCommentInput 发评论：正文与配图（先经 POST /feedback/attachments 按图片上传）。
 type ProposalCommentInput struct {
+	QuoteID  *int64  `json:"quoteId,string,omitempty"`
 	Content  string  `json:"content"`
 	ImageIDs []int64 `json:"imageIds"`
 }
 
 // AdminProposalComment 管理端看到的一条评论：作者是谁、赞数与举报数。
 type AdminProposalComment struct {
-	ID         int64                     `json:"id"`
-	Content    string                    `json:"content"`
-	Images     []ticketdomain.Attachment `json:"images"`
-	AuthorType string                    `json:"authorType"`
-	UserID     *int64                    `json:"userId,omitempty"`
-	AdminID    *int64                    `json:"adminId,omitempty"`
+	Quote      *ticketdomain.ProposalQuote `json:"quote,omitempty"`
+	ID         int64                       `json:"id"`
+	Content    string                      `json:"content"`
+	Images     []ticketdomain.Attachment   `json:"images"`
+	AuthorType string                      `json:"authorType"`
+	UserID     *int64                      `json:"userId,omitempty"`
+	AdminID    *int64                      `json:"adminId,omitempty"`
 	// AuthorName 用户是此刻的昵称，官方评论是发评论的处理人
 	AuthorName   string    `json:"authorName"`
 	AuthorAvatar string    `json:"authorAvatar"`
@@ -132,14 +136,20 @@ func (s *TicketService) CreateProposalComment(ctx context.Context, session *auth
 	if err != nil {
 		return nil, err
 	}
+	if input.QuoteID != nil && (row.Ticket.RequesterUserID == nil || *row.Ticket.RequesterUserID != session.UserID) {
+		return nil, apperrors.New(40316, http.StatusForbidden, "只有提议人和官方可以引用评论")
+	}
 	if err := s.checkProposalCommentRate(ctx, session.UserID, now); err != nil {
 		return nil, err
 	}
 	userID := session.UserID
 	id, err := s.pg.CreateProposalComment(ctx, ticketdomain.ProposalComment{
 		TicketID: proposalID, AppID: row.Ticket.AppID, AuthorType: ticketdomain.CommentAuthorUser,
-		UserID: &userID, Content: content, CreatedAt: now,
+		UserID: &userID, Content: content, CreatedAt: now, QuoteID: input.QuoteID,
 	}, imageIDs, ticketdomain.AttachmentOwner{Type: "user", ID: userID})
+	if errors.Is(err, pgrepo.ErrProposalQuoteUnavailable) {
+		return nil, apperrors.New(errCodeProposalCommentNotFound, http.StatusNotFound, "引用的评论已不可用")
+	}
 	if err != nil {
 		return nil, mapTicketAttachmentError(err)
 	}
@@ -227,7 +237,7 @@ func (s *TicketService) requireProposalComment(ctx context.Context, proposalID, 
 // proposalCommentView 组装用户端视图：官方评论以应用名署名、不带作者信息；提议人自己的标为 author。
 func (s *TicketService) proposalCommentView(ctx context.Context, comment *ticketdomain.ProposalComment, row *pgrepo.ProposalRow, userID int64) ProposalCommentView {
 	view := ProposalCommentView{
-		ID: comment.ID, Content: comment.Content, Images: []FeedbackAttachment{},
+		ID: comment.ID, Content: comment.Content, Images: []FeedbackAttachment{}, Quote: comment.Quote,
 		LikeCount: comment.LikeCount, Liked: comment.Liked, CreatedAt: comment.CreatedAt, AppID: comment.AppID,
 	}
 	if comment.AuthorType == ticketdomain.CommentAuthorAdmin {
@@ -367,8 +377,11 @@ func (s *TicketService) CreateOfficialProposalComment(ctx context.Context, acces
 	adminID := access.AdminID
 	id, err := s.pg.CreateProposalComment(ctx, ticketdomain.ProposalComment{
 		TicketID: ticketID, AppID: item.AppID, AuthorType: ticketdomain.CommentAuthorAdmin,
-		AdminID: &adminID, Content: content, CreatedAt: timeutil.Now(),
+		AdminID: &adminID, Content: content, CreatedAt: timeutil.Now(), QuoteID: input.QuoteID,
 	}, imageIDs, ticketdomain.AttachmentOwner{Type: "admin", ID: adminID})
+	if errors.Is(err, pgrepo.ErrProposalQuoteUnavailable) {
+		return nil, apperrors.New(errCodeProposalCommentNotFound, http.StatusNotFound, "引用的评论已不可用")
+	}
 	if err != nil {
 		return nil, mapTicketAttachmentError(err)
 	}
@@ -422,7 +435,7 @@ func (s *TicketService) adminProposalComment(ctx context.Context, comment *ticke
 		ID: comment.ID, Content: comment.Content, Images: comment.Images, AuthorType: comment.AuthorType,
 		UserID: comment.UserID, AdminID: comment.AdminID, AuthorName: comment.AuthorName,
 		LikeCount: comment.LikeCount, ReportCount: comment.ReportCount, CreatedAt: comment.CreatedAt,
-		AppID: comment.AppID, AuthorRef: comment.AuthorRef,
+		AppID: comment.AppID, AuthorRef: comment.AuthorRef, Quote: comment.Quote,
 	}
 	switch {
 	case comment.AuthorType == ticketdomain.CommentAuthorAdmin:

@@ -1924,10 +1924,10 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
     /** 发评论：[content] 1000 字内，[imageIds] 至多 4 张（先经 feedbackAttachment 按图片上传）；返回发出的评论。 */
     @Throws(IOException::class)
     @JvmOverloads
-    fun createFeedbackProposalComment(proposalId: String, content: String, imageIds: List<Long>? = null): JsonElement =
+    fun createFeedbackProposalComment(proposalId: String, content: String, imageIds: List<Long>? = null, quoteId: String? = null): JsonElement =
         client.call(
             "POST", "/feedback/proposals/$proposalId/comments",
-            buildBody("content" to content, "imageIds" to imageIds),
+            buildBody("content" to content, "imageIds" to imageIds, "quoteId" to quoteId),
             requireAuth = true,
         )
 

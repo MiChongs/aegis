@@ -723,6 +723,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("PUT", "/api/admin/tickets/groups/{id}"):                                                                  TicketGroupRequest{},                     // AdminSaveTicketGroup
 		routeKey("PUT", "/api/admin/tickets/groups/{id}/members"):                                                          TicketGroupMembersRequest{},              // AdminSetTicketGroupMembers
 		routeKey("GET", "/api/admin/tickets/proposals"):                                                                    AdminProposalListQuery{},                 // AdminListProposals
+		routeKey("PUT", "/api/admin/tickets/proposal-policy"):                                                              ProposalPolicyRequest{},                  // AdminProposalPolicy
 		routeKey("PUT", "/api/admin/tickets/queue-policy"):                                                                 TicketQueuePolicyRequest{},               // AdminSaveTicketQueuePolicy
 		routeKey("POST", "/api/admin/tickets/queue/claim"):                                                                 TicketQueueClaimRequest{},                // AdminClaimQueuedTicket
 		routeKey("POST", "/api/admin/tickets/queue/dispatch"):                                                              TicketQueueDispatchRequest{},             // AdminDispatchTicketQueue

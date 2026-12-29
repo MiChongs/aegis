@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -203,9 +204,59 @@ func (r *Repository) ProposalStats(ctx context.Context, ticketID int64) (*Propos
 	return out, nil
 }
 
-// SetProposalDecision 记下处理人结论并按需调整投票截止时刻。decision 为空表示清掉结论。
-// endVoting：截止时刻提前到 now（定为待做、未通过时投票就此结束）；reopenVoting：已过截止的重新开放到 reopenUntil。
-func (r *Repository) SetProposalDecision(ctx context.Context, ticketID int64, decision string, now time.Time, endVoting bool, reopenUntil *time.Time) error {
+func (r *Repository) IsProposal(ctx context.Context, id int64) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM feedback_proposals WHERE ticket_id = $1)", id).Scan(&exists)
+	return exists, err
+}
+
+var ErrProposalPhaseChanged = errors.New("提议阶段已变更，请刷新后重试")
+
+type ProposalTransition struct {
+	Event                                      ticketdomain.Event
+	PreviousStatus, Status, Decision, Solution string
+	Now                                        time.Time
+	EndVoting, Reopen                          bool
+	ReopenUntil                                *time.Time
+}
+
+// ApplyProposalPhase 结论、投票期限、兼容字段、上线说明和阶段事件一起提交。
+func (r *Repository) ApplyProposalPhase(ctx context.Context, change ProposalTransition) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		e := change.Event
+		var status, phase string
+		err := tx.QueryRow(ctx, "SELECT t.status, "+fmt.Sprintf(proposalPhaseSQL, "$2")+
+			" FROM tickets t "+proposalJoins+" WHERE t.id = $1 FOR UPDATE OF t, fp", e.TicketID, change.Now).Scan(&status, &phase)
+		if err != nil {
+			return err
+		}
+		if phase != e.FromValue || status != change.PreviousStatus {
+			return ErrProposalPhaseChanged
+		}
+		if err := setProposalDecision(ctx, tx, e.TicketID, change.Decision, change.Now, change.EndVoting, change.ReopenUntil); err != nil {
+			return err
+		}
+		if change.Status != "" && (status != change.Status || change.Reopen) {
+			if err := updateTicketStatus(ctx, tx, e.TicketID, change.Status, change.Reopen); err != nil {
+				return err
+			}
+		}
+		if e.FromValue == e.ToValue {
+			return nil
+		}
+		if change.Solution != "" {
+			if _, err := addTicketMessage(ctx, tx, AddTicketMessageInput{
+				TicketID: e.TicketID, AuthorType: ticketdomain.AuthorAgent, AuthorAdminID: e.ActorID,
+				AuthorName: e.ActorName, Content: change.Solution, ContentType: "text",
+			}); err != nil {
+				return err
+			}
+		}
+		return addTicketEvent(ctx, tx, e)
+	})
+}
+
+func setProposalDecision(ctx context.Context, tx pgx.Tx, ticketID int64, decision string, now time.Time, endVoting bool, reopenUntil *time.Time) error {
 	var value any
 	if decision != "" {
 		value = decision
@@ -214,7 +265,7 @@ func (r *Repository) SetProposalDecision(ctx context.Context, ticketID int64, de
 	if reopenUntil != nil {
 		until = *reopenUntil
 	}
-	tag, err := r.pool.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE feedback_proposals SET decision = $2,
 			voting_ends_at = CASE
 				WHEN $4 THEN LEAST(voting_ends_at, $3)

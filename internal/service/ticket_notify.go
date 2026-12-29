@@ -97,7 +97,20 @@ func (s *TicketService) buildTicketEvent(ctx context.Context, item *ticketdomain
 		Fields:      ticketEventFields(item),
 		Vars:        ticketEventVars(item, extraVars),
 	}
-	event.Actions = []notifydomain.Action{{Text: "处理工单", URL: consoleLink, Style: "primary"}}
+	action := "处理工单"
+	if proposal := item.Proposal; proposal != nil && (eventKey == ticketEventClosed || eventKey == ticketEventResolved || eventKey == ticketEventReopened) {
+		action = "查看提议"
+		event.Link = strings.Replace(consoleLink, "/feedback?id=", "/feedback?tab=proposals&pid=", 1)
+		event.Title = "【提议" + proposal.PhaseText + "】" + item.Title
+		event.UserTitle = event.Title
+		event.Summary = "提议阶段更新为「" + proposal.PhaseText + "」。"
+		if proposal.Phase == ticketdomain.ProposalDone || proposal.Phase == ticketdomain.ProposalDeclined {
+			event.Summary += stringVar(extraVars, "solution") + stringVar(extraVars, "reason")
+		}
+		event.UserSummary = event.Summary
+		event.Vars["Status"], event.Vars["StatusLabel"] = proposal.Phase, proposal.PhaseText
+	}
+	event.Actions = []notifydomain.Action{{Text: action, URL: event.Link, Style: "primary"}}
 	event.Recipients = s.ticketRecipients(ctx, item, eventKey, actor)
 	// 同一工单同一事件在极短时间内重复触发时，靠 dedupe 键收敛为一次
 	event.DedupeKey = fmt.Sprintf("ticket:%d:%s:%d", item.ID, eventKey, item.UpdatedAt.Unix())
@@ -397,9 +410,13 @@ func feedbackUserSummary(eventKey string, item *ticketdomain.Ticket, vars map[st
 
 // ticketEventFields 卡片上的结构化字段。
 func ticketEventFields(item *ticketdomain.Ticket) []notifydomain.Field {
+	label, value := "状态", ticketdomain.StatusLabel(item.Status)
+	if item.Proposal != nil {
+		label, value = "提议阶段", item.Proposal.PhaseText
+	}
 	fields := []notifydomain.Field{
 		{Label: "工单号", Value: item.TicketNo, Short: true},
-		{Label: "状态", Value: ticketdomain.StatusLabel(item.Status), Short: true},
+		{Label: label, Value: value, Short: true},
 		{Label: "优先级", Value: priorityLabel(item.Priority), Short: true},
 		{Label: "提单人", Value: fallbackText(item.RequesterName, "匿名"), Short: true},
 	}
