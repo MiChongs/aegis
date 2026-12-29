@@ -287,7 +287,7 @@ export const TEMPLATE_VARS: { key: string; label: string; sample: string }[] = [
   { key: "Group", label: "处理组", sample: "支付支持组" },
   { key: "Category", label: "分类", sample: "支付问题" },
   { key: "AppName", label: "应用", sample: "示例应用" },
-  { key: "Link", label: "工单链接", sample: "https://console.example.com/tickets?id=42" },
+  { key: "Link", label: "工单链接", sample: "https://console.example.com/feedback?kind=ticket&id=42" },
   { key: "Time", label: "时间", sample: "2026-08-10 15:04:05" }
 ];
 

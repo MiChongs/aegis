@@ -78,7 +78,7 @@ export function DeskRewardSection({ ticket }: { ticket: TicketItem }) {
       ) : (
         <p className="text-xs leading-5 text-muted-foreground">
           {!info.enabled
-            ? "该应用未开启反馈奖励，可在「工单配置 → 反馈奖励」里开启。"
+            ? "该应用未开启反馈奖励，可在「意见反馈 → 设置 → 反馈奖励」中开启。"
             : info.ineligible
               ? info.ineligible
               : ticket.permissions?.reward

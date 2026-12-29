@@ -2,6 +2,7 @@
 
 import { Fragment, useMemo } from "react";
 import Link from "next/link";
+import { useActiveSearch } from "@/components/layout/with-active-tab";
 import { Check, ChevronDown, House } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
@@ -70,6 +71,7 @@ export function TopbarBreadcrumbTree({
   className?: string;
 }) {
   const visibleGroups = useVisibleGroups();
+  const search = useActiveSearch();
 
   const crumbs = useMemo<Crumb[]>(() => {
     const list: Crumb[] = [{ key: "root", label: "控制台", href: "/overview", icon: House }];
@@ -118,7 +120,7 @@ export function TopbarBreadcrumbTree({
               items: panels.map((child) => ({
                 key: child.tab,
                 title: child.title,
-                href: childHref(match.item, child),
+                href: childHref(match.item, child, search),
                 active: child.tab === match.child?.tab
               }))
             }
@@ -127,7 +129,7 @@ export function TopbarBreadcrumbTree({
     }
 
     return list;
-  }, [pathname, activeTab, visibleGroups]);
+  }, [pathname, activeTab, visibleGroups, search]);
 
   const last = crumbs.length - 1;
 

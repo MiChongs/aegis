@@ -3,9 +3,10 @@
 import { useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "motion/react";
-import { Coins, FolderTree, Info, ListOrdered, MessageSquareText, Timer, Users, type LucideIcon } from "lucide-react";
+import { BellRing, Coins, FolderTree, Info, ListOrdered, MessageSquareText, Timer, Users, type LucideIcon } from "lucide-react";
 import { useAuthStore } from "@/lib/auth-store";
 import {
+  useProposalPolicy,
   useTicketCategoriesQuery,
   useTicketGroupsQuery,
   useTicketQuickRepliesQuery,
@@ -14,7 +15,10 @@ import {
 import { useFeedbackRewardPolicyQuery } from "@/lib/feedback-reward-hooks";
 import { useTicketQueuePolicyQuery } from "@/lib/ticket-queue-hooks";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { NotifyCenterPanel } from "./notify-center-panel";
+import { SectionError, SwitchRow, reportError } from "./settings/settings-shared";
 import { CategorySection } from "./settings/category-section";
 import { GroupSection } from "./settings/group-section";
 import { QueueSection } from "./settings/queue-section";
@@ -23,13 +27,13 @@ import { RewardSection } from "./settings/reward-section";
 import { AppMark, ScopePicker, useSettingsScope } from "./settings/settings-scope";
 import { SLASection } from "./settings/sla-section";
 
-// 工单配置：分类 / 处理组 / SLA 策略 / 快捷回复 / 反馈奖励 / 排队（后两项只对应用范围有内容）。
+// 意见反馈设置。提议提交、反馈奖励和排队按应用配置，通知出口沿用平台的统一配置。
 //
 // 顶部选配置范围（平台级 appid 0 或某个应用，放在 ?scope=），左侧分节导航（?section=），右侧是该分节的列表。
 // 平台级配置对所有应用生效，后端只允许超级管理员修改；应用范围的列表里也会带出平台级条目，以「平台级」标记区分。
 // 能不能改以后端为准：这里只在平台级范围给一行提示，不在前端自行禁用按钮。
 
-const SECTIONS = ["categories", "groups", "sla", "quick-replies", "reward", "queue"] as const;
+const SECTIONS = ["categories", "groups", "sla", "quick-replies", "reward", "queue", "notify"] as const;
 type Section = (typeof SECTIONS)[number];
 
 const SECTION_META: Record<Section, { label: string; icon: LucideIcon }> = {
@@ -38,8 +42,34 @@ const SECTION_META: Record<Section, { label: string; icon: LucideIcon }> = {
   sla: { label: "SLA 策略", icon: Timer },
   "quick-replies": { label: "快捷回复", icon: MessageSquareText },
   reward: { label: "反馈奖励", icon: Coins },
-  queue: { label: "排队", icon: ListOrdered }
+  queue: { label: "排队", icon: ListOrdered },
+  notify: { label: "通知出口", icon: BellRing }
 };
+
+function ProposalSwitch({ appId }: { appId: number }) {
+  const { query, save } = useProposalPolicy(appId);
+  if (appId === 0) {
+    return <SwitchRow title="允许提交新功能提议" description="请在上方选择应用，设置是否接收新功能提议。" control={null} />;
+  }
+  if (query.isError) return <SectionError error={query.error} onRetry={() => void query.refetch()} />;
+  if (!query.data) return <Skeleton className="h-16 w-full rounded-lg" />;
+  return (
+    <SwitchRow
+      title="允许提交新功能提议"
+      description="关闭后，用户仍可浏览已有提议，按原有规则投票和评论。"
+      control={
+        <Switch
+          aria-label="允许提交新功能提议"
+          checked={query.data.enabled}
+          disabled={save.isPending}
+          onCheckedChange={(enabled) => save.mutate(enabled, {
+            onError: (error) => reportError(error, "保存提议设置失败")
+          })}
+        />
+      }
+    />
+  );
+}
 
 export function TicketSettingsPanel() {
   const searchParams = useSearchParams();
@@ -93,7 +123,9 @@ export function TicketSettingsPanel() {
         </div>
       </div>
 
-      {appId === 0 && !isSuperAdmin ? (
+      {ready ? <ProposalSwitch key={appId} appId={appId} /> : <Skeleton className="h-16 w-full rounded-lg" />}
+
+      {ready && appId === 0 && !isSuperAdmin && section !== "notify" ? (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-foreground">
           <Info className="size-3.5 shrink-0 text-amber-600" />
           平台级配置只有超级管理员可以修改，你可以查看但保存会被拒绝。
@@ -115,7 +147,9 @@ export function TicketSettingsPanel() {
         </nav>
 
         <div className="min-w-0">
-          {!ready ? (
+          {section === "notify" ? (
+            <NotifyCenterPanel />
+          ) : !ready ? (
             <div className="space-y-3">
               <Skeleton className="h-6 w-40" />
               <Skeleton className="h-40 w-full rounded-xl" />
@@ -183,6 +217,7 @@ function SectionTab({
 
 /** 各分节的条目数：查询与分节内部共用缓存，不会多打请求 */
 function SectionCount({ section, appId }: { section: Section; appId: number }) {
+  if (section === "notify") return null;
   if (section === "categories") return <CategoryCount appId={appId} />;
   if (section === "groups") return <GroupCount appId={appId} />;
   if (section === "sla") return <SLACount appId={appId} />;

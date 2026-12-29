@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, ArrowUpRight, Crown, ListOrdered, Plus, Save, Trash2 } from "lucide-react";
 import { notify } from "@/lib/notify";
+import { feedbackDeskHref } from "@/lib/feedback-routing";
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
 import { useAdminVipTiersQuery } from "@/lib/vip-hooks";
 import { useSaveTicketQueuePolicyMutation, useTicketQueuePolicyQuery } from "@/lib/ticket-queue-hooks";
@@ -225,7 +226,7 @@ function QueueForm({ appId, policy }: { appId: number; policy: TicketQueuePolicy
           <>
             {deskKind ? (
               <Button size="sm" variant="outline" asChild>
-                <Link href={`${deskKind === "feedback" ? "/feedback" : "/tickets"}?app=${appId}&queue=true`}>
+                <Link href={feedbackDeskHref(deskKind, { app: appId, queue: "true" })}>
                   查看队列
                   <ArrowUpRight />
                 </Link>

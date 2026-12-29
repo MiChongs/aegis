@@ -14,7 +14,6 @@ import {
   GalleryHorizontalEnd,
   Gavel,
   LayoutDashboard,
-  LifeBuoy,
   MailOpen,
   MessageSquareText,
   Puzzle,
@@ -28,6 +27,7 @@ import {
   Waves
 } from "lucide-react";
 import { appSections } from "@/lib/app-sections";
+import { feedbackTabHref, feedbackTabs } from "@/lib/feedback-routing";
 import { storageReadCodes } from "@/lib/storage-permissions";
 import { storageTabs } from "@/lib/storage-tabs";
 
@@ -291,27 +291,12 @@ export const navigationGroups: NavigationGroup[] = [
         summary: "站点与角色申请"
       },
       {
-        // 工单可见范围由后端按「权限点 + 应用作用域 + 处理组归属」推导，
-        // 因此这里不挂 permission：处理组成员即使没有任何 ticket:* 权限点，
-        // 也必须能看到入口去处理自己名下的工单。
-        title: "工单",
-        href: "/tickets",
-        icon: LifeBuoy,
-        summary: "服务台与通知出口",
-        children: [
-          { title: "工单台", tab: "inbox" },
-          { title: "我的待办", tab: "mine" },
-          { title: "统计分析", tab: "analytics" },
-          { title: "工单配置", tab: "settings" },
-          { title: "通知出口", tab: "notify" }
-        ]
-      },
-      {
-        // 反馈与工单同一套可见范围规则，同样不挂 permission
+        // 后端按应用权限和处理组归属判断可见范围，处理组成员也需要这个入口。
         title: "意见反馈",
         href: "/feedback",
         icon: MessageSquareText,
-        summary: "用户反馈与建议"
+        summary: "用户反馈、内部工单与新功能提议",
+        children: [...feedbackTabs]
       }
     ]
   },
@@ -554,7 +539,8 @@ export function currentTargetKey(pathname: string, tab: string | null): string |
 }
 
 /** 拼接页内子项链接 */
-export function childHref(item: NavigationItem, child: NavigationChild): string {
+export function childHref(item: NavigationItem, child: NavigationChild, search?: Pick<URLSearchParams, "get"> | null): string {
+  if (item.href === "/feedback" && search) return feedbackTabHref(child.tab, search);
   return `${item.href}?tab=${child.tab}`;
 }
 

@@ -42,7 +42,7 @@ const PRIORITY_TEXT: Partial<Record<TicketPriority, string>> = {
 const MODE_LABEL = { weighted: "提前量", strict: "严格分级" } as const;
 
 export function settingsQueueHref(appid: number) {
-  return `/tickets?tab=settings&section=queue&scope=${appid}`;
+  return `/feedback?tab=settings&section=queue&app=${appid}`;
 }
 
 function errorMessage(error: unknown, fallback: string) {

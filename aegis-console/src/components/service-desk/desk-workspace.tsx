@@ -22,7 +22,7 @@ import { DeskQueue } from "./desk-queue";
 import { deskListParams, type DeskState, type SetDeskState } from "./desk-state";
 import { DeskThread } from "./desk-thread";
 
-// 服务台：应用栏 | 收件箱 | 会话 | 资料栏。工单中心与意见反馈共用，差别只在 DeskProvider 给的 kind。
+// 反馈台共用应用栏、收件箱、会话和资料栏，DeskProvider 指定记录类型。
 //
 // 应用栏只在宽屏（≥ 1280）常驻，可收成窄条；更窄时收件箱顶部给应用切换器。
 // 列表栏可拖宽；资料栏并排还是浮层，靠量详情区宽度决定（WIDE_DETAIL），不看视口断点：
