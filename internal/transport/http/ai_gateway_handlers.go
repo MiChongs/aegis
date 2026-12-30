@@ -115,26 +115,20 @@ type openAIGatewayMessage struct {
 }
 
 type openAIGatewayRequest struct {
-	PromptCacheKey       string                 `json:"prompt_cache_key"`
-	PromptCacheRetention string                 `json:"prompt_cache_retention"`
-	Model                string                 `json:"model"`
-	Messages             []openAIGatewayMessage `json:"messages"`
-	Tools                []struct {
-		Type     string `json:"type"`
-		Function struct {
-			Name        string          `json:"name"`
-			Description string          `json:"description"`
-			Parameters  json.RawMessage `json:"parameters"`
-		} `json:"function"`
-	} `json:"tools"`
-	ToolChoice          json.RawMessage `json:"tool_choice"`
-	MaxTokens           int             `json:"max_tokens"`
-	MaxCompletionTokens int             `json:"max_completion_tokens"`
-	Temperature         *float64        `json:"temperature"`
-	TopP                *float64        `json:"top_p"`
-	Stop                json.RawMessage `json:"stop"`
-	Stream              bool            `json:"stream"`
-	ResponseFormat      *struct {
+	WebSearchOptions     map[string]json.RawMessage `json:"web_search_options"`
+	PromptCacheKey       string                     `json:"prompt_cache_key"`
+	PromptCacheRetention string                     `json:"prompt_cache_retention"`
+	Model                string                     `json:"model"`
+	Messages             []openAIGatewayMessage     `json:"messages"`
+	Tools                []json.RawMessage          `json:"tools"`
+	ToolChoice           json.RawMessage            `json:"tool_choice"`
+	MaxTokens            int                        `json:"max_tokens"`
+	MaxCompletionTokens  int                        `json:"max_completion_tokens"`
+	Temperature          *float64                   `json:"temperature"`
+	TopP                 *float64                   `json:"top_p"`
+	Stop                 json.RawMessage            `json:"stop"`
+	Stream               bool                       `json:"stream"`
+	ResponseFormat       *struct {
 		Type string `json:"type"`
 	} `json:"response_format"`
 	// 思考设置的三种写法：OpenAI 的 reasoning_effort、OpenRouter 的 reasoning 对象、
@@ -235,6 +229,7 @@ func (h *Handler) AppAIChatCompletions(c *gin.Context) {
 
 func openAIGatewayToChatRequest(req openAIGatewayRequest) (aidomain.ChatRequest, error) {
 	out := aidomain.ChatRequest{
+		WebSearchOptions:     req.WebSearchOptions,
 		PromptCacheKey:       strings.TrimSpace(req.PromptCacheKey),
 		PromptCacheRetention: strings.TrimSpace(req.PromptCacheRetention),
 		Model:                strings.TrimSpace(req.Model),
@@ -273,7 +268,28 @@ func openAIGatewayToChatRequest(req openAIGatewayRequest) (aidomain.ChatRequest,
 			}
 		}
 	}
-	for _, tool := range req.Tools {
+	for _, raw := range req.Tools {
+		var tool struct {
+			Type     string `json:"type"`
+			Function struct {
+				Name        string          `json:"name"`
+				Description string          `json:"description"`
+				Parameters  json.RawMessage `json:"parameters"`
+			} `json:"function"`
+		}
+		if err := json.Unmarshal(raw, &tool); err != nil {
+			return out, apperrors.New(40223, http.StatusBadRequest, "工具声明格式不正确")
+		}
+		// 显式声明的搜索工具转换为 Chat Completions 搜索选项，函数工具保持原来的顺序。
+		if tool.Type == "web_search" {
+			if out.WebSearchOptions == nil {
+				if err := json.Unmarshal(raw, &out.WebSearchOptions); err != nil {
+					return out, apperrors.New(40223, http.StatusBadRequest, "联网搜索选项格式不正确")
+				}
+				delete(out.WebSearchOptions, "type")
+			}
+			continue
+		}
 		out.Tools = append(out.Tools, aidomain.Tool{
 			Name:        tool.Function.Name,
 			Description: tool.Function.Description,
@@ -391,6 +407,9 @@ func openAIGatewayFinish(result *aidomain.ChatResponse) string {
 
 func openAIGatewayResponse(result *aidomain.ChatResponse) gin.H {
 	message := gin.H{"role": "assistant", "content": result.Text}
+	if result.Annotations != nil {
+		message["annotations"] = result.Annotations
+	}
 	if result.Reasoning != "" {
 		message["reasoning_content"] = result.Reasoning
 	}
@@ -488,6 +507,8 @@ func streamOpenAIChat(c *gin.Context, model string, run aiStreamRunner, errorBod
 				return writeChunk(chunk(gin.H{"content": event.Delta}, nil))
 			case aidomain.StreamReasoning:
 				return writeChunk(chunk(gin.H{"reasoning_content": event.Delta}, nil))
+			case aidomain.StreamAnnotations:
+				return writeChunk(chunk(gin.H{"annotations": event.Annotations}, nil))
 			case aidomain.StreamToolStart:
 				index := len(toolIndexes)
 				toolIndexes[event.ToolIndex] = index
