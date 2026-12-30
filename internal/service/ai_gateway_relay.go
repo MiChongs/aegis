@@ -219,6 +219,8 @@ func (s *AIGatewayService) RelayChat(ctx context.Context, principal *AIGatewayPr
 				delivered.Text += event.Delta
 			case aidomain.StreamReasoning:
 				delivered.Reasoning += event.Delta
+			case aidomain.StreamAnnotations:
+				delivered.Annotations = append(delivered.Annotations, event.Annotations...)
 			case aidomain.StreamToolStart:
 				toolArgs[event.ToolIndex] = len(delivered.ToolCalls)
 				delivered.ToolCalls = append(delivered.ToolCalls, aidomain.ToolCall{ID: event.ToolID, Name: event.ToolName})
@@ -261,7 +263,7 @@ func (s *AIGatewayService) RelayChat(ctx context.Context, principal *AIGatewayPr
 		}
 		record := s.release(ctx, reserved.RequestNo, cause, channel, started)
 		var partial aigateway.TraceContent
-		if in.Stream && (delivered.Text != "" || delivered.Reasoning != "" || len(delivered.ToolCalls) > 0) {
+		if in.Stream && (delivered.Text != "" || delivered.Reasoning != "" || len(delivered.ToolCalls) > 0 || len(delivered.Annotations) > 0) {
 			partial = chatTraceResponse(&delivered, hide, true)
 		}
 		call.finish(ctx, record, partial, aidomain.FinishError)

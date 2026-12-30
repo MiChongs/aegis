@@ -85,7 +85,10 @@ func TestAIRelayHTTPIntegration(t *testing.T) {
 	if _, err := gw.SaveSettings(ctx, appID, settings, "test"); err != nil {
 		t.Fatal(err)
 	}
+	readPrice := decimal.NewFromInt(250)
 	for _, input := range []aigateway.ModelInput{
+		{Model: "search", UpstreamModel: "up-search", Kind: aigateway.KindChat, RequestPrice: decimal.NewFromInt(2),
+			InputPrice: decimal.NewFromInt(1000), CacheReadPrice: &readPrice, OutputPrice: decimal.NewFromInt(1000)},
 		{Model: "chat", UpstreamModel: "up-chat", Kind: aigateway.KindChat, InputPrice: decimal.NewFromInt(1000), OutputPrice: decimal.NewFromInt(1000)},
 		{Model: "cut", UpstreamModel: "up-cut", Kind: aigateway.KindChat, InputPrice: decimal.NewFromInt(1000), OutputPrice: decimal.NewFromInt(1000)},
 		{Model: "edit", UpstreamModel: "up-edit", Kind: aigateway.KindImage, ImagePrice: decimal.NewFromInt(1)},
@@ -113,7 +116,9 @@ func TestAIRelayHTTPIntegration(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	h := &Handler{aiGateway: gw}
+	h := &Handler{aiGateway: gw, aiProvider: ai, app: service.NewAppService(log, pg, nil),
+		appFunction: service.NewAppFunctionService(log, pg, "relay-test-master-key")}
+	router.POST("/api/apps/:appkey/ai/v1/chat/completions", h.AppAIChatCompletions)
 	relay := router.Group("/api/ai/v1")
 	relay.GET("/models", h.AIRelayModels)
 	relay.POST("/chat/completions", h.AIRelayChatCompletions)
@@ -282,6 +287,24 @@ func TestAIRelayHTTPIntegration(t *testing.T) {
 		streamed.FirstTokenMs <= 0 || streamed.Trace.Attempts[1].FirstTokenMs <= 0 || streamed.Trace.Response["text"] != "Hel" {
 		t.Fatalf("流式应记首字耗时与已生成内容：%+v %v", streamed, err)
 	}
+
+	t.Run("WebSearch", func(t *testing.T) {
+		testRelayWebSearch(t, gw, appID, func(body string) (*http.Response, []byte) {
+			return do("POST", "/api/ai/v1/chat/completions", "application/json", strings.NewReader(body), bearer)
+		})
+	})
+	t.Run("AppWebSearch", func(t *testing.T) {
+		key, err := h.appFunction.CreateKey(ctx, appID, "search", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const body = `{"model":"up-search","tools":[{"type":"web_search"}],"messages":[{"role":"user","content":"汇率公告"}]}`
+		resp, data := do("POST", fmt.Sprintf("/api/apps/%d/ai/v1/chat/completions", appID), "application/json",
+			strings.NewReader(body), map[string]string{"X-Aegis-Function-Key": key.Secret})
+		if resp.StatusCode != http.StatusOK || !bytes.Contains(data, []byte(relaySearchCitation)) || resp.Header.Get("X-Aegis-Request-No") != "" {
+			t.Fatalf("应用网关的搜索响应异常 %d %s", resp.StatusCode, data)
+		}
+	})
 
 	// 上游的流半路断了（没有 finish_reason 也没有 [DONE]）：错误事件收尾、不写 [DONE]，按失败放回不扣费
 	cutBody := `{"model":"cut","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":20}`
@@ -657,10 +680,18 @@ func newRelayFakeUpstream(t *testing.T) *relayFakeUpstream {
 			_, _ = w.Write([]byte(`{"text":"hello transcript","usage":{"type":"duration","seconds":90}}`))
 		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
 			var req struct {
-				Model  string `json:"model"`
-				Stream bool   `json:"stream"`
+				Search json.RawMessage `json:"web_search_options"`
+				Model  string          `json:"model"`
+				Stream bool            `json:"stream"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Model == "up-search" {
+				serveRelayWebSearch(w, req.Search, req.Stream)
+				return
+			}
+			if req.Search != nil {
+				t.Errorf("普通请求带上了搜索选项 %s", req.Search)
+			}
 			usage := `"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}`
 			if !req.Stream {
 				_, _ = fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":%q,"choices":[{"index":0,`+

@@ -66,6 +66,45 @@ Azure 部署路径与 api-version、附加请求头、错误收敛与对话一�
 转写的客户端要 `response_format=text` 时，网关向上游要 `json`（带用量），再把 `text` 作为纯文本交回 ——
 text 格式不带任何用量，原样转发就只能估算。上游什么用量都没报时，按上传文件大小以 32 kbps 估算时长并标记「估算」。
 
+## 联网搜索与网页引用
+
+用户中转 `POST /api/ai/v1/chat/completions` 和应用网关 `POST /api/apps/:appkey/ai/v1/chat/completions`
+共用搜索参数与引用转换。选择支持搜索的 OpenAI 兼容通道和模型，发送以下请求。示例中的 `search` 是应用登记的模型名。
+
+```json
+{
+  "model": "search",
+  "web_search_options": {},
+  "messages": [
+    {"role": "user", "content": "今天的人民币对美元中间价是多少？附上来源"}
+  ]
+}
+```
+
+- `web_search_options` 是 JSON 对象。空对象请求使用上游默认搜索选项，非空对象保留
+  `search_context_size`、`user_location` 和供应商扩展字段。其他类型的非空值在暂扣前返回 HTTP 400。
+- 也可在 `tools` 中声明 `{"type":"web_search"}`。网关将首个搜索工具中除 `type` 以外的字段作为搜索选项，
+  函数工具按原顺序转发。显式提供的顶层搜索对象优先，包括 `{}`。选项应符合上游 Chat Completions 的格式。
+  搜索选项省略或为 `null`，且未声明搜索工具时，上游请求沿用普通对话参数。
+- 是否执行搜索和提供引用由上游决定。使用 OpenAI 兼容协议接入的 GPT 和 Gemini 都按此规则转发。
+  Anthropic Messages 和 Gemini 原生协议通道忽略搜索选项。
+- 普通响应从 `choices[0].message.annotations` 读取引用。设置 `"stream": true` 时按顺序收集
+  `choices[0].delta.annotations`，包括单独携带引用的增量。每条 `url_citation` 的网址、标题、
+  `start_index`、`end_index` 及扩展字段都由上游提供。客户端应以原始正文定位，并将引用显示为可点击的链接。
+- 用户中转按对话模型的 `requestPrice`、输入、缓存和输出价格结算。若搜索有单独的按次成本，可登记专用模型，
+  在该模型设置每次价格。每次价格对该模型的每次成功调用生效，与引用数量无关。应用网关仍由应用承担费用。
+  追踪的 `webSearchRequested` 表示调用方请求了搜索，`annotationCount` 记录上游返回的引用条数。
+  这两个字段只保存状态与计数。
+
+### 协议转换
+
+入站转换分别处理搜索选项和函数声明。搜索字段使用 `openai-go` 的
+`param.Override[openai.ChatCompletionNewParamsWebSearchOptions]` 保留空对象和自定义字段。
+SDK 的结构体零值会省略空对象，连续调用 `SetExtraFields` 又会覆盖思考设置。
+完整消息中的引用通过 `Message.JSON.Annotations` 获取，流式引用与兼容通道的思考内容通过
+`JSON.ExtraFields` 获取。当前 SDK 对未声明的扩展字段也会返回 `Valid() == false`，需从
+`Raw()` 取值并按引用数组或思考字符串解码。引用本身不参与正文长度和首字耗时统计。
+
 ## 思考
 
 对话接口收三种写法的思考设置，归一后按通道的协议翻译给上游；都不写时什么都不带，交给上游默认。
@@ -438,11 +477,15 @@ Anthropic（`{"type":"error","error":{"type","message","aegis_code"}}`）形状�
 
 ```bash
 go test ./internal/domain/aigateway/              # 计价、零头、退款恒等式、估算、用量解析
+go test ./internal/service ./internal/transport/http -run WebSearch  # 搜索参数、引用、流式聚合与原生协议
 # 真实 Postgres（测试会 DROP SCHEMA public，切勿指向开发库）
 AEGIS_TEST_PG_DSN=postgres://…/aegis_aig_test go test ./internal/service -run TestAIGatewayBillingIntegration
 AEGIS_TEST_PG_DSN=postgres://…/aegis_aig_test go test ./internal/transport/http -run TestAIRelayHTTPIntegration
 go test ./internal/service -run 'LiveHub|AITrace'   # 实时推送的分发与补 resync、追踪的尝试与首字
 ```
+
+中转集成测试的 `WebSearch` 与 `AppWebSearch` 子测试覆盖两个对话入口、普通与流式引用、搜索每次价格与缓存结算、
+上游拒绝时释放暂扣，以及无效参数在暂扣前返回错误。测试使用本地 HTTP 上游和独立 PostgreSQL 数据库。
 
 中转集成测试还覆盖异步任务（提交 202、长轮询拿到内嵌结果并扣费、另一把密钥可取、取消不扣费、上游拒绝的错误信封、
 语音的 result_url 与原文、后台判中断与删过期结果）和同步保活（前导空格、保活后出错、关掉保活）。

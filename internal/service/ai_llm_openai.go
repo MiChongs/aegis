@@ -15,10 +15,10 @@ import (
 
 	openai "github.com/openai/openai-go/v3"
 	openaioption "github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/packages/param"
+	"github.com/openai/openai-go/v3/packages/respjson"
 	openaisse "github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/shared"
-
-	"github.com/openai/openai-go/v3/packages/respjson"
 )
 
 // ═══════════════════════════ OpenAI Chat Completions（openai-go） ═══════════════════════════
@@ -139,6 +139,10 @@ func buildOpenAIParams(req aidomain.ChatRequest, provider string) openai.ChatCom
 	}
 	if req.PromptCacheRetention != "" {
 		params.PromptCacheRetention = openai.ChatCompletionNewParamsPromptCacheRetention(req.PromptCacheRetention)
+	}
+	if req.WebSearchOptions != nil {
+		// SDK 的零值会省略 {}。独立覆盖搜索字段，保留兼容通道的扩展选项和思考参数。
+		params.WebSearchOptions = param.Override[openai.ChatCompletionNewParamsWebSearchOptions](req.WebSearchOptions)
 	}
 	if len(req.Tools) > 0 {
 		for _, tool := range req.Tools {
@@ -391,6 +395,18 @@ func openAIUsage(u openai.CompletionUsage) aidomain.Usage {
 		CacheReadTokens: read, CacheWriteTokens: write}
 }
 
+// SDK 为完整消息声明了引用类型，流式引用则在 ExtraFields 中。两处均保留上游原始条目。
+func openAIAnnotations(field respjson.Field) []json.RawMessage {
+	if field.Raw() == "" {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal([]byte(field.Raw()), &items); err != nil {
+		return nil
+	}
+	return items
+}
+
 func openAIResponseFromCompletion(completion *openai.ChatCompletion) *aidomain.ChatResponse {
 	result := &aidomain.ChatResponse{
 		ID:           completion.ID,
@@ -401,6 +417,7 @@ func openAIResponseFromCompletion(completion *openai.ChatCompletion) *aidomain.C
 	if len(completion.Choices) > 0 {
 		choice := completion.Choices[0]
 		result.Text = choice.Message.Content
+		result.Annotations = openAIAnnotations(choice.Message.JSON.Annotations)
 		result.Reasoning = extraFieldText(choice.Message.JSON.ExtraFields, "reasoning_content", "reasoning")
 		setOpenAIFinish(result, string(choice.FinishReason))
 		for _, call := range choice.Message.ToolCalls {
@@ -486,6 +503,16 @@ func consumeOpenAIStream(stream *openaisse.Stream[openai.ChatCompletionChunk], p
 			if delta := extraFieldText(choice.Delta.JSON.ExtraFields, "reasoning_content", "reasoning"); delta != "" {
 				reasoning.WriteString(delta)
 				if err := emit(aidomain.StreamEvent{Type: aidomain.StreamReasoning, Delta: delta}); err != nil {
+					return nil, err
+				}
+			}
+			if items := openAIAnnotations(choice.Delta.JSON.ExtraFields["annotations"]); items != nil {
+				if result.Annotations == nil {
+					result.Annotations = items
+				} else {
+					result.Annotations = append(result.Annotations, items...)
+				}
+				if err := emit(aidomain.StreamEvent{Type: aidomain.StreamAnnotations, Annotations: items}); err != nil {
 					return nil, err
 				}
 			}
@@ -626,11 +653,11 @@ func (b *aiSSEDoneProbeBody) Read(data []byte) (int, error) {
 	return n, err
 }
 
-// extraFieldText 从 SDK 响应的未识别字段里取字符串值，按给定键序取第一个非空。
+// SDK 对未声明的扩展字段也会返回 Valid() == false，按实际 JSON 类型读取第一个非空字符串。
 func extraFieldText(fields map[string]respjson.Field, keys ...string) string {
 	for _, key := range keys {
 		field, ok := fields[key]
-		if !ok || !field.Valid() {
+		if !ok {
 			continue
 		}
 		var value string

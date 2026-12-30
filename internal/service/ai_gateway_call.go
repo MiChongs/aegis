@@ -68,6 +68,9 @@ func (c *aiGatewayCall) publishProgress() {
 
 // observeStream 流式增量到达：记首字与内容量，至多每秒推一次进度。
 func (c *aiGatewayCall) observeStream(event aidomain.StreamEvent) {
+	if event.Type == aidomain.StreamAnnotations {
+		return
+	}
 	chars := len([]rune(event.Delta))
 	if event.Type == aidomain.StreamToolStart {
 		chars = len(event.ToolName)
@@ -144,6 +147,10 @@ func chatTraceRequest(request aidomain.ChatRequest, endpoint string, hide bool) 
 	}
 	if request.JSONMode {
 		out["jsonMode"] = true
+	}
+	if request.WebSearchOptions != nil {
+		// 追踪只记录请求意图，搜索选项可能包含用户位置。
+		out["webSearchRequested"] = true
 	}
 	if request.ToolChoice != "" {
 		out["toolChoice"] = request.ToolChoice
@@ -234,6 +241,9 @@ func chatTraceResponse(response *aidomain.ChatResponse, hide, partial bool) aiga
 	}
 	if response.Reasoning != "" {
 		out["reasoning"] = text(response.Reasoning)
+	}
+	if len(response.Annotations) > 0 {
+		out["annotationCount"] = len(response.Annotations)
 	}
 	if len(response.ToolCalls) > 0 {
 		out["toolCalls"] = traceToolCalls(response.ToolCalls, hide)
