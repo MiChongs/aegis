@@ -289,6 +289,11 @@ max(freeQuota, 有效会员时的 vipQuota, 所在会员档位的 tierQuotas)，
 `equipped` + `position` + `createdAt` + `updatedAt`。工坊未开启时 `GET /cosmetics/workshop` 报 40362；装扮中心 `GET /cosmetics` 多返回
 `workshop{enabled, quota}` 供客户端决定是否显示入口。作品里的 `design.assets` 只需给 `{id}`，地址由服务端补。
 
+Kotlin SDK 通过 `client.engagement` 提供这四个接口。调用 `cosmeticWorkshop()` 获取模板和自己的作品，
+将模板的 `design` 作为 `JsonObject` 传给 `createWorkshopItem(slot, name, design)`。
+后续使用作品的 `id` 调用 `updateWorkshopItem(itemId, name, design)` 或 `deleteWorkshopItem(itemId)`。
+工坊与装扮中心分别登记接口，新增网关操作时需要同步更新 SDK 和请求测试，覆盖检查为 `TestKotlinSDKCoversEveryGatewayOperation`。
+
 ### 管理端（`/api/admin/apps/:appkey/cosmetics`，权限 `app:cosmetic:*`）
 
 | 方法 | 路径 | 说明 |

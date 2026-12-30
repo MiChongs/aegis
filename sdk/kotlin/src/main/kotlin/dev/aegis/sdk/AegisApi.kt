@@ -1092,6 +1092,36 @@ class AegisEngagementApi internal constructor(private val client: AegisClient) {
     fun lookupCosmetics(userIds: List<Long>): JsonElement =
         client.call("GET", "/cosmetics/users", query = mapOf("ids" to userIds.joinToString(",")), requireAuth = true)
 
+    /** 获取装扮工坊的创作额度、可用素材、模板与我的作品。 */
+    @Throws(IOException::class)
+    fun cosmeticWorkshop(): JsonElement =
+        client.call("GET", "/cosmetics/workshop", requireAuth = true)
+
+    /** 在指定槽位创建作品。[design] 可以直接使用工坊模板里的设计稿。 */
+    @Throws(IOException::class)
+    fun createWorkshopItem(slot: String, name: String, design: JsonObject): JsonElement =
+        client.call(
+            "POST", "/cosmetics/workshop/items",
+            mapOf("slot" to slot, "name" to name, "design" to design), requireAuth = true,
+        )
+
+    /** 更新自己的作品名称和设计稿，保留原槽位。 */
+    @Throws(IOException::class)
+    fun updateWorkshopItem(itemId: Long, name: String, design: JsonObject): JsonElement {
+        require(itemId > 0) { "作品 ID 必须为正数" }
+        return client.call(
+            "PUT", "/cosmetics/workshop/items/$itemId",
+            mapOf("name" to name, "design" to design), requireAuth = true,
+        )
+    }
+
+    /** 删除作品。正在佩戴的作品会同时摘下。 */
+    @Throws(IOException::class)
+    fun deleteWorkshopItem(itemId: Long): JsonElement {
+        require(itemId > 0) { "作品 ID 必须为正数" }
+        return client.call("DELETE", "/cosmetics/workshop/items/$itemId", requireAuth = true)
+    }
+
     // ── 用户号码（docs/user-number.md）──
     //
     // 号码是 1–12 位数字串、按应用唯一、可以更换的展示号（1–4 位是短号，要应用开放并由号码规则授权）；
