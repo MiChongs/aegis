@@ -29,7 +29,7 @@ const (
 	errCodeCloudNamespaceDenied  = 40362 // 403 命名空间不在允许范围内
 	errCodeCloudItemNotFound     = 40465 // 404
 	errCodeCloudRevisionNotFound = 40466 // 404
-	errCodeCloudRevisionConflict = 40965 // 409 ifRevision 与当前修订不一致
+	errCodeCloudRevisionConflict = 40965 // 409 当前条目或修订与请求不一致
 	errCodeCloudNotInTrash       = 40966 // 409 条目不在回收站里
 	errCodeCloudQuotaExceeded    = 41360 // 413 配额不足
 	errCodeCloudItemTooLarge     = 41361 // 413 单条目超过上限
@@ -380,6 +380,22 @@ func (s *CloudStorageService) DeleteItem(ctx context.Context, appID, userID int6
 	return s.deleteItem(ctx, cfg, item, ifRevision, permanent, false)
 }
 
+// DeleteItemIfCurrent 只删除客户端已确认的有效条目，条件在删除事务内判定。
+func (s *CloudStorageService) DeleteItemIfCurrent(ctx context.Context, appID, userID int64, namespace, key string, itemID, ifRevision int64, permanent bool) (*cloudstorage.Item, error) {
+	if itemID <= 0 || ifRevision <= 0 {
+		return nil, apperrors.New(40000, http.StatusBadRequest, "请选择有效的条目和版本")
+	}
+	if err := validateCloudItemAddress(namespace, key); err != nil {
+		return nil, err
+	}
+	cfg, _, err := s.userConfig(ctx, appID, userID)
+	if err != nil {
+		return nil, err
+	}
+	target := &cloudstorage.Item{AppID: appID, UserID: userID, Namespace: namespace, Key: key, ID: itemID}
+	return s.deleteItem(ctx, cfg, target, &ifRevision, permanent, false)
+}
+
 // RestoreItem 从回收站恢复条目。
 func (s *CloudStorageService) RestoreItem(ctx context.Context, appID, userID int64, namespace, key string) (*cloudstorage.Item, error) {
 	cfg, _, err := s.userConfig(ctx, appID, userID)
@@ -716,7 +732,7 @@ func (s *CloudStorageService) PurgeExpired(ctx context.Context, appID int64) (in
 	purged := 0
 	for _, cfg := range configs {
 		// 回收站保留期按条目主人的档位算：先按全部档位里最短的保留期圈出候选，
-		// 再逐人确认（PurgeCloudItem 在事务里核对删除时间早于这个人的截止点）。
+		// 再逐人确认（PurgeExpiredCloudItem 在事务里核对删除时间早于这个人的截止点）。
 		now := time.Now()
 		shortest := now.Add(-time.Duration(cfg.MinTrashRetentionDays()) * 24 * time.Hour)
 		candidates, err := s.pg.ListExpiredCloudTrash(ctx, cfg.AppID, shortest, cloudPurgeBatch*5)
@@ -734,7 +750,7 @@ func (s *CloudStorageService) PurgeExpired(ctx context.Context, appID int64) (in
 				before = now.Add(-time.Duration(plan.TrashRetentionDays) * 24 * time.Hour)
 				cutoffs[candidate.UserID] = before
 			}
-			blobs, err := s.pg.PurgeCloudItem(ctx, cfg.AppID, candidate.UserID, candidate.ItemID, &before, true)
+			blobs, err := s.pg.PurgeExpiredCloudItem(ctx, cfg.AppID, candidate.UserID, candidate.ItemID, before)
 			if err != nil {
 				if errors.Is(err, pgrepo.ErrCloudItemNotFound) {
 					continue
@@ -906,15 +922,13 @@ func (s *CloudStorageService) rollback(ctx context.Context, cfg cloudstorage.Con
 	}, opts)
 }
 
-func (s *CloudStorageService) deleteItem(ctx context.Context, cfg cloudstorage.Config, item *cloudstorage.Item, ifRevision *int64, permanent bool, admin bool) (*cloudstorage.Item, error) {
-	if permanent || cfg.TrashRetentionDays == 0 {
-		if ifRevision != nil && !item.Deleted && *ifRevision != item.Revision {
-			return nil, mapCloudError(&pgrepo.CloudConflictError{Current: item.Revision, Exists: true})
-		}
-		blobs, err := s.pg.PurgeCloudItem(ctx, item.AppID, item.UserID, item.ID, nil, admin)
-		if err != nil {
-			return nil, mapCloudError(err)
-		}
+func (s *CloudStorageService) deleteItem(ctx context.Context, cfg cloudstorage.Config, target *cloudstorage.Item, ifRevision *int64, permanent bool, admin bool) (*cloudstorage.Item, error) {
+	purge := permanent || cfg.TrashRetentionDays == 0
+	item, blobs, err := s.pg.DeleteCloudItem(ctx, target, ifRevision, purge, admin)
+	if err != nil {
+		return nil, mapCloudError(err)
+	}
+	if purge {
 		s.deleteBlobs(ctx, blobs)
 		now := time.Now()
 		item.Deleted = true
@@ -924,12 +938,8 @@ func (s *CloudStorageService) deleteItem(ctx context.Context, cfg cloudstorage.C
 		item.StoredBytes = 0
 		return item, nil
 	}
-	trashed, err := s.pg.TrashCloudItem(ctx, item.AppID, item.UserID, item.ID, ifRevision, admin)
-	if err != nil {
-		return nil, mapCloudError(err)
-	}
-	decorateItem(trashed, cfg)
-	return trashed, nil
+	decorateItem(item, cfg)
+	return item, nil
 }
 
 func (s *CloudStorageService) itemContent(ctx context.Context, item *cloudstorage.Item, revision int64) (*cloudstorage.ItemContent, error) {
@@ -1023,12 +1033,19 @@ func (s *CloudStorageService) liveItem(ctx context.Context, appID, userID int64,
 	return item, nil
 }
 
-func (s *CloudStorageService) anyItem(ctx context.Context, appID, userID int64, namespace, key string) (*cloudstorage.Item, error) {
+func validateCloudItemAddress(namespace, key string) error {
 	if !cloudstorage.ValidNamespace(namespace) {
-		return nil, invalidNamespaceError()
+		return invalidNamespaceError()
 	}
 	if !cloudstorage.ValidKey(key) {
-		return nil, invalidKeyError()
+		return invalidKeyError()
+	}
+	return nil
+}
+
+func (s *CloudStorageService) anyItem(ctx context.Context, appID, userID int64, namespace, key string) (*cloudstorage.Item, error) {
+	if err := validateCloudItemAddress(namespace, key); err != nil {
+		return nil, err
 	}
 	item, err := s.pg.GetCloudItem(ctx, appID, userID, namespace, key)
 	if err != nil {
@@ -1139,6 +1156,8 @@ func mapCloudError(err error) error {
 	switch {
 	case errors.Is(err, pgrepo.ErrCloudItemNotFound):
 		return apperrors.New(errCodeCloudItemNotFound, http.StatusNotFound, "条目不存在")
+	case errors.Is(err, pgrepo.ErrCloudItemChanged):
+		return apperrors.New(errCodeCloudRevisionConflict, http.StatusConflict, "条目已变更，本次删除已取消")
 	case errors.Is(err, pgrepo.ErrCloudRevisionNotFound):
 		return apperrors.New(errCodeCloudRevisionNotFound, http.StatusNotFound, "修订不存在或已被清理")
 	case errors.Is(err, pgrepo.ErrCloudFrozen):

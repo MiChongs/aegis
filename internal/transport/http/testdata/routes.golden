@@ -1842,6 +1842,7 @@ POST	/api/v1/apps/:appkey/captcha	AppCaptcha
 POST	/api/v1/apps/:appkey/card-keys/preview	AppPreviewCardKey
 POST	/api/v1/apps/:appkey/card-keys/redeem	AppRedeemCardKey
 POST	/api/v1/apps/:appkey/client-control/check	AppClientControlCheck
+POST	/api/v1/apps/:appkey/cloud/items/:namespace/:key/delete-if-current	AppDeleteCloudItemIfCurrent
 POST	/api/v1/apps/:appkey/cloud/items/:namespace/:key/link	AppCloudItemLink
 POST	/api/v1/apps/:appkey/cloud/items/:namespace/:key/restore	AppRestoreCloudItem
 POST	/api/v1/apps/:appkey/cloud/items/:namespace/:key/rollback	AppRollbackCloudItem

@@ -169,12 +169,13 @@ func gatewayRequestModels() map[string]any {
 		"storageObjectLink": StorageObjectLinkRequest{},
 
 		// 用户云存储
-		"cloudItems":        CloudItemListQuery{},
-		"cloudItem":         CloudItemReadQuery{},
-		"cloudItemPut":      CloudItemPutRequest{},
-		"cloudItemDelete":   CloudItemDeleteQuery{},
-		"cloudItemRollback": CloudItemRollbackRequest{},
-		"cloudItemLink":     CloudItemLinkRequest{},
+		"cloudItems":               CloudItemListQuery{},
+		"cloudItem":                CloudItemReadQuery{},
+		"cloudItemPut":             CloudItemPutRequest{},
+		"cloudItemDelete":          CloudItemDeleteQuery{},
+		"cloudItemDeleteIfCurrent": CloudItemDeleteIfCurrentRequest{},
+		"cloudItemRollback":        CloudItemRollbackRequest{},
+		"cloudItemLink":            CloudItemLinkRequest{},
 
 		// 意见反馈
 		"feedbackList":   FeedbackListQuery{},
