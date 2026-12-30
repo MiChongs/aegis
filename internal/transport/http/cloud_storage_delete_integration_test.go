@@ -160,14 +160,20 @@ func TestCloudDeleteIfCurrentIntegration(t *testing.T) {
 		if _, err := svc.DeleteItem(ctx, first.AppID, first.UserID, row.Namespace, row.Key, nil, false); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.RestoreItem(ctx, first.AppID, first.UserID, row.Namespace, row.Key); err != nil {
+		restored, err := svc.RestoreItem(ctx, first.AppID, first.UserID, row.Namespace, row.Key)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if restored.ID != row.ID || restored.Revision != row.Revision+1 {
+			t.Fatalf("恢复后修订不符 %+v", restored)
 		}
 		if blobs, err := pg.PurgeExpiredCloudItem(ctx, first.AppID, first.UserID, row.ID, time.Now()); err != nil || blobs != nil {
 			t.Fatalf("过期清理应保留已恢复的记录 %+v，错误 %v", blobs, err)
 		}
-		check(t, first, row, "物品图片")
-		remove(t, first, row, false, http.StatusOK, 200)
+		remove(t, first, row, false, http.StatusConflict, 40965)
+		remove(t, first, row, true, http.StatusConflict, 40965)
+		check(t, first, restored, "物品图片")
+		remove(t, first, restored, false, http.StatusOK, 200)
 		current := put(t, first, "ledger", "item", "重新上传", 0)
 		remove(t, first, row, true, http.StatusConflict, 40965)
 		check(t, first, current, "重新上传")

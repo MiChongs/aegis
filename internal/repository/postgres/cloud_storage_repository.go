@@ -417,35 +417,36 @@ func (r *Repository) ListCloudItems(ctx context.Context, query cloudstorage.Item
 	return page, rows.Err()
 }
 
-const cloudRevisionColumns = `r.id, r.item_id, r.revision, r.content_type, r.encoding, r.size, r.sha256, r.metadata,
-r.device_id, r.source, r.restored_from, r.operator, r.created_at, r.storage_config_id, r.object_key,
-r.revision = i.revision`
+// 内容写入产生新的存储对象。恢复只推进条目修订，复用最近一次写入的内容。
+const cloudRevisionColumns = `r.id, r.item_id, r.content_type, r.encoding, r.size, r.sha256, r.metadata,
+r.device_id, r.source, r.restored_from, r.operator, r.created_at, r.storage_config_id, r.object_key, i.revision`
 
 func scanCloudRevision(row pgx.Row) (*cloudstorage.Revision, error) {
 	var rev cloudstorage.Revision
 	var metadata []byte
-	if err := row.Scan(&rev.ID, &rev.ItemID, &rev.Revision, &rev.ContentType, &rev.Encoding, &rev.Size, &rev.SHA256,
+	var current int64
+	if err := row.Scan(&rev.ID, &rev.ItemID, &rev.ContentType, &rev.Encoding, &rev.Size, &rev.SHA256,
 		&metadata, &rev.DeviceID, &rev.Source, &rev.RestoredFrom, &rev.Operator, &rev.CreatedAt,
-		&rev.StorageConfigID, &rev.ObjectKey, &rev.Current); err != nil {
+		&rev.StorageConfigID, &rev.ObjectKey, &current, &rev.Revision); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrCloudRevisionNotFound
 		}
 		return nil, err
 	}
 	rev.Metadata = decodeCloudMetadata(metadata)
+	rev.Current = rev.Revision == current
 	return &rev, nil
 }
 
 // GetCloudRevision 取一个修订；revision <= 0 表示当前修订。
 func (r *Repository) GetCloudRevision(ctx context.Context, itemID, revision int64) (*cloudstorage.Revision, error) {
-	if revision <= 0 {
-		return scanCloudRevision(r.pool.QueryRow(ctx, `SELECT `+cloudRevisionColumns+`
+	// 同一次写入在后续恢复时仍可读取。裁剪总是移除最早的整份内容，已裁剪和未来的修订均找不到。
+	return scanCloudRevision(r.pool.QueryRow(ctx, `SELECT `+cloudRevisionColumns+`,
+CASE WHEN $2::bigint <= 0 THEN i.revision ELSE $2 END
 FROM app_cloud_item_revisions r JOIN app_cloud_items i ON i.id = r.item_id
-WHERE r.item_id = $1 AND r.revision = i.revision`, itemID))
-	}
-	return scanCloudRevision(r.pool.QueryRow(ctx, `SELECT `+cloudRevisionColumns+`
-FROM app_cloud_item_revisions r JOIN app_cloud_items i ON i.id = r.item_id
-WHERE r.item_id = $1 AND r.revision = $2`, itemID, revision))
+WHERE r.item_id = $1 AND $2 <= i.revision
+  AND r.revision <= CASE WHEN $2 <= 0 THEN i.revision ELSE $2 END
+ORDER BY r.revision DESC LIMIT 1`, itemID, revision))
 }
 
 // GetCloudRevisionContent 修订内容在数据库里的副本；没有副本（大内容或旧修订）时返回 nil。
@@ -466,9 +467,10 @@ WHERE id = $1 AND sha256 = $2 AND content IS NULL`, revisionID, sha256, content)
 	return err
 }
 
-// ListCloudRevisions 条目的全部留存修订，新的在前。
+// ListCloudRevisions 每份内容列出有效期内最后一个修订号，新的在前。
 func (r *Repository) ListCloudRevisions(ctx context.Context, itemID int64) ([]cloudstorage.Revision, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+cloudRevisionColumns+`
+	rows, err := r.pool.Query(ctx, `SELECT `+cloudRevisionColumns+`,
+COALESCE(LEAD(r.revision) OVER (ORDER BY r.revision) - 1, i.revision)
 FROM app_cloud_item_revisions r JOIN app_cloud_items i ON i.id = r.item_id
 WHERE r.item_id = $1 ORDER BY r.revision DESC`, itemID)
 	if err != nil {
@@ -783,7 +785,8 @@ WHERE appid = $1 AND user_id = $2 AND deleted_at IS NULL`, appID, userID).Scan(&
 	if active+1 > maxItems {
 		return nil, ErrCloudItemLimit
 	}
-	if _, err = tx.Exec(ctx, `UPDATE app_cloud_items SET deleted_at = NULL, updated_at = NOW() WHERE id = $1`, itemID); err != nil {
+	// 恢复后旧设备暂存的清理条件应当失效。保留内容记录、存储位置和用量。
+	if _, err = tx.Exec(ctx, `UPDATE app_cloud_items SET deleted_at = NULL, revision = revision + 1, updated_at = NOW() WHERE id = $1`, itemID); err != nil {
 		return nil, err
 	}
 	if err = refreshCloudUsage(ctx, tx, appID, userID, true); err != nil {
