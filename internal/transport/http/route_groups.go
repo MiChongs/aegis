@@ -118,8 +118,6 @@ var routeGroups = []routeGroup{
 		Prefix: "/api/admin/"},
 
 	// ── 应用兼容：/api/app/*（旧管理端命名空间）─────────────────────────
-	{Realm: realmAppCompat, Title: "工作流", Tag: "Workflow", Auth: authAdminRBAC,
-		Prefix: "/api/app/workflow"},
 	{Realm: realmAppCompat, Title: "密码策略", Tag: tagAppCompat, Auth: authAdminRBAC,
 		Prefix: "/api/app/password-policy"},
 	{Realm: realmAppCompat, Title: "积分管理", Tag: tagAppCompat, Auth: authAdminRBAC,
@@ -245,8 +243,8 @@ type routeGroup struct {
 	// Fallback 标记「命名空间兜底」规则：允许它当前一条路由都匹配不到。
 	//
 	// 这类规则不是死代码，它保住的是整个命名空间的 OpenAPI 标签语义。
-	// 以 `/api/app/` 为例：现存路由已被 workflow / password-policy / points
-	// 三条更具体的规则分完，但把这条兜底删掉之后，将来新增的 `/api/app/foo`
+	// 以 `/api/app/` 为例：现存路由已被 password-policy / points
+	// 两条更具体的规则分完，但把这条兜底删掉之后，将来新增的 `/api/app/foo`
 	// 会落进全局兜底、拿到 `API` 而不是历史上的 `App Compat` ——
 	// 那是一次没人会注意到的对外规范变更。
 	//

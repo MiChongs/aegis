@@ -7,6 +7,13 @@ func init() {
 		View("GET /api/admin/apps/:appkey/commerce", "查看商业化设置", ""),
 		View("GET /api/admin/apps/:appkey/commerce/overview", "查看商业化总览", ""),
 		Write("PUT /api/admin/apps/:appkey/commerce", "修改商业化设置", "", SeverityHigh),
+		View("GET /api/admin/apps/:appkey/commerce/finance", "查看财务报表", ""),
+		Export("GET /api/admin/apps/:appkey/commerce/finance/export", "导出财务报表", ""),
+		View("GET /api/admin/apps/:appkey/commerce/finance/settings", "查看财务设置", ""),
+		Write("PUT /api/admin/apps/:appkey/commerce/finance/settings", "修改财务设置", "", SeverityMedium),
+		Export("GET /api/admin/apps/:appkey/commerce/export", "导出交易明细", ""),
+		View("GET /api/admin/apps/:appkey/commerce/reconciliation", "查看账务自查", ""),
+		View("POST /api/admin/apps/:appkey/commerce/reconciliation/statement", "比对渠道账单", ""),
 
 		// 积分与经验（旧版兼容接口，用户详情「资产」页在用）
 		View("POST /api/app/points/stats", "查看积分统计", ""),

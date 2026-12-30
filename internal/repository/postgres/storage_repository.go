@@ -117,12 +117,12 @@ func (r *Repository) UpsertStorageConfig(ctx context.Context, item storagedomain
 
 	var saved *storagedomain.Config
 	if item.ID > 0 {
-		// 已有记录：按 id 更新
+		// 已有记录：按 id 更新，且归属必须一致 —— 归属不同的 ID 更新不到任何行
 		saved, err = scanStorageConfig(tx.QueryRow(ctx, `UPDATE storage_configs SET
-	scope = $2, appid = $3, provider = $4, config_name = $5, access_mode = $6,
+	provider = $4, config_name = $5, access_mode = $6,
 	enabled = $7, is_default = $8, proxy_download = $9, base_url = $10, root_path = $11,
 	description = $12, config_data = $13, download_mode = $14, updated_at = NOW()
-WHERE id = $1
+WHERE id = $1 AND scope = $2 AND appid IS NOT DISTINCT FROM $3
 RETURNING `+returningCols,
 			item.ID, item.Scope, item.AppID, item.Provider, item.ConfigName, item.AccessMode,
 			item.Enabled, item.IsDefault, item.ProxyDownload,

@@ -17,7 +17,7 @@
 | Zustand | ^5.1.0 |
 | next-themes | ^0.4.6 |
 | Zod | ^4.6.7（表单校验） |
-| @xyflow/react | ^13.0.3（工作流画布、组织架构图、风控决策流示意；13 的改动见下方「依赖升级记录」） |
+| @xyflow/react | ^13.0.3（组织架构图、风控决策流示意；13 的改动见下方「依赖升级记录」） |
 | react-resizable-panels | ^4.27.1（可拖拽分栏，远程函数工作台用；**v4 是新 API**，见下） |
 | sigma + graphology | 4.0.6 / 0.26.0（风控关系图，WebGL；@sigma/node-image、@sigma/node-border、@sigma/export-image，布局用 graphology-layout-forceatlas2 / noverlap，见「关系图画布」） |
 | Recharts | ^3.11.3（图表） |
@@ -147,16 +147,15 @@ src/
 │   │   ├── content/            # 内容中心（Banner / 应用公告 / 系统公告）
 │   │   ├── commerce/           # 交易中心（订单 / 退款 / 钱包流水 / 会员 / 凭证）
 │   │   ├── storage/            # 存储管理
-│   │   ├── workflows/          # 工作流（含画布编辑器）
 │   │   ├── functions/          # 远程函数（函数版本 + 调用密钥）
-│   │   ├── releases/           # 版本发布
+│   │   ├── releases/           # 发布中心（版本、渠道、人群、灰度）
 │   │   ├── organization/       # 组织中心（组织 / 部门 / 成员 / 角色 / 审批）
 │   │   ├── reviews/            # 角色申请审批
 │   │   ├── security/           # 账户安全
 │   │   └── profile/            # 管理员个人资料
 │   ├── developers/             # 公开开发者门户（免登录，不走 AuthGate）
 │   │   ├── layout.tsx          # PortalShell（独立外壳，无侧边栏）
-│   │   ├── page.tsx            # 快速接入（三档安全等级 + 多语言示例）
+│   │   ├── page.tsx            # 接入指南（九步流程 + 按需接入 + 平台说明）
 │   │   └── api/                # 接口文档（消费 /openapi.json）
 │   └── status/                 # 状态页
 ├── components/
@@ -164,7 +163,7 @@ src/
 │   ├── brand/                  # 公开站点：AegisMark、PublicHeader、SiteFooter
 │   │   └── home/               # 首页各分区 + home-content.ts（文案单一事实源）
 │   ├── dashboard/              # MetricCard、ActivityFeed
-│   ├── developers/             # PortalShell、CodeBlock、CodeSamples（门户 + 接入页共用）
+│   ├── developers/             # PortalShell、CodeBlock、CodeSamples；guide/ 是接入指南各部件
 │   ├── functions/              # 远程函数工作台（见下方「远程函数」一节）
 │   ├── layout/                 # ConsoleShell（外壳装配：侧边栏 + 顶栏 + 快捷键）
 │   │   ├── sidebar/            # 侧边栏各部件（导航树 / 折叠轨道 / 命令面板 / 宽度手柄）
@@ -186,7 +185,6 @@ src/
     │   ├── configuration.ts    # 平台配置 API
     │   ├── egress.ts           # 出海代理网关 API
     │   ├── storage.ts          # 存储 API
-    │   ├── workflow.ts         # 工作流 API
     │   └── types.ts            # 共享类型
     ├── auth-store.ts           # Zustand 认证状态（token、admin info）
     ├── sidebar-store.ts        # Zustand 侧边栏状态（折叠 / 宽度 / 分组 / 子树 / 收藏 / 最近访问）
@@ -287,7 +285,7 @@ src/
 
 首屏与能力域用的是控制台真实页面的截图，不画示意界面。五页各两张（`{name}-light|dark.webp`）：
 概览 `/overview`、认证与会话 `/apps/starriver?tab=policy`、组织 `/organization`、
-交易 `/commerce?tab=overview`、风控 `/risk-control?tab=overview`。
+交易 `/commerce?tab=overview`、风控 `/risk-control/platform?tab=overview`。
 
 重新截取：`bun run dev` 起控制台后执行 `node scripts/home-shots/capture.mjs`。
 脚本用无头 Chrome 打开这几页，经 DevTools 协议拦截全部 `/api/*` 请求，返回 `mocks-pages.mjs`
@@ -452,6 +450,22 @@ src/
 - 后端 `/docs` 与 `/docs/tags/:slug` 已改为 302 到本门户，由 `DOCS_PORTAL_URL` 配置目标；
   Go 侧不再有任何手写 HTML 文档页。
 
+### 接入指南（/developers）
+
+| 文件 | 职责 |
+|---|---|
+| `components/developers/guide/guide-content.ts` | **文案与表格的单一事实源**：章节目录与编号、参数、等级、登录结果、错误码分组、上线清单 |
+| `guide/guide-context.tsx` | 全页共用状态：App Key、读到的应用配置、安全等级、示例语言 |
+| `guide/guide-hero.tsx` | 首屏（参数表单 + 随等级变化的登录报文）与三阶段总览 |
+| `guide/guide-layout.tsx` | 目录（宽屏侧栏 / 窄屏吸顶下拉）、`GuideStep`（左讲解、右代码吸顶） |
+| `guide/guide-code.tsx` | 代码面板，深浅主题都用深底（外层套 `.dark`） |
+| `guide/guide-sections.tsx` | 各章节 |
+| `lib/integration-guide-snippets.ts` | 指南独有的示例；登录、注册、短信、第三方与 SDK 仍取自 `integration-snippets.ts` |
+
+- 章节 `id` 是对外锚点（顶栏指向 `#capabilities`、`#architecture`，控制台 `/functions` 指向 `#functions`），不要改名；增删步骤改 `GUIDE_PHASES`，编号自动跟着变，正文里写了「第 2 步」的地方要一起改。
+- 浅色主题的 `--muted` 与 `--background` 同色，页面底上的选中态与底块用 `bg-foreground/[0.06]`，不用 `bg-muted`。
+- 文案用平实的书面语，不用破折号；错误码与字段以 `docs/app-integration.md` 为准。
+
 ### 接口文档（/developers/api）—— 可调试的参考手册
 
 ```
@@ -491,7 +505,7 @@ components/developers/
   code-block.tsx              单个代码块：图标 + 高亮 + 复制
 ```
 
-- **示例只有一份**：`buildScenarios()` 同时供门户 `/developers` 与控制台「接入」页使用，
+- **示例只有一份**：`buildScenarios()` 同时供门户 `/developers` 与控制台「接入」页使用（指南另有 `integration-guide-snippets.ts`），
   两处不可能漂移。**新增语言只改 `code-languages.tsx` 登记 + 在对应场景数组里加一项**，
   UI 会自动多出一个带图标的 Tab。
 - 只有「登录」场景随安全等级变化；其余场景的包装方式与它一致，统一按标准档展示形状。
@@ -561,6 +575,15 @@ bun 只负责**装依赖和跑脚本**。`next`、`tsc`、`eslint` 的 bin 都�
 
 `next build` 会把各阶段耗时逐行打出来（编译 / 静态生成），`tsc` 那一步单独计时即可。
 构建变慢时先看是哪一段涨的，再决定查什么 —— 缓存被清掉表现为编译阶段成倍变长。
+
+### React Compiler 与 Turbopack 优化项
+
+`reactCompiler` 走 Turbopack 内的 Rust 实现（`experimental.turbopackRustReactCompiler`），不装 Babel 插件。
+代价实测：全站客户端 JS gzip 合计 6.85MB → 8.55MB（记忆化代码本身的体积），换来的是更少的重渲染。
+用到 `useVirtualizer` 的组件函数体首行必须写 `"use no memo"`：它返回可变实例，被记忆化后滚动时列表不更新。
+
+`cacheComponents` / `partialPrefetching` 没有开：它们会用 `<Activity>` 保留离开的页面，
+而控制台页面带地图、WebGL 与 WebSocket，开之前要逐页核对。
 
 ### `turbopack.root` 只能指本目录
 
@@ -701,7 +724,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:8088
 
 新增导航时注意：
 
-- **三级子项只能挂在「Tab 同步到 URL」的页面上**（当前为 `/apps`、`/users`、`/reports`、`/storage`、`/functions`、
+- **三级子项只能挂在「Tab 同步到 URL」的页面上**（当前为 `/apps`、`/users`、`/reports`、`/storage/platform`、`/storage/app`、`/functions`、
   `/feedback`、`/commerce`、`/configuration`、`/security`、`/risk-control` 等，页签由 `?tab=` 指定）。
   若某页 Tab 只存在于组件 state，登记子项后链接点了不会切面板。
   `children` 数组的**首项必须是该页默认 Tab**，否则无 `?tab=` 时高亮会错位。
@@ -806,7 +829,7 @@ Shell 挂载 1.5s 后预热一次，面板打开时再兜底触发一次
 被治理时 `/apps/{appKey}` 顶部会出现红色横幅（`components/apps/app-governance-notice.tsx`），
 告诉他被怎么了、为什么、以及申诉入口；没有它，应用管理员只会遇到一连串不明所以的 403。
 
-`/security` 只剩管理员自己的账户安全；拦截日志与 IP 封禁在 `/firewall`，地理风控在风控平台（`/risk-control?tab=geo`）。
+`/security` 只剩管理员自己的账户安全；拦截日志与 IP 封禁在 `/firewall`，地理风控在风控平台（`/risk-control/platform?tab=geo`）。
 「防火墙规则在 /configuration、拦截日志在 /security」是刻意的分工 —— 前者是「改了什么」，后者是「发生了什么」。
 
 历史问题（已修复，勿回退）：
@@ -950,33 +973,42 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 
 ## 组织中心（/organization）
 
-租户边界的管理界面，Tab 同步到 URL（`?org=<uuid>&tab=...`）：
+| 路由 | 内容 |
+|---|---|
+| `/organization` | 组织目录：统计、卡片 / 表格 / 层级三种视图、批量改状态、新建向导。旧深链 `?org=` 与 `?tab=` 在服务端转到新地址（`org-sections.ts` 的 `legacyOrgHref`） |
+| `/organization/inbox` | 我的邀请、我的审批（`tab=invitations|approvals`） |
+| `/organization/[orgId]/<分区>` | 组织详情，分区目录是 `org-sections.ts` 的 `ORG_SECTIONS`，key 就是子路由名 |
+
+`src/components/organization/` 按分区分目录，公共件在根上：
 
 | 文件 | 职责 |
 |---|---|
-| `(console)/organization/page.tsx` | 页面骨架、组织切换、Tab 路由 |
-| `components/organization/org-shared.tsx` | 权限闸门 `useOrgCan`、成员选择器、权限勾选树、徽标 |
-| `components/organization/org-structure.tsx` | 部门树（拖拽移动）+ 部门详情与成员 |
-| `components/organization/org-members.tsx` | 组织成员管理、邀请中心 |
-| `components/organization/org-chart.tsx` | 架构图（@xyflow/react）：部门架构 + 汇报关系 |
-| `components/organization/org-governance.tsx` | 组织角色、岗位、审批、权限模板、协作组、应用绑定 |
-| `components/organization/org-settings.tsx` | 组织资料、转让、删除、导入导出、操作日志 |
-| `lib/api/organization.ts` | 组织域 API（全部用 UUID） |
-| `lib/org-hooks.ts` | 组织域 React Query hooks |
+| `org-kit.tsx` | 出口：徽标、头像、卡片、空状态、确认弹窗、`AdminPicker` / `MemberPicker` / `DeptPicker`、权限树 |
+| `section-kit.tsx` | 分区页外壳 `SectionPage`（自带 nuqs 适配器）、工具条、分页、加载与失败、批量结果弹窗、`useOrgMeta` |
+| `org-tree.ts` | 部门树纯函数：索引、拍平、筛选、移动、大纲解析 |
+| `org-shell.tsx`、`org-switcher.tsx`、`org-section-nav.tsx` | 详情外壳；切换组织时停在同一分区 |
+| `lifecycle/` | 对组织本身的操作（状态、移动、删除、配额、资料表单），目录与设置共用 `OrgActionHost` |
+| `directory/`、`overview/` | 目录、概览 |
+| `structure/` | 部门树（虚拟列表 + dnd-kit，落点判定在 `drop-target.ts`）、架构图与汇报线（`org-canvas.tsx`：xyflow + 线性树布局，收起与定位在 `forest.ts`）、部门详情与任职编辑 |
+| `members/`、`positions/`、`roles/`、`approvals/`、`apps/`、`collab/`、`activity/`、`inbox/` | 同名分区 |
+| `settings/` | 资料、规则、配额与有效期、导入导出、危险操作（`?section=`） |
 
-四条硬约束：
+数据层是 `lib/api/organization{,-types}.ts`、`lib/org-hooks.ts`、`lib/org-context.tsx`。
 
-1. **实体 id 是 UUID 字符串，不是数字**。后端 `Organization.ID`（自增）带 `json:"-"`，
-   序列化出来的 `id` 是 `uuid`。把它当 number 用会在拼 URL 时静默出错。
-2. **按钮显隐一律读 `access.permissions`**（`GET /organizations/{orgId}` 随详情下发），
-   不要在前端按 `orgRole` 推断 —— 自定义角色与部门范围限定都会让前端算错。
-3. **当前组织由 URL 单一驱动**，不要用 `useEffect` 把 `?org=` 同步进本地 state
-   （与反馈台同一约束，既触发 `react-hooks/set-state-in-effect`，也让深链与页面内点击走两条路径）。
-4. **枚举与权限目录来自 `/org-metadata`**，不要在前端硬编码角色名、部门类型、审批场景 ——
-   后端新增权限点时前端应当零改动。
+硬约束：
 
-Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization 头里，
-裸 `<a href>` 直链拿不到身份，后端会 401。
+1. **实体 id 是 UUID 字符串**，只有 `adminId` / `appId` 是数字。
+2. **按钮显隐只读 `useOrg()`**，不按 `orgRole` 推断：`can` 决定入口出不出现，对具体部门的操作用
+   `canInDept`，对整个组织的用 `canWide`，配额与跨组织操作用 `canPlatform`，写操作再与上 `writable`。
+3. **当前组织由路由单一驱动**，`[orgId]/layout.tsx` 以 orgId 为 key 挂外壳，切换组织时本地状态全部重来。
+   视图、筛选、选中项放地址栏，不用 `useEffect` 同步到 state。
+4. **枚举、权限目录与角色名来自 `/org-metadata`**，不在前端硬编码。
+5. **可能触发审批的写操作返回 `Gated<T>`**：`approval` 非空表示尚未生效，统一用 `gatedToast` 提示。
+6. **代码与工号由系统生成**，不做录入入口。
+7. 部门树与画布按上千个部门设计：树只渲染可见行，画布默认只展开到约 60 个节点。新增视图不要整树渲染。
+
+导出与模板走 `useOrgDownloads`（令牌只在 Authorization 头里，裸 `<a href>` 会 401）。
+导入先预检，有 `fatal` 问题时整份不导入。
 
 ## 平台治理（/platform）
 
@@ -1002,53 +1034,27 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 4. 附件一律经 `AttachmentPicker` 上传到平台存储（应用侧走应用作用域的上传接口），提交时只带 `ref`。
 5. 截止时刻的「剩多久」用 `useNow`（`components/firewall/bans/ban-format.tsx`），渲染期不直接读时钟（`react-hooks/purity`）。
 
-## 风控中心（/risk-control）
+## 风控（/risk-control/platform 与 /risk-control/app/[appKey]）
 
-七个页签同步到 URL（`?tab=dashboard|assessments|reviews|rules|lists|entities|simulator`），
-另有 `section=rules|actions|templates`（规则策略分区）、`entity=account|device|ip`（实体画像类型）、
-`app=<应用 ID>`（应用作用域）。旧值 `tab=actions|templates|devices|ips|accounts` 兼容跳到新位置。
+平台与应用是两个页面、两套权限、两组接口，共用同一批面板。后端见 [docs/risk-center.md](../docs/risk-center.md#风控开关)。
+`/risk-control` 只做转发：按权限去平台或应用，保留 `?tab=` 等参数；带 `app=<应用 ID>` 时没有平台权限的人去该应用页。
 
 | 文件 | 职责 |
 |---|---|
-| `(console)/risk-control/page.tsx` | 页面骨架、Tab / 分区 / 实体类型路由、跨页签导航（`RiskNavProvider`） |
-| `components/risk/risk-shared.tsx` | 目录上下文 `RiskCatalogProvider`、配色（等级 / 动作 / 维度 / 名单 / 判定来源）、徽标、维度条、分页、格式化 |
-| `components/risk/risk-scope.tsx` | 应用作用域（`RiskScopeProvider` / 页头选择器 / `ScopeBadge` / 编辑器里的 `ScopeField`） |
-| `components/risk/risk-nav.tsx` | 跨页签导航上下文：带着对象去评估记录 / 实体画像 / 规则详情 / 模板 / 名单库 |
-| `components/risk/risk-dashboard.tsx` | 大盘：引擎运行态与执行器就绪、KPI、趋势、维度贡献、判定来源、名单、场景矩阵、榜单 |
-| `components/risk/risk-assessments.tsx` | 评估记录（维度条 + 判定来源）、详情抽屉（维度得分 / 名单命中 / 实际处置 / 规则轨迹 / 现行名单 / 重放） |
-| `components/risk/risk-reviews.tsx` | 复核队列（卡片两列） |
-| `components/risk/risk-dispose-dialog.tsx` | **唯一的**处置弹窗与复核弹窗、处置结果列表 `EnforcementList` |
-| `components/risk/risk-policy.tsx` | 规则策略页签：规则 / 处置策略 / 规则模板三个分区 |
-| `components/risk/risk-rules.tsx` | 规则列表（按维度 / 场景分组、生效 / 观察切换）、编辑器（作用域 / 模式 / 强制处置）、规则详情 |
-| `components/risk/risk-actions.tsx` | 处置策略（作用域、全部场景通用、封禁对象、分数覆盖条） |
-| `components/risk/risk-templates.tsx` | 规则模板卡片、逐条预览（已安装标记）、安装选项 |
-| `components/risk/risk-condition-form.tsx` | **schema 驱动**的条件参数表单 + 表达式变量速查 |
-| `components/risk/risk-lists.tsx` | 名单库（筛选 / 批量添加 / 编辑 / 批量删除 / 名单检测）、`CurrentListEntries` |
-| `components/risk/risk-entities.tsx` | 实体画像外壳 + 设备 / IP 列表与详情（现行名单、防火墙封禁、处置） |
-| `components/risk/risk-accounts.tsx` | 账号画像列表与详情（维度得分、现行封禁、名单、关联 IP / 设备） |
-| `components/risk/risk-simulator.tsx` | 模拟器：草稿规则（可观察模式）+ 环境覆写 + 用户 ID / 已过验证码 |
-| `lib/api/risk.ts` / `lib/risk-hooks.ts` | 风控域 API 与 React Query hooks |
+| `lib/risk-permissions.ts` | 动作 → 平台 / 应用权限点的**唯一**映射；应用一侧为 `null` 表示属于平台配置 |
+| `lib/risk-tabs.ts` | 页签目录与分组（态势 / 处置 / 策略 / 运行），侧边栏与页头同一份 |
+| `lib/risk-scope.tsx` | `RiskScopeProvider`、`useRiskScope().can(动作)`、`useRiskClient()`（接口前缀随作用域变） |
+| `components/risk/risk-shell.tsx` / `risk-scope-switch.tsx` | 页头、平台与应用切换、开关状态、关闭横条、分组与页签 |
+| `components/risk/control.tsx` | 开关：总开关、六个模块、应用的场景开关、平台页的「已调整的应用」 |
+| `components/risk/overview.tsx` | 总览：指标条、处置趋势与评估量、处置构成、场景表、榜单 |
+| `components/risk/lists.tsx` | 名单：构成与 7 天内到期、条目表格 |
+| `components/risk/kit/surface.tsx` | 风控面板的 `Panel` / `TabStack` / `Segmented` / `CardEmpty`，只从这里引 |
+| `components/risk/{decisions,cases,scenes,features,models,patterns,system}.tsx`、`ops/`、`appeals/`、`geo/`、`studio/`、`graph/` | 各页签 |
+| `lib/api/risk.ts` / `lib/risk-hooks.ts` | API 与 hooks，首参是 `RiskClient{token, base}` |
 
-六条硬约束：
-
-1. **枚举与参数 schema 一律来自 `/risk/metadata`，不在前端硬编码。**
-   场景（含服务、能否弹验证码）、维度、等级、动作、规则模式、名单种类与类型、封禁对象、判定来源、
-   模板摘要、条件类型的参数字段都由后端目录下发。唯一的例外是「全部场景」取值 `*`（`SCENE_ALL`）。
-2. **图表一律用 shadcn `ChartContainer`**，配色走 `risk-shared.tsx` 的色板
-   （`LEVEL_COLORS` / `ACTION_COLORS` / `DIMENSION_COLORS` / `DECISION_COLORS` / `LIST_KIND_COLORS`）。
-   等级、动作、维度三套刻意分色系，同屏出现时不会互相混淆。面积图实色半透明填充，不用渐变。
-3. **分页信封在 `lib/api/risk.ts` 的 `paged()` 里统一转换**（后端 `{ list, total }`）。
-4. **失效关系集中在 `risk-hooks.ts`**。名单、处置、复核三类写操作走同一组 `ENTITY_STATE_KEYS`
-   （名单、账号 / 设备 / IP 画像、评估详情、大盘），复核另加评估列表与待复核队列。
-5. **处置只有一个入口组件**（`risk-dispose-dialog.tsx`）：评估详情、复核、账号 / 设备 / IP 画像都复用它。
-   对象没有对应标识时（没有设备号）该勾选项禁用；防火墙只在「黑名单」下出现。
-   提交后展示逐项的 `enforcement` 结果，失败标红 —— 「判了封禁」与「真的封上了」是两件事。
-6. **应用作用域放页面级**（`?app=`），作用于大盘、评估、复核、规则、策略、名单、账号画像与设备；
-   IP 库是全平台数据，不按应用过滤。编辑器里的作用域默认取当前作用域；规则 PUT 时 `appId: 0` 表示改回全平台。
-
-大盘顶部的**引擎运行态条**不是装饰：「大盘全是 0」有两种截然不同的原因
-（真没风险 / 根本没规则在跑），零规则或零策略时直接给出「安装规则模板」入口。
-执行器就绪徽标（情报源、GeoIP、Redis、限流、账号封禁、防火墙、验证码）回答「ban 动作能不能真的落地」。
+- 面板里的写操作一律用 `can(动作)` 判断，不写权限点字符串，也不看是不是超级管理员。
+- 处置配色只用 `--risk-pass/review/captcha/block/ban`（明暗两套都过了色觉校验），新图表不另取色。
+- 用户详情的「风险」页签包在应用作用域里，封禁范围固定为本应用；登录轨迹也走应用接口。
 
 ## 防火墙（/firewall）
 
@@ -1071,23 +1077,28 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 
 ## 交易中心（/commerce）
 
-六个页签同步到 URL（`?tab=overview|orders|refunds|wallet|vip|wallet-config`）。
-`wallet-config` 是唯一的配置页签：钱包设置与充值档位只服务于钱包，放在流水旁边比放进应用「支付」更好找（契约见后端 docs/wallet.md）：
+八个页签：`?tab=overview|finance|orders|refunds|wallet|vip|reconcile|wallet-config`（最后一个是「设置」，键沿用旧深链）。
+应用、页签、报表视图、时间范围、对比期、粒度、币种与列表初始筛选都在 URL 里（nuqs，`commerce-state.ts`）。
+后端口径见 [docs/finance.md](../docs/finance.md)。
 
 | 文件 | 职责 |
 |---|---|
-| `(console)/commerce/page.tsx` | 页面骨架、应用与时间窗选择、Tab 路由 |
-| `components/commerce/commerce-overview-panel.tsx` | 概览：只做取数、骨架与栅格装配（三行：资金流向 + 订单健康 / 交易趋势 / 钱包资金池 + 渠道与凭证） |
-| `components/commerce/overview/money-flow-card.tsx` | 资金流向：实收净额大数字、付费用户 / 客单价 / 退款率 / 待支付，已支付 → 退款 → 实收的瀑布图 |
-| `components/commerce/overview/order-health-card.tsx` | 订单健康：环图中心是支付成功率，状态按固定顺序列笔数与金额 |
-| `components/commerce/overview/trend-card.tsx` | 交易趋势：四个汇总格即切换器，进项朝上、出项朝下（`stackOffset="sign"`），净额虚线 |
-| `components/commerce/overview/wallet-pool-card.tsx` | 钱包资金池：待兑付余额（时点值）+ 按流水类型左出右进的双向条形 |
-| `components/commerce/overview/channel-card.tsx` | 支付渠道排行：柱尾写金额与占比；配置键用序号（渠道标识可能带点号，进不了 CSS 变量名） |
-| `components/commerce/overview/receipt-card.tsx` | 凭证能力：语言 / 默认语言 / 字体，缺中日韩字体时给 Alert |
-| `components/commerce/overview/overview-shared.tsx` | 金额提示框（读数据行上的 `<key>Raw` 原始字符串）、`ChartColorScope`（用 shadcn `ChartStyle` 让图外色点也能用 `--color-*`）、刷新转圈 |
+| `(console)/commerce/page.tsx` | 页面骨架、应用选择、页签路由；概览与财务报表共用 `FinanceTab` 的一次取数 |
+| `components/commerce/commerce-state.ts` | URL 状态、页签与报表视图目录、范围预设、`OpenLedger`（报表下钻到明细） |
+| `components/commerce/finance/finance-kit.tsx` | 面板、统计带、环比、排行条形图与**报表配色** |
+| `components/commerce/finance/finance-charts.tsx` | 趋势、瀑布、累计、预测、金额分布、付款时段热力图 |
+| `components/commerce/finance/finance-toolbar.tsx` | 范围、对比期与粒度、币种 |
+| `components/commerce/finance/finance-overview.tsx` | 概览 |
+| `components/commerce/finance/finance-report.tsx` / `finance-tables.tsx` | 财务报表八个视图与通用数据表 |
+| `components/commerce/finance/export-dialog.tsx` | 导出报表（Excel / PDF / CSV）与列表导出按钮，要 `app:commerce:export` |
+| `components/commerce/finance/reconcile-panel.tsx` | 账务自查与渠道账单比对 |
+| `components/commerce/finance/finance-settings-section.tsx` | 渠道费率、税率、月度目标，要 `app:commerce:write` |
+| `components/commerce/ledger/ledger-frame.tsx` | 四张明细列表共用的表格外壳与单元格 |
+| `lib/api/finance.ts` / `lib/finance-hooks.ts` | 报表、设置、对账与导出的接口和 hooks |
+| `components/commerce/overview/overview-shared.tsx` | 金额提示框等图表小件（函数概览也在用） |
 | `components/commerce/commerce-charts.tsx` | 图表外壳 `ChartCard` 与**配色目录**（资金 / 订单状态 / 流水类型 / 分类色轮） |
 | `components/commerce/commerce-range-picker.tsx` | 时间窗：预设 + 日历范围，对外只吐 `{start, end}` |
-| `components/commerce/wallet-transactions-panel.tsx` | 钱包流水台：筛选、凭证下载与寄送、调账入口 |
+| `components/commerce/wallet-transactions-panel.tsx` | 余额流水：统计带、筛选、凭证下载与寄送、调账入口 |
 | `components/commerce/wallet-adjust-dialog.tsx` | 管理员调账（用户选择器 + 方向开关 + 面额/理由预设） |
 | `components/commerce/user-picker.tsx` | 用户选择器（服务端搜索 + 300ms 防抖） |
 | `components/commerce/currency-select.tsx` | 币种选择（常用表 + 表外代码直接可用） |
@@ -1095,12 +1106,12 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 | `components/commerce/receipt-email-dialog.tsx` | 凭证寄送弹窗（订单与流水共用，收件人一键填入） |
 | `components/commerce/vip-transactions-panel.tsx` | 会员开通记录 |
 | `components/commerce/commerce-format.tsx` | 金额 / 方向 / 类型徽标的**统一口径** |
-| `components/commerce/wallet-config-panel.tsx` | 钱包设置页签容器，按 `app:wallet:config` 判只读 |
+| `components/commerce/wallet-config-panel.tsx` | 设置页签：财务设置 + 钱包设置 + 充值档位，各按自己的权限点判只读 |
 | `components/commerce/wallet-settings-section.tsx` | 充值开关与范围、兑换开关与额度、说明文字（兑换比例只读，在「交易设置」改） |
 | `components/commerce/wallet-packages-section.tsx` / `wallet-package-editor.tsx` / `wallet-package-sort-list.tsx` | 充值档位：列表与销售统计、编辑对话框、拖拽排序 |
 | `components/commerce/wallet-config-fields.tsx` | 钱包设置的小表单部件、金额校验、档位状态徽标 |
-| `components/payment/payment-orders-panel.tsx` | 订单台（原本写好却没有任何页面挂载） |
-| `components/payment/payment-refunds-panel.tsx` | 退款台（同上） |
+| `components/payment/payment-orders-panel.tsx` | 订单列表（应用「支付」页也用） |
+| `components/payment/payment-refunds-panel.tsx` | 退款列表（同上） |
 | `lib/api/commerce.ts` / `lib/commerce-hooks.ts` | 交易域 API 与 React Query hooks |
 | `lib/use-debounced-value.ts` | 防抖取值，替代「输入框 + 查询按钮」 |
 
@@ -1131,20 +1142,17 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
   由 `ChartContainer` 注入成 `var(--color-<key>)`。**不要在组件里写死十六进制色** ——
   深色模式下要么刺眼要么看不见。
 - **进项与出项必须分色系**，否则「收了 10 万」和「退了 10 万」在图上一模一样。
-- 趋势图分「收入 / 钱包」两组切换，而不是六条线挤在一张图上：
-  六条线的图看起来很全，但没有人能从里面读出结论。
-- **实收净额画成虚线**：它是算出来的，不是一笔一笔真实发生的资金。
+- 趋势图一次只画一个指标，本期柱、对比期虚线；要看别的指标用切换器。
 - 坐标轴金额用紧凑写法（`12.8万`），写全位数会把刻度挤成一团。
-- 粒度（日 / 周 / 月）由**服务端**按跨度决定并下发标签，前端不选也不推断 ——
-  让前端选粒度的结果是「拉了两年、按天分桶、七百个点」。
+- 粒度默认由**服务端**按跨度决定，手动选的粒度也由服务端校验，前端不自己分桶。
 
 五条硬约束：
 
 1. **与 `/apps/{appKey}?tab=payment` 的分工是「运营 vs 配置」**：那边是渠道密钥、限额、
    积分兑换率这类应用配置，这里是**已经发生的**资金记录。同一件事只有一个入口。
-2. **五个页签合起来才是完整的资金视图。** 订单只覆盖走支付渠道的钱；余额直购会员、
+2. **订单、退款、余额流水、会员记录合起来才是完整的资金视图。** 订单只覆盖走支付渠道的钱；余额直购会员、
    业务消费、管理员调账**不产生订单**，只在钱包流水里；退款是反向资金流，
-   不看它算出来的实收永远偏高。少看一个页签就会得出错误结论。
+   不看它算出来的实收永远偏高。少看一处就会得出错误结论。
 3. **金额一律按字符串处理**（后端 `shopspring/decimal`），`formatMoney()` 只做展示格式化。
    转 `number` 会丢分。格式化与类型徽标集中在 `commerce-format.tsx`：各面板各写一份，
    同一笔钱在概览页和流水页就会显示成两个数字，而对账的人无从判断哪个是对的。
@@ -1153,17 +1161,11 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 5. **凭证 PDF 走 `fetch` 拿 blob 再触发下载**（`lib/api/commerce.ts` 的 `downloadPdf`）：
    两条管理端下载都是 **POST + Bearer**，裸 `<a href>` 发出的请求不带任何头，后端会 401。
 
-概览里的求和、客单价、退款率一律经 `commerce-format.tsx` 的 `toCents` / `sumMoney` / `divideMoney` / `moneyRatio`
-按「分」用 BigInt 算，只有喂给图表的坐标值才转 `number`；提示框显示的仍是原始字符串。
-换时间窗时概览沿用上一份数据（`placeholderData` 只在同一应用内生效，换应用不沿用），卡片右上角转圈。
+报表里的数字全部由服务端算好，前端只展示：合计、占比、环比不在页面上重算，否则会与导出的 Excel 对不上。
+只有喂给图表的坐标值才转 `number`，提示框显示原始字符串。换范围时沿用上一份数据并变淡，换应用不沿用。
 
-概览刻意用**一个**接口取齐订单 + 钱包 + 趋势 + 凭证能力（`/commerce/overview`）：
-这四段数据在页面上是一起呈现的，分开拉会出现「订单已刷新、退款还是上一个时间窗」
-这种自相矛盾的画面，而人会照着它做决定。
-
-时间窗与凭证语言提在**页面级**：它们对每个页签都成立，放到各面板里会让人
-切页签时反复设置同一件事。各口径的时间列不同（实收按到账、退款按退款成功、
-钱包按流水时间），所以订单页与概览的笔数可能对不上；这是口径差异，界面上不另加脚注。
+概览与财务报表读**同一份** `finance` 报表。订单列表按下单时间筛选，报表按到账时间归日，所以笔数可能对不上；
+这是口径差异，界面上不另加脚注。
 
 ## 会员区块（/apps/{appKey}?tab=vip）
 
@@ -1638,31 +1640,47 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 
 ## 存储中心（/storage）
 
-后端契约见 [docs/storage.md](../docs/storage.md)。页面按 `?tab=` 切十个面板，**键沿用旧页面**
-（`global` 是「存储源」、`app` 是「应用存储」），已分享的深链不失效；`overview` 是默认页。
+后端契约见 [docs/storage.md](../docs/storage.md)。平台级与应用级是**两个页面、两组接口、两组权限点**：
+
+| 路由 | 内容 |
+|---|---|
+| `/storage` | 入口：有平台权限转到平台存储，否则转到应用存储；旧书签的 `?tab=`、`?app=` 在这里换成新地址 |
+| `/storage/platform` | 平台存储：平台级存储源、存储池，全部应用的文件、规则与用量 |
+| `/storage/app` | 转到最近打开的应用（`app-scope-store`），`?tab=` 带过去 |
+| `/storage/app/[appKey]` | 一个应用的存储：自有存储源、可用的平台存储，该应用的文件、规则与用量；没有存储池 |
+
+两个页面共用 `StorageShell` 与全部面板，差别只来自作用域。页签由 `lib/storage-tabs.ts` 一份目录派生，
+侧边栏子项与页面页签都用它；面板内的筛选、排序、分页与选中的存储源在 URL 里（nuqs），换页签时丢弃。
 
 | 文件 | 职责 |
 |---|---|
-| `lib/api/storage-center.ts` / `lib/storage-center-hooks.ts` | 存储源、提供商目录、总览、池、事件、检测、CORS、转向、迁移的 API 与 hooks（写操作整组失效） |
-| `components/storage/storage-shared.tsx` | 品牌徽章（Simple Icons，未收录用中性图标）、状态徽标、容量条、策略 / 角色元信息、MB/GB/TB 换算 |
-| `storage-overview-panel.tsx` | 汇总、异常告警、各存储用量图、进行中的迁移、最近事件、池概况 |
-| `storage-sources-panel.tsx` + `storage-source-sheet.tsx` + `storage-source-dialogs.tsx` | 存储源卡片网格（平台级 / 应用级共用）、目录驱动的新建与编辑、深度检测、CORS |
-| `storage-pools-panel.tsx` + `storage-pool-editor.tsx` | 池卡片（成员容量与状态、恢复写入）、模拟写入、编辑器（拖动排序即优先级） |
-| `storage-cloudflare-wizard.tsx` | Cloudflare 快速接入：连接令牌 → 选账户与桶（可新建）→ 凭据 / 访问 / CORS / 池 → 逐步结果；R2 卡片的「更新凭据」复用它 |
-| `storage-migrations-panel.tsx` / `storage-events-panel.tsx` | 迁移任务与读取转向；运行事件时间线（概览复用紧凑版） |
-| `storage-rules-panel.tsx` / `storage-cdn-panel.tsx` / `storage-usage-panel.tsx` | 结构化上传规则、CDN 与防盗链、用量趋势与类型分布 |
-| `file-manager.tsx` 等 | 文件管理（未改动） |
+| `lib/storage-permissions.ts` / `lib/storage-scope.tsx` | 每个动作在两个作用域里的权限代码；`StorageScopeProvider` 与 `useStorageScope()`（`target`、`isPlatform`、`can(动作)`） |
+| `lib/api/storage-center.ts` / `lib/api/storage-resource.ts` / `lib/storage-center-hooks.ts` | API 与 hooks。API 函数都收 `StorageTarget`，响应里缺失或为 null 的列表在这里用 `lib/api/lists.ts` 补成空数组；hooks 从 Provider 取作用域，写操作整组失效 |
+| `components/storage/storage-shell.tsx` / `storage-scope-switch.tsx` | 标题、平台与应用切换、应用选择器、写入目标、刷新、页签 |
+| `storage-kit.tsx` / `storage-shared.tsx` | 卡片、空状态、存储源下拉、大小输入、`attempt()` 错误提示、分类色；品牌徽章、状态徽标、容量条、单位换算 |
+| `storage-overview-panel.tsx` + `storage-topology.tsx` | 已用空间分布、待处理的异常、进行中的迁移、最近事件；写入路径图（`@xyflow/react`，列位置固定） |
+| `storage-sources-panel.tsx` + `storage-source-{actions,sheet,dialogs}.tsx` | 存储源的卡片与表格视图；操作菜单与弹层只挂一份；目录驱动的表单；深度检测与 CORS |
+| `storage-cloudflare-wizard.tsx` | Cloudflare 快速接入：连接令牌 → 选账户与桶（可新建）→ 凭据 / 访问 / CORS → 逐步结果；「更新凭据」复用它 |
+| `storage-pools-panel.tsx` + `storage-pool-editor.tsx` | 池卡片（成员占用、状态、恢复写入）、模拟写入、编辑器 |
+| `file-manager.tsx` + `file-tree.tsx` + `file-detail.tsx` + `file-shared.tsx` | 文件三栏：存储源与目录树、列表或网格、详情。窄屏时目录与详情放进抽屉 |
+| `storage-{migrations,rules,cdn,usage,events}-panel.tsx` | 迁移与读取转向、上传规则、CDN 与防盗链、用量、运行事件 |
 
-六条硬约束：
+九条硬约束：
 
-1. **表单由后端目录驱动。** 字段、密钥标记、能力、品牌色都来自 `GET /api/admin/app/storage-config/providers`；
-   新增提供商只改后端，这里零改动。不要在前端再抄一份字段表。
-2. **密钥一律留空即不修改。** 存储源的密钥、CDN 签名密钥出网已被抹除（`secrets_set` / `signUrlSecretSet`
-   只告诉你配没配过），编辑表单显示「已配置，留空不修改」，提交原样带空串。
-3. **成员顺序就是优先级。** 编辑器按列表顺序写 `priority = index × 10`，不另给优先级输入框。
-4. **轮询跟着状态走。** 总览在概览 / 存储池页 5 秒一刷、其余 30 秒；迁移列表只在有任务排队或进行中时 2 秒一刷。
-5. **Cloudflare 令牌只放组件状态。** 不进 localStorage、不进查询键（键会出现在开发工具里），关闭向导即丢弃。
-6. **池只收平台级存储源。** 应用存储页不出现池相关的东西；成员下拉只列 `scope = global` 的源。
+1. **面板不自己判断作用域。** 接口路径只由 `storageCenterBase` / `storageResourceBase` 拼，权限只问 `can("file.purge")`
+   这样的动作；新增动作先在 `STORAGE_PERMISSIONS` 登记两个作用域的代码，应用级没有的写 `null`。
+2. **平台权限按平台级授权判定。** 平台页面用 `useGlobalPermissionChecker`：某个应用内的授权不代表能管平台。
+   没有权限的操作不显示，也不发对应的查询。
+3. **平台规则在应用里只读。** 应用页把 `scope = platform` 的规则单独列出，不给编辑入口。
+4. **表单由后端目录驱动。** 字段、密钥标记、能力、品牌色都来自 `GET /api/admin/app/storage-config/providers`；
+   新增提供商只改后端，不在前端再抄一份字段表。`globalOnly` 的提供商在应用页不出现。
+5. **密钥一律留空即不修改。** 存储源的密钥、CDN 签名密钥出网已被抹除（`secrets_set` / `signUrlSecretSet`
+   只说明配没配过），编辑表单显示「已配置，留空不修改」，提交原样带空串。
+6. **池只收平台级存储源，成员顺序就是优先级。** 编辑器按列表顺序写 `priority = index × 10`，不另给优先级输入框。
+7. **轮询跟着状态走。** 总览在概览 / 存储池页 5 秒一刷、其余 30 秒；迁移列表只在有任务排队或进行中时 2 秒一刷。
+8. **Cloudflare 令牌只放组件状态。** 不进 localStorage、不进查询键（键会出现在开发工具里），关闭向导即丢弃。
+9. **图表只有一根数值轴。** 大小与数量用切换，不画双轴；分类色取 `SERIES_COLORS`，超过五项归入「其他」，
+   图例带名称与数值。
 
 ## 内容中心（/content）
 
@@ -1839,6 +1857,30 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 收件箱勾选：行首单独一条复选框槽，头像始终不动（不要再做「悬停时头像变复选框」）。槽宽常驻，复选框悬停 / 键盘聚焦时显出，
 勾了任意一条即进入多选、所有行常显；多选时单击整行即勾选。
 
+## 发布中心（/releases）
+
+七个页签（`?tab=versions|channels|audiences|clients|simulate|history|tools`）加两个整页：版本详情（`id`，`view=analytics|audience|packages|notes|history`）与编辑器（`edit`）。后端见 [docs/releases.md](../docs/releases.md)。
+
+| 文件（`components/releases/`） | 职责 |
+|---|---|
+| `release-state.ts` | 地址栏状态（nuqs）与页签、视图的取值 |
+| `release-board.tsx` | 当前下发、近 14 天趋势、版本列表与批量操作 |
+| `release-workspace.tsx` | 版本详情：放量进度、数据、定向与受众预估、安装包、说明、发布检查 |
+| `release-actions.tsx` | 版本能做哪些操作（`availableActions`）与全部操作弹窗，列表、详情、编辑器共用 |
+| `release-editor.tsx` + `use-release-draft.ts` | 整页编辑器与草稿（取值、校验、载荷） |
+| `release-assets.tsx` | 安装包上传与解析结果（浏览器端解析在 `lib/package-inspector/`） |
+| `release-audience.tsx`、`release-rule-builder.tsx`、`release-audiences.tsx` | 基本条件选择器、规则树、可复用人群 |
+| `release-rollout.tsx` | 放量进度条、比例输入、阶段计划与熔断 |
+| `release-charts.tsx`、`release-checklist.tsx`、`release-history.tsx`、`release-clients.tsx`、`release-simulator.tsx` | 图表、检查与受众预估、操作历史、客户端分布、模拟检测 |
+| `release-shared.tsx` | 状态、平台、格式化与分段单选 `Segmented` |
+
+1. **命中与否只由后端判定。** 受众预估与模拟检测都调接口，前端不重算规则。
+2. **规则字段与运算符来自 `/releases/catalog`**，不在前端另抄。
+3. **两个管理员同时编辑同一版本时，后保存的覆盖先保存的。** 后端的 40938 只防保存与自动放量撞车，不比对打开编辑器时的版本。
+4. **手动改比例会停用放量计划**，由后端处理，界面按返回的版本显示。
+5. **安装包经服务器上传只走分片**（`lib/release-upload.ts`，调度在 `lib/chunk-upload.ts`）：整包请求会被网关的请求体上限以 413 拦下。
+6. **`Segmented` 用于卡片、弹窗与页面底上的二三选一**：`ToggleGroup` 的选中底色在浅色页面底上看不出来。
+
 ## 图片查看器（components/ui/image-lightbox.tsx）
 
 底座是 react-photo-view（从缩略图原位放大展开、手势缩放拖动、下拉关闭、旋转），其余全部在 `overlayRender` 里自己画：
@@ -1885,6 +1927,27 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 4. 编辑器只和细分代码打交道：载入时把通配 / 旧代码展开（`expandPatterns`），保存时提交细分代码。
    内置角色的代码定义经 `locked` 锁定，额外允许与禁止写进 override。
 5. 角色列表走 `/api/admin/profile/roles`（任意已登录管理员可读）：授权编辑者不必另持「角色权限：查看」。
+
+## 在线会话（/users?tab=online）
+
+数据与协议见 [docs/online-live.md](../docs/online-live.md)。整页只用一条加密 WebSocket（`lib/online-live/`），不轮询。
+
+| 文件（`components/users/online/`） | 职责 |
+|---|---|
+| `../online-panel.tsx` | 装配：视图（态势 / 用户 / 管理员）、应用范围、连接状态 |
+| `online-state.ts` | 地址栏状态（nuqs）：`view`、`app`、`q`、`page` 与各筛选键；`drill` 是地图、排行、分布跳到用户列表的唯一入口 |
+| `online-hero.tsx` | 指标条、地图、侧栏（动态 / 国家 / 地点），可铺满窗口 |
+| `online-map.tsx` | 实时地图：气泡 / 热力 / 地球 / 到服务器的连线，上下线扩散环 |
+| `online-trend.tsx` / `online-distribution.tsx` / `app-ranking.tsx` / `node-load.tsx` | 趋势、八个维度的分布、应用排行、接入节点（仅超管） |
+| `online-users.tsx` / `online-user-sheet.tsx` / `online-user-shared.tsx` | 用户列表、设备抽屉、展示口径 |
+| `live-shared.tsx` | 来源配色与叫法、卡片、分段切换；`session-shared.tsx` 的确认弹窗也被签到奖励面板使用 |
+
+1. **来源颜色只有一份**：地图取 `SOURCE_COLORS` 的色值，其余用 `SOURCE_VARS` 注入的 `--online-*`。
+   抽屉等渲染到 body 的内容拿不到页面上的变量，要自己带上 `SOURCE_VARS`。
+2. **接口活跃的记录没有心跳**，不显示「心跳延迟」与接入节点。
+3. **铺满窗口是搬节点，不是换挂载点**：内容渲染在自建节点里，搬到 body 下以摆脱页面容器对 fixed 的限制，
+   地图的 WebGL 上下文不重建。
+4. **扩散环播完即停**：没有正在播放的环时不占动画帧；减少动态时不播放。热力层只支持平面投影，与地球互斥。
 
 ## 应用用户列表（/app-users）
 
@@ -1986,7 +2049,7 @@ Excel 导出走 `fetch` 拿 blob 再触发下载：令牌只在 Authorization �
 共用一份的话，选了「仅失败」整张图就只剩失败点，看图的人会得出"这个人只在国外登录失败过"
 这种结论。会话那份则复用「活跃会话」面板的同一个 query key，不会多打一次请求。
 
-## 地理风控页签（/risk-control?tab=geo，components/risk/geo/）
+## 地理风控页签（/risk-control/platform?tab=geo，components/risk/geo/）
 
 后端与判定见 [docs/risk-geo.md](../docs/risk-geo.md)。接口在 `lib/api/risk-geo.ts`（风控平台 `/geo/*`），hooks 在 `lib/risk-geo-hooks.ts`。
 
@@ -2104,6 +2167,8 @@ OpenTopoMap / MapTiler✱ / Stadia✱）、**中国大陆**（高德 / 高德卫
 6. **本地矢量简图恒在最底层。** 在线瓦片被墙、超时、密钥失效时透出来的是一张配色
    正确的世界地图，而不是纯黑画布。连续 8 次瓦片错误即判定该家不可达、收起在线图层，
    角标可点重试（网络抖动之后没有这个入口就再也回不来了）。
+
+高德矢量与腾讯从第 3 级瓦片起才有内容，目录里用 `minZoom` 标出；更低时不请求，露出本地矢量简图。
 
 没有原生深色版的供应商（OSM / 高德 / 腾讯 / 天地图矢量）在深色主题下用栅格 paint
 压暗近似。这**只是近似** —— 栅格没有反相能力，压出来是「黄昏」不是真正的暗色图；
@@ -2332,14 +2397,6 @@ Monaco 产物**自托管**在 `public/monaco/vs`，由 `scripts/sync-monaco-asse
 `lib/monaco/aegis-sdk-types.ts` 按函数已声明的 capabilities 生成的 `.d.ts`
 注入 TS 语言服务：补全里出现什么，运行时就绑定了什么；
 `lib` 只给 `es2020`（不含 DOM），于是 `document` / `setTimeout` 会如实标红，与 goja 沙箱一致。
-
-## 工作流画布
-
-`(console)/workflows/` 目录含完整的节点编辑器实现：
-- `workflow-canvas.tsx` — @xyflow/react 画布
-- `workflow-studio.tsx` — 编辑器主面板
-- `workflow-dialogs.tsx` — 节点配置弹窗
-- `workflow-helpers.ts` — dagre 自动布局工具函数
 
 <!-- BEGIN:nextjs-agent-rules -->
 

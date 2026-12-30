@@ -1,188 +1,234 @@
 "use client";
 
 import { Suspense, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { BarChart3, Crown, Receipt, Settings2, Undo2, Wallet } from "lucide-react";
-import { SectionHeading } from "@/components/ui/section-heading";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CommerceOverviewPanel } from "@/components/commerce/commerce-overview-panel";
+import { NuqsAdapter } from "nuqs/adapters/next/app";
+import { AppPicker } from "@/components/access/pickers";
 import {
-  CommerceRangePicker,
-  commerceRangePreset,
-  type CommerceRange
-} from "@/components/commerce/commerce-range-picker";
+  COMMERCE_TABS,
+  financeQueryOf,
+  resolveRange,
+  useCommerceState,
+  type CommerceState,
+  type OpenLedger,
+  type SetCommerceState
+} from "@/components/commerce/commerce-state";
+import { ExportReportDialog } from "@/components/commerce/finance/export-dialog";
+import { FinanceOverview } from "@/components/commerce/finance/finance-overview";
+import { FinanceReportViews } from "@/components/commerce/finance/finance-report";
+import { FinanceToolbar } from "@/components/commerce/finance/finance-toolbar";
+import { ReconcilePanel } from "@/components/commerce/finance/reconcile-panel";
 import { ReceiptLocaleSelect } from "@/components/commerce/receipt-locale-select";
+import { CommerceSettingsPanel } from "@/components/commerce/wallet-config-panel";
 import { VipTransactionsPanel } from "@/components/commerce/vip-transactions-panel";
-import { WalletConfigPanel } from "@/components/commerce/wallet-config-panel";
 import { WalletTransactionsPanel } from "@/components/commerce/wallet-transactions-panel";
 import { PaymentOrdersPanel } from "@/components/payment/payment-orders-panel";
 import { PaymentRefundsPanel } from "@/components/payment/payment-refunds-panel";
+import { errorText } from "@/components/releases/release-shared";
+import { Button } from "@/components/ui/button";
+import { EmptyState, LoadingState } from "@/components/ui/data-state";
+import { WidgetBoundary } from "@/components/ui/error-boundary";
+import { SectionHeading } from "@/components/ui/section-heading";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAdminAppCommerceSettingsQuery, useAdminAppsQuery } from "@/lib/admin-hooks";
-import { usePaymentReceiptCapabilityQuery } from "@/lib/commerce-hooks";
 import { useAppScopeStore } from "@/lib/app-scope-store";
+import { usePaymentReceiptCapabilityQuery } from "@/lib/commerce-hooks";
+import { useFinanceReportQuery } from "@/lib/finance-hooks";
+import { useAppPermissionChecker } from "@/lib/permissions";
+import { cn } from "@/lib/utils";
 
 /**
  * 交易中心。
  *
- * 与 `/apps/{appKey}?tab=payment` 的分工是**配置 vs 运营**：
- * 那边是渠道密钥、限额、积分兑换率这类应用配置；这里是订单、退款、
- * 钱包流水、会员开通这类**已经发生的**资金记录。同一件事只有一个入口。
- *
- * 五个页签合起来才是完整的资金视图，缺一块就会看错：
- *   - 订单只覆盖走支付渠道的钱；
- *   - 余额直购会员、业务消费、管理员调账**不产生订单**，只在钱包流水里；
- *   - 退款是反向资金流，不看它算出来的实收永远偏高。
- *
- * 例外是「钱包设置」页签（充值开关、自定义金额范围、兑换额度、充值档位）：
- * 它们只作用于钱包，与流水放在一起便于对照档位销量调整配置；
- * 兑换比例与币种仍在应用「支付」的「交易设置」里，这里只读展示。
- *
- * 时间窗与凭证语言提到页面级：它们对每个页签都成立，放到各面板里
- * 会让人在切页签时反复设置同一件事（「钱包设置」页签不受时间窗影响）。
+ * 与 `/apps/{appKey}?tab=payment` 的分工是**配置 vs 运营**：那边是渠道密钥、限额这类应用配置，
+ * 这里看已经发生的钱。概览与财务报表读同一份报表（docs/finance.md），两页不会对不上。
  */
-const TABS = ["overview", "orders", "refunds", "wallet", "wallet-config", "vip"] as const;
-type CommerceTab = (typeof TABS)[number];
-
-function resolveTab(value?: string | null): CommerceTab {
-  return TABS.includes(value as CommerceTab) ? (value as CommerceTab) : "overview";
+export default function CommercePage() {
+  return (
+    <Suspense fallback={<LoadingState title="正在加载交易中心" />}>
+      <WidgetBoundary title="交易中心">
+        <NuqsAdapter>
+          <CommerceCenter />
+        </NuqsAdapter>
+      </WidgetBoundary>
+    </Suspense>
+  );
 }
 
-function CommercePageInner() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const tab = resolveTab(searchParams.get("tab"));
+const RECEIPT_TABS = new Set<CommerceState["tab"]>(["orders", "refunds", "wallet"]);
 
-  const appsQuery = useAdminAppsQuery();
-  const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
-  const { lastAppKey, setLastAppKey } = useAppScopeStore();
-  // 工作台「待处理」带 ?app=appKey 跳过来时先落在那个应用；之后的切换走 state 与上次选择
-  const [picked, setPicked] = useState<string | null>(() => searchParams.get("app") || lastAppKey);
+function CommerceCenter() {
+  const [state, setState] = useCommerceState();
+  const apps = useAdminAppsQuery();
+  const lastAppKey = useAppScopeStore((store) => store.lastAppKey);
+  const setLastAppKey = useAppScopeStore((store) => store.setLastAppKey);
+  const list = apps.data ?? [];
+  const app = list.find((item) => item.appKey === (state.app ?? lastAppKey)) ?? list[0];
+  const can = useAppPermissionChecker(app?.id);
 
-  // 当前应用是**派生**的，不用 effect 去回填：选中的应用还在列表里就用它，
-  // 否则落到第一个。用 effect 同步会在应用列表到位的那一帧多渲染一次，
-  // 而这一帧里所有子面板都会拿着空 appKey 发一轮请求。
-  const appKey = useMemo(() => {
-    if (picked && apps.some((item) => item.appKey === picked)) return picked;
-    return apps[0]?.appKey ?? "";
-  }, [picked, apps]);
-
-  const currentApp = useMemo(() => apps.find((item) => item.appKey === appKey), [apps, appKey]);
-  const appId = currentApp?.id ?? null;
-
-  const [range, setRange] = useState<CommerceRange>(() => commerceRangePreset(29));
-
-  const capabilityQuery = usePaymentReceiptCapabilityQuery(appId);
+  const capability = usePaymentReceiptCapabilityQuery(app?.id);
   const [localeOverride, setLocaleOverride] = useState<string | null>(null);
-  const receiptLocale = localeOverride ?? capabilityQuery.data?.defaultLocale ?? "en";
-  const receiptLocaleLabel = useMemo(
-    () => capabilityQuery.data?.locales?.find((item) => item.tag === receiptLocale)?.nativeName ?? receiptLocale,
-    [capabilityQuery.data, receiptLocale]
-  );
-
+  const receiptLocale = localeOverride ?? capability.data?.defaultLocale ?? "en";
+  const receiptLocaleLabel = capability.data?.locales?.find((item) => item.tag === receiptLocale)?.nativeName ?? receiptLocale;
   // 钱包币种来自应用级交易设置，与凭证上印的是同一个值
-  const commerceQuery = useAdminAppCommerceSettingsQuery(appKey || undefined);
-  const walletCurrency = commerceQuery.data?.walletCurrency || "CNY";
+  const walletCurrency = useAdminAppCommerceSettingsQuery(app?.appKey).data?.walletCurrency || "CNY";
 
-  function switchApp(value: string) {
-    setPicked(value);
-    setLastAppKey(value);
+  if (apps.isPending) return <LoadingState title="正在加载交易中心" />;
+  if (!app) {
+    return (
+      <div className="page-stack">
+        <SectionHeading title="交易中心" />
+        <EmptyState title="暂无应用" />
+      </div>
+    );
   }
+
+  const appKey = app.appKey;
+  const openLedger: OpenLedger = (tab, filter) => void setState({ tab, status: filter?.status ?? null, q: filter?.q ?? null });
+  // 同一页签内再次下钻时换 key，让列表按新的初始筛选重挂
+  const ledgerKey = `${appKey}:${state.status ?? ""}:${state.q ?? ""}`;
+  const ledger = {
+    appId: app.id,
+    appKey,
+    receiptLocale,
+    receiptLocaleLabel,
+    initial: { status: state.status, q: state.q }
+  };
 
   return (
     <div className="page-stack">
-      <SectionHeading eyebrow="控制台" title="交易中心" />
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Select value={appKey} onValueChange={switchApp}>
-          <SelectTrigger className="h-8 w-44 text-xs">
-            <SelectValue placeholder="选择应用" />
-          </SelectTrigger>
-          <SelectContent>
-            {apps.map((item) => (
-              <SelectItem key={item.appKey} value={item.appKey || String(item.id)}>
-                {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <CommerceRangePicker value={range} onChange={setRange} />
-        <div className="ml-auto">
-          <ReceiptLocaleSelect appId={appId} value={receiptLocale} onChange={setLocaleOverride} />
+      <SectionHeading
+        title="交易中心"
+        action={
+          <AppPicker
+            className="w-40 sm:w-56"
+            value={[app.id]}
+            onChange={([id]) => {
+              const next = list.find((item) => item.id === id);
+              if (!next) return;
+              setLastAppKey(next.appKey);
+              setLocaleOverride(null);
+              void setState({ app: next.appKey, currency: null, status: null, q: null });
+            }}
+          />
+        }
+      />
+      <Tabs
+        value={state.tab}
+        onValueChange={(tab) => void setState({ tab: tab as CommerceState["tab"], status: null, q: null })}
+        className="gap-4"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 overflow-x-auto">
+            <TabsList>
+              {COMMERCE_TABS.map((tab) => (
+                <TabsTrigger
+                  key={tab.value}
+                  // 窄屏上页签排不下：把当前页签滚到看得见的位置
+                  ref={state.tab === tab.value ? (node) => node?.scrollIntoView({ inline: "nearest", block: "nearest" }) : undefined}
+                  value={tab.value}
+                  className="px-3"
+                >
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+          {RECEIPT_TABS.has(state.tab) ? (
+            <div className="hidden sm:block">
+              <ReceiptLocaleSelect appId={app.id} value={receiptLocale} onChange={setLocaleOverride} />
+            </div>
+          ) : null}
         </div>
-      </div>
-
-      <Tabs value={tab} onValueChange={(value) => router.replace(`/commerce?tab=${value}`, { scroll: false })}>
-        <TabsList className="flex-wrap">
-          <TabsTrigger value="overview">
-            <BarChart3 className="size-3.5" />
-            概览
-          </TabsTrigger>
-          <TabsTrigger value="orders">
-            <Receipt className="size-3.5" />
-            订单
-          </TabsTrigger>
-          <TabsTrigger value="refunds">
-            <Undo2 className="size-3.5" />
-            退款
-          </TabsTrigger>
-          <TabsTrigger value="wallet">
-            <Wallet className="size-3.5" />
-            钱包流水
-          </TabsTrigger>
-          <TabsTrigger value="wallet-config">
-            <Settings2 className="size-3.5" />
-            钱包设置
-          </TabsTrigger>
-          <TabsTrigger value="vip">
-            <Crown className="size-3.5" />
-            会员
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="overview" className="pt-4">
-          <CommerceOverviewPanel appKey={appKey} window={range} walletCurrency={walletCurrency} />
+        <TabsContent value="overview">
+          <FinanceTab appKey={appKey} state={state} setState={setState} openLedger={openLedger} canExport={can("app:commerce:export")} />
         </TabsContent>
-        <TabsContent value="orders" className="pt-4">
-          <PaymentOrdersPanel
-            appId={appId}
-            appKey={appKey}
-            receiptLocale={receiptLocale}
-            receiptLocaleLabel={receiptLocaleLabel}
-          />
+        <TabsContent value="finance">
+          <FinanceTab appKey={appKey} state={state} setState={setState} openLedger={openLedger} canExport={can("app:commerce:export")} />
         </TabsContent>
-        <TabsContent value="refunds" className="pt-4">
-          <PaymentRefundsPanel
-            appId={appId}
-            appKey={appKey}
-            receiptLocale={receiptLocale}
-            receiptLocaleLabel={receiptLocaleLabel}
-          />
+        <TabsContent value="orders">
+          <PaymentOrdersPanel key={ledgerKey} {...ledger} />
         </TabsContent>
-        <TabsContent value="wallet" className="pt-4">
+        <TabsContent value="refunds">
+          <PaymentRefundsPanel key={ledgerKey} {...ledger} />
+        </TabsContent>
+        <TabsContent value="wallet">
           <WalletTransactionsPanel
+            key={ledgerKey}
             appKey={appKey}
-            window={range}
             receiptLocale={receiptLocale}
             receiptLocaleLabel={receiptLocaleLabel}
             walletCurrency={walletCurrency}
+            initialKeyword={state.q}
           />
         </TabsContent>
-        <TabsContent value="wallet-config" className="pt-4">
-          <WalletConfigPanel appKey={appKey} walletCurrency={walletCurrency} />
+        <TabsContent value="vip">
+          <VipTransactionsPanel key={appKey} appId={app.id} appKey={appKey} />
         </TabsContent>
-        <TabsContent value="vip" className="pt-4">
-          <VipTransactionsPanel appId={appId} />
+        <TabsContent value="reconcile">
+          <ReconcilePanel key={appKey} appKey={appKey} canExport={can("app:commerce:export")} openLedger={openLedger} />
+        </TabsContent>
+        <TabsContent value="wallet-config">
+          <CommerceSettingsPanel key={appKey} appKey={appKey} walletCurrency={walletCurrency} />
         </TabsContent>
       </Tabs>
     </div>
   );
 }
 
-export default function CommercePage() {
+/** 概览与财务报表共用的一份取数与范围条 */
+function FinanceTab({
+  appKey,
+  state,
+  setState,
+  openLedger,
+  canExport
+}: {
+  appKey: string;
+  state: CommerceState;
+  setState: SetCommerceState;
+  openLedger: OpenLedger;
+  canExport: boolean;
+}) {
+  const query = useMemo(() => financeQueryOf(state), [state]);
+  const report = useFinanceReportQuery(appKey, query);
+  const data = report.data;
   return (
-    <Suspense fallback={null}>
-      <CommercePageInner />
-    </Suspense>
+    <div className="flex flex-col gap-4">
+      <FinanceToolbar state={state} setState={setState} report={data}>
+        {canExport ? <ExportReportDialog appKey={appKey} query={query} rangeLabel={resolveRange(state.range).label} /> : null}
+      </FinanceToolbar>
+      {report.isPending ? (
+        <FinanceSkeleton />
+      ) : !data ? (
+        <div className="flex h-72 flex-col items-center justify-center gap-3 rounded-2xl border bg-card">
+          <p className="text-sm text-muted-foreground">{errorText(report.error, "报表加载失败")}</p>
+          <Button size="sm" variant="outline" onClick={() => void report.refetch()}>
+            重试
+          </Button>
+        </div>
+      ) : (
+        <div className={cn("transition-opacity", report.isPlaceholderData && "opacity-60")}>
+          {state.tab === "finance" ? (
+            <FinanceReportViews report={data} state={state} setState={setState} openLedger={openLedger} />
+          ) : (
+            <FinanceOverview appKey={appKey} report={data} setState={setState} openLedger={openLedger} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FinanceSkeleton() {
+  return (
+    <div className="flex flex-col gap-4">
+      <Skeleton className="h-96 w-full rounded-2xl" />
+      <Skeleton className="h-48 w-full rounded-2xl" />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Skeleton className="h-72 w-full rounded-2xl" />
+        <Skeleton className="h-72 w-full rounded-2xl" />
+      </div>
+    </div>
   );
 }

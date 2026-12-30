@@ -88,6 +88,8 @@ export type PermissionCatalog = {
   tree: PermissionNode[];
   /** 旧合并权限点 → 中文说明 */
   legacy: Record<string, string>;
+  /** 旧合并权限点 → 它自己隶属的更早的合并权限点 */
+  legacyParents?: Record<string, string>;
 };
 
 export type PermissionRouteRule = {

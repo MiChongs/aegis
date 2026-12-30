@@ -118,7 +118,7 @@ export const ATTENTION_QUEUES: Record<AttentionQueueKey, QueueMeta> = {
   risk_case: {
     label: "风控复核单",
     urgent: (n) => `高风险 ${fmt(n)}`,
-    href: () => "/risk-control?tab=cases"
+    href: (app) => withApp("/risk-control?tab=cases", app)
   },
   crash_issue: {
     label: "未处理崩溃",
@@ -154,11 +154,11 @@ export const ATTENTION_QUEUES: Record<AttentionQueueKey, QueueMeta> = {
   },
   org_invitation: {
     label: "部门邀请",
-    href: () => "/organization?tab=invitations"
+    href: () => "/organization/inbox?tab=invitations"
   },
   org_approval: {
     label: "组织审批",
-    href: () => "/organization?tab=approvals"
+    href: () => "/organization/inbox?tab=approvals"
   }
 };
 

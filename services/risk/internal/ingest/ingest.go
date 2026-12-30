@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"aegis/services/risk/control"
 	"aegis/services/risk/events"
 	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/analytics"
@@ -44,6 +45,8 @@ type Worker struct {
 	Logf   func(string, ...any)
 	// Geo 地理策略（异地判定阈值与提醒设置）；GeoProfiles 登录地理画像
 	Geo         *geopolicy.Watcher
+	// Control 风控开关
+	Control *control.Watcher
 	GeoProfiles *sources.GeoProfiles
 
 	BatchSize int
@@ -289,12 +292,20 @@ func (w *Worker) handleAlerts(ctx context.Context, msgs []jetstream.Msg) error {
 		if !ok {
 			continue
 		}
+		// 行为分析关着（应用关了风控，或平台关了）：开关之前攒下的序列判出来的告警只留痕，不建单不拉黑
+		gate := w.Control.Current()
+		if !gate.Allow(a.AppID, control.ModuleBehavior) {
+			continue
+		}
 		for _, act := range p.Actions {
 			switch act.Kind {
 			case "case":
 				cases = append(cases, store.Case{DecisionID: "cep:" + a.ID, AppID: a.AppID, Scene: "cep:" + a.Pattern, UserID: a.UserID,
 					IP: a.IP, DeviceID: a.DeviceID, Action: bundle.ActionReview, Reasons: []string{"行为模式：" + p.Name}, Source: "cep", CreatedAt: time.UnixMilli(a.TS).UTC()})
 			case "list_add":
+				if !gate.Allow(a.AppID, control.ModuleDisposal) {
+					continue
+				}
 				var listType, value string
 				appID := int64(0)
 				switch act.Target {

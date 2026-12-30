@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	appdomain "aegis/internal/domain/app"
+
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3gen"
 	"github.com/gin-gonic/gin"
@@ -191,6 +193,9 @@ func BuildOpenAPISpec(router *gin.Engine, opts DocsOptions) (*openapi3.T, error)
 	registerSecuritySchemes(spec)
 
 	generator := openapi3gen.NewGenerator(openapi3gen.UseAllExportedFields())
+	if err := registerRecursiveSchema(spec, "ReleaseRule", appdomain.ReleaseRule{}); err != nil {
+		return nil, err
+	}
 
 	// 三层叠加，后者覆盖前者：
 	//   1. 从路由表推导出的请求模型（docs_route_models.go，机器生成，覆盖面最大）
@@ -280,6 +285,10 @@ func BuildOpenAPISpec(router *gin.Engine, opts DocsOptions) (*openapi3.T, error)
 	}
 
 	spec.Tags = buildSpecTags(tagSet)
+	// 生成器写出的 $ref 不带取值，校验要求已解析
+	if err := openapi3.NewLoader().ResolveRefsIn(spec, nil); err != nil {
+		return nil, err
+	}
 	if err := spec.Validate(context.Background()); err != nil {
 		return nil, err
 	}
@@ -787,7 +796,7 @@ func securityForRoute(path string) openapi3.SecurityRequirements {
 		// `/api/admin/` 前缀规则会给它标上 adminBearerAuth，
 		// 于是文档站的调试台在没有令牌时不让发这个请求。
 		return nil
-	case strings.HasPrefix(path, "/api/admin/auth/"), strings.HasPrefix(path, "/api/admin/"), strings.HasPrefix(path, "/api/app/password-policy"), strings.HasPrefix(path, "/api/app/points"), strings.HasPrefix(path, "/api/app/workflow"):
+	case strings.HasPrefix(path, "/api/admin/auth/"), strings.HasPrefix(path, "/api/admin/"), strings.HasPrefix(path, "/api/app/password-policy"), strings.HasPrefix(path, "/api/app/points"):
 		return openapi3.SecurityRequirements{
 			openapi3.NewSecurityRequirement().Authenticate("adminBearerAuth"),
 			openapi3.NewSecurityRequirement().Authenticate("xAdminToken"),
@@ -1023,6 +1032,16 @@ func stringSchemaRef(example string) *openapi3.SchemaRef {
 
 func int64SchemaRef() *openapi3.SchemaRef {
 	return openapi3.NewInt64Schema().NewRef()
+}
+
+// registerRecursiveSchema 预先登记引用自身的类型：生成器遇到环时只留下 $ref，不保证把被引用的组件写进规范。
+func registerRecursiveSchema(spec *openapi3.T, name string, value any) error {
+	ref, err := openapi3gen.NewGenerator(openapi3gen.UseAllExportedFields()).NewSchemaRefForValue(value, openapi3.Schemas{})
+	if err != nil {
+		return err
+	}
+	spec.Components.Schemas[name] = &openapi3.SchemaRef{Value: ref.Value}
+	return nil
 }
 
 func schemaRefForValue(generator *openapi3gen.Generator, spec *openapi3.T, value any) (*openapi3.SchemaRef, error) {

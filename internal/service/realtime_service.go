@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	authdomain "aegis/internal/domain/auth"
@@ -18,6 +19,7 @@ import (
 	redisrepo "aegis/internal/repository/redis"
 	apperrors "aegis/pkg/errors"
 	"aegis/pkg/response"
+	"aegis/services/risk/netgeo"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/nats-io/nats.go"
@@ -64,6 +66,9 @@ type RealtimeService struct {
 	clients map[int64]map[int64]map[string]*realtimeClient
 	subs    []*nats.Subscription
 	stopCh  chan struct{}
+
+	// activity 按接口请求推断在线，见 realtime_activity.go；未开启时为空
+	activity atomic.Pointer[activityTracker]
 
 	listenerMu        sync.RWMutex
 	presenceListeners []func(realtimedomain.PresenceEvent)
@@ -216,7 +221,7 @@ func (s *RealtimeService) PublishAppEvent(ctx context.Context, appID int64, even
 	return nil
 }
 
-// FilterOnlineUsers 给定的用户里当前在线的那些（onlineUserFilter）。实时服务不可用时原样返回，宁可多发。
+// FilterOnlineUsers 给定的用户里当前有实时连接、收得到推送的那些（onlineUserFilter）。实时服务不可用时原样返回，宁可多发。
 func (s *RealtimeService) FilterOnlineUsers(ctx context.Context, appID int64, userIDs []int64) ([]int64, error) {
 	if s == nil || s.repository == nil {
 		return userIDs, nil
@@ -292,6 +297,7 @@ func (s *RealtimeService) DisconnectUser(ctx context.Context, appID int64, userI
 	if s == nil {
 		return
 	}
+	s.dropUserActivity(appID, userID)
 	payload, err := json.Marshal(realtimeDisconnect{AppID: appID, UserID: userID})
 	if err != nil {
 		return
@@ -356,6 +362,11 @@ func presenceEvent(kind string, conn realtimedomain.PresenceConnection, at time.
 		Platform:     conn.Platform,
 		DeviceName:   conn.DeviceName,
 		ServerID:     conn.ServerID,
+		Source:       conn.Source,
+		CountryCode:  conn.CountryCode,
+		City:         conn.City,
+		Lat:          conn.Lat,
+		Lng:          conn.Lng,
 		At:           at.UTC(),
 		Admin:        conn.AppID == 0,
 	}
@@ -508,7 +519,12 @@ func (s *RealtimeService) Upgrade(w http.ResponseWriter, req *http.Request, sess
 		return err
 	}
 	s.registerLocal(client)
-	s.publishPresence(presenceEvent("online", client.presence, now))
+	if since := s.adoptActivity(req.Context(), client); since.IsZero() {
+		s.publishPresence(presenceEvent("online", client.presence, now))
+	} else {
+		client.presence.ConnectedAt = since
+		_ = s.touchPresence(req.Context(), client, now)
+	}
 	client.enqueue(realtimedomain.Event{
 		ID:        uuid.NewString(),
 		Type:      "system.welcome",
@@ -526,11 +542,21 @@ func (s *RealtimeService) Upgrade(w http.ResponseWriter, req *http.Request, sess
 	return nil
 }
 
-// buildPresence 组装一条连接的在线记录：身份与设备取自会话，地区取自 IP 库。
+// buildPresence 组装一条实时连接的在线记录。
 func (s *RealtimeService) buildPresence(client *realtimeClient, at time.Time) realtimedomain.PresenceConnection {
-	session := client.session
+	userAgent := client.userAgent
+	if strings.TrimSpace(userAgent) == "" && client.conn != nil {
+		userAgent = client.conn.RemoteAddr().String()
+	}
+	conn := s.presenceOf(client.session, client.connectionID, client.ip, userAgent, client.connectedAt, at)
+	conn.Source = realtimedomain.SourceRealtime
+	return conn
+}
+
+// presenceOf 组装在线记录：身份与设备取自会话，地区取自归属地缓存，坐标取自离线属地库。
+func (s *RealtimeService) presenceOf(session *authdomain.Session, connectionID, ip, userAgent string, connectedAt, at time.Time) realtimedomain.PresenceConnection {
 	conn := realtimedomain.PresenceConnection{
-		ConnectionID: client.connectionID,
+		ConnectionID: connectionID,
 		AppID:        session.AppID,
 		UserID:       session.UserID,
 		Account:      session.Account,
@@ -539,9 +565,9 @@ func (s *RealtimeService) buildPresence(client *realtimeClient, at time.Time) re
 		DeviceName:   session.Device,
 		DeviceModel:  session.DeviceModel,
 		Platform:     session.DevicePlatform,
-		IP:           client.ip,
-		UserAgent:    client.userAgent,
-		ConnectedAt:  client.connectedAt,
+		IP:           ip,
+		UserAgent:    userAgent,
+		ConnectedAt:  connectedAt,
 		LastSeenAt:   at.UTC(),
 		ServerID:     s.serverID,
 	}
@@ -549,9 +575,6 @@ func (s *RealtimeService) buildPresence(client *realtimeClient, at time.Time) re
 		conn.OS = extra.OS
 		conn.OSVersion = extra.OSVersion
 		conn.AppVersion = extra.AppVersion
-	}
-	if strings.TrimSpace(conn.UserAgent) == "" && client.conn != nil {
-		conn.UserAgent = client.conn.RemoteAddr().String()
 	}
 	if conn.Platform == "" {
 		conn.Platform = platformFromUserAgent(conn.UserAgent)
@@ -563,6 +586,7 @@ func (s *RealtimeService) buildPresence(client *realtimeClient, at time.Time) re
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		if loc, ok := s.location.GetCached(ctx, conn.IP); ok {
 			conn.Country, conn.Region, conn.City, conn.ISP = loc.Country, loc.Region, loc.City, loc.ISP
+			conn.CountryCode = strings.ToUpper(loc.CountryCode)
 			if loc.IsPrivate && conn.Country == "" {
 				conn.Country = "内网"
 			}
@@ -572,7 +596,28 @@ func (s *RealtimeService) buildPresence(client *realtimeClient, at time.Time) re
 		}
 		cancel()
 	}
+	fillPresenceGeo(&conn)
 	return conn
+}
+
+// fillPresenceGeo 补上地图要用的代表坐标；归属地缓存没命中时，国家、省市也用离线库的。
+func fillPresenceGeo(conn *realtimedomain.PresenceConnection) {
+	if conn.Precision != "" || conn.IP == "" {
+		return
+	}
+	info := netgeo.LookupIP(conn.IP)
+	if info.HasPoint() {
+		conn.Lat, conn.Lng, conn.Precision = info.Lat, info.Lng, info.Precision
+	}
+	if conn.CountryCode == "" {
+		conn.CountryCode = info.Country
+	}
+	if conn.Country == "" && info.Country != "" {
+		conn.Country, conn.Region, conn.City = countryNameOf(info.Country), info.Province, info.City
+	}
+	if conn.ISP == "" {
+		conn.ISP = info.ISP
+	}
 }
 
 // platformFromUserAgent 会话没有上报平台时，从 UA 粗分一个：控制台的浏览器、
@@ -640,7 +685,13 @@ func (s *RealtimeService) accrueOnline(client *realtimeClient, until time.Time) 
 		return
 	}
 	client.accruedAt = until
-	appID, userID := session.AppID, session.UserID
+	s.accrueRange(session.AppID, session.UserID, from, until)
+}
+
+func (s *RealtimeService) accrueRange(appID, userID int64, from, until time.Time) {
+	if s.identities == nil || from.IsZero() || !until.After(from) {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -751,6 +802,9 @@ func (s *RealtimeService) presenceJanitor() {
 			// 被清掉的是没有正常关闭的连接（实例崩溃、断网），补发下线事件；
 			// 下线时刻按最后一次心跳算，而不是清理的这一刻。
 			for _, conn := range removed {
+				if !conn.IsRealtime() {
+					s.accrueRange(conn.AppID, conn.UserID, conn.AccruedAt, conn.LastSeenAt)
+				}
 				s.publishPresence(presenceEvent("offline", conn, conn.LastSeenAt))
 			}
 		}
@@ -788,6 +842,10 @@ func (c *realtimeClient) readPump() {
 		cancel()
 		_ = c.conn.Close()
 		c.service.accrueOnline(c, time.Now().UTC())
+		if tracker := c.service.activity.Load(); tracker != nil {
+			// 连接断了但客户端还在调接口：让下一次请求立刻重新记上
+			tracker.forget(activityConnectionID(c.session))
+		}
 		c.service.publishPresence(presenceEvent("offline", c.presence, time.Now().UTC()))
 	}()
 	_ = c.conn.SetReadDeadline(time.Now().Add(c.service.pongWait))

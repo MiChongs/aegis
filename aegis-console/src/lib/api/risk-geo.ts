@@ -1,8 +1,9 @@
 import { apiRequest, buildQuery } from "./client";
-import type { Rule } from "./risk";
+import type { RiskClient, Rule } from "./risk";
 
 /**
  * 地理风控管理端 API（docs/risk-geo.md）：风控平台 risk-admin 的 /v1/geo/*，经主服务 /api/admin/system/risk/geo/* 转发。
+ * 除登录轨迹外都属于平台。
  * 类型与 services/risk/geopolicy、internal/admin/geo_*.go 的 JSON 标签逐字段一致。
  */
 
@@ -282,4 +283,6 @@ export const withdrawGeo = (t: string) => send<{ withdrawn: boolean }>(t, "POST"
 export const getGeoHeatmap = (t: string, q: { kind: HeatKind; hours: number; app?: number }) => get<GeoHeatmap>(t, "/heatmap", q);
 export const getGeoClusters = (t: string, q: { kind: ClusterKind; hours: number; app?: number }) =>
   get<{ kind: ClusterKind; hours: number; clusters: GeoCluster[] }>(t, "/clusters", q).then((r) => r?.clusters ?? []);
-export const getGeoTrail = (t: string, q: { app: number; user: number; days: number }) => get<GeoTrail>(t, "/trail", q);
+/** 登录轨迹在用户详情里看，平台与应用作用域都有 */
+export const getGeoTrail = (t: RiskClient, q: { app: number; user: number; days: number }) =>
+  apiRequest<GeoTrail>(`${t.base}/risk/geo/trail${buildQuery(q)}`, { token: t.token });

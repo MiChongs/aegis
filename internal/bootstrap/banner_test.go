@@ -60,7 +60,6 @@ func bannerTestConfig() config.Config {
 		LegacyMySQL: config.LegacyMySQLConfig{DSN: "legacy:mysqlpass-must-not-leak@tcp(mysql.internal:3306)/legacy", BatchSize: 200, Concurrency: 4},
 		Redis:       config.RedisConfig{Addr: "redis.internal:6379", Password: "redispass-must-not-leak", DB: 3, KeyPrefix: "aegis"},
 		NATS:        config.NATSConfig{URL: "nats://aegis:natspass-must-not-leak@nats.internal:4222", StreamName: "AEGIS_EVENTS"},
-		Temporal:    config.TemporalConfig{HostPort: "temporal.internal:7233", Namespace: "default", TaskQueue: "aegis-workflow"},
 		GeoIP:       config.GeoIPConfig{Enabled: true},
 		AutoSign:    config.AutoSignConfig{Enabled: true, TickInterval: time.Minute, RebuildInterval: 15 * time.Minute},
 		Memory:      config.MemoryConfig{GCAutoTune: true, MonitorInterval: 15 * time.Second, LeakDetection: true},
@@ -125,7 +124,6 @@ func TestReadyBannerShowsConnectionTargets(t *testing.T) {
 		"aegis@db.internal:5432/aegis", // 用户名 + 库名保留，密码剔除
 		"redis.internal:6379",
 		"nats.internal:4222",
-		"temporal.internal:7233",
 		"legacy@mysql.internal:3306/legacy",
 	} {
 		if !strings.Contains(out, want) {

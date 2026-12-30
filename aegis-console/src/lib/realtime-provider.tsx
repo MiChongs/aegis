@@ -89,31 +89,23 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     });
   }, [setAnnouncements, queryClient]);
 
-  // 监听部门邀请事件
+  // 组织事件：邀请、审批、成员与角色变化。标题与正文由后端写好（title / content）。
   useEffect(() => {
     if (!realtimeClient) return;
-    const unsub1 = realtimeClient.on("dept.invitation.received", (evt: RealtimeEvent) => {
-      const inviterName = (evt.data?.inviterName as string) || "某管理员";
-      const deptName = (evt.data?.deptName as string) || "某部门";
-      toast.info(`${inviterName} 邀请您加入「${deptName}」`, { duration: 8000 });
-      void queryClient.invalidateQueries({ queryKey: ["my-invitations"] });
-      void queryClient.invalidateQueries({ queryKey: ["invitation-count"] });
+    const events = [
+      "org.invitation.received", "org.invitation.responded",
+      "org.approval.pending", "org.approval.approved", "org.approval.rejected", "org.approval.failed",
+      "org.member.added", "org.member.removed", "org.member.role_changed", "org.role.granted",
+    ];
+    const unsubs = events.map((name) => realtimeClient.on(name, (evt: RealtimeEvent) => {
+      const title = (evt.data?.title as string) || "组织";
+      const content = (evt.data?.content as string) || "";
+      toast.info(title, { description: content || undefined, duration: 8000 });
+      showBrowserNotification(title, content);
+      void queryClient.invalidateQueries({ queryKey: ["org"] });
       void queryClient.invalidateQueries({ queryKey: [ATTENTION_QUERY_KEY] });
-      if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden) {
-        new Notification("部门邀请", { body: `${inviterName} 邀请您加入「${deptName}」` });
-      }
-    });
-    const unsub2 = realtimeClient.on("dept.invitation.responded", (evt: RealtimeEvent) => {
-      const inviteeName = (evt.data?.inviteeName as string) || "某管理员";
-      const status = (evt.data?.status as string) || "";
-      const deptName = (evt.data?.deptName as string) || "";
-      const label = status === "accepted" ? "接受" : "拒绝";
-      toast.info(`${inviteeName} ${label}了您对「${deptName}」的邀请`);
-      void queryClient.invalidateQueries({ queryKey: ["my-invitations"] });
-      void queryClient.invalidateQueries({ queryKey: ["dept-members"] });
-      void queryClient.invalidateQueries({ queryKey: ["dept-tree"] });
-    });
-    return () => { unsub1(); unsub2(); };
+    }));
+    return () => unsubs.forEach((unsub) => unsub());
   }, [realtimeClient, queryClient]);
 
   // 管理员收件箱：后端每写入一条通知就推 `admin.notification.created`，

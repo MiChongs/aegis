@@ -6,6 +6,8 @@
  * 支持 ZIP64（超过 4 GB 或条目过多的包）；解压用浏览器自带的 DecompressionStream。
  */
 
+import { collect, decompressionStream } from "./stream";
+
 export type ZipEntry = {
   name: string;
   method: number;
@@ -15,6 +17,11 @@ export type ZipEntry = {
 };
 
 export class ZipError extends Error {}
+
+/** 一次解析里为内层压缩包解压的总上限 */
+export class NestedBudget {
+  remaining = 512 * 1024 * 1024;
+}
 
 const EOCD_SIG = 0x06054b50;
 const ZIP64_LOCATOR_SIG = 0x07064b50;
@@ -40,7 +47,11 @@ export class ZipReader {
   /** 中央目录的起始偏移；APK 签名块紧贴在它前面 */
   centralDirectoryOffset = 0;
 
-  private constructor(private readonly blob: Blob) {}
+  private readonly blob: Blob;
+
+  private constructor(blob: Blob) {
+    this.blob = blob;
+  }
 
   static async open(blob: Blob): Promise<ZipReader> {
     const reader = new ZipReader(blob);
@@ -69,16 +80,45 @@ export class ZipReader {
     const entry = this.entries.get(name);
     if (!entry) return null;
     if (entry.size > maxBytes) throw new ZipError(`${name} 过大，跳过解析`);
+    const raw = await this.rawData(entry);
+    if (entry.method === 0) {
+      if (raw.size > maxBytes) throw new ZipError(`${name} 过大，跳过解析`);
+      return new Uint8Array(await raw.arrayBuffer());
+    }
+    return collect(raw.stream().pipeThrough(decompressionStream("deflate-raw")), maxBytes);
+  }
+
+  /** 只取条目开头的 n 字节，其余不解压 */
+  async readHead(name: string, n: number): Promise<Uint8Array | null> {
+    const entry = this.entries.get(name);
+    if (!entry) return null;
+    const raw = await this.rawData(entry);
+    if (entry.method === 0) return new Uint8Array(await raw.slice(0, n).arrayBuffer());
+    return collect(raw.stream().pipeThrough(decompressionStream("deflate-raw")), n, true);
+  }
+
+  /** 打开 ZIP 里的 ZIP：未压缩的条目直接在原文件上随机读取，压缩过的先解压。 */
+  async openNested(name: string, budget: NestedBudget): Promise<ZipReader> {
+    const entry = this.entries.get(name);
+    if (!entry) throw new ZipError(`没有 ${name}`);
+    const raw = await this.rawData(entry);
+    if (entry.method === 0) return ZipReader.open(raw);
+    if (entry.size > budget.remaining) throw new ZipError("内层安装包过大");
+    const bytes = await collect(raw.stream().pipeThrough(decompressionStream("deflate-raw")), budget.remaining);
+    budget.remaining -= bytes.byteLength;
+    return ZipReader.open(new Blob([bytes as Uint8Array<ArrayBuffer>]));
+  }
+
+  /** 条目的原始数据（未解压） */
+  private async rawData(entry: ZipEntry): Promise<Blob> {
+    const { name } = entry;
     const header = await readRange(this.blob, entry.localHeaderOffset, entry.localHeaderOffset + 30);
     if (header.getUint32(0, true) !== LOCAL_SIG) throw new ZipError(`${name} 的本地文件头损坏`);
     const nameLength = header.getUint16(26, true);
     const extraLength = header.getUint16(28, true);
     const dataStart = entry.localHeaderOffset + 30 + nameLength + extraLength;
-    const raw = this.blob.slice(dataStart, dataStart + entry.compressedSize);
-    if (entry.method === 0) return new Uint8Array(await raw.arrayBuffer());
-    if (entry.method !== 8) throw new ZipError(`${name} 使用了不支持的压缩方式 ${entry.method}`);
-    const stream = raw.stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    if (entry.method !== 0 && entry.method !== 8) throw new ZipError(`${name} 使用了不支持的压缩方式 ${entry.method}`);
+    return this.blob.slice(dataStart, dataStart + entry.compressedSize);
   }
 
   async readText(name: string): Promise<string | null> {

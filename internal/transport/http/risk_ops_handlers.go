@@ -12,10 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 账号处置（一键解除风控、关联删除风险账号）：/api/admin/system/risk-ops/*。
-// 编排在 service/risk_ops.go；查看清单对能进系统设置的管理员开放，解除与删除限超级管理员。
-
-const riskOpsForbiddenMsg = "仅超级管理员可解除风控或删除账号"
+// 账号处置（一键解除风控、关联删除风险账号），编排在 service/risk_ops.go。
+// /api/admin/system/risk-ops/* 面向全部应用；/api/admin/apps/:appkey/risk-ops/* 只处理路径里的应用，
+// 动不了防火墙封禁、全站封禁与全平台名单。
 
 func riskOpsOperator(c *gin.Context) service.RiskOpsOperator {
 	op := service.RiskOpsOperator{}
@@ -35,7 +34,13 @@ func (h *Handler) AdminRiskOpsBanned(c *gin.Context) {
 		response.Error(c, http.StatusServiceUnavailable, 50301, "风控未接入")
 		return
 	}
-	appID, _ := strconv.ParseInt(c.Query("app"), 10, 64)
+	appID, ok := h.riskScope(c)
+	if !ok {
+		return
+	}
+	if appID == 0 {
+		appID, _ = strconv.ParseInt(c.Query("app"), 10, 64)
+	}
 	page, _ := strconv.Atoi(c.Query("page"))
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	items, total, err := h.risk.RiskOpsBanned(c.Request.Context(), userdomain.RiskBannedQuery{AppID: appID, Keyword: c.Query("q"), Page: page, Limit: limit})
@@ -56,7 +61,13 @@ func (h *Handler) AdminRiskOpsFind(c *gin.Context) {
 		v, _ := strconv.Atoi(c.Query(k))
 		return v
 	}
-	appID, _ := strconv.ParseInt(c.Query("app"), 10, 64)
+	appID, ok := h.riskScope(c)
+	if !ok {
+		return
+	}
+	if appID == 0 {
+		appID, _ = strconv.ParseInt(c.Query("app"), 10, 64)
+	}
 	out, err := h.risk.RiskOpsFind(c.Request.Context(), service.RiskOpsCandidateQuery{
 		AppID: appID, Source: c.Query("source"), Days: num("days"), Min: num("min"), Limit: num("limit"), Query: c.Query("q"), Page: num("page"),
 	})
@@ -82,7 +93,14 @@ func (h *Handler) AdminRiskOpsInspect(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, "请求参数不正确")
 		return
 	}
-	out, err := h.risk.RiskOpsInspect(c.Request.Context(), in.AppID, in.UserIDs, in.Related)
+	own, ok := h.riskScope(c)
+	if !ok {
+		return
+	}
+	if own > 0 {
+		in.AppID = own
+	}
+	out, err := h.risk.RiskOpsInspect(c.Request.Context(), in.AppID, in.UserIDs, in.Related, own > 0)
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -92,10 +110,6 @@ func (h *Handler) AdminRiskOpsInspect(c *gin.Context) {
 
 // AdminRiskOpsRelease 一键解除风控
 func (h *Handler) AdminRiskOpsRelease(c *gin.Context) {
-	if _, ok := requireSuperAdminSession(c); !ok {
-		response.Error(c, http.StatusForbidden, 40313, riskOpsForbiddenMsg)
-		return
-	}
 	if h.risk == nil {
 		response.Error(c, http.StatusServiceUnavailable, 50301, "风控未接入")
 		return
@@ -104,6 +118,13 @@ func (h *Handler) AdminRiskOpsRelease(c *gin.Context) {
 	if err := c.ShouldBindJSON(&in); err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, "请求参数不正确")
 		return
+	}
+	own, ok := h.riskScope(c)
+	if !ok {
+		return
+	}
+	if own > 0 {
+		in.AppID, in.AppScoped = own, true
 	}
 	out, err := h.risk.RiskOpsRelease(c.Request.Context(), riskOpsOperator(c), in)
 	if err != nil {
@@ -115,10 +136,6 @@ func (h *Handler) AdminRiskOpsRelease(c *gin.Context) {
 
 // AdminRiskOpsPurge 删除风险账号（可连同关联账号）
 func (h *Handler) AdminRiskOpsPurge(c *gin.Context) {
-	if _, ok := requireSuperAdminSession(c); !ok {
-		response.Error(c, http.StatusForbidden, 40313, riskOpsForbiddenMsg)
-		return
-	}
 	if h.risk == nil {
 		response.Error(c, http.StatusServiceUnavailable, 50301, "风控未接入")
 		return
@@ -127,6 +144,13 @@ func (h *Handler) AdminRiskOpsPurge(c *gin.Context) {
 	if err := c.ShouldBindJSON(&in); err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, "请求参数不正确")
 		return
+	}
+	own, ok := h.riskScope(c)
+	if !ok {
+		return
+	}
+	if own > 0 {
+		in.AppID, in.AppScoped = own, true
 	}
 	out, err := h.risk.RiskOpsPurge(c.Request.Context(), riskOpsOperator(c), in)
 	if err != nil {

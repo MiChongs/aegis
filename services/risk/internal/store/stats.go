@@ -74,12 +74,16 @@ type ListExpiryDay struct {
 	ByKind map[string]int64 `json:"byKind"`
 }
 
-func (s *Store) ListStats(ctx context.Context, appID *int64) (*ListStats, error) {
+func (s *Store) ListStats(ctx context.Context, appID *int64, own bool) (*ListStats, error) {
 	cond := "removed_at IS NULL AND (expires_at IS NULL OR expires_at > now())"
 	args := []any{}
 	if appID != nil {
 		// 与名单列表一致：按应用看时，全平台条目也算
-		cond += " AND (app_id = $1 OR app_id = 0)"
+		if own {
+			cond += " AND app_id = $1"
+		} else {
+			cond += " AND (app_id = $1 OR app_id = 0)"
+		}
 		args = append(args, *appID)
 	}
 	out := &ListStats{ByKind: map[string]int64{}, ByType: map[string]int64{}}

@@ -190,6 +190,11 @@
 /*  Light — flat, crisp, no shadows                                   */
 /* ------------------------------------------------------------------ */
 :root {
+  --risk-pass: #10b981;
+  --risk-review: #0284c7;
+  --risk-captcha: #eda100;
+  --risk-block: #dc2626;
+  --risk-ban: #7c3aed;
   --background: #f4f4f5;
   --foreground: #18181b;
   --card: #ffffff;
@@ -225,14 +230,12 @@
   --surface-muted: #f4f4f5;
   --surface-soft: #fafafa;
   --surface-canvas: #fafafa;
-  --fullscreen-background: #f8f9fb;
   --shadow-soft: none;
   --shadow-medium: none;
   --shadow-strong: none;
 
-  /* workflow canvas */
+  /* flow canvas */
   --canvas-grid-color: #e5e7eb;
-  --canvas-mask-color: rgba(0, 0, 0, 0.06);
   --edge-path-color: #94a3b8;
   --edge-text-background: #ffffff;
   --edge-text-color: #374151;
@@ -268,6 +271,10 @@
 /*  Dark — deep, layered, atmospheric                                 */
 /* ------------------------------------------------------------------ */
 .dark {
+  --risk-review: #0284c7;
+  --risk-captcha: #c98500;
+  --risk-block: #dc2626;
+  --risk-ban: #8b5cf6;
   --background: #09090b;
   --foreground: #f4f4f5;
   --card: #18181b;
@@ -301,14 +308,12 @@
   --surface-muted: #1c1c1f;
   --surface-soft: #141416;
   --surface-canvas: #0f0f11;
-  --fullscreen-background: #09090b;
   --shadow-soft: 0 2px 8px rgba(0, 0, 0, 0.3);
   --shadow-medium: 0 8px 24px rgba(0, 0, 0, 0.4);
   --shadow-strong: 0 16px 48px rgba(0, 0, 0, 0.5);
 
-  /* workflow canvas */
+  /* flow canvas */
   --canvas-grid-color: #27272a;
-  --canvas-mask-color: rgba(0, 0, 0, 0.5);
   --edge-path-color: #52525b;
   --edge-text-background: #18181b;
   --edge-text-color: #d4d4d8;
@@ -526,12 +531,6 @@
     @apply space-y-5;
   }
 
-  .workflow-canvas-shell {
-    @apply h-[420px] overflow-hidden rounded-[24px] border border-border;
-    background: var(--surface-canvas);
-    box-shadow: var(--shadow-soft);
-  }
-
   .monitor-page-shell {
     @apply relative overflow-hidden rounded-[32px] border border-border p-5 md:p-6;
     background:
@@ -563,30 +562,7 @@
   }
 
 
-  .workflow-canvas-shell--fullscreen {
-    height: calc(100dvh - 18rem);
-    min-height: 720px;
-  }
-
-  .workflow-designer-stage {
-    @apply relative;
-  }
-
-  .workflow-designer-stage--fullscreen {
-    @apply fixed inset-3 z-50;
-  }
-
-  .workflow-designer-stage:fullscreen {
-    background: var(--fullscreen-background);
-    padding: 0.75rem;
-  }
-
-  .workflow-designer-stage:fullscreen .workflow-canvas-shell--fullscreen {
-    height: calc(100dvh - 16rem);
-    min-height: 780px;
-  }
-
-  /* xyflow 13 的深色底是固定的 #141414：画布一律透出容器的底色（卡片、工作流画布外壳） */
+  /* xyflow 13 的深色底是固定的 #141414：画布一律透出容器的底色 */
   .react-flow {
     --xy-background-color: transparent;
   }

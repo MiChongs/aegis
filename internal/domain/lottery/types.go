@@ -318,6 +318,8 @@ type DrawInput struct {
 	// Video 视频抽奖的配置与今天的进度（enabled、dailyLimit、watched：免看广告按顺序解锁，见 WalkAdSkip），
 	// 服务层按激励广告配置取好
 	Video VideoChances
+	// RiskOff 应用或平台关了营销风控：活动的风控规则这一次不参与判定
+	RiskOff bool
 }
 
 // DrawResult 一次抽奖的结果。Replayed 为 true 表示同一个 requestId 的重复提交，原样返回第一次的结果。

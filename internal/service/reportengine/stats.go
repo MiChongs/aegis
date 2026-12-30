@@ -154,14 +154,15 @@ func Trend(series []float64) *float64 {
 	return &rel
 }
 
-// NewKPI 本期值、上期值（可为 nil）与走势
+// NewKPI 本期值、上期值（可为 nil）与走势。保留 8 位小数：只留 4 位的话，展示成一位小数的百分数时会二次舍入，
+// 与 Excel 里按原值算出来的差 0.1 个点
 func NewKPI(value float64, previous *float64, spark []float64) reportdomain.KPI {
-	k := reportdomain.KPI{Value: round(value, 4), Spark: spark}
+	k := reportdomain.KPI{Value: round(value, 8), Spark: spark}
 	if previous != nil {
-		p := round(*previous, 4)
+		p := round(*previous, 8)
 		k.Previous = &p
 		if p != 0 {
-			c := round((value-p)/math.Abs(p), 4)
+			c := round((value-p)/math.Abs(p), 8)
 			k.Change = &c
 		}
 	}

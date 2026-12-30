@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	redislib "github.com/redis/go-redis/v9"
-	"go.temporal.io/sdk/client"
 	"go.uber.org/zap"
 )
 
@@ -167,7 +166,6 @@ type MonitorService struct {
 	pg            *pgxpool.Pool
 	redis         *redislib.Client
 	nats          *nats.Conn
-	temporal      client.Client
 	auth          *AuthService
 	admin         *AdminService
 	user          *UserService
@@ -180,7 +178,6 @@ type MonitorService struct {
 	roleApp       *RoleApplicationService
 	email         *EmailService
 	payment       *PaymentService
-	workflow      *WorkflowService
 	storage       *StorageService
 	avatar        *AvatarService
 	realtime      *RealtimeService
@@ -203,7 +200,6 @@ func NewMonitorService(
 	pg *pgxpool.Pool,
 	redis *redislib.Client,
 	natsConn *nats.Conn,
-	temporalClient client.Client,
 	auth *AuthService,
 	admin *AdminService,
 	user *UserService,
@@ -216,7 +212,6 @@ func NewMonitorService(
 	roleApp *RoleApplicationService,
 	email *EmailService,
 	payment *PaymentService,
-	workflow *WorkflowService,
 	storage *StorageService,
 	avatar *AvatarService,
 	realtime *RealtimeService,
@@ -233,7 +228,6 @@ func NewMonitorService(
 		pg:            pg,
 		redis:         redis,
 		nats:          natsConn,
-		temporal:      temporalClient,
 		auth:          auth,
 		admin:         admin,
 		user:          user,
@@ -246,7 +240,6 @@ func NewMonitorService(
 		roleApp:       roleApp,
 		email:         email,
 		payment:       payment,
-		workflow:      workflow,
 		storage:       storage,
 		avatar:        avatar,
 		realtime:      realtime,
@@ -464,7 +457,6 @@ func (s *MonitorService) checkInfrastructure(ctx context.Context, checkedAt time
 		s.checkPostgres,
 		s.checkRedis,
 		s.checkNATS,
-		s.checkTemporal,
 	}
 	results := make([]MonitorComponent, len(checks))
 	var wg sync.WaitGroup
@@ -493,7 +485,6 @@ func (s *MonitorService) buildSystemModules(infra map[string]string, checkedAt t
 		s.composeModule("role_application", "角色申请", checkedAt, s.roleApp != nil, []string{infra["postgres"]}, []string{"postgres"}, "角色申请、审核与审批流转"),
 		s.composeModule("email", "邮件系统", checkedAt, s.email != nil, []string{infra["postgres"], infra["redis"]}, []string{"postgres", "redis"}, "验证码、找回密码与邮件通道"),
 		s.composeModule("payment", "支付系统", checkedAt, s.payment != nil, []string{infra["postgres"]}, []string{"postgres"}, "支付配置、订单与回调处理"),
-		s.composeModule("workflow", "工作流", checkedAt, s.workflow != nil, []string{infra["postgres"], infra["temporal"]}, []string{"postgres", "temporal"}, "自动化流程、编排任务与实例执行"),
 		s.composeModule("storage", "存储管理", checkedAt, s.storage != nil, []string{infra["postgres"]}, []string{"postgres", "redis"}, "对象存储、代理下载与多存储配置"),
 		s.composeModule("avatar", "头像服务", checkedAt, s.avatar != nil, []string{moduleStatusFromService(s.storage != nil)}, []string{"storage"}, "头像上传、外链生成与统一头像入口"),
 		s.composeModule("realtime", "实时通信", checkedAt, s.realtime != nil, []string{infra["redis"]}, []string{"redis", "nats"}, "全局 WebSocket、在线状态与事件广播"),
@@ -537,11 +528,6 @@ func (s *MonitorService) buildAppModules(appItem *appdomain.App, infra map[strin
 		"platformScoped": cfg.storageGlobalTotal,
 	}
 	modules = append(modules, storageModule)
-	workflowModule := s.composeAppModule("workflow", "工作流", checkedAt, s.workflow != nil, []string{infra["postgres"], infra["temporal"]}, []string{"postgres", "temporal"}, appItem.Status, appItem.DisabledReason, "自动化流程、审批与定时编排")
-	if s.workflow != nil {
-		workflowModule.Meta = s.workflow.EngineStatus()
-	}
-	modules = append(modules, workflowModule)
 	realtimeModule := s.composeAppModule("realtime", "实时通信", checkedAt, s.realtime != nil, []string{infra["redis"]}, []string{"redis", "nats"}, appItem.Status, appItem.DisabledReason, "WebSocket、在线用户与事件推送")
 	if cfg.onlineStats != nil {
 		realtimeModule.Meta = map[string]any{"online": cfg.onlineStats}
@@ -625,30 +611,6 @@ func (s *MonitorService) checkNATS(ctx context.Context, checkedAt time.Time) inf
 	component.Detail = "Flush 通过。"
 	component.Meta = map[string]any{"status": s.nats.Status().String(), "durationMs": time.Since(startedAt).Milliseconds()}
 	return infraCheckResult{key: "nats", component: component}
-}
-
-func (s *MonitorService) checkTemporal(_ context.Context, checkedAt time.Time) infraCheckResult {
-	startedAt := time.Now()
-	component := MonitorComponent{Key: "temporal", Name: "Temporal", Status: monitorStatusUnavailable, Severity: "warning", Summary: "连接异常", Detail: "工作流引擎不可用。", CheckedAt: checkedAt}
-	if s.temporal == nil || s.workflow == nil {
-		component.Meta = map[string]any{"durationMs": time.Since(startedAt).Milliseconds()}
-		return infraCheckResult{key: "temporal", component: component}
-	}
-	engineStatus := s.workflow.EngineStatus()
-	connected, _ := engineStatus["connected"].(bool)
-	if !connected {
-		engineStatus["durationMs"] = time.Since(startedAt).Milliseconds()
-		component.Meta = engineStatus
-		return infraCheckResult{key: "temporal", component: component}
-	}
-	component.Status = monitorStatusAvailable
-	component.Severity = "info"
-	component.Available = true
-	component.Summary = "已连接"
-	component.Detail = "客户端可用。"
-	engineStatus["durationMs"] = time.Since(startedAt).Milliseconds()
-	component.Meta = engineStatus
-	return infraCheckResult{key: "temporal", component: component}
 }
 
 func (s *MonitorService) composeModule(key string, name string, checkedAt time.Time, serviceReady bool, required []string, dependencies []string, detail string) MonitorComponent {

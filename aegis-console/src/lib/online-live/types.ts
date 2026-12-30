@@ -11,6 +11,9 @@ export type LiveDimensions = {
   country: LiveBucket[];
   region: LiveBucket[];
   device: LiveBucket[];
+  isp: LiveBucket[];
+  /** 数据来源：ws 实时连接，http 接口请求 */
+  source: LiveBucket[];
 };
 
 export type LiveDimensionKey = keyof LiveDimensions;
@@ -21,13 +24,15 @@ export type LiveAppRow = {
   appKey?: string;
   users: number;
   connections: number;
+  realtimeUsers: number;
+  realtimeConnections: number;
 };
 
 export type LiveSnapshot = {
   t: "snapshot";
   v: number;
   at: string;
-  totals: { users: number; connections: number; apps: number };
+  totals: { users: number; connections: number; apps: number; realtimeUsers: number; realtimeConnections: number };
   apps: LiveAppRow[];
   dims: LiveDimensions;
   focus?: LiveAppRow & { dims: LiveDimensions };
@@ -35,6 +40,37 @@ export type LiveSnapshot = {
   admins?: { admins: number; connections: number };
   truncated?: boolean;
 };
+
+export type LiveGeoPoint = {
+  country: string;
+  countryCode: string;
+  region?: string;
+  city?: string;
+  lat: number;
+  lng: number;
+  precision: string;
+  users: number;
+  connections: number;
+  /** 其中的实时连接数 */
+  realtime: number;
+};
+
+export type LiveGeo = {
+  t: "geo";
+  v: number;
+  at: string;
+  app: number;
+  points: LiveGeoPoint[];
+  countries: { code: string; name: string; users: number; connections: number }[];
+  /** 查不到位置的人数 */
+  unlocated: number;
+  /** 超出上限没有下发的地点数 */
+  hidden?: number;
+};
+
+/** 在线用户列表的筛选：分布维度，外加国家代码与地图地点。空串值表示「未上报」。 */
+export type LiveFilterKey = LiveDimensionKey | "countryCode" | "point";
+export type LiveUserFilter = Partial<Record<LiveFilterKey, string>>;
 
 export type LiveReady = {
   t: "ready";
@@ -59,12 +95,17 @@ export type LiveEvent = {
   at: string;
   duration?: number;
   admin?: boolean;
+  source?: string;
+  countryCode?: string;
+  city?: string;
+  lat?: number;
+  lng?: number;
 };
 
 export type LiveRange = "1h" | "6h" | "24h" | "7d";
 
-/** [时间(秒), 在线用户, 连接数, 在线管理员] */
-export type LiveSeriesPoint = [number, number, number, number];
+/** [时间(秒), 在线用户, 在线设备, 在线管理员, 实时连接的用户] */
+export type LiveSeriesPoint = [number, number, number, number, number];
 
 export type LiveSeries = {
   t: "series";
@@ -103,6 +144,7 @@ export type LiveState = {
   error?: string;
   ready?: LiveReady;
   snapshot?: LiveSnapshot;
+  geo?: LiveGeo;
   /** 最近的上下线动态，新的在前 */
   feed: LiveEvent[];
   /** 最近一批里被服务端合并掉的事件数（瞬时大量上下线） */

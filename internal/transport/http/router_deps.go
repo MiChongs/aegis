@@ -87,7 +87,6 @@ type RouterDeps struct {
 
 	// ── 组织架构 ──────────────────────────────────────────────────────
 	Organization    *service.OrganizationService
-	OrgApproval     *service.OrgApprovalService
 	RoleApplication *service.RoleApplicationService
 
 	// ── 增值能力 ──────────────────────────────────────────────────────
@@ -103,7 +102,6 @@ type RouterDeps struct {
 	Wallet       *service.WalletService
 	Vip          *service.VipService
 	Payment      *service.PaymentService
-	Workflow     *service.WorkflowService
 	Ticket       *service.TicketService
 	Announcement *service.AnnouncementService
 
@@ -122,6 +120,7 @@ type RouterDeps struct {
 
 	// ── 风控与观测 ────────────────────────────────────────────────────
 	Risk            *service.RiskService
+	RiskControl     *service.RiskControlService
 	FirewallLog     *service.FirewallLogService
 	FirewallPolicy  *service.FirewallPolicyService
 	IPBan           *service.IPBanService
@@ -131,6 +130,7 @@ type RouterDeps struct {
 	Dashboard       *service.DashboardService
 	AdminEvents     *service.AdminEventService
 	Report          *service.ReportService
+	Finance         *service.FinanceService
 	DeviceMarketing *service.DeviceMarketingService
 	MemoryManager   *service.MemoryManager
 	DatabaseManager *service.DatabaseManager
@@ -186,7 +186,6 @@ func (d RouterDeps) newHandler() *Handler {
 		payment:            d.Payment,
 		wallet:             d.Wallet,
 		vip:                d.Vip,
-		workflow:           d.Workflow,
 		storage:            d.Storage,
 		avatar:             d.Avatar,
 		monitor:            d.Monitor,
@@ -233,12 +232,13 @@ func (d RouterDeps) newHandler() *Handler {
 		authProtocol:       d.AuthProtocol,
 		dashboard:          d.Dashboard,
 		adminEvents:        d.AdminEvents,
-		orgApproval:        d.OrgApproval,
 		sessionMgmt:        d.SessionMgmt,
 		storageResource:    d.StorageResource,
 		userMaster:         d.UserMaster,
 		report:             d.Report,
+		finance:            d.Finance,
 		risk:               d.Risk,
+		riskControl:        d.RiskControl,
 		deviceMarketing:    d.DeviceMarketing,
 		platformBanner:     d.PlatformBanner,
 		ticket:             d.Ticket,

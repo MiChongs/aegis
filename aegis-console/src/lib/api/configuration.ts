@@ -27,6 +27,9 @@ export function getAdminPaymentOrders(
     payment_method?: string;
     keyword?: string;
     user_id?: number;
+    /** 创建时间窗 [start, end)，RFC3339 */
+    start?: string;
+    end?: string;
     page?: number;
     limit?: number;
   }
@@ -264,7 +267,7 @@ export function createAdminPaymentRefund(
 
 export function getAdminPaymentRefunds(
   token: string,
-  payload: { appid: number; status?: string; payment_method?: string; keyword?: string; page?: number; limit?: number }
+  payload: { appid: number; status?: string; payment_method?: string; keyword?: string; start?: string; end?: string; page?: number; limit?: number }
 ) {
   return apiRequest<PaymentRefundList>("/api/admin/app/payment-config/refunds/list", {
     method: "POST",

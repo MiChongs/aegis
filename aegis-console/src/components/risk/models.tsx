@@ -4,8 +4,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, ArrowRight, Brain, FileUp, FlaskConical, Loader2, Pencil, RotateCw, Trash2, Upload } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { ArcGauge, ChipInput, Field, Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { ArcGauge, CardEmpty, ChipInput, Field, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +24,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type { Feature, RiskModel } from "@/lib/api/risk";
 import { useDeleteModel, usePredictModel, useRiskFeatures, useRiskMeta, useRiskModels, useRiskScenes, useUpdateModel, useUploadModel } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { featureSentence } from "./features";
@@ -85,6 +85,7 @@ function outputMeaning(m: Pick<RiskModel, "transform" | "key">) {
 export function RiskModels() {
   const models = useRiskModels();
   const scenes = useRiskScenes();
+  const canWrite = useRiskScope().can("model.write");
   const del = useDeleteModel();
   const [uploading, setUploading] = useState(false);
   const [editing, setEditing] = useState<RiskModel | null>(null);
@@ -105,10 +106,12 @@ export function RiskModels() {
         tone="violet"
         title="打分模型"
         aside={
-          <Button size="sm" onClick={() => setUploading(true)}>
-            <Upload />
-            上传模型
-          </Button>
+          canWrite ? (
+            <Button size="sm" onClick={() => setUploading(true)}>
+              <Upload />
+              上传模型
+            </Button>
+          ) : null
         }
         bodyClassName="px-0 pb-0 sm:px-0 sm:pb-0"
       >
@@ -125,11 +128,13 @@ export function RiskModels() {
           <ModelsSkeleton />
         ) : list.length === 0 ? (
           <div className="flex flex-col items-center gap-1 border-t pb-6">
-            <CardEmpty icon={Brain} title="还没有模型" description="上传训练好的 LightGBM 或 XGBoost 模型，规则即可使用它的打分" />
-            <Button size="sm" onClick={() => setUploading(true)}>
-              <Upload />
-              上传模型
-            </Button>
+            <CardEmpty icon={Brain} title="还没有模型" />
+            {canWrite ? (
+              <Button size="sm" onClick={() => setUploading(true)}>
+                <Upload />
+                上传模型
+              </Button>
+            ) : null}
           </div>
         ) : (
           <>
@@ -144,7 +149,7 @@ export function RiskModels() {
                     onClick={() => setPicked(m.key)}
                     className={cn(
                       "flex min-w-44 shrink-0 flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-                      on ? "border-violet-500/50 bg-violet-500/5" : "border-border hover:bg-muted/50"
+                      on ? "border-foreground/40 bg-muted/60" : "border-border hover:bg-muted/50"
                     )}
                   >
                     <span className="max-w-56 truncate text-sm font-medium">{m.name || m.key}</span>
@@ -160,6 +165,7 @@ export function RiskModels() {
                 key={current.key}
                 model={current}
                 usedBy={usedBy.get(current.key) ?? []}
+                canWrite={canWrite}
                 onEdit={() => setEditing(current)}
                 onDelete={() => setDeleting(current)}
               />
@@ -206,7 +212,7 @@ export function RiskModels() {
 
 /* ── 详情：输入 → 模型 → 输出 ── */
 
-function ModelDetail({ model: m, usedBy, onEdit, onDelete }: { model: RiskModel; usedBy: string[]; onEdit: () => void; onDelete: () => void }) {
+function ModelDetail({ model: m, usedBy, canWrite, onEdit, onDelete }: { model: RiskModel; usedBy: string[]; canWrite: boolean; onEdit: () => void; onDelete: () => void }) {
   const namer = useInputNamer();
   const predict = usePredictModel();
   const [values, setValues] = useState<Record<string, string>>({});
@@ -232,11 +238,11 @@ function ModelDetail({ model: m, usedBy, onEdit, onDelete }: { model: RiskModel;
           {m.description ? <p className="mt-0.5 text-xs text-muted-foreground">{m.description}</p> : null}
         </div>
         <div className="flex shrink-0 gap-1">
-          <Button size="sm" variant="outline" onClick={onEdit}>
+          <Button size="sm" variant="outline" disabled={!canWrite} onClick={onEdit}>
             <Pencil />
             编辑
           </Button>
-          <Button size="icon-sm" variant="ghost" className="hover:text-destructive" aria-label="删除" onClick={onDelete}>
+          <Button size="icon-sm" variant="ghost" className="hover:text-destructive" aria-label="删除" disabled={!canWrite} onClick={onDelete}>
             <Trash2 />
           </Button>
         </div>
@@ -280,7 +286,7 @@ function ModelDetail({ model: m, usedBy, onEdit, onDelete }: { model: RiskModel;
 
         {/* 模型 */}
         <section className="flex min-w-0 flex-col items-center justify-center gap-3 rounded-xl border-2 border-violet-500/40 bg-violet-500/5 p-4 text-center">
-          <span className="grid size-12 place-items-center rounded-2xl bg-violet-500/15 text-violet-600 dark:text-violet-400">
+          <span className="grid size-12 place-items-center rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400">
             <Brain className="size-6" />
           </span>
           <div className="flex flex-col items-center gap-1">

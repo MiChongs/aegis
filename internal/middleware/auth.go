@@ -39,6 +39,7 @@ func Auth(authService *service.AuthService) gin.HandlerFunc {
 		c.Set("auth.token", token)
 		c.Request = c.Request.WithContext(authdomain.WithSession(c.Request.Context(), session))
 		registerUserIDAlias(c, authService, session)
+		authService.ObserveActivity(session, c.ClientIP(), c.Request.UserAgent())
 		c.Next()
 	}
 }
@@ -65,6 +66,7 @@ func OptionalAuth(authService *service.AuthService) gin.HandlerFunc {
 			c.Set("auth.token", token)
 			c.Request = c.Request.WithContext(authdomain.WithSession(c.Request.Context(), session))
 			registerUserIDAlias(c, authService, session)
+			authService.ObserveActivity(session, c.ClientIP(), c.Request.UserAgent())
 		}
 		c.Next()
 	}

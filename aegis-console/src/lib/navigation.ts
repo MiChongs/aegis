@@ -4,12 +4,14 @@ import {
   BellDot,
   BrickWall,
   ShieldAlert,
+  ShieldHalf,
   Building2,
   ClipboardList,
   CloudCog,
   Code2,
   Database,
   FileCheck2,
+  FolderLock,
   GalleryHorizontalEnd,
   Gavel,
   LayoutDashboard,
@@ -23,11 +25,14 @@ import {
   Users2,
   UsersRound,
   Wallet,
-  Waves,
-  Workflow
+  Waves
 } from "lucide-react";
 import { appSections } from "@/lib/app-sections";
 import { feedbackTabHref, feedbackTabs } from "@/lib/feedback-routing";
+import { riskReadCodes } from "@/lib/risk-permissions";
+import { riskTabs } from "@/lib/risk-tabs";
+import { storageReadCodes } from "@/lib/storage-permissions";
+import { storageTabs } from "@/lib/storage-tabs";
 
 type NavIcon = typeof LayoutDashboard;
 
@@ -164,7 +169,17 @@ export const navigationGroups: NavigationGroup[] = [
         title: "发布",
         href: "/releases",
         icon: PackageCheck,
-        summary: "版本与渠道"
+        summary: "版本、灰度与定向",
+        // 键与 components/releases/release-state.ts 的 RELEASE_TABS 一致
+        children: [
+          { title: "版本", tab: "versions" },
+          { title: "渠道", tab: "channels" },
+          { title: "人群", tab: "audiences" },
+          { title: "客户端分布", tab: "clients" },
+          { title: "模拟检测", tab: "simulate" },
+          { title: "操作历史", tab: "history" },
+          { title: "工具目录", tab: "tools" }
+        ]
       },
       {
         title: "版本管控",
@@ -191,10 +206,13 @@ export const navigationGroups: NavigationGroup[] = [
         summary: "订单与流水",
         children: [
           { title: "概览", tab: "overview" },
+          { title: "财务报表", tab: "finance" },
           { title: "订单", tab: "orders" },
           { title: "退款", tab: "refunds" },
-          { title: "钱包流水", tab: "wallet" },
-          { title: "会员", tab: "vip" }
+          { title: "余额流水", tab: "wallet" },
+          { title: "会员记录", tab: "vip" },
+          { title: "对账", tab: "reconcile" },
+          { title: "设置", tab: "wallet-config" }
         ]
       }
     ]
@@ -266,18 +284,10 @@ export const navigationGroups: NavigationGroup[] = [
         icon: Building2,
         summary: "组织与成员",
         children: [
-          { title: "概览", tab: "overview" },
-          { title: "组织结构", tab: "structure" },
-          { title: "成员", tab: "members" },
-          { title: "架构图", tab: "chart" },
-          { title: "岗位", tab: "positions" },
-          { title: "角色权限", tab: "roles" },
-          { title: "审批", tab: "approvals" },
-          { title: "邀请", tab: "invitations" },
-          { title: "资源", tab: "resources" },
-          { title: "导入导出", tab: "data" },
-          { title: "操作日志", tab: "activity" },
-          { title: "设置", tab: "settings" }
+          // 组织详情按组织分路由，不在这里登记；后两项由目录页转到 /organization/inbox
+          { title: "全部组织", tab: "list" },
+          { title: "我的邀请", tab: "invitations" },
+          { title: "我的审批", tab: "approvals" }
         ]
       },
       {
@@ -372,28 +382,22 @@ export const navigationGroups: NavigationGroup[] = [
         ]
       },
       {
-        title: "风控平台",
-        href: "/risk-control",
+        // 平台级与应用级是两组接口、两组权限点，各占一项：只有应用权限的管理员只看得到「应用风控」
+        title: "平台风控",
+        href: "/risk-control/platform",
         icon: ShieldAlert,
-        summary: "多场景决策、特征、名单、地理风控、行为模式、关系图、账号处置与封禁申诉",
-        permission: ["system:risk:read", "system:risk_ops:read", "system:platform_ban:read"],
-        // 首项必须是该页默认 Tab，否则无 ?tab= 时高亮会错位
-        children: [
-          { title: "总览", tab: "overview" },
-          { title: "场景", tab: "scenes" },
-          { title: "特征", tab: "features" },
-          { title: "名单", tab: "lists" },
-          { title: "地理", tab: "geo" },
-          { title: "行为模式", tab: "patterns" },
-          { title: "模型", tab: "models" },
-          { title: "决策流水", tab: "decisions" },
-          { title: "复核", tab: "cases" },
-          { title: "账号处置", tab: "accounts" },
-          { title: "封禁申诉", tab: "appeals" },
-          { title: "全站封禁", tab: "platform-bans" },
-          { title: "关系图谱", tab: "graph" },
-          { title: "系统", tab: "system" }
-        ]
+        summary: "风控开关、态势、处置与策略配置",
+        permission: riskReadCodes("platform"),
+        children: riskTabs("platform").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission }))
+      },
+      {
+        title: "应用风控",
+        href: "/risk-control/app",
+        icon: ShieldHalf,
+        summary: "单个应用的风控开关、复核、账号与名单",
+        permission: riskReadCodes("app"),
+        children: riskTabs("app").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission })),
+        childrenOnSubRoute: true
       },
       {
         title: "审计",
@@ -429,28 +433,23 @@ export const navigationGroups: NavigationGroup[] = [
         ]
       },
       {
-        title: "存储中心",
-        href: "/storage",
+        // 平台级与应用级是两组接口、两组权限点，各占一项：只有应用权限的管理员只看得到「应用存储」
+        title: "平台存储",
+        href: "/storage/platform",
         icon: Database,
-        summary: "对象存储、存储池与迁移",
-        children: [
-          { title: "概览", tab: "overview" },
-          { title: "存储源", tab: "global" },
-          { title: "存储池", tab: "pools" },
-          { title: "迁移", tab: "migrations" },
-          { title: "运行事件", tab: "events" },
-          { title: "应用存储", tab: "app" },
-          { title: "文件管理", tab: "files" },
-          { title: "上传规则", tab: "rules" },
-          { title: "CDN 与安全", tab: "cdn" },
-          { title: "用量", tab: "usage" }
-        ]
+        summary: "平台存储源、存储池与全部文件",
+        permission: storageReadCodes("platform"),
+        children: storageTabs("platform").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission }))
       },
       {
-        title: "工作流",
-        href: "/workflows",
-        icon: Workflow,
-        summary: "任务编排"
+        // 具体应用在下级路由 /storage/app/{appKey}，不带 appKey 的链接转交给最近打开的那个应用
+        title: "应用存储",
+        href: "/storage/app",
+        icon: FolderLock,
+        summary: "各应用自有的存储与文件",
+        permission: storageReadCodes("app"),
+        children: storageTabs("app").map((tab) => ({ title: tab.title, tab: tab.key, permission: tab.permission })),
+        childrenOnSubRoute: true
       },
       {
         title: "插件",

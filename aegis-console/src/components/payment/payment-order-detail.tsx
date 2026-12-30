@@ -76,10 +76,10 @@ export function PaymentOrderDetailSheet({
               </div>
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-foreground">{order.subject || "未命名商品"}</p>
-                <p className="mt-1 font-mono text-3xl font-semibold tracking-tight tabular-nums">{formatMoney(order.amount)}</p>
+                <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">{formatMoney(order.amount)}</p>
                 {order.discount ? (
                   <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                    原价 <span className="font-mono line-through">{formatMoney(order.discount.originalAmount)}</span>
+                    原价 <span className="line-through tabular-nums">{formatMoney(order.discount.originalAmount)}</span>
                     <span className="ml-1.5 text-rose-600 dark:text-rose-400">已优惠 {formatMoney(order.discount.totalDiscount)}</span>
                   </p>
                 ) : null}
@@ -107,8 +107,7 @@ export function PaymentOrderDetailSheet({
                       <span className="text-xs text-muted-foreground tabular-nums">{formatOrderTime(order.review_at, true)} 标记</span>
                     ) : null}
                   </div>
-                  <p className="mt-2 text-foreground">{order.review_note || "实付与订单金额不一致，未自动结单。"}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">系统不会再自动查单。核实后请补发商品或在渠道后台退款。</p>
+                  <p className="mt-2 text-foreground">{order.review_note || "实付与订单金额不一致，未自动结单"}</p>
                 </div>
               ) : null}
               <OrderFulfillmentCard appId={appId} order={order} />
@@ -313,7 +312,7 @@ function OrderRefunds({ appId, orderNo }: { appId?: number | null; orderNo: stri
         {items.map((refund) => (
           <li key={refund.id} className="space-y-1.5 px-4 py-3">
             <div className="flex items-center justify-between gap-3">
-              <span className="font-mono text-sm font-semibold tabular-nums">-{formatMoney(refund.amount)}</span>
+              <span className="text-sm font-semibold tabular-nums">-{formatMoney(refund.amount)}</span>
               <span className="flex flex-wrap justify-end gap-1.5">
                 {refundStatusBadge(refund.status)}
                 {reversalBadge(refund)}

@@ -2,7 +2,7 @@
 
 > 由 `tests/tools_doc.rs` 生成，勿手改：`AEGIS_UPDATE_TOOLS_DOC=1 cargo test --test tools_doc`。
 
-共 697 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
+共 779 个工具。类别：读 = 只读；写 = 可逆或增量的写；危险 = 不可逆或影响面大的写（客户端会要求确认）。
 
 ## admins（20）
 
@@ -516,6 +516,84 @@
 | `numbers_upsert_rule` | 写 | 新建或修改一条号码规则（按 id 匹配；没有 id 或 id 不存在就新建），返回保存后的整份设置。 |
 | `numbers_user` | 读 | 一个用户的号码页：当前号码与等级、权益余额（改号卡 / 各级靓号券 / 摇号次数 / 冷却加速卡）、打开的摇号单、冻结中的旧号、最近换号与今日号运。 |
 
+## organizations（71）
+
+组织：目录与汇总、组织增改删、状态 / 层级 / 转让 / 配额 / 规则、部门与汇报线、成员与权限解释、邀请、岗位、自定义角色与授予、审批流程与审批、应用绑定、协作组、操作日志。
+
+| 工具 | 类别 | 说明 |
+|---|---|---|
+| `organizations_activity` | 读 | 组织的操作日志：谁在什么时候做了什么。 |
+| `organizations_add_department_members` | 写 | 把已在组织内的成员加入部门，逐个返回结果。 |
+| `organizations_add_member` | 写 | 直接把管理员加入组织（不需要对方同意；要征得同意用 organizations_invite）。 |
+| `organizations_approval` | 读 | 一张审批单的详情：申请内容、步骤、处理记录、当前待处理的人与自动执行结果。 |
+| `organizations_approval_chains` | 读 | 审批流程配置：触发时机、步骤与是否启用。 |
+| `organizations_approvals` | 读 | 组织的审批记录。 |
+| `organizations_apps` | 读 | 组织绑定的应用，区分归组织所有与仅授权访问。 |
+| `organizations_assign_member_departments` | 写 | 设置一位成员所在的部门：整体替换或追加，可同时指定主部门。 |
+| `organizations_assignable_admins` | 读 | 搜索可以加入组织的管理员。 |
+| `organizations_batch_create_departments` | 写 | 一次建多个部门，可嵌套下级。 |
+| `organizations_batch_members` | 危险 | 批量处理成员：加入、移出、停用 / 恢复、改组织角色、分配部门。逐个返回成功、进入审批与失败原因。 |
+| `organizations_batch_set_status` | 危险 | 批量停用、归档或恢复组织，逐个返回成功与失败原因。 |
+| `organizations_bind_app` | 写 | 把应用绑定到组织：归组织所有，或只授权访问。 |
+| `organizations_bindable_apps` | 读 | 可以绑定到这个组织的应用。 |
+| `organizations_cancel_invitation` | 危险 | 撤回一条待处理的邀请，对方不能再接受。 |
+| `organizations_collab_groups` | 读 | 跨部门协作组：参与的部门与互相开放的权限。 |
+| `organizations_create` | 写 | 新建组织，可带初始部门，或复制另一个组织的部门、岗位、角色与审批流程。 |
+| `organizations_create_department` | 写 | 新建一个部门。 |
+| `organizations_decide_approval` | 危险 | 以当前管理员身份通过或拒绝一张审批单。决定不能撤回，最后一步通过后立即执行申请的操作；先让用户确认。 |
+| `organizations_delete` | 危险 | 删除组织及其部门、成员关系、角色与审批流程。不可恢复，执行前先用 organizations_overview 核对并让用户确认。 |
+| `organizations_delete_approval_chain` | 危险 | 删除审批流程，之后对应操作不再需要审批。进行中的审批不受影响。 |
+| `organizations_delete_collab_group` | 危险 | 删除协作组，部门之间互相开放的权限随之失效。 |
+| `organizations_delete_department` | 危险 | 删除部门，按 strategy 处理其中的成员与子部门。不可恢复。 |
+| `organizations_delete_position` | 危险 | 删除岗位，担任这个岗位的成员变为没有岗位。 |
+| `organizations_delete_role` | 危险 | 删除自定义角色，全部授予一并收回。不可恢复。 |
+| `organizations_department` | 读 | 一个部门的详情。 |
+| `organizations_department_members` | 读 | 一个部门的成员：负责人、岗位、职务、直属上级与代理人。 |
+| `organizations_departments` | 读 | 部门树，带负责人与人数。 |
+| `organizations_get` | 读 | 一个组织的资料、配额、规则、用量，以及当前管理员在其中的有效权限（access）。 |
+| `organizations_grant_role` | 写 | 把自定义角色授予成员，可限定在一个部门及其下级内生效。 |
+| `organizations_invitations` | 读 | 组织发出的邀请记录。 |
+| `organizations_invite` | 写 | 邀请管理员加入组织，对方会收到通知，接受后才加入。 |
+| `organizations_leave` | 危险 | 当前管理员自己退出组织，部门、角色授予随之失去；所有者要先转让。 |
+| `organizations_list` | 读 | 组织列表：按关键词、状态、类型、上级筛选。 |
+| `organizations_member` | 读 | 一位成员的档案：组织角色、所在部门、自定义角色、工号与状态。 |
+| `organizations_member_access` | 读 | 解释一位成员的权限：逐项列出来源（组织角色、角色授予、部门负责人、代理、协作组、平台级授权），未持有的来源为空。 |
+| `organizations_members` | 读 | 组织成员列表：按关键词、组织角色、自定义角色、岗位、部门、状态筛选。 |
+| `organizations_merge_department` | 危险 | 把部门的成员与子部门并入目标部门，然后删除这个部门。不可撤销。 |
+| `organizations_metadata` | 读 | 组织系统的取值目录：内置角色、权限点目录与角色预设、组织 / 部门类型、各种状态、审批触发时机、删除策略、操作日志动作、默认规则。 |
+| `organizations_move` | 写 | 把组织移到另一个组织之下，或移为顶级组织（下级组织一起移动）。 |
+| `organizations_move_department` | 写 | 移动部门到另一个上级之下，或调整同级顺序（下级部门一起移动）。 |
+| `organizations_my_approvals` | 读 | 当前管理员跨组织的审批：待我审批、我发起的、我处理过的。 |
+| `organizations_my_invitations` | 读 | 当前管理员跨组织收到或发出的邀请。 |
+| `organizations_overview` | 读 | 一个组织的概览：人数与部门统计、角色分布、最大的部门、近 12 周加入趋势、下级组织、最近操作。 |
+| `organizations_positions` | 读 | 岗位列表，带职级与人数。 |
+| `organizations_reassign_approval` | 写 | 把审批单的当前步骤转交给另一位在职成员，需要 org:approval:manage。 |
+| `organizations_remove_department_member` | 危险 | 把成员移出部门（仍在组织内），在这个部门的岗位、汇报与代理关系随之清除。 |
+| `organizations_remove_member` | 危险 | 把成员移出组织，部门关系与角色授予随之失去。 |
+| `organizations_reporting_lines` | 读 | 全组织的汇报关系：每个人在各部门的直属上级，一次取齐。 |
+| `organizations_resend_invitation` | 写 | 重发待处理或已过期的邀请：重新计时并再次通知对方。 |
+| `organizations_respond_invitation` | 危险 | 以当前管理员身份接受、拒绝收到的邀请，或撤回自己发出的邀请。处理后不能改。 |
+| `organizations_retry_approval` | 危险 | 重新执行已通过但自动执行失败的审批单。会真正执行申请的操作（可能是移出成员或删除部门），先用 organizations_approval 核对。 |
+| `organizations_revoke_role` | 危险 | 收回成员的自定义角色授予。 |
+| `organizations_role_grants` | 读 | 一个自定义角色授予了谁、在哪个部门范围内生效。 |
+| `organizations_roles` | 读 | 自定义角色列表（权限点、是否默认授予、人数）与各内置角色的人数。 |
+| `organizations_save_approval_chain` | 写 | 新建或修改审批流程（修改时只传要改的）。启用后对应操作要审批通过才生效；修改只影响之后发起的审批。 |
+| `organizations_save_collab_group` | 写 | 新建或修改协作组（修改时只传要改的）。 |
+| `organizations_save_position` | 写 | 新建或修改岗位（修改时只传要改的）。 |
+| `organizations_save_role` | 写 | 新建或修改自定义角色（修改时只传要改的）。改权限点对已授予的成员立即生效。 |
+| `organizations_set_department_member` | 写 | 设置成员在部门内的负责人身份、岗位、职务、直属上级与代理人（只传要改的）。 |
+| `organizations_set_quota` | 写 | 修改组织的配额与有效期（只传要改的），需要平台级 org:quota。到期后组织按停用处理。 |
+| `organizations_set_rules` | 写 | 修改组织规则（只传要改的）：工号发放、负责人自动管理、邀请有效期、能否自行退出、成员可见范围。 |
+| `organizations_set_status` | 危险 | 停用、归档或恢复一个组织。停用与归档后组织内的写操作全部停止，可再改回 active。 |
+| `organizations_summary` | 读 | 跨组织汇总（范围是当前管理员看得到的组织）：总数、各状态、即将到期、成员 / 部门 / 应用数、我的待办。 |
+| `organizations_transfer` | 危险 | 把组织所有权转让给另一位管理员。转让后原所有者不能自行收回。 |
+| `organizations_tree` | 读 | 全部可见组织的层级树。 |
+| `organizations_unbind_app` | 危险 | 解除应用与组织的绑定，组织成员随之失去经组织得到的访问权限。 |
+| `organizations_update` | 写 | 修改组织资料（只传要改的）。状态、层级、所有者、配额与规则各有专门工具。 |
+| `organizations_update_department` | 写 | 修改部门名称、类型、说明、启停、负责人或人数上限（只传要改的）。 |
+| `organizations_update_member` | 写 | 修改成员的组织角色、头衔、停用 / 恢复或主部门（只传要改的）。所有者与自己的角色、状态不能改。 |
+| `organizations_withdraw_approval` | 危险 | 撤回自己发起、还没审完的审批单，撤回后要重新发起。 |
+
 ## payment（17）
 
 支付与交易：订单、退款、支付凭证、支付渠道配置、应用交易设置与交易概览。
@@ -578,25 +656,36 @@
 | `register_update_policy` | 写 | 修改注册准入策略。只传要改的字段：工具先读现有策略再合并保存（嵌套对象按字段合并，rules 整体替换）。需要 app:write。收紧规则前建议先 register_simulate 或把 mode 设为 observe 观察几天。 |
 | `register_upsert_rule` | 写 | 新增或修改一条配额规则（按 rule_id），其余规则不动。新增时 scope、limit 必填，window_seconds 默认 3600、action 默认 reject。 |
 
-## releases（18）
+## releases（29）
 
 发布中心：版本发布（灰度、定向、暂停 / 恢复 / 撤回、更新说明预览、命中模拟）、发布渠道与成员、旧版本记录。
 
 | 工具 | 类别 | 说明 |
 |---|---|---|
+| `releases_audiences` | 读 | 可复用的定向人群列表，带规则与引用它的版本数。 |
+| `releases_bulk` | 危险 | 批量发布、暂停、恢复或撤回，最多 50 个，逐个执行并逐个返回结果。会立刻影响用户能否收到更新，执行前先确认。 |
 | `releases_channel_members` | 写 | 把用户加入或移出发布渠道。 |
 | `releases_channels` | 读 | 发布渠道列表，或某个渠道的详情与成员。 |
+| `releases_checklist` | 读 | 发布前检查清单：安装包与校验值、版本码 / 包名 / 签名是否与以往一致、说明、人群、放量与版本顺序。只提示，不拦发布。 |
+| `releases_client_stats` | 读 | 最近检测过更新的客户端分布：总数、已登录数，按平台、版本、系统、品牌、地区、语言各取前 30。 |
 | `releases_complete_upload` | 写 | 直传完成后确认：核对文件已到存储并返回安装包信息（引用、下载地址、大小、校验值、架构与所在存储）。 |
 | `releases_control` | 危险 | 发布生命周期控制。发布与调高灰度会立刻推送给用户，撤回会让已推送的更新失效，执行前先确认。 |
+| `releases_delete_audience` | 危险 | 删除定向人群；仍被未撤回的版本引用时不能删。 |
 | `releases_delete_channel` | 危险 | 删除发布渠道（挂在上面的发布回到默认可见范围，先确认）。 |
+| `releases_duplicate` | 写 | 把一个发布复制成草稿：说明、工具变更、定向、渠道与放量计划照搬，安装包不带过去。 |
+| `releases_estimate_audience` | 读 | 预估一份定向与灰度能覆盖多少客户端：拿最近检测过更新的客户端逐个走真实判定，返回符合定向数、收到数与未命中原因。 |
 | `releases_get` | 读 | 一个发布的详情（安装包、定向、灰度），可附带统计。 |
+| `releases_history` | 读 | 发布操作历史（谁在何时做了什么，含放量计划与熔断的自动动作），整个应用或某个发布，按时间倒序游标翻页。 |
 | `releases_inspect_asset` | 读 | 服务端下载外部下载地址（如 OpenList 链接）上的安装包，返回大小、SHA-256 与解析出的安装包信息。 |
 | `releases_list` | 读 | 发布列表，可附带总览。 |
 | `releases_prepare_upload` | 写 | 申请上传一个安装包，可指定存储。返回的 mode 决定下一步怎么传。 |
 | `releases_preview_notes` | 读 | 预览更新说明渲染后的净化 HTML（客户端看到的样子）。 |
+| `releases_rule_catalog` | 读 | 定向规则的目录：可用字段（类型、运算符、取值、事实来源）、运算符含义、自定义属性前缀与嵌套上限。 |
 | `releases_save` | 写 | 新建或修改发布草稿（不会推送给用户，发布用 releases_control）。外部地址的安装包缺少大小或 SHA-256 时先由服务端读取补齐。 |
+| `releases_save_audience` | 写 | 新建或修改定向人群。修改立即作用于引用它的下发中版本。 |
 | `releases_save_channel` | 写 | 新建或修改发布渠道。 |
 | `releases_save_version` | 写 | 新建或修改旧版本记录。 |
+| `releases_set_rollout_plan` | 危险 | 设置分阶段放量计划与失败率熔断，整份替换。下发中的版本立即按计划走：从不低于当前比例的那一阶段接着放量。 |
 | `releases_simulate` | 读 | 模拟一个客户端检查更新：会命中哪个发布、为什么没命中（渠道、可见范围、定向、灰度逐项说明）。 |
 | `releases_storage_targets` | 读 | 上传安装包时可选的存储：存储配置与存储池，以及不指定时的默认去向。 |
 | `releases_tool_catalog` | 读 | 应用的工具目录（id、名称、分类、最近一次同步时间），记录工具变更时 toolId 取自这里。目录由应用仓库的 CI 推送。 |
@@ -750,7 +839,7 @@
 | `storage_migrations` | 读 | 迁移任务列表，或某个任务的进度。 |
 | `storage_object_link` | 写 | 给一个文件签发限时访问地址。拿到地址的人在有效期内都能访问。 |
 | `storage_objects` | 读 | 已上传的文件：按存储、应用、路径、类型检索，看单个文件的详情，或看回收站。 |
-| `storage_overview` | 读 | 存储总览：全部平台级配置（用量、健康、能力、所在池）、存储池、最近的迁移与默认写入目标。 |
+| `storage_overview` | 读 | 存储总览。平台级：全部平台级配置（用量、健康、能力、所在池）、存储池、最近的迁移与默认写入目标；应用级：自有配置、可用的平台存储、写入目标与文件汇总。 |
 | `storage_pools` | 读 | 存储池列表，或某个池的详情（成员、用量、健康）。 |
 | `storage_providers` | 读 | 可用的存储提供商：对象存储（S3、R2、MinIO、OSS、COS、Kodo、Azure……）、网盘（移动云盘、123 云盘、阿里云盘、OneDrive……）、OpenList / AList、WebDAV。 |
 | `storage_reset_health` | 写 | 清除一个存储的失败退避，让它立刻重新参与写入。 |
@@ -762,7 +851,7 @@
 | `storage_set_cors` | 写 | 写入允许浏览器直传的 CORS 规则。 |
 | `storage_simulate_pool` | 写 | 模拟一次写入：成员的尝试顺序，以及每个成员会不会被用到、为什么。不产生实际写入。 |
 | `storage_test_config` | 写 | 检测存储配置是否可用。深度检测会写入一个探测文件并读回比对，下载方式为直链跳转时还会从真实链接下载一次，最后删除探测文件。 |
-| `storage_usage` | 读 | 存储用量快照，或某个存储最近若干天的用量历史。 |
+| `storage_usage` | 读 | 存储用量：总数、近 30 天每日上传、按存储与应用分布、文件类型；或某个存储最近若干天的用量历史。 |
 
 ## store（20）
 

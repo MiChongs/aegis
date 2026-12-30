@@ -8,16 +8,13 @@ import {
   AtSign,
   Bot,
   Building2,
-  CalendarClock,
   DatabaseZap,
   Flag,
   Globe,
-  Hourglass,
   ListChecks,
   Loader2,
   Mail,
   Network,
-  PieChart,
   Phone,
   Plus,
   RotateCw,
@@ -31,9 +28,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
 import { ListPagination } from "@/components/payment/payment-list-parts";
-import { Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -56,6 +52,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { ListEntry, ListHit, ListKind, ListType } from "@/lib/api/risk";
 import { formatDateTime, formatWith, localDateKey, parseInstant, startOfLocalDay } from "@/lib/datetime";
 import { useAddListEntries, useCheckLists, useRebuildLists, useRemoveListEntries, useRiskListStats, useRiskLists, useRiskScenes } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
@@ -67,8 +64,7 @@ import { DURATION_PRESETS, KIND_LABEL, LIST_TYPE_HINT, LIST_TYPE_LABEL } from ".
 /**
  * 名单：黑名单、白名单、观察名单。
  *
- * 顶部两张图回答「名单里现在有什么」：三类名单的构成（环形图）与一周内陆续到期的条目（时间轴）。
- * 下方每条名单读作一句话：这台设备在黑名单中、为什么、还剩多久、在哪些应用与场景生效、谁加的。
+ * 顶部是三类名单的构成与一周内到期的数量，下方每行一条：对象、名单、生效范围、来源、到期。
  */
 
 const PAGE_SIZE = 50;
@@ -83,17 +79,17 @@ const TYPE_ICON: Record<ListType, LucideIcon> = {
 };
 
 /** 三类名单的实色（明暗主题一致） */
-const KIND_STYLE: Record<ListKind, { plate: string; dot: string; stroke: string; text: string; ring: string }> = {
+const KIND_STYLE: Record<ListKind, { plate: string; dot: string; text: string; ring: string }> = {
   block: {
-    plate: "bg-red-500/12 text-red-600 dark:text-red-400", dot: "bg-red-500", stroke: "stroke-red-500",
+    plate: "bg-red-500/12 text-red-600 dark:text-red-400", dot: "bg-[var(--risk-block)]",
     text: "text-red-600 dark:text-red-400", ring: "border-red-500/50 bg-red-500/5",
   },
   allow: {
-    plate: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400", dot: "bg-emerald-500", stroke: "stroke-emerald-500",
+    plate: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400", dot: "bg-[var(--risk-pass)]",
     text: "text-emerald-600 dark:text-emerald-400", ring: "border-emerald-500/50 bg-emerald-500/5",
   },
   watch: {
-    plate: "bg-amber-500/12 text-amber-600 dark:text-amber-400", dot: "bg-amber-500", stroke: "stroke-amber-500",
+    plate: "bg-amber-500/12 text-amber-600 dark:text-amber-400", dot: "bg-[var(--risk-captcha)]",
     text: "text-amber-600 dark:text-amber-400", ring: "border-amber-500/50 bg-amber-500/5",
   },
 };
@@ -149,12 +145,17 @@ export function RiskLists({ app }: { app?: number }) {
   const [value, setValue] = useState("");
   const [source, setSource] = useState("");
   const [active, setActive] = useState(true);
+  const [byExpiry, setByExpiry] = useState(false);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Map<string, ListEntry>>(new Map());
   const [removing, setRemoving] = useState<ListEntry[] | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [checkOpen, setCheckOpen] = useState(false);
   const [rebuildOpen, setRebuildOpen] = useState(false);
+  const { can, isPlatform } = useRiskScope();
+  const canWrite = can("list.write");
+  /** 应用里看得到平台名单，但只能移除自己的 */
+  const removable = (e: ListEntry) => canWrite && (isPlatform || !!e.app);
   const remove = useRemoveListEntries();
   const rebuild = useRebuildLists();
   const now = useNow();
@@ -167,6 +168,7 @@ export function RiskLists({ app }: { app?: number }) {
     app,
     source: source || undefined,
     active,
+    sort: byExpiry ? "exp" : undefined,
     page,
     limit: PAGE_SIZE,
   });
@@ -194,7 +196,8 @@ export function RiskLists({ app }: { app?: number }) {
       else next.delete(e.id);
       return next;
     });
-  const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id));
+  const pickable = rows.filter(removable);
+  const allOnPage = pickable.length > 0 && pickable.every((r) => selected.has(r.id));
   const someOnPage = rows.some((r) => selected.has(r.id));
 
   const doRemove = (entries: ListEntry[]) =>
@@ -215,37 +218,38 @@ export function RiskLists({ app }: { app?: number }) {
 
   return (
     <TabStack>
-      <div className="grid min-w-0 gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <CompositionPanel
-          app={app}
-          activeKind={kind}
-          onKind={(k) => {
-            setKind((cur) => (cur === k ? "" : k));
-            setActive(true);
-            reset();
-          }}
-        />
-        <ExpiryPanel app={app} />
-      </div>
+      <SummaryPanel
+        app={app}
+        activeKind={kind}
+        onKind={(k) => {
+          setKind((cur) => (cur === k ? "" : k));
+          setActive(true);
+          reset();
+        }}
+      />
 
       <Panel
         icon={ListChecks}
         tone="emerald"
-        title="名单条目"
+        title="条目"
         aside={
           <>
             <Button size="sm" variant="outline" onClick={() => setCheckOpen(true)}>
               <ScanSearch />
               查询命中
             </Button>
-            <Button size="sm" variant="outline" disabled={rebuild.isPending} onClick={() => setRebuildOpen(true)}>
-              {rebuild.isPending ? <Loader2 className="animate-spin" /> : <DatabaseZap />}
-              重建索引
-            </Button>
-            <Button size="sm" onClick={() => setAddOpen(true)}>
-              <Plus />
-              添加名单
-            </Button>
+            {can("maintain") ? (
+              <Button size="sm" variant="outline" disabled={rebuild.isPending} onClick={() => setRebuildOpen(true)}>
+                {rebuild.isPending ? <Loader2 className="animate-spin" /> : <DatabaseZap />}
+                重建索引
+              </Button>
+            ) : null}
+            {canWrite ? (
+              <Button size="sm" onClick={() => setAddOpen(true)}>
+                <Plus />
+                添加名单
+              </Button>
+            ) : null}
           </>
         }
         bodyClassName="px-0 pb-0 sm:px-0 sm:pb-0"
@@ -254,7 +258,7 @@ export function RiskLists({ app }: { app?: number }) {
           <div className="relative w-full min-w-0 sm:w-56">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-8 pl-8 font-mono text-xs"
+              className="h-8 pl-8 text-sm"
               placeholder="按取值开头查找"
               value={value}
               onChange={(e) => {
@@ -314,6 +318,15 @@ export function RiskLists({ app }: { app?: number }) {
               ))}
             </SelectContent>
           </Select>
+          <Segmented
+            value={byExpiry ? "exp" : "at"}
+            options={[{ value: "at", label: "最近添加" }, { value: "exp", label: "最先到期" }]}
+            onChange={(v) => {
+              setByExpiry(v === "exp");
+              reset();
+            }}
+            ariaLabel="排序"
+          />
           <Label className="inline-flex h-8 items-center gap-2 text-xs font-normal text-muted-foreground">
             <Switch
               checked={active}
@@ -384,31 +397,39 @@ export function RiskLists({ app }: { app?: number }) {
               </div>
             ) : (
               <div className="flex flex-col items-center gap-1 pb-6">
-                <CardEmpty icon={ShieldCheck} title="名单为空" description="添加后立即参与风控判断" />
-                <Button size="sm" onClick={() => setAddOpen(true)}>
-                  <Plus />
-                  添加名单
-                </Button>
+                <CardEmpty icon={ShieldCheck} title="名单为空" />
+                {canWrite ? (
+                  <Button size="sm" onClick={() => setAddOpen(true)}>
+                    <Plus />
+                    添加名单
+                  </Button>
+                ) : null}
               </div>
             )}
           </div>
         ) : (
           <>
-            <div className="flex min-w-0 items-center gap-3 border-t bg-muted/30 px-4 py-1.5 sm:px-5">
+            <div className={cn(ROW_GRID, "border-t bg-muted/30 py-2 text-xs text-muted-foreground")}>
               <Checkbox
                 aria-label="全选本页"
+                disabled={!pickable.length}
                 checked={allOnPage ? true : someOnPage ? "indeterminate" : false}
                 onCheckedChange={(v) => {
-                  for (const r of rows) toggleRow(r, v === true);
+                  for (const r of pickable) toggleRow(r, v === true);
                 }}
               />
-              <span className="text-xs text-muted-foreground">
-                {filtered ? "符合条件的" : "全部"} <span className="tabular-nums">{total.toLocaleString("zh-CN")}</span> 条
+              <span>
+                对象 <span className="tabular-nums">{total.toLocaleString("zh-CN")}</span>
               </span>
+              <span className="hidden @4xl:block">名单</span>
+              <span className="hidden @4xl:block">范围</span>
+              <span className="hidden @4xl:block">来源</span>
+              <span className="text-right">到期</span>
+              <span />
             </div>
             <ul className={cn("flex flex-col transition-opacity", query.isFetching && query.isPlaceholderData && "opacity-60")}>
               {rows.map((e) => (
-                <EntryRow key={e.id} entry={e} now={now} selected={selected.has(e.id)} onSelect={(on) => toggleRow(e, on)} onRemove={() => setRemoving([e])} />
+                <EntryRow key={e.id} entry={e} now={now} selected={selected.has(e.id)} onSelect={(on) => toggleRow(e, on)} onRemove={removable(e) ? () => setRemoving([e]) : undefined} />
               ))}
             </ul>
             {total > PAGE_SIZE ? (
@@ -457,7 +478,7 @@ export function RiskLists({ app }: { app?: number }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>重建名单索引</AlertDialogTitle>
-            <AlertDialogDescription>按当前全部有效名单重新生成在线索引。名单命中结果与这里的记录不一致时使用。</AlertDialogDescription>
+            <AlertDialogDescription>按当前全部有效名单重新生成在线索引。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
@@ -490,266 +511,109 @@ export function RiskLists({ app }: { app?: number }) {
   );
 }
 
-/* ════════════════════════ 构成环形图 ════════════════════════ */
+/* ════════════════════════ 概览：构成与一周内到期 ════════════════════════ */
 
-function CompositionPanel({ app, activeKind, onKind }: { app?: number; activeKind: ListKind | ""; onKind: (k: ListKind) => void }) {
-  const stats = useRiskListStats(app);
-  const counts = Object.fromEntries(KINDS.map((k) => [k, stats.data?.byKind?.[k] ?? 0])) as Record<ListKind, number>;
-  const total = stats.data?.total ?? counts.block + counts.allow + counts.watch;
-  const permanent = stats.data?.permanent ?? 0;
-  const types = LIST_TYPES.map((t) => ({ type: t, n: stats.data?.byType?.[t] ?? 0 }))
-    .filter((t) => t.n > 0)
-    .sort((a, b) => b.n - a.n);
-
-  return (
-    <Panel icon={PieChart} tone="rose" title="名单构成">
-      {stats.isError && !stats.data ? (
-        <div className="flex flex-col items-center gap-3 py-8 text-center">
-          <p className="text-sm text-muted-foreground">{errorText(stats.error, "统计读取失败")}</p>
-          <Button size="sm" variant="outline" onClick={() => stats.refetch()}>
-            <RotateCw />
-            重试
-          </Button>
-        </div>
-      ) : stats.isLoading ? (
-        <div className="flex min-w-0 flex-col items-center gap-5 @sm:flex-row">
-          <Skeleton className="size-[152px] shrink-0 rounded-full" />
-          <div className="flex w-full min-w-0 flex-col gap-2">
-            {KINDS.map((k) => (
-              <Skeleton key={k} className="h-12 rounded-xl" />
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="@container/comp min-w-0">
-        <div className="flex min-w-0 flex-col items-center gap-5 @min-[26rem]/comp:flex-row">
-          <div className="relative shrink-0">
-            <Donut parts={KINDS.map((k) => ({ key: k, value: counts[k], stroke: KIND_STYLE[k].stroke }))} total={total} highlight={activeKind || undefined} />
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-2xl leading-7 font-semibold tracking-tight tabular-nums">
-                <NumberFlow value={total} locales="zh-CN" />
-              </span>
-              <span className="text-[11px] text-muted-foreground">条有效名单</span>
-            </div>
-          </div>
-          <ul className="flex w-full min-w-0 flex-col gap-1.5">
-            {KINDS.map((k) => {
-              const share = total ? counts[k] / total : 0;
-              const on = activeKind === k;
-              return (
-                <li key={k}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => onKind(k)}
-                    className={cn(
-                      "flex w-full min-w-0 items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-                      on ? KIND_STYLE[k].ring : "border-transparent hover:bg-muted/60"
-                    )}
-                  >
-                    <span aria-hidden className={cn("size-2.5 shrink-0 rounded-[3px]", KIND_STYLE[k].dot)} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{KIND_LABEL[k]}</span>
-                      <span className="block truncate text-[11px] text-muted-foreground">{KIND_MEANING[k]}</span>
-                    </span>
-                    <span className="flex shrink-0 flex-col items-end">
-                      <span className="text-sm font-semibold tabular-nums">{counts[k].toLocaleString("zh-CN")}</span>
-                      <span className="text-[11px] text-muted-foreground tabular-nums">{Math.round(share * 100)}%</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-        {total > 0 ? (
-          <div className="mt-4 flex min-w-0 flex-col gap-2 border-t pt-3">
-            <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
-              <span>
-                长期有效 <span className="font-medium text-foreground tabular-nums">{permanent.toLocaleString("zh-CN")}</span> 条
-              </span>
-              <span className="text-muted-foreground/50">/</span>
-              <span>
-                设有期限 <span className="font-medium text-foreground tabular-nums">{Math.max(0, total - permanent).toLocaleString("zh-CN")}</span> 条
-              </span>
-            </div>
-            {types.length ? (
-              <ul className="flex min-w-0 flex-wrap gap-1.5">
-                {types.map(({ type, n }) => {
-                  const Icon = TYPE_ICON[type] ?? Globe;
-                  return (
-                    <li key={type} className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-[11px]">
-                      <Icon className="size-3 text-muted-foreground" />
-                      {LIST_TYPE_LABEL[type]}
-                      <span className="font-medium tabular-nums">{n.toLocaleString("zh-CN")}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
-        </div>
-      )}
-    </Panel>
-  );
-}
-
-function Donut({
-  parts,
-  total,
-  highlight,
-  size = 152,
-  stroke = 18,
-}: {
-  parts: Array<{ key: string; value: number; stroke: string }>;
-  total: number;
-  highlight?: string;
-  size?: number;
-  stroke?: number;
-}) {
-  // 留出选中时加粗的 4px
-  const r = (size - stroke - 4) / 2;
-  const c = 2 * Math.PI * r;
-  const visible = parts.filter((p) => p.value > 0).length;
-  const gap = visible > 1 ? 3 : 0;
-  const lengths = parts.map((p) => (total ? (p.value / total) * c : 0));
-  const offsets = lengths.map((_, i) => lengths.slice(0, i).reduce((a, b) => a + b, 0));
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden className="-rotate-90">
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-muted" />
-      {parts.map((p, i) =>
-        lengths[i]! > 0 ? (
-          <circle
-            key={p.key}
-            cx={size / 2}
-            cy={size / 2}
-            r={r}
-            fill="none"
-            strokeWidth={highlight === p.key ? stroke + 4 : stroke}
-            strokeDasharray={`${Math.max(0.5, lengths[i]! - gap)} ${c}`}
-            strokeDashoffset={-offsets[i]!}
-            className={cn(p.stroke, "transition-[stroke-dasharray,stroke-width,opacity] duration-500", highlight && highlight !== p.key && "opacity-35")}
-          />
-        ) : null
-      )}
-    </svg>
-  );
-}
-
-/* ════════════════════════ 即将到期时间轴 ════════════════════════ */
-
-function ExpiryPanel({ app }: { app?: number }) {
+function SummaryPanel({ app, activeKind, onKind }: { app?: number; activeKind: ListKind | ""; onKind: (k: ListKind) => void }) {
   const now = useNow();
   const stats = useRiskListStats(app);
-  const first = useRiskLists({ app, active: true, sort: "exp", limit: 4 });
-  const soon = (first.data?.list ?? []).filter((e) => !!parseInstant(e.exp));
-
+  const counts = Object.fromEntries(KINDS.map((k) => [k, stats.data?.byKind?.[k] ?? 0])) as Record<ListKind, number>;
+  const total = stats.data?.total ?? 0;
   const days = useMemo(() => {
     const today = startOfLocalDay(new Date(now || Date.UTC(2000, 0, 1))).getTime();
     const byDay = new Map((stats.data?.expiring ?? []).map((d) => [d.day, d.byKind ?? {}]));
     return Array.from({ length: 7 }, (_, i) => {
       const start = today + i * DAY;
-      const k = byDay.get(localDateKey(start)) ?? {};
-      const counts = { block: k.block ?? 0, allow: k.allow ?? 0, watch: k.watch ?? 0 } as Record<ListKind, number>;
-      return { start, counts, total: counts.block + counts.allow + counts.watch };
+      const kinds = byDay.get(localDateKey(start)) ?? {};
+      return { start, counts: kinds, total: KINDS.reduce((a, k) => a + (kinds[k] ?? 0), 0) };
     });
   }, [stats.data, now]);
-  const inWeek = days.reduce((a, d) => a + d.total, 0);
   const max = Math.max(1, ...days.map((d) => d.total));
 
+  if (stats.isError && !stats.data) {
+    return (
+      <section className="flex flex-col items-center gap-3 rounded-xl border bg-card px-5 py-8 text-center">
+        <p className="text-sm text-muted-foreground">{errorText(stats.error, "统计读取失败")}</p>
+        <Button size="sm" variant="outline" onClick={() => stats.refetch()}>
+          <RotateCw />
+          重试
+        </Button>
+      </section>
+    );
+  }
+  if (!stats.data || !now) return <Skeleton className="h-[172px] rounded-xl" />;
+
   return (
-    <Panel
-      icon={CalendarClock}
-      tone="amber"
-      title="即将到期"
-      aside={
-        stats.data ? (
-          <span className="text-xs text-muted-foreground">
-            7 天内 <span className="font-medium text-foreground tabular-nums">{inWeek.toLocaleString("zh-CN")}</span> 条
-          </span>
-        ) : null
-      }
-    >
-      {stats.isError && !stats.data ? (
-        <div className="flex flex-col items-center gap-3 py-8 text-center">
-          <p className="text-sm text-muted-foreground">{errorText(stats.error, "读取失败")}</p>
-          <Button size="sm" variant="outline" onClick={() => stats.refetch()}>
-            <RotateCw />
-            重试
-          </Button>
+    <section className="grid min-w-0 gap-px overflow-hidden rounded-xl border bg-border @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="flex min-w-0 flex-col gap-3 bg-card p-4">
+        <div className="flex min-w-0 items-baseline justify-between gap-3">
+          <span className="text-xs text-muted-foreground">有效名单</span>
+          <span className="text-xs text-muted-foreground tabular-nums">长期有效 {stats.data.permanent.toLocaleString("zh-CN")}</span>
         </div>
-      ) : stats.isLoading || !now ? (
-        <div className="flex flex-col gap-4">
-          <div className="grid h-[132px] grid-cols-7 items-end gap-2">
-            {[40, 70, 30, 55, 20, 45, 25].map((h, i) => (
-              <Skeleton key={i} className="rounded-md" style={{ height: `${h}%` }} />
-            ))}
-          </div>
-          <Skeleton className="h-10 rounded-lg" />
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-4">
-          <div className="grid min-w-0 grid-cols-7 gap-1.5 sm:gap-2">
-            {days.map((d, i) => (
-              <div key={d.start} className="flex min-w-0 flex-col items-center gap-1.5">
-                <span className={cn("text-xs tabular-nums", d.total ? "font-semibold" : "text-muted-foreground/60")}>{d.total || "0"}</span>
-                <div className="flex h-24 w-full max-w-11 flex-col justify-end overflow-hidden rounded-md bg-muted/60">
-                  <div className="flex w-full flex-col-reverse transition-[height] duration-500" style={{ height: `${(d.total / max) * 100}%` }}>
-                    {KINDS.map((k) =>
-                      d.counts[k] ? <div key={k} className={cn("w-full", KIND_STYLE[k].dot)} style={{ height: `${(d.counts[k] / d.total) * 100}%` }} /> : null
-                    )}
-                  </div>
-                </div>
-                <span className={cn("truncate text-[11px]", i === 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
-                  {i === 0 ? "今天" : i === 1 ? "明天" : formatWith(d.start, { month: "numeric", day: "numeric" })}
-                </span>
-              </div>
-            ))}
-          </div>
-          {first.isLoading ? (
-            <div className="grid min-w-0 gap-1.5 @2xl:grid-cols-2">
-              {[0, 1].map((i) => (
-                <Skeleton key={i} className="h-11 rounded-lg" />
-              ))}
-            </div>
-          ) : soon.length ? (
-            <ul className="grid min-w-0 gap-1.5 @2xl:grid-cols-2">
-              {soon.map((entry) => {
-                const Icon = TYPE_ICON[entry.type] ?? Globe;
-                return (
-                  <li key={entry.id} className="flex min-w-0 items-center gap-2.5 rounded-lg bg-muted/40 px-2.5 py-2">
-                    <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg", KIND_STYLE[entry.kind]?.plate)}>
-                      <Icon className="size-3.5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-xs" title={entry.value}>
-                        {entry.value}
-                      </span>
-                      <span className="block truncate text-[11px] text-muted-foreground">{KIND_LABEL[entry.kind]}</span>
-                    </span>
-                    <span className="shrink-0 text-xs font-medium text-amber-600 tabular-nums dark:text-amber-400" title={formatDateTime(entry.exp)}>
-                      {remaining(entry.exp).text}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+        <span className="text-2xl leading-7 font-semibold tracking-tight tabular-nums">
+          <NumberFlow value={total} locales="zh-CN" />
+        </span>
+        <div className="flex h-2 min-w-0 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+          {total ? (
+            KINDS.map((k) => (counts[k] ? <span key={k} className={cn("min-w-1 transition-opacity", KIND_STYLE[k].dot, activeKind && activeKind !== k && "opacity-30")} style={{ flexGrow: counts[k], flexBasis: 0 }} /> : null))
           ) : (
-            <p className="flex items-center justify-center gap-2 rounded-lg bg-muted/40 px-3 py-3 text-xs text-muted-foreground">
-              <Hourglass className="size-3.5" />
-              {stats.data && stats.data.total > 0 && stats.data.permanent >= stats.data.total ? "全部名单长期有效" : "没有即将到期的名单"}
-            </p>
+            <span className="flex-1 bg-muted" />
           )}
         </div>
-      )}
-    </Panel>
+        <div className="-mx-1.5 flex min-w-0 flex-wrap gap-1">
+          {KINDS.map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={activeKind === k}
+              onClick={() => onKind(k)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+                activeKind === k ? "bg-muted" : "hover:bg-muted/60"
+              )}
+            >
+              <span aria-hidden className={cn("size-2 rounded-[2px]", KIND_STYLE[k].dot)} />
+              {KIND_LABEL[k]}
+              <span className="font-medium tabular-nums">{counts[k].toLocaleString("zh-CN")}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-3 bg-card p-4">
+        <div className="flex min-w-0 items-baseline justify-between gap-3">
+          <span className="text-xs text-muted-foreground">7 天内到期</span>
+          <span className="text-xs font-medium tabular-nums">{days.reduce((a, d) => a + d.total, 0).toLocaleString("zh-CN")}</span>
+        </div>
+        <div className="grid min-w-0 flex-1 grid-cols-7 gap-2">
+          {days.map((d, i) => (
+            <div
+              key={d.start}
+              className="flex min-w-0 flex-col items-center gap-1"
+              title={d.total ? KINDS.filter((k) => d.counts[k]).map((k) => `${KIND_LABEL[k]} ${d.counts[k]}`).join("，") : undefined}
+            >
+              <span className={cn("text-[11px] leading-4 tabular-nums", d.total ? "font-medium" : "text-muted-foreground/60")}>{d.total}</span>
+              <div className="flex h-16 w-4 flex-col justify-end border-b">
+                <div className="flex w-full flex-col-reverse gap-0.5 overflow-hidden rounded-t" style={{ height: `${(d.total / max) * 100}%` }}>
+                  {KINDS.map((k) => (d.counts[k] ? <span key={k} className={cn("w-full", KIND_STYLE[k].dot)} style={{ flexGrow: d.counts[k], flexBasis: 0 }} /> : null))}
+                </div>
+              </div>
+              <span className={cn("truncate text-[11px] leading-4", i === 0 ? "font-medium" : "text-muted-foreground")}>
+                {i === 0 ? "今天" : i === 1 ? "明天" : formatWith(d.start, { month: "numeric", day: "numeric" })}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
 
 /* ════════════════════════ 名单行 ════════════════════════ */
 
-function EntryRow({ entry: e, now, selected, onSelect, onRemove }: { entry: ListEntry; now: number; selected: boolean; onSelect: (on: boolean) => void; onRemove: () => void }) {
+/** 列：勾选、对象、名单、范围、来源、到期、操作。窄屏只留对象与到期，其余折到对象下面 */
+const ROW_GRID = "grid grid-cols-[16px_minmax(0,1fr)_auto_28px] items-center gap-3 px-4 @4xl:grid-cols-[16px_minmax(0,1.6fr)_84px_minmax(0,1.2fr)_minmax(0,1.1fr)_104px_28px]";
+
+function EntryRow({ entry: e, now, selected, onSelect, onRemove }: { entry: ListEntry; now: number; selected: boolean; onSelect: (on: boolean) => void; onRemove?: () => void }) {
   const appName = useAppName();
   const sceneName = useSceneName();
   const Icon = TYPE_ICON[e.type] ?? Globe;
@@ -758,54 +622,48 @@ function EntryRow({ entry: e, now, selected, onSelect, onRemove }: { entry: List
   const expMs = parseInstant(e.exp)?.getTime();
   const urgent = !left.expired && !!expMs && !!now && expMs - now < DAY;
   const added = when(e.at);
+  const scope = `${scopeText(e.app, appName)}，${sceneScope(e.scenes, sceneName)}`;
 
   return (
-    <li
-      className={cn(
-        "group flex min-w-0 items-start gap-3 border-t px-4 py-3 transition-colors sm:px-5",
-        selected ? "bg-primary/5" : "hover:bg-muted/40",
-        left.expired && "opacity-60"
-      )}
-    >
-      <Checkbox className="mt-2.5" aria-label={`选择 ${e.value}`} checked={selected} onCheckedChange={(v) => onSelect(v === true)} />
-      <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl", style.plate)} title={LIST_TYPE_LABEL[e.type]}>
-        <Icon className="size-4" />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[13px] leading-5 text-muted-foreground">{listEntrySentence(e)}</span>
-        <span className="font-mono text-sm leading-5 font-medium break-all">{e.value}</span>
-        {e.reason ? <p className="text-xs leading-5 break-words text-foreground/80">{e.reason}</p> : null}
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-4 text-muted-foreground">
-          <span>
-            {tidy(`在${sp(scopeText(e.app, appName))}的${sceneScope(e.scenes, sceneName)}生效`)}
-          </span>
-          <span title={added.absolute}>
-            {addedBy(e)}
-            {added.relative ? `，${added.relative}` : ""}
-          </span>
+    <li className={cn(ROW_GRID, "border-t py-2.5 transition-colors", selected ? "bg-primary/5" : "hover:bg-muted/40", left.expired && "opacity-60")}>
+      <Checkbox aria-label={`选择 ${e.value}`} disabled={!onRemove} checked={selected} onCheckedChange={(v) => onSelect(v === true)} />
+      <div className="flex min-w-0 items-center gap-2.5">
+        <Icon className="size-4 shrink-0 text-muted-foreground" aria-label={LIST_TYPE_LABEL[e.type]} />
+        <div className="min-w-0">
+          <p className="truncate font-mono text-[13px] leading-5 font-medium" title={e.value}>
+            {e.value}
+          </p>
+          <p className="truncate text-[11px] leading-4 text-muted-foreground" title={e.reason || undefined}>
+            <span className="@4xl:hidden">{KIND_LABEL[e.kind]}，</span>
+            {LIST_TYPE_LABEL[e.type]}
+            {e.reason ? `，${e.reason}` : ""}
+          </p>
         </div>
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-1.5">
-        <span
-          className={cn(
-            "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium tabular-nums",
-            left.expired
-              ? "bg-muted text-muted-foreground"
-              : !expMs
-                ? "bg-muted/60 text-muted-foreground"
-                : urgent
-                  ? "bg-red-500/12 text-red-600 dark:text-red-400"
-                  : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-          )}
-          title={expMs ? `${formatDateTime(e.exp)} 到期` : undefined}
-        >
-          <Hourglass className="size-3" />
-          {left.text}
-        </span>
+      <span className="hidden items-center gap-1.5 text-xs @4xl:inline-flex">
+        <span aria-hidden className={cn("size-2 rounded-[2px]", style.dot)} />
+        {KIND_LABEL[e.kind]}
+      </span>
+      <span className="hidden truncate text-xs text-muted-foreground @4xl:block" title={scope}>
+        {scope}
+      </span>
+      <span className="hidden min-w-0 text-xs @4xl:block" title={added.absolute}>
+        <span className="block truncate">{addedBy(e)}</span>
+        <span className="block text-[11px] leading-4 text-muted-foreground">{added.relative}</span>
+      </span>
+      <span
+        className={cn("text-right text-xs tabular-nums", urgent ? "font-medium text-red-600 dark:text-red-400" : expMs && !left.expired ? "text-foreground" : "text-muted-foreground")}
+        title={expMs ? `${formatDateTime(e.exp)} 到期` : undefined}
+      >
+        {left.text}
+      </span>
+      {onRemove ? (
         <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-destructive" aria-label={`移除 ${e.value}`} onClick={onRemove}>
           <Trash2 />
         </Button>
-      </div>
+      ) : (
+        <span />
+      )}
     </li>
   );
 }
@@ -817,6 +675,7 @@ function AddListForm({ defaultApp, onDone }: { defaultApp?: number; onDone: () =
   const add = useAddListEntries();
   const appName = useAppName();
   const sceneName = useSceneName();
+  const { isPlatform } = useRiskScope();
   const [type, setType] = useState<ListType>("ip");
   const [kind, setKind] = useState<ListKind>("block");
   const [text, setText] = useState("");
@@ -844,7 +703,7 @@ function AddListForm({ defaultApp, onDone }: { defaultApp?: number; onDone: () =
           duration === "0" ? "长期有效" : `${durationLabel}后自动移除`
         }。`
       )
-    : "填写取值后，这里会说明本次添加的效果。";
+    : "";
 
   const submit = () =>
     add.mutate(
@@ -876,7 +735,6 @@ function AddListForm({ defaultApp, onDone }: { defaultApp?: number; onDone: () =
     <>
       <DialogHeader>
         <DialogTitle>添加名单</DialogTitle>
-        <DialogDescription>保存后立即参与风控判断。</DialogDescription>
       </DialogHeader>
       <div className="flex min-w-0 flex-col gap-5">
         <FormField label="名单种类">
@@ -948,11 +806,13 @@ function AddListForm({ defaultApp, onDone }: { defaultApp?: number; onDone: () =
         ) : null}
 
         <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-          <FormField label="生效应用">
-            <AppScopeSelect value={appId} onChange={setAppId} className="h-9 w-full" />
-          </FormField>
+          {isPlatform ? (
+            <FormField label="生效应用">
+              <AppScopeSelect value={appId} onChange={setAppId} className="h-9 w-full" />
+            </FormField>
+          ) : null}
           <FormField label="原因">
-            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="选填，会显示在名单里" />
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} />
           </FormField>
         </div>
         <FormField label="生效场景">
@@ -975,7 +835,7 @@ function AddListForm({ defaultApp, onDone }: { defaultApp?: number; onDone: () =
           <Segmented value={duration} options={DURATION_PRESETS.map((d) => ({ value: String(d.seconds), label: d.label }))} onChange={setDuration} ariaLabel="有效期" />
         </FormField>
 
-        <p className={cn("rounded-lg px-3 py-2.5 text-xs leading-5", values.length ? KIND_STYLE[kind].ring + " border" : "bg-muted/50 text-muted-foreground")}>{preview}</p>
+        {preview ? <p className={cn("rounded-lg border px-3 py-2.5 text-xs leading-5", KIND_STYLE[kind].ring)}>{preview}</p> : null}
       </div>
       <DialogFooter>
         <Button variant="ghost" onClick={onDone}>

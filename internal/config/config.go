@@ -75,7 +75,6 @@ type Config struct {
 	Risk             RiskConfig
 	GeoIP            GeoIPConfig
 	NATS             NATSConfig
-	Temporal         TemporalConfig
 	AutoSign         AutoSignConfig
 	Security         SecurityConfig
 	Captcha          CaptchaConfig
@@ -97,6 +96,8 @@ type Config struct {
 
 	// ListenTogether 一起听微服务的对接配置（票据、JWKS、内部 RPC），见 listen_together.go
 	ListenTogether ListenTogetherConfig
+	// Presence 没有实时连接的客户端怎么算在线，见 presence.go
+	Presence PresenceConfig
 	// Music 音乐个性化微服务的对接配置（事件发布、内部 RPC、管理端反代），见 music.go
 	Music MusicConfig
 
@@ -747,26 +748,23 @@ func DefaultRedisPoolSize(procs int) int {
 
 // PaymentReceiptConfig 支付凭证（收据 / 账单 / 退款凭证）导出配置。
 //
-// 字体这几项是「中文凭证能不能出得来」的唯一开关。拉丁字形由内嵌字体承担，
-// 任何环境下都可用；中日韩字形必须来自外部字体文件，因此需要这组配置。
+// 中日韩、拉丁与西里尔字形随二进制内嵌，字体这几项只用来补内嵌字体没有的字符，通常留空。
 type PaymentReceiptConfig struct {
 	RootDir         string
 	TTL             time.Duration
 	CleanupInterval time.Duration
 
-	// FontPath 中日韩字体文件路径（.ttf 或 .ttc）。
-	// **不支持 .otf** —— 那是 CFF 轮廓，PDF 引擎只能嵌入 TrueType 轮廓。
+	// FontPath 补充字体文件（.ttf 或 .ttc，须为 TrueType 轮廓）。启动时会试读，不可用则告警
 	FontPath string
-	// FontBoldPath 粗体伴侣字体，可留空（层级会改由字号与颜色表达）
+	// FontBoldPath 第二个补充字体文件
 	FontBoldPath string
 	// FontDirs 额外的字体搜索目录，逗号分隔
 	FontDirs []string
-	// DisableSystemFontScan 关闭系统字体目录扫描。容器里字体是显式装进来的，
-	// 关掉可省去一轮无谓的目录遍历。
+	// DisableSystemFontScan 不在系统字体目录里找补充字体
 	DisableSystemFontScan bool
 
 	// DefaultLocale 未指定语言且无从协商时使用的语言。
-	// 默认 en：凭证可能寄往任何地方，且英文只需内嵌字体，任何环境下都出得来。
+	// 默认 en：凭证可能寄往任何地方。
 	DefaultLocale string
 
 	// EmailLinkTTL 邮件里凭证下载链接的有效期。
@@ -894,16 +892,6 @@ type GeoIPConfig struct {
 type NATSConfig struct {
 	URL        string
 	StreamName string
-}
-
-type TemporalConfig struct {
-	HostPort                 string
-	Namespace                string
-	TaskQueue                string
-	WorkflowExecutionTimeout time.Duration
-	WorkflowRunTimeout       time.Duration
-	WorkflowTaskTimeout      time.Duration
-	ActivityTimeout          time.Duration
 }
 
 type AutoSignConfig struct {
@@ -1258,15 +1246,6 @@ func loadWithViper(v *viper.Viper) (Config, error) {
 			URL:        v.GetString("NATS_URL"),
 			StreamName: v.GetString("NATS_STREAM_NAME"),
 		},
-		Temporal: TemporalConfig{
-			HostPort:                 v.GetString("TEMPORAL_HOST_PORT"),
-			Namespace:                v.GetString("TEMPORAL_NAMESPACE"),
-			TaskQueue:                v.GetString("TEMPORAL_TASK_QUEUE"),
-			WorkflowExecutionTimeout: v.GetDuration("TEMPORAL_WORKFLOW_EXECUTION_TIMEOUT"),
-			WorkflowRunTimeout:       v.GetDuration("TEMPORAL_WORKFLOW_RUN_TIMEOUT"),
-			WorkflowTaskTimeout:      v.GetDuration("TEMPORAL_WORKFLOW_TASK_TIMEOUT"),
-			ActivityTimeout:          v.GetDuration("TEMPORAL_ACTIVITY_TIMEOUT"),
-		},
 		AutoSign: AutoSignConfig{
 			Enabled:         v.GetBool("AUTO_SIGN_ENABLED"),
 			Timezone:        v.GetString("AUTO_SIGN_TIMEZONE"),
@@ -1414,6 +1393,7 @@ func loadWithViper(v *viper.Viper) (Config, error) {
 	setDefaults(&cfg)
 	cfg.OAuth2Server = loadOAuth2ServerConfig(v, cfg.APIBaseURL, cfg.Security.MasterKey, cfg.JWT.Secret)
 	cfg.ListenTogether = loadListenTogetherConfig(v, cfg.JWT.Secret)
+	cfg.Presence = loadPresenceConfig(v)
 	cfg.Music = loadMusicConfig(v)
 	for name, defaults := range oauthDefaults {
 		prefix := strings.ToUpper(name)
@@ -1830,27 +1810,6 @@ func setDefaults(cfg *Config) {
 	}
 	if cfg.NATS.StreamName == "" {
 		cfg.NATS.StreamName = "AEGIS_EVENTS"
-	}
-	if cfg.Temporal.HostPort == "" {
-		cfg.Temporal.HostPort = "127.0.0.1:7233"
-	}
-	if cfg.Temporal.Namespace == "" {
-		cfg.Temporal.Namespace = "default"
-	}
-	if cfg.Temporal.TaskQueue == "" {
-		cfg.Temporal.TaskQueue = "aegis-workflow"
-	}
-	if cfg.Temporal.WorkflowExecutionTimeout == 0 {
-		cfg.Temporal.WorkflowExecutionTimeout = 30 * 24 * time.Hour
-	}
-	if cfg.Temporal.WorkflowRunTimeout == 0 {
-		cfg.Temporal.WorkflowRunTimeout = 24 * time.Hour
-	}
-	if cfg.Temporal.WorkflowTaskTimeout == 0 {
-		cfg.Temporal.WorkflowTaskTimeout = 30 * time.Second
-	}
-	if cfg.Temporal.ActivityTimeout == 0 {
-		cfg.Temporal.ActivityTimeout = 30 * time.Second
 	}
 	if !cfg.AutoSign.Enabled {
 		cfg.AutoSign.Enabled = true

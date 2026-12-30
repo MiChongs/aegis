@@ -7,7 +7,7 @@
 **Aegis** 是一套生产级多租户用户系统平台，提供：
 - 完整的用户认证 / 授权 / OAuth2 / 多因子 / 会话管理
 - 多应用（App）隔离，每个 App 独立用户库
-- 积分、签到、等级、通知、工作流、存储等增值能力
+- 积分、签到、等级、通知、存储等增值能力
 - 管理后台 API + 管理前端（aegis-console）
 
 ## 架构总览
@@ -23,7 +23,7 @@ graph TD
   subgraph core["后端核心 (internal/)"]
     Bootstrap["bootstrap — 依赖组装 & 应用生命周期"]
     Config["config — 配置加载 (Viper/.env)"]
-    DB["db — 连接层 (Postgres/Redis/NATS/Temporal/MySQL)"]
+    DB["db — 连接层 (Postgres/Redis/NATS/MySQL)"]
     Domain["domain — 领域类型 (admin/auth/user/app/...)"]
     Event["event — NATS 事件主题 & 发布者"]
     Middleware["middleware — Gin 中间件栈"]
@@ -36,7 +36,6 @@ graph TD
     PG[("PostgreSQL")]
     Redis[("Redis")]
     NATS[("NATS JetStream")]
-    Temporal[("Temporal")]
     MySQL[("Legacy MySQL")]
     GeoIP[("GeoIP2 mmdb")]
   end
@@ -65,7 +64,7 @@ graph TD
   Repository --> PG
   Repository --> Redis
   Repository --> MySQL
-  DB --> PG & Redis & NATS & Temporal & MySQL
+  DB --> PG & Redis & NATS & MySQL
   Service --> GeoIP
   Transport --> Service
   console --> Transport
@@ -162,7 +161,6 @@ bun run lint        # ESLint
 | 主数据库 | PostgreSQL (pgx/v5 连接池) |
 | 缓存/会话 | Redis v9 |
 | 消息队列 | NATS JetStream |
-| 工作流引擎 | Temporal |
 | WAF | Coraza v3 + OWASP CRS v4 |
 | 权限控制 | Casbin v2 (RBAC) |
 | 多云存储 | Azure Blob / Aliyun OSS / AWS S3 / Tencent COS / Qiniu / WebDAV |

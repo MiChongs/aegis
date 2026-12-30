@@ -45,12 +45,7 @@ type ReceiptExport struct {
 
 	// Locale 凭证实际使用的语言
 	Locale string `json:"locale"`
-	// RequestedLocale 协商到的语言。与 Locale 不同即表示发生了降级。
-	RequestedLocale string `json:"requestedLocale,omitempty"`
-	// LocaleFallback 是否因缺少字体而降级为默认语言
-	LocaleFallback bool `json:"localeFallback,omitempty"`
-	// DegradedGlyphs 凭证上未能正确渲染的字符。非空说明有内容被替换成了占位符，
-	// 客户端应当提示用户换一种语言或联系管理员安装字体。
+	// DegradedGlyphs 凭证上画不出来、被替换成 □ 的字符，正常为空
 	DegradedGlyphs string `json:"degradedGlyphs,omitempty"`
 
 	Currency  string    `json:"currency,omitempty"`
@@ -105,18 +100,17 @@ type UserOrderListResult struct {
 	TotalPages int             `json:"totalPages"`
 }
 
-// ReceiptCapability 凭证能力自述，供控制台与运维核对「这台机器能不能出中文凭证」。
+// ReceiptCapability 凭证能力自述：可选语言与默认语言。
 type ReceiptCapability struct {
 	// Locales 支持的语言
 	Locales []ReceiptLocale `json:"locales"`
 	// DefaultLocale 默认语言
 	DefaultLocale string `json:"defaultLocale"`
-	// SupportsCJK 当前环境是否具备中日韩字形能力
+	// SupportsCJK 恒为 true：中日韩字形随二进制内嵌。保留给既有客户端
 	SupportsCJK bool `json:"supportsCJK"`
 	// FontStatus 字体解析结果的一行描述
-	FontStatus string `json:"fontStatus"`
-	// FontNotes 字体解析过程中的诊断信息（缺字体、.otf 不支持等）
-	FontNotes []string `json:"fontNotes,omitempty"`
+	// 只在管理端下发：它描述的是服务端环境，与终端用户无关
+	FontStatus string `json:"fontStatus,omitempty"`
 }
 
 // OrderStats 订单口径的资金面板。
@@ -197,8 +191,8 @@ type ReceiptLocale struct {
 	Direction  string `json:"direction"`
 	Script     string `json:"script"`
 	Default    bool   `json:"default"`
-	// NeedsFont 该语言需要中日韩字体；当前环境不具备时选它会被降级为默认语言
+	// NeedsFont 恒为 false：不再有依赖外部字体的语言。保留给既有客户端
 	NeedsFont bool `json:"needsFont"`
-	// Available 当前环境能否真正输出该语言
+	// Available 能否输出该语言
 	Available bool `json:"available"`
 }

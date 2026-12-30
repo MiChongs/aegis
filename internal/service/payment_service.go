@@ -179,6 +179,16 @@ func (s *PaymentService) resolveProvider(method string) (paymentProvider, error)
 	return p, nil
 }
 
+// MethodLabel 支付方式的展示名，取自渠道自述；已下架的渠道原样返回标识
+func (s *PaymentService) MethodLabel(method string) string {
+	if p, err := s.resolveProvider(method); err == nil {
+		if label := strings.TrimSpace(p.Describe().Name); label != "" {
+			return label
+		}
+	}
+	return method
+}
+
 // methodOrder 渠道市场的稳定展示顺序：内部通道 → 国内直连 → 聚合 → 国际 → 加密货币。
 // map 迭代顺序随机，若直接返回会导致控制台渠道列表每次刷新都跳动。
 var methodOrder = []string{
@@ -1322,8 +1332,11 @@ type AdminOrderQuery struct {
 	Method  string
 	Keyword string
 	UserID  int64
-	Page    int
-	Limit   int
+	// Start / End 下单时间的半开区间 [Start, End)
+	Start *time.Time
+	End   *time.Time
+	Page  int
+	Limit int
 }
 
 // AdminListOrders 管理端按应用分页查询订单
@@ -1342,7 +1355,10 @@ func (s *PaymentService) AdminListOrders(ctx context.Context, appID int64, query
 	if limit > 200 {
 		limit = 200
 	}
-	items, total, err := s.pg.ListPaymentOrdersByApp(ctx, appID, query.Status, query.Method, query.Keyword, query.UserID, page, limit)
+	items, total, err := s.pg.ListPaymentOrdersByApp(ctx, appID, paymentdomain.OrderFilter{
+		Status: query.Status, Method: query.Method, Keyword: query.Keyword, UserID: query.UserID,
+		Start: query.Start, End: query.End,
+	}, page, limit)
 	if err != nil {
 		return nil, err
 	}

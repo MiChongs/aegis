@@ -33,7 +33,7 @@ import (
 //   - 动态：连接上线 / 下线由所在实例经 NATS 广播（RealtimeService.OnPresence），
 //     各实例攒半秒一批推给本机订阅者。
 //
-// 谁能看什么：路由本身要求 system:admin:manage。超级管理员看到全部（含控制台
+// 谁能看什么：路由本身要求 system:online:read。超级管理员看到全部（含控制台
 // 在线的管理员与各接入节点）；其余管理员只看到角色分配覆盖的应用。
 type OnlineLiveHub struct {
 	log      *zap.Logger
@@ -58,6 +58,7 @@ type OnlineLiveHub struct {
 	subs map[*liveSubscriber]struct{}
 
 	snapshot    atomic.Pointer[realtimedomain.OnlineSnapshot]
+	geo         atomic.Pointer[realtimedomain.GeoSnapshot]
 	dimsMu      sync.Mutex
 	dimsAt      time.Time
 	dimsCache   *liveDims
@@ -82,6 +83,8 @@ type liveDims struct {
 	apps      map[int64]realtimedomain.Dimensions
 	nodes     []realtimedomain.NodeLoad
 	truncated bool
+	// geoVersion 与这份分布同一次扫描得到的地理分布的版本
+	geoVersion int64
 }
 
 // NewOnlineLiveHub 构造并启动后台节拍。realtime 为 nil 时返回 nil（实时服务不可用）。
@@ -191,12 +194,17 @@ func (h *OnlineLiveHub) sample(now time.Time) {
 		return
 	}
 	admins, _, _ := h.repo.AdminCounts(ctx)
+	live, _, err := h.repo.LiveCounts(ctx)
+	if err != nil {
+		h.log.Debug("sample realtime counts failed", zap.Error(err))
+		return
+	}
 	apps, err := h.repo.ActiveApps(ctx)
 	if err != nil {
 		h.log.Debug("sample app counts failed", zap.Error(err))
 		return
 	}
-	point := realtimedomain.SeriesPoint{At: minute, Users: users, Connections: conns, Admins: admins}
+	point := realtimedomain.SeriesPoint{At: minute, Users: users, Connections: conns, Admins: admins, RealtimeUsers: live}
 	if err := h.repo.WriteSample(ctx, point, apps, h.retention); err != nil {
 		h.log.Debug("write online sample failed", zap.Error(err))
 	}
@@ -238,6 +246,7 @@ func (h *OnlineLiveHub) refreshSnapshot(force bool) {
 			}
 		}
 	}
+	h.loadGeo(ctx, snap.GeoVersion)
 	prev := h.snapshot.Load()
 	if !force && prev != nil && prev.Version >= snap.Version {
 		return
@@ -245,11 +254,16 @@ func (h *OnlineLiveHub) refreshSnapshot(force bool) {
 	h.snapshot.Store(snap)
 	for _, sub := range h.subscribers() {
 		sub.pushSnapshot(snap)
+		sub.pushGeo(h.geo.Load())
 	}
 }
 
 func (h *OnlineLiveHub) compute(ctx context.Context) (*realtimedomain.OnlineSnapshot, error) {
 	users, conns, err := h.repo.GlobalCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	liveUsers, liveConns, err := h.repo.LiveCounts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -269,36 +283,39 @@ func (h *OnlineLiveHub) compute(ctx context.Context) (*realtimedomain.OnlineSnap
 	snap := &realtimedomain.OnlineSnapshot{
 		Version: version,
 		At:      time.Now().UTC(),
-		Totals:  realtimedomain.OnlineTotals{Users: users, Connections: conns, Apps: int64(len(active))},
+		Totals:  realtimedomain.OnlineTotals{Users: users, Connections: conns, Apps: int64(len(active)), RealtimeUsers: liveUsers, RealtimeConnections: liveConns},
 		Apps:    make([]realtimedomain.AppOnlineSummary, 0, len(active)),
 		Admins:  &realtimedomain.AdminOnlineTotals{Admins: admins, Connections: adminConns},
 	}
 	for _, app := range active {
-		row := realtimedomain.AppOnlineSummary{AppID: app.AppID, Users: app.Users, Connections: app.Connections}
+		row := realtimedomain.AppOnlineSummary{AppID: app.AppID, Users: app.Users, Connections: app.Connections, RealtimeUsers: app.RealtimeUsers, RealtimeConnections: app.RealtimeConnections}
 		if m, ok := meta[app.AppID]; ok {
 			row.Name, row.AppKey = m.name, m.appKey
 		}
 		snap.Apps = append(snap.Apps, row)
 	}
-	dims := h.dimensions(ctx)
+	dims := h.dimensions(ctx, version)
 	if dims != nil {
 		snap.Dims = dims.global
 		snap.AppDims = dims.apps
 		snap.Nodes = dims.nodes
 		snap.Truncated = dims.truncated
+		snap.GeoVersion = dims.geoVersion
 	}
 	return snap, nil
 }
 
-// dimensions 分布要扫描每条连接的元数据，比计数贵得多，单独按更慢的节拍重算。
-func (h *OnlineLiveHub) dimensions(ctx context.Context) *liveDims {
+// dimensions 分布与地图要扫描每条在线记录的元数据，比计数贵得多，单独按更慢的节拍重算。
+func (h *OnlineLiveHub) dimensions(ctx context.Context, version int64) *liveDims {
 	h.dimsMu.Lock()
 	defer h.dimsMu.Unlock()
 	if h.dimsCache != nil && time.Since(h.dimsAt) < h.dimsEvery {
 		return h.dimsCache
 	}
 	global := newDimCounter()
-	perApp := make(map[int64]*dimCounter)
+	perApp := make(map[int64]dimCounter)
+	globalGeo := newGeoCounter()
+	perAppGeo := make(map[int64]*geoCounter)
 	nodes := make(map[string]*realtimedomain.NodeLoad)
 	node := func(id string) *realtimedomain.NodeLoad {
 		if id == "" {
@@ -314,14 +331,21 @@ func (h *OnlineLiveHub) dimensions(ctx context.Context) *liveDims {
 	scanned := 0
 	total, err := h.repo.ScanConnections(ctx, h.scanLimit, func(conn realtimedomain.PresenceConnection) {
 		scanned++
+		// 旧记录没有坐标，扫描时现补
+		fillPresenceGeo(&conn)
+		globalGeo.add(conn)
 		global.add(conn)
 		counter := perApp[conn.AppID]
 		if counter == nil {
 			counter = newDimCounter()
 			perApp[conn.AppID] = counter
+			perAppGeo[conn.AppID] = newGeoCounter()
 		}
+		perAppGeo[conn.AppID].add(conn)
 		counter.add(conn)
-		node(conn.ServerID).Connections++
+		if conn.IsRealtime() {
+			node(conn.ServerID).Connections++
+		}
 	})
 	if err != nil {
 		h.log.Debug("scan online connections failed", zap.Error(err))
@@ -342,6 +366,16 @@ func (h *OnlineLiveHub) dimensions(ctx context.Context) *liveDims {
 		out.nodes = append(out.nodes, *n)
 	}
 	sort.Slice(out.nodes, func(i, j int) bool { return out.nodes[i].Connections > out.nodes[j].Connections })
+	geo := &realtimedomain.GeoSnapshot{
+		Version: version, At: time.Now().UTC(),
+		Global: globalGeo.result(liveGeoGlobalPoints),
+		Apps:   make(map[int64]realtimedomain.GeoView, len(perAppGeo)),
+	}
+	for appID, counter := range perAppGeo {
+		geo.Apps[appID] = counter.result(liveGeoAppPoints)
+	}
+	h.storeGeo(ctx, geo)
+	out.geoVersion = version
 	h.dimsCache = out
 	h.dimsAt = time.Now()
 	return out
@@ -476,6 +510,7 @@ func (h *OnlineLiveHub) Serve(w http.ResponseWriter, req *http.Request, access *
 	sub.sendJSON(sub.readyFrame())
 	if snap := h.snapshot.Load(); snap != nil && time.Since(snap.At) < h.snapshotTTL {
 		sub.pushSnapshot(snap)
+		sub.pushGeo(h.geo.Load())
 	} else {
 		go h.refreshSnapshot(true)
 	}
@@ -486,50 +521,76 @@ func (h *OnlineLiveHub) Serve(w http.ResponseWriter, req *http.Request, access *
 
 // ── 维度计数 ──
 
-type dimCounter struct {
-	platform, os, appVersion, country, region, device map[string]int64
+// liveDimensions 分布的全部维度，也是在线用户列表的筛选键。
+var liveDimensions = []string{"platform", "os", "appVersion", "country", "region", "device", "isp", "source"}
+
+// dimensionValue 一条在线记录在某个维度上归到哪一项；空串表示未上报。
+// 分布与列表筛选共用它，点分布里的一项查到的人才与那一项的数字对得上。
+func dimensionValue(conn realtimedomain.PresenceConnection, dimension string) string {
+	first := func(values ...string) string {
+		for _, value := range values {
+			if value = strings.TrimSpace(value); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	switch dimension {
+	case "platform":
+		return normalizePlatform(conn.Platform)
+	case "os":
+		name := normalizePlatform(conn.OS)
+		if name != "" && conn.OSVersion != "" {
+			name += " " + majorVersion(conn.OSVersion)
+		}
+		return name
+	case "appVersion":
+		return first(conn.AppVersion)
+	case "country":
+		return first(conn.Country)
+	case "region":
+		return first(conn.Region, conn.Country)
+	case "device":
+		return first(conn.DeviceName, conn.DeviceModel)
+	case "isp":
+		return first(conn.ISP)
+	case "source":
+		if conn.IsRealtime() {
+			return realtimedomain.SourceRealtime
+		}
+		return realtimedomain.SourceActivity
+	default:
+		return ""
+	}
 }
 
-func newDimCounter() *dimCounter {
-	return &dimCounter{
-		platform:   map[string]int64{},
-		os:         map[string]int64{},
-		appVersion: map[string]int64{},
-		country:    map[string]int64{},
-		region:     map[string]int64{},
-		device:     map[string]int64{},
+// dimCounter 维度 → 取值 → 在线记录数
+type dimCounter map[string]map[string]int64
+
+func newDimCounter() dimCounter {
+	d := make(dimCounter, len(liveDimensions))
+	for _, dimension := range liveDimensions {
+		d[dimension] = map[string]int64{}
+	}
+	return d
+}
+
+func (d dimCounter) add(conn realtimedomain.PresenceConnection) {
+	for _, dimension := range liveDimensions {
+		d[dimension][dimensionValue(conn, dimension)]++
 	}
 }
 
-func (d *dimCounter) add(conn realtimedomain.PresenceConnection) {
-	d.platform[normalizePlatform(conn.Platform)]++
-	osKey := normalizePlatform(conn.OS)
-	if osKey != "" && conn.OSVersion != "" {
-		osKey += " " + majorVersion(conn.OSVersion)
-	}
-	d.os[osKey]++
-	d.appVersion[strings.TrimSpace(conn.AppVersion)]++
-	d.country[strings.TrimSpace(conn.Country)]++
-	region := strings.TrimSpace(conn.Region)
-	if region == "" {
-		region = strings.TrimSpace(conn.Country)
-	}
-	d.region[region]++
-	device := strings.TrimSpace(conn.DeviceName)
-	if device == "" {
-		device = strings.TrimSpace(conn.DeviceModel)
-	}
-	d.device[device]++
-}
-
-func (d *dimCounter) result(top int) realtimedomain.Dimensions {
+func (d dimCounter) result(top int) realtimedomain.Dimensions {
 	return realtimedomain.Dimensions{
-		Platform:   topBuckets(d.platform, top),
-		OS:         topBuckets(d.os, top),
-		AppVersion: topBuckets(d.appVersion, top),
-		Country:    topBuckets(d.country, top),
-		Region:     topBuckets(d.region, top),
-		Device:     topBuckets(d.device, top),
+		Platform:   topBuckets(d["platform"], top),
+		OS:         topBuckets(d["os"], top),
+		AppVersion: topBuckets(d["appVersion"], top),
+		Country:    topBuckets(d["country"], top),
+		Region:     topBuckets(d["region"], top),
+		Device:     topBuckets(d["device"], top),
+		ISP:        topBuckets(d["isp"], top),
+		Source:     topBuckets(d["source"], top),
 	}
 }
 
@@ -596,6 +657,8 @@ func mergeDimensions(parts []realtimedomain.Dimensions, top int) realtimedomain.
 		Country:    merge(func(d realtimedomain.Dimensions) []realtimedomain.Bucket { return d.Country }),
 		Region:     merge(func(d realtimedomain.Dimensions) []realtimedomain.Bucket { return d.Region }),
 		Device:     merge(func(d realtimedomain.Dimensions) []realtimedomain.Bucket { return d.Device }),
+		ISP:        merge(func(d realtimedomain.Dimensions) []realtimedomain.Bucket { return d.ISP }),
+		Source:     merge(func(d realtimedomain.Dimensions) []realtimedomain.Bucket { return d.Source }),
 	}
 }
 

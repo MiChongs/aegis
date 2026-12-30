@@ -298,6 +298,9 @@ WHERE d.activity_id = $1 AND d.user_id = $2 AND d.request_id = ANY($3)`, input.A
 	if !userFound {
 		return ErrUserNotFound
 	}
+	if input.RiskOff {
+		run.activity.Strategy.Risk = nil
+	}
 	if !countersFound || !run.counters.trusted() {
 		// 还没有状态行（建一行）或计数对不上（按记录重算）：都是每人一次的慢路径
 		counters, err := lockLotteryCountersTx(ctx, run.tx, run.activity.ID, input.UserID, input.DayStart, input.Now)

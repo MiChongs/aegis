@@ -48,8 +48,6 @@ func deriveTagsLegacy(path string) []string {
 		return []string{"Payment"}
 	case strings.HasPrefix(path, "/api/storage"):
 		return []string{"Storage"}
-	case strings.HasPrefix(path, "/api/app/workflow"):
-		return []string{"Workflow"}
 	case strings.HasPrefix(path, "/api/app/"):
 		return []string{"App Compat"}
 	default:

@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { JsonEditor } from "@/components/functions/json-editor";
-import { Field, Segmented } from "@/components/traffic/traffic-kit";
+import { Field, Segmented } from "@/components/risk/kit/surface";
 import { AppScopeSelect } from "@/components/risk/kit/app-scope";
 import { LEVEL_WORD, latencyText } from "@/components/risk/kit/humanize";
 import { DIM_LABEL, FEATURE_KIND_LABEL, formatWindow, KIND_LABEL, LIST_TYPE_LABEL, SOURCE_LABEL, STAGE_LABEL } from "@/components/risk/kit/labels";

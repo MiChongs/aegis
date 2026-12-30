@@ -50,3 +50,25 @@ func countryCodeFromName(name string) string {
 	})
 	return countryCodeByName[name]
 }
+
+// countryNameOf ISO 两位代码的中文国名，与归属地接口的写法一致；认不出时原样返回代码。
+func countryNameOf(code string) string {
+	switch code = strings.ToUpper(strings.TrimSpace(code)); code {
+	case "":
+		return ""
+	case "HK":
+		return "中国香港"
+	case "MO":
+		return "中国澳门"
+	case "TW":
+		return "中国台湾"
+	}
+	region, err := language.ParseRegion(code)
+	if err != nil {
+		return code
+	}
+	if name := display.Chinese.Regions().Name(region); name != "" {
+		return name
+	}
+	return code
+}

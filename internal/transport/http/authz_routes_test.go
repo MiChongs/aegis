@@ -30,7 +30,6 @@ func TestEveryAdminRouteHasAuthzRule(t *testing.T) {
 		"/api/admin/",
 		"/api/app/password-policy",
 		"/api/app/points",
-		"/api/app/workflow",
 	}
 
 	var missing []string

@@ -189,7 +189,7 @@ func TestRiskOpsIntegration(t *testing.T) {
 	mr.Set(rankKey, "[]")
 
 	// ── 清单 ──
-	ins, err := risk.RiskOpsInspect(ctx, appID, []int64{alice, bob, alice, 0}, true)
+	ins, err := risk.RiskOpsInspect(ctx, appID, []int64{alice, bob, alice, 0}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

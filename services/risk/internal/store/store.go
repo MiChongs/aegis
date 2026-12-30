@@ -437,6 +437,7 @@ type ListQuery struct {
 	Kind     string
 	Value    string // 前缀匹配
 	AppID    *int64
+	Own      bool // 只要本应用自己的，不带全平台条目（应用作用域）
 	Source   string
 	Active   bool
 	Page     int
@@ -470,7 +471,9 @@ func (s *Store) ListEntries(ctx context.Context, q ListQuery) ([]lists.Entry, in
 	if q.Value != "" {
 		add("value LIKE ?", strings.ReplaceAll(strings.ReplaceAll(q.Value, `\`, `\\`), "%", `\%`)+"%")
 	}
-	if q.AppID != nil {
+	if q.AppID != nil && q.Own {
+		add("app_id = ?", *q.AppID)
+	} else if q.AppID != nil {
 		// 按应用看名单时，全平台条目（app_id = 0）对这个应用同样生效，一并列出
 		add("(app_id = ? OR app_id = 0)", *q.AppID)
 	}
@@ -547,7 +550,12 @@ func (s *Store) PutEntries(ctx context.Context, es []lists.Entry) error {
 
 // RemoveEntries 软删除，返回被删的条目（Redis 索引据此清理）
 func (s *Store) RemoveEntries(ctx context.Context, ids []string, by string) ([]lists.Entry, error) {
-	rows, err := s.pool.Query(ctx, "UPDATE list_entries SET removed_at = now(), removed_by = $2 WHERE id = ANY($1) AND removed_at IS NULL RETURNING "+entryCols, ids, by)
+	return s.RemoveScopedEntries(ctx, ids, by, 0)
+}
+
+// RemoveScopedEntries 同上，appID 大于 0 时只删这个应用自己的条目（全平台与别的应用的不动）
+func (s *Store) RemoveScopedEntries(ctx context.Context, ids []string, by string, appID int64) ([]lists.Entry, error) {
+	rows, err := s.pool.Query(ctx, "UPDATE list_entries SET removed_at = now(), removed_by = $2 WHERE id = ANY($1) AND removed_at IS NULL AND ($3::bigint = 0 OR app_id = $3) RETURNING "+entryCols, ids, by, appID)
 	if err != nil {
 		return nil, err
 	}

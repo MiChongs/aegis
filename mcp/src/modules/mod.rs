@@ -23,6 +23,7 @@ pub mod leaderboard;
 pub mod lottery;
 pub mod music;
 pub mod numbers;
+pub mod organizations;
 pub mod payment;
 pub mod points;
 pub mod register;
@@ -164,6 +165,12 @@ pub const MODULES: &[ModuleInfo] = &[
         namespace: "numbers",
         summary: "用户号码：总览、目录、设置（只改给的字段）与概率试算、号码规则（会员档位的号码尾数档位）的增删改排与预览、",
         router: AegisServer::numbers_router,
+    },
+    ModuleInfo {
+        name: "organizations",
+        namespace: "organizations",
+        summary: "组织：目录与汇总、组织增改删、状态 / 层级 / 转让 / 配额 / 规则、部门与汇报线、成员与权限解释、邀请、岗位、自定义角色与授予、审批流程与审批、应用绑定、协作组、操作日志。",
+        router: AegisServer::organizations_router,
     },
     ModuleInfo {
         name: "payment",

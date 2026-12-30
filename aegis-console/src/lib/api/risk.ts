@@ -8,13 +8,17 @@ import { apiRequest, buildQuery } from "./client";
  * 读接口对能进系统设置的管理员开放，写接口限超级管理员。
  */
 
-const P = "/api/admin/system/risk";
+/**
+ * 一次请求用谁的令牌、走哪个作用域的接口：平台 /api/admin/system，应用 /api/admin/apps/{id}。
+ * 两组接口同名，服务端按路径里的应用限定范围；组件不自己拼，经 lib/risk-scope 的 useRiskClient 取。
+ */
+export interface RiskClient { token: string; base: string }
 
 type Q = Record<string, string | number | boolean | undefined | null>;
 
-const get = <T,>(token: string, path: string, query?: Q) => apiRequest<T>(`${P}${path}${query ? buildQuery(query) : ""}`, { token });
-const send = <T,>(token: string, method: string, path: string, body?: unknown) =>
-  apiRequest<T>(`${P}${path}`, { method, token, body: body === undefined ? undefined : JSON.stringify(body) });
+const get = <T,>(t: RiskClient, path: string, query?: Q) => apiRequest<T>(`${t.base}/risk${path}${query ? buildQuery(query) : ""}`, { token: t.token });
+const send = <T,>(t: RiskClient, method: string, path: string, body?: unknown) =>
+  apiRequest<T>(`${t.base}/risk${path}`, { method, token: t.token, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export interface Paged<T> { list: T[]; total: number; page: number; pageSize: number }
 
@@ -101,6 +105,8 @@ export interface ReleaseState {
 
 export interface SceneView extends Scene {
   state?: ReleaseState;
+  /** 应用作用域只给出名称与是否已发布 */
+  live?: boolean;
   ruleCount?: number;
   /** 启用的规则里生效与观察各几条（含对全部场景生效的规则） */
   ruleEnforce?: number;
@@ -462,15 +468,15 @@ export interface AuditEntry { id: number; operator: string; action: string; targ
 
 // ════════════════════════ 接口 ════════════════════════
 
-export const getRiskMeta = (t: string) => get<RiskMeta>(t, "/meta");
-export const validateExpr = (t: string, expr: string) => send<{ ok: boolean; error?: string }>(t, "POST", "/expr/validate", { expr });
+export const getRiskMeta = (t: RiskClient) => get<RiskMeta>(t, "/meta");
+export const validateExpr = (t: RiskClient, expr: string) => send<{ ok: boolean; error?: string }>(t, "POST", "/expr/validate", { expr });
 
-export const listScenes = (t: string) => get<SceneView[]>(t, "/scenes").then((r) => r ?? []);
-export const getScene = (t: string, key: string) => get<SceneView>(t, `/scenes/${encodeURIComponent(key)}`);
-export const saveScene = (t: string, key: string, scene: Partial<Scene>) => send<Scene>(t, "PUT", `/scenes/${encodeURIComponent(key)}`, scene);
-export const deleteScene = (t: string, key: string) => send<void>(t, "DELETE", `/scenes/${encodeURIComponent(key)}`);
-export const getDraftBundle = (t: string, key: string) => get<Record<string, unknown>>(t, `/scenes/${encodeURIComponent(key)}/bundle`);
-export const validateScene = (t: string, key: string) => send<ValidateResult>(t, "POST", `/scenes/${encodeURIComponent(key)}/validate`);
+export const listScenes = (t: RiskClient) => get<SceneView[]>(t, "/scenes").then((r) => r ?? []);
+export const getScene = (t: RiskClient, key: string) => get<SceneView>(t, `/scenes/${encodeURIComponent(key)}`);
+export const saveScene = (t: RiskClient, key: string, scene: Partial<Scene>) => send<Scene>(t, "PUT", `/scenes/${encodeURIComponent(key)}`, scene);
+export const deleteScene = (t: RiskClient, key: string) => send<void>(t, "DELETE", `/scenes/${encodeURIComponent(key)}`);
+export const getDraftBundle = (t: RiskClient, key: string) => get<Record<string, unknown>>(t, `/scenes/${encodeURIComponent(key)}/bundle`);
+export const validateScene = (t: RiskClient, key: string) => send<ValidateResult>(t, "POST", `/scenes/${encodeURIComponent(key)}/validate`);
 /**
  * 决策服务的响应是 protobuf 结构直接转的 JSON：值为 0 / 空的字段会被省掉（omitempty），
  * 这里补回默认值，组件里不必处处判空。
@@ -494,38 +500,38 @@ export function normalizeEval(r: Partial<EvalResponse> | undefined): EvalRespons
   };
 }
 
-export const simulateScene = (t: string, key: string, input: SimulateInput) =>
+export const simulateScene = (t: RiskClient, key: string, input: SimulateInput) =>
   send<SimulateResult>(t, "POST", `/scenes/${encodeURIComponent(key)}/simulate`, input).then((res) => ({ ...res, result: normalizeEval(res?.result) }));
-export const publishScene = (t: string, key: string, input: { note: string; mode: "full" | "canary" | "shadow"; canaryPercent?: number }) =>
+export const publishScene = (t: RiskClient, key: string, input: { note: string; mode: "full" | "canary" | "shadow"; canaryPercent?: number }) =>
   send<PublishResult>(t, "POST", `/scenes/${encodeURIComponent(key)}/publish`, input);
-export const promoteScene = (t: string, key: string) => send<ReleaseState>(t, "POST", `/scenes/${encodeURIComponent(key)}/promote`);
-export const rollbackScene = (t: string, key: string, releaseId: number) => send<ReleaseState>(t, "POST", `/scenes/${encodeURIComponent(key)}/rollback`, { releaseId });
-export const withdrawScene = (t: string, key: string) => send<ReleaseState>(t, "POST", `/scenes/${encodeURIComponent(key)}/withdraw`);
-export const setSceneTraffic = (t: string, key: string, input: { canaryPercent?: number; shadow?: boolean; drop?: boolean }) =>
+export const promoteScene = (t: RiskClient, key: string) => send<ReleaseState>(t, "POST", `/scenes/${encodeURIComponent(key)}/promote`);
+export const rollbackScene = (t: RiskClient, key: string, releaseId: number) => send<ReleaseState>(t, "POST", `/scenes/${encodeURIComponent(key)}/rollback`, { releaseId });
+export const withdrawScene = (t: RiskClient, key: string) => send<ReleaseState>(t, "POST", `/scenes/${encodeURIComponent(key)}/withdraw`);
+export const setSceneTraffic = (t: RiskClient, key: string, input: { canaryPercent?: number; shadow?: boolean; drop?: boolean }) =>
   send<ReleaseState>(t, "POST", `/scenes/${encodeURIComponent(key)}/traffic`, input);
-export const listReleases = (t: string, key: string) => get<{ releases: Release[]; state?: ReleaseState }>(t, `/scenes/${encodeURIComponent(key)}/releases`);
-export const getRelease = (t: string, id: number) => get<Release>(t, `/releases/${id}`);
+export const listReleases = (t: RiskClient, key: string) => get<{ releases: Release[]; state?: ReleaseState }>(t, `/scenes/${encodeURIComponent(key)}/releases`);
+export const getRelease = (t: RiskClient, id: number) => get<Release>(t, `/releases/${id}`);
 
-export const listFeatures = (t: string) => get<Feature[]>(t, "/features").then((r) => r ?? []);
-export const saveFeature = (t: string, key: string, f: Partial<Feature>) => send<Feature>(t, "PUT", `/features/${encodeURIComponent(key)}`, f);
-export const deleteFeature = (t: string, key: string) => send<void>(t, "DELETE", `/features/${encodeURIComponent(key)}`);
-export const getFeatureSQL = (t: string, key: string) => get<{ sql: string; object: { feature: string; base: string } }>(t, `/features/${encodeURIComponent(key)}/sql`);
-export const syncStreams = (t: string) => send<StreamSyncResult>(t, "POST", "/features/sync");
+export const listFeatures = (t: RiskClient) => get<Feature[]>(t, "/features").then((r) => r ?? []);
+export const saveFeature = (t: RiskClient, key: string, f: Partial<Feature>) => send<Feature>(t, "PUT", `/features/${encodeURIComponent(key)}`, f);
+export const deleteFeature = (t: RiskClient, key: string) => send<void>(t, "DELETE", `/features/${encodeURIComponent(key)}`);
+export const getFeatureSQL = (t: RiskClient, key: string) => get<{ sql: string; object: { feature: string; base: string } }>(t, `/features/${encodeURIComponent(key)}/sql`);
+export const syncStreams = (t: RiskClient) => send<StreamSyncResult>(t, "POST", "/features/sync");
 
-export const listRules = (t: string, scene?: string) => get<Rule[]>(t, "/rules", { scene }).then((r) => r ?? []);
-export const saveRule = (t: string, rule: Partial<Rule>) =>
+export const listRules = (t: RiskClient, scene?: string) => get<Rule[]>(t, "/rules", { scene }).then((r) => r ?? []);
+export const saveRule = (t: RiskClient, rule: Partial<Rule>) =>
   rule.id ? send<Rule>(t, "PUT", `/rules/${rule.id}`, rule) : send<Rule>(t, "POST", "/rules", rule);
-export const deleteRule = (t: string, id: number) => send<void>(t, "DELETE", `/rules/${id}`);
-export const listTemplates = (t: string) => get<RuleTemplate[]>(t, "/templates").then((r) => r ?? []);
-export const applyTemplate = (t: string, input: { template: string; scene: string; observe: boolean }) =>
+export const deleteRule = (t: RiskClient, id: number) => send<void>(t, "DELETE", `/rules/${id}`);
+export const listTemplates = (t: RiskClient) => get<RuleTemplate[]>(t, "/templates").then((r) => r ?? []);
+export const applyTemplate = (t: RiskClient, input: { template: string; scene: string; observe: boolean }) =>
   send<{ installed: number; skipped: number }>(t, "POST", "/templates/apply", input);
 
-export const listModels = (t: string) => get<RiskModel[]>(t, "/models").then((r) => r ?? []);
-export const uploadModel = (t: string, form: FormData) => apiRequest<RiskModel>(`${P}/models`, { method: "POST", token: t, body: form });
-export const updateModel = (t: string, key: string, input: { name?: string; description?: string; inputs?: string[]; transform?: boolean }) =>
+export const listModels = (t: RiskClient) => get<RiskModel[]>(t, "/models").then((r) => r ?? []);
+export const uploadModel = (t: RiskClient, form: FormData) => apiRequest<RiskModel>(`${t.base}/risk/models`, { method: "POST", token: t.token, body: form });
+export const updateModel = (t: RiskClient, key: string, input: { name?: string; description?: string; inputs?: string[]; transform?: boolean }) =>
   send<RiskModel>(t, "PUT", `/models/${encodeURIComponent(key)}`, input);
-export const deleteModel = (t: string, key: string) => send<void>(t, "DELETE", `/models/${encodeURIComponent(key)}`);
-export const predictModel = (t: string, key: string, values: Record<string, number>) =>
+export const deleteModel = (t: RiskClient, key: string) => send<void>(t, "DELETE", `/models/${encodeURIComponent(key)}`);
+export const predictModel = (t: RiskClient, key: string, values: Record<string, number>) =>
   send<{ score: number; inputs: string[]; values: number[] }>(t, "POST", `/models/${encodeURIComponent(key)}/predict`, { values });
 
 /** 名单统计（有效条目）：按种类、类型的条数，未来 7 天每天到期的条数（按种类），长期有效的条数 */
@@ -536,31 +542,31 @@ export interface ListStats {
   permanent: number;
   expiring: Array<{ day: string; byKind: Partial<Record<ListKind, number>> }>;
 }
-export const getListStats = (t: string, q: { app?: number }) => get<ListStats>(t, "/lists/stats", q);
+export const getListStats = (t: RiskClient, q: { app?: number }) => get<ListStats>(t, "/lists/stats", q);
 
 /** sort: "exp" 按到期时间升序（最先到期在前，长期有效排最后）；默认按添加时间倒序 */
-export const listEntries = (t: string, q: { type?: string; kind?: string; value?: string; app?: number; source?: string; active?: boolean; page?: number; limit?: number; sort?: "exp" }) =>
+export const listEntries = (t: RiskClient, q: { type?: string; kind?: string; value?: string; app?: number; source?: string; active?: boolean; page?: number; limit?: number; sort?: "exp" }) =>
   get<Paged<ListEntry>>(t, "/lists", q);
-export const addEntries = (t: string, input: { listType: ListType; kind: ListKind; values: string[]; appId?: number; scenes?: string[]; reason?: string; durationSeconds?: number }) =>
+export const addEntries = (t: RiskClient, input: { listType: ListType; kind: ListKind; values: string[]; appId?: number; scenes?: string[]; reason?: string; durationSeconds?: number }) =>
   send<{ added: number; invalid: string[] | null }>(t, "POST", "/lists", input);
-export const removeEntries = (t: string, ids: string[]) => send<{ removed: number }>(t, "POST", "/lists/remove", { ids });
-export const checkLists = (t: string, input: { appId?: number; scene?: string; values: Partial<Record<ListType, string>> }) =>
+export const removeEntries = (t: RiskClient, ids: string[]) => send<{ removed: number }>(t, "POST", "/lists/remove", { ids });
+export const checkLists = (t: RiskClient, input: { appId?: number; scene?: string; values: Partial<Record<ListType, string>> }) =>
   send<ListHit[] | null>(t, "POST", "/lists/check", input).then((r) => r ?? []);
-export const rebuildLists = (t: string) => send<{ entries: number }>(t, "POST", "/lists/rebuild");
+export const rebuildLists = (t: RiskClient) => send<{ entries: number }>(t, "POST", "/lists/rebuild");
 
-export const listPatterns = (t: string) => get<CepPattern[]>(t, "/cep/patterns").then((r) => r ?? []);
-export const savePattern = (t: string, key: string, p: Partial<CepPattern>) => send<CepPattern>(t, "PUT", `/cep/patterns/${encodeURIComponent(key)}`, p);
-export const deletePattern = (t: string, key: string) => send<void>(t, "DELETE", `/cep/patterns/${encodeURIComponent(key)}`);
+export const listPatterns = (t: RiskClient) => get<CepPattern[]>(t, "/cep/patterns").then((r) => r ?? []);
+export const savePattern = (t: RiskClient, key: string, p: Partial<CepPattern>) => send<CepPattern>(t, "PUT", `/cep/patterns/${encodeURIComponent(key)}`, p);
+export const deletePattern = (t: RiskClient, key: string) => send<void>(t, "DELETE", `/cep/patterns/${encodeURIComponent(key)}`);
 
 /** scene / user 可选：按场景、按用户看分布与趋势（按用户时后端改查明细表） */
-export const getDashboard = (t: string, q: { app?: number; from?: string; to?: string; scene?: string; user?: number }) => get<DashboardData>(t, "/dashboard", q);
+export const getDashboard = (t: RiskClient, q: { app?: number; from?: string; to?: string; scene?: string; user?: number }) => get<DashboardData>(t, "/dashboard", q);
 /** country / province / city 按属地筛（态势地图点一个地方跳过来） */
-export const listDecisions = (t: string, q: { app?: number; scene?: string; action?: string; user?: number; device?: string; ip?: string; account?: string; rule?: string; release?: string; shadow?: boolean; country?: string; province?: string; city?: string; from?: string; to?: string; page?: number; limit?: number }) =>
+export const listDecisions = (t: RiskClient, q: { app?: number; scene?: string; action?: string; user?: number; device?: string; ip?: string; account?: string; rule?: string; release?: string; shadow?: boolean; country?: string; province?: string; city?: string; from?: string; to?: string; page?: number; limit?: number }) =>
   get<Paged<DecisionRow>>(t, "/decisions", q);
-export const getDecision = (t: string, id: string) => get<DecisionDetail>(t, `/decisions/${encodeURIComponent(id)}`);
-export const listEvents = (t: string, q: { app?: number; user?: number; type?: string; device?: string; ip?: string; from?: string; to?: string; limit?: number }) =>
+export const getDecision = (t: RiskClient, id: string) => get<DecisionDetail>(t, `/decisions/${encodeURIComponent(id)}`);
+export const listEvents = (t: RiskClient, q: { app?: number; user?: number; type?: string; device?: string; ip?: string; from?: string; to?: string; limit?: number }) =>
   get<EventRow[]>(t, "/events", q).then((r) => r ?? []);
-export const listAlerts = (t: string, q: { app?: number; pattern?: string; user?: number; from?: string; to?: string; limit?: number }) =>
+export const listAlerts = (t: RiskClient, q: { app?: number; pattern?: string; user?: number; from?: string; to?: string; limit?: number }) =>
   get<AlertRow[]>(t, "/alerts", q).then((r) => r ?? []);
 
 /** 复核单全局统计（不受分页影响） */
@@ -573,34 +579,34 @@ export interface CaseStats {
   /** 近 30 天结案数，按结论：approve 判定为正常、reject 确认有风险 */
   closed30d: Partial<Record<"approve" | "reject", number>>;
 }
-export const getCaseStats = (t: string, q: { app?: number }) => get<CaseStats>(t, "/cases/stats", q);
+export const getCaseStats = (t: RiskClient, q: { app?: number }) => get<CaseStats>(t, "/cases/stats", q);
 
 /** 规则近 N 天的命中：daily 与 days 一一对应，最早的一天在前；只统计正式评估 */
 export interface RuleHit { rule: string; total: number; lastHour: string; daily: number[] }
 export interface RuleHitsView { days: string[]; decisions: number; rules: RuleHit[] }
-export const getRuleHits = (t: string, q: { scene?: string; app?: number; days?: number }) => get<RuleHitsView>(t, "/rules/hits", q);
+export const getRuleHits = (t: RiskClient, q: { scene?: string; app?: number; days?: number }) => get<RuleHitsView>(t, "/rules/hits", q);
 
-export const listCases = (t: string, q: { status?: string; app?: number; user?: number; scene?: string; page?: number; limit?: number }) =>
+export const listCases = (t: RiskClient, q: { status?: string; app?: number; user?: number; scene?: string; page?: number; limit?: number }) =>
   get<Paged<RiskCase>>(t, "/cases", q);
-export const reviewCase = (t: string, id: number, input: { verdict: "approve" | "reject"; note: string; allow?: boolean; dispose?: Omit<DisposeInput, "appId" | "userId" | "account" | "deviceId" | "ip"> }) =>
+export const reviewCase = (t: RiskClient, id: number, input: { verdict: "approve" | "reject"; note: string; allow?: boolean; dispose?: Omit<DisposeInput, "appId" | "userId" | "account" | "deviceId" | "ip"> }) =>
   send<{ case: number; dispose: Record<string, string> | null }>(t, "POST", `/cases/${id}/review`, input);
-export const dispose = (t: string, input: DisposeInput) => send<Record<string, string>>(t, "POST", "/dispose", input);
+export const dispose = (t: RiskClient, input: DisposeInput) => send<Record<string, string>>(t, "POST", "/dispose", input);
 
 /** 图数据兜底：没有边或点时服务端可能给 null，界面统一按空数组处理 */
 export function normalizeGraph(g: Partial<Subgraph> | null | undefined): Subgraph {
   return { center: g?.center ?? "", nodes: g?.nodes ?? [], links: g?.links ?? [], truncated: g?.truncated ?? false };
 }
 
-export const getGraph = (t: string, q: { type: "user" | "device" | "ip" | "account" | "vid"; app?: number; user?: number; value?: string; depth?: number; fanout?: number; max?: number; days?: number; subnets?: 0 | 1 }) =>
+export const getGraph = (t: RiskClient, q: { type: "user" | "device" | "ip" | "account" | "vid"; app?: number; user?: number; value?: string; depth?: number; fanout?: number; max?: number; days?: number; subnets?: 0 | 1 }) =>
   get<Subgraph>(t, "/graph", q).then(normalizeGraph);
-export const getUserProfile = (t: string, app: number, user: number, days = 30) =>
+export const getUserProfile = (t: RiskClient, app: number, user: number, days = 30) =>
   get<UserRiskProfile>(t, "/profile", { app, user, days }).then((p) => ({
     ...p,
     graph: p?.graph ? normalizeGraph(p.graph) : undefined,
     timeline: p?.timeline ?? [],
   }));
-export const getRiskStatus = (t: string) => get<RiskStatus>(t, "/status");
-export const listAudit = (t: string, limit = 100) => get<AuditEntry[]>(t, "/audit", { limit }).then((r) => r ?? []);
+export const getRiskStatus = (t: RiskClient) => get<RiskStatus>(t, "/status");
+export const listAudit = (t: RiskClient, limit = 100) => get<AuditEntry[]>(t, "/audit", { limit }).then((r) => r ?? []);
 
 // ── 关系图回灌（把主库里的历史关系整理进关系图）──
 
@@ -639,5 +645,39 @@ export interface BackfillRun {
 }
 export interface GraphBackfillState { running: boolean; sources: BackfillSource[] | null; run?: BackfillRun | null }
 
-export const getGraphBackfill = (t: string) => get<GraphBackfillState>(t, "/graph/backfill");
-export const startGraphBackfill = (t: string) => send<{ id: number; started: boolean }>(t, "POST", "/graph/backfill");
+export const getGraphBackfill = (t: RiskClient) => get<GraphBackfillState>(t, "/graph/backfill");
+export const startGraphBackfill = (t: RiskClient) => send<{ id: number; started: boolean }>(t, "POST", "/graph/backfill");
+
+// ── 风控开关 ──
+
+export type RiskModule = "decision" | "disposal" | "register" | "geo" | "marketing" | "behavior";
+
+export interface RiskControlSettings {
+  enabled: boolean;
+  modules: Partial<Record<RiskModule, boolean>>;
+  /** 应用级：单独关闭的场景 */
+  scenesOff?: string[];
+  reason?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+/** 某个模块最终是否生效；by 说明被哪一层关掉 */
+export interface RiskVerdict { on: boolean; by?: "platform" | "platform_module" | "app" | "app_module" | "scene" }
+
+export interface RiskControlView {
+  appId?: number;
+  settings: RiskControlSettings;
+  /** 应用视图才有：平台那一层开没开 */
+  platform?: { enabled: boolean; modules: Partial<Record<RiskModule, boolean>> };
+  modules: Array<{ key: RiskModule; name: string; desc: string }>;
+  verdicts: Record<RiskModule, RiskVerdict>;
+  /** 平台视图才有：改过开关的应用 */
+  apps?: Array<{ appId: number; settings: RiskControlSettings }>;
+  connected: boolean;
+}
+
+export interface RiskControlPatch { enabled?: boolean; modules?: Partial<Record<RiskModule, boolean>>; scenesOff?: string[]; reason?: string }
+
+export const getRiskControl = (t: RiskClient) => get<RiskControlView>(t, "/control");
+export const updateRiskControl = (t: RiskClient, patch: RiskControlPatch) => send<RiskControlView>(t, "PUT", "/control", patch);

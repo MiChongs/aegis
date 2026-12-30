@@ -33,32 +33,37 @@ type Stats struct {
 
 // Organization 组织
 type Organization struct {
-	ID           int64          `json:"-"`
-	UUID         string         `json:"id"`
-	ParentID     *int64         `json:"-"`
-	ParentUUID   string         `json:"parentId,omitempty"`
-	ParentName   string         `json:"parentName,omitempty"`
-	Path         string         `json:"-"`
-	Depth        int            `json:"depth"`
-	Name         string         `json:"name"`
-	Code         string         `json:"code"`
-	Kind         string         `json:"kind"`
-	Description  string         `json:"description"`
-	LogoURL      string         `json:"logoURL"`
-	Status       string         `json:"status"`
-	OwnerID      *int64         `json:"ownerId,omitempty"`
-	OwnerName    string         `json:"ownerName,omitempty"`
-	OwnerAccount string         `json:"ownerAccount,omitempty"`
-	Contact      Contact        `json:"contact"`
-	Industry     string         `json:"industry"`
-	Region       string         `json:"region"`
-	Quota        Quota          `json:"quota"`
-	ExpiresAt    *time.Time     `json:"expiresAt,omitempty"`
-	Settings     map[string]any `json:"settings,omitempty"`
-	Stats        Stats          `json:"stats"`
-	CreatedBy    *int64         `json:"createdBy,omitempty"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
+	ID          int64  `json:"-"`
+	UUID        string `json:"id"`
+	ParentID    *int64 `json:"-"`
+	ParentUUID  string `json:"parentId,omitempty"`
+	ParentName  string `json:"parentName,omitempty"`
+	Path        string `json:"-"`
+	Depth       int    `json:"depth"`
+	Name        string `json:"name"`
+	Code        string `json:"code"`
+	Kind        string `json:"kind"`
+	Description string `json:"description"`
+	LogoURL     string `json:"logoURL"`
+	Status      string `json:"status"`
+	// EffectiveStatus 实际生效的状态：到期后即便 status 仍是 active 也按 expired 处理
+	EffectiveStatus string     `json:"effectiveStatus"`
+	StatusReason    string     `json:"statusReason,omitempty"`
+	StatusChangedAt *time.Time `json:"statusChangedAt,omitempty"`
+	OwnerID         *int64     `json:"ownerId,omitempty"`
+	OwnerName       string     `json:"ownerName,omitempty"`
+	OwnerAccount    string     `json:"ownerAccount,omitempty"`
+	OwnerAvatar     string     `json:"ownerAvatar,omitempty"`
+	Contact         Contact    `json:"contact"`
+	Industry        string     `json:"industry"`
+	Region          string     `json:"region"`
+	Quota           Quota      `json:"quota"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+	Rules           Rules      `json:"rules"`
+	Stats           Stats      `json:"stats"`
+	CreatedBy       *int64     `json:"createdBy,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
 
 	// ViewerRole 当前查看者在该组织中的角色，空串表示非成员（超管跨组织查看时为空）
 	ViewerRole string `json:"viewerRole,omitempty"`
@@ -74,24 +79,24 @@ type OrganizationNode struct {
 
 // Department 部门
 type Department struct {
-	ID          int64          `json:"-"`
-	UUID        string         `json:"id"`
-	OrgID       int64          `json:"-"`
-	OrgUUID     string         `json:"orgId"`
-	ParentID    *int64         `json:"-"`
-	ParentUUID  string         `json:"parentId,omitempty"`
-	Path        string         `json:"-"`
-	Depth       int            `json:"depth"`
-	Name        string         `json:"name"`
-	Code        string         `json:"code"`
-	Kind        string         `json:"kind"`
-	Description string         `json:"description"`
-	SortOrder   int            `json:"sortOrder"`
-	LeaderID    *int64         `json:"leaderId,omitempty"`
-	LeaderName  string         `json:"leaderName,omitempty"`
-	Status      string         `json:"status"`
-	MemberLimit int            `json:"memberLimit"`
-	Settings    map[string]any `json:"settings,omitempty"`
+	ID           int64  `json:"-"`
+	UUID         string `json:"id"`
+	OrgID        int64  `json:"-"`
+	OrgUUID      string `json:"orgId"`
+	ParentID     *int64 `json:"-"`
+	ParentUUID   string `json:"parentId,omitempty"`
+	Path         string `json:"-"`
+	Depth        int    `json:"depth"`
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+	Kind         string `json:"kind"`
+	Description  string `json:"description"`
+	SortOrder    int    `json:"sortOrder"`
+	LeaderID     *int64 `json:"leaderId,omitempty"`
+	LeaderName   string `json:"leaderName,omitempty"`
+	LeaderAvatar string `json:"leaderAvatar,omitempty"`
+	Status       string `json:"status"`
+	MemberLimit  int    `json:"memberLimit"`
 
 	// MemberCount 本部门直属成员数；TotalMemberCount 含所有子部门（去重）
 	MemberCount      int `json:"memberCount"`
@@ -114,30 +119,41 @@ type DeptRef struct {
 	Name     string `json:"name"`
 	FullName string `json:"fullName,omitempty"` // 「技术中心 / 平台组」形式的路径名
 	IsLeader bool   `json:"isLeader,omitempty"`
+	// MemberCount 只在「人数最多的部门」里带，含子部门
+	MemberCount int   `json:"memberCount,omitempty"`
+	ID          int64 `json:"-"`
+}
+
+// MemberRoleRef 成员持有的自定义角色
+type MemberRoleRef struct {
+	UUID      string   `json:"id"`
+	Name      string   `json:"name"`
+	ScopeDept *DeptRef `json:"scopeDept,omitempty"`
 }
 
 // ── 组织成员 ──
 
 // Member 组织成员
 type Member struct {
-	ID          int64      `json:"-"`
-	UUID        string     `json:"id"`
-	OrgUUID     string     `json:"orgId"`
-	AdminID     int64      `json:"adminId"`
-	Account     string     `json:"account"`
-	DisplayName string     `json:"displayName"`
-	Email       string     `json:"email"`
-	Avatar      string     `json:"avatar"`
-	OrgRole     string     `json:"orgRole"`
-	PrimaryDept *DeptRef   `json:"primaryDept,omitempty"`
-	Departments []DeptRef  `json:"departments"`
-	EmployeeNo  string     `json:"employeeNo"`
-	Title       string     `json:"title"`
-	Status      string     `json:"status"`
-	JoinedAt    time.Time  `json:"joinedAt"`
-	LeftAt      *time.Time `json:"leftAt,omitempty"`
-	InvitedBy   *int64     `json:"invitedBy,omitempty"`
-	IsSuperAdmin bool      `json:"isSuperAdmin,omitempty"`
+	ID           int64           `json:"-"`
+	UUID         string          `json:"id"`
+	OrgUUID      string          `json:"orgId"`
+	AdminID      int64           `json:"adminId"`
+	Account      string          `json:"account"`
+	DisplayName  string          `json:"displayName"`
+	Email        string          `json:"email"`
+	Avatar       string          `json:"avatar"`
+	OrgRole      string          `json:"orgRole"`
+	PrimaryDept  *DeptRef        `json:"primaryDept,omitempty"`
+	Departments  []DeptRef       `json:"departments"`
+	Roles        []MemberRoleRef `json:"roles"`
+	EmployeeNo   string          `json:"employeeNo"`
+	Title        string          `json:"title"`
+	Status       string          `json:"status"`
+	JoinedAt     time.Time       `json:"joinedAt"`
+	LeftAt       *time.Time      `json:"leftAt,omitempty"`
+	InvitedBy    *int64          `json:"invitedBy,omitempty"`
+	IsSuperAdmin bool            `json:"isSuperAdmin,omitempty"`
 }
 
 // DepartmentMember 部门内成员（含岗位 / 汇报线 / 代理）
@@ -172,20 +188,23 @@ type Position struct {
 	Description string    `json:"description"`
 	MemberCount int       `json:"memberCount"`
 	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // ── 组织角色 ──
 
-// Role 组织自定义 / 内置角色
+// Role 组织自定义角色
 type Role struct {
-	ID          int64     `json:"-"`
-	UUID        string    `json:"id"`
-	OrgUUID     string    `json:"orgId"`
-	RoleKey     string    `json:"roleKey"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Permissions []string  `json:"permissions"`
-	IsBuiltin   bool      `json:"isBuiltin"`
+	ID          int64    `json:"-"`
+	UUID        string   `json:"id"`
+	OrgID       int64    `json:"-"`
+	OrgUUID     string   `json:"orgId"`
+	RoleKey     string   `json:"roleKey"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Permissions []string `json:"permissions"`
+	// IsDefault 新成员加入时自动授予
+	IsDefault   bool      `json:"isDefault"`
 	MemberCount int       `json:"memberCount"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
@@ -193,65 +212,77 @@ type Role struct {
 
 // RoleGrant 组织角色授予记录
 type RoleGrant struct {
-	RoleUUID    string    `json:"roleId"`
-	RoleName    string    `json:"roleName"`
-	AdminID     int64     `json:"adminId"`
-	Account     string    `json:"account"`
-	DisplayName string    `json:"displayName"`
-	ScopeDept   *DeptRef  `json:"scopeDept,omitempty"`
-	GrantedBy   *int64    `json:"grantedBy,omitempty"`
-	GrantedAt   time.Time `json:"grantedAt"`
+	UUID          string    `json:"id"`
+	RoleUUID      string    `json:"roleId"`
+	RoleName      string    `json:"roleName"`
+	AdminID       int64     `json:"adminId"`
+	Account       string    `json:"account"`
+	DisplayName   string    `json:"displayName"`
+	Avatar        string    `json:"avatar"`
+	ScopeDept     *DeptRef  `json:"scopeDept,omitempty"`
+	GrantedBy     *int64    `json:"grantedBy,omitempty"`
+	GrantedByName string    `json:"grantedByName,omitempty"`
+	GrantedAt     time.Time `json:"grantedAt"`
 }
 
 // ── 汇报链 ──
 
-// ReportingNode 汇报链节点
-type ReportingNode struct {
-	AdminID     int64  `json:"adminId"`
-	Account     string `json:"account"`
-	DisplayName string `json:"displayName"`
-	Avatar      string `json:"avatar"`
-	JobTitle    string `json:"jobTitle"`
-	Depth       int    `json:"depth"`
+// ReportingLine 一个人在一个部门里的位置，架构图一次取齐
+type ReportingLine struct {
+	DeptUUID     string `json:"deptId"`
+	AdminID      int64  `json:"adminId"`
+	Account      string `json:"account"`
+	DisplayName  string `json:"displayName"`
+	Avatar       string `json:"avatar"`
+	JobTitle     string `json:"jobTitle"`
+	PositionName string `json:"positionName,omitempty"`
+	IsLeader     bool   `json:"isLeader"`
+	ReportingTo  *int64 `json:"reportingTo,omitempty"`
 }
 
 // ── 邀请 ──
 
 // Invitation 组织 / 部门邀请
 type Invitation struct {
-	ID           int64      `json:"-"`
-	UUID         string     `json:"id"`
-	OrgUUID      string     `json:"orgId"`
-	OrgName      string     `json:"orgName"`
-	DeptUUID     string     `json:"deptId,omitempty"`
-	DeptName     string     `json:"deptName,omitempty"`
-	InviterID    int64      `json:"inviterId"`
-	InviterName  string     `json:"inviterName"`
-	InviteeID    int64      `json:"inviteeId"`
-	InviteeName  string     `json:"inviteeName"`
-	OrgRole      string     `json:"orgRole"`
-	IsLeader     bool       `json:"isLeader"`
-	Status       string     `json:"status"` // pending / accepted / rejected / expired / cancelled
-	Message      string     `json:"message"`
-	RespondedAt  *time.Time `json:"respondedAt,omitempty"`
-	ExpiresAt    time.Time  `json:"expiresAt"`
-	CreatedAt    time.Time  `json:"createdAt"`
+	ID             int64      `json:"-"`
+	UUID           string     `json:"id"`
+	OrgUUID        string     `json:"orgId"`
+	OrgName        string     `json:"orgName"`
+	DeptUUID       string     `json:"deptId,omitempty"`
+	DeptName       string     `json:"deptName,omitempty"`
+	InviterID      int64      `json:"inviterId"`
+	InviterName    string     `json:"inviterName"`
+	InviteeID      int64      `json:"inviteeId"`
+	InviteeName    string     `json:"inviteeName"`
+	InviteeAccount string     `json:"inviteeAccount"`
+	InviteeAvatar  string     `json:"inviteeAvatar"`
+	OrgID          int64      `json:"-"`
+	DeptID         *int64     `json:"-"`
+	OrgRole        string     `json:"orgRole"`
+	IsLeader       bool       `json:"isLeader"`
+	Status         string     `json:"status"` // pending / accepted / rejected / expired / cancelled
+	Message        string     `json:"message"`
+	RespondedAt    *time.Time `json:"respondedAt,omitempty"`
+	ExpiresAt      time.Time  `json:"expiresAt"`
+	CreatedAt      time.Time  `json:"createdAt"`
 }
 
 // ── 活动留痕 ──
 
 // ActivityLog 组织操作日志
 type ActivityLog struct {
-	ID         int64          `json:"-"`
-	OrgUUID    string         `json:"orgId"`
-	ActorID    *int64         `json:"actorId,omitempty"`
-	ActorName  string         `json:"actorName,omitempty"`
-	Action     string         `json:"action"`
-	TargetType string         `json:"targetType,omitempty"`
-	TargetID   string         `json:"targetId,omitempty"`
-	Summary    string         `json:"summary"`
-	Detail     map[string]any `json:"detail,omitempty"`
-	CreatedAt  time.Time      `json:"createdAt"`
+	ID          int64          `json:"-"`
+	UUID        string         `json:"id"`
+	OrgUUID     string         `json:"orgId"`
+	ActorID     *int64         `json:"actorId,omitempty"`
+	ActorName   string         `json:"actorName,omitempty"`
+	ActorAvatar string         `json:"actorAvatar,omitempty"`
+	Action      string         `json:"action"`
+	TargetType  string         `json:"targetType,omitempty"`
+	TargetID    string         `json:"targetId,omitempty"`
+	Summary     string         `json:"summary"`
+	Detail      map[string]any `json:"detail,omitempty"`
+	CreatedAt   time.Time      `json:"createdAt"`
 }
 
 // ── 应用绑定 ──
@@ -265,6 +296,14 @@ type AppBinding struct {
 	AppKey    string    `json:"appKey,omitempty"`
 	Owned     bool      `json:"owned"`
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+// BindableApp 可以绑定到组织的应用
+type BindableApp struct {
+	AppID        int64  `json:"appId"`
+	AppName      string `json:"appName"`
+	AppKey       string `json:"appKey,omitempty"`
+	OwnerOrgName string `json:"ownerOrgName,omitempty"`
 }
 
 // ── 分页 ──

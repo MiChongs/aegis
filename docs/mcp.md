@@ -101,7 +101,7 @@ MCP 服务自述（AdminAuth，密钥与会话都能调）：
 | `aegis-console/src/components/profile/*mcp-key*` | 控制台「个人资料 → MCP 密钥」 |
 | `internal/authz/testdata/route_permissions.json` | 当前规则表对全部管理端路由的判定快照，MCP 约定测试据此核对只读工具 |
 | `migrations/postgres/000210_admin_events.*`、`internal/service/admin_event_*.go` | 事件出口（[mcp-events.md](mcp-events.md)） |
-| `mcp/` | Rust MCP 服务：rmcp（官方 SDK），`src/` 内核（客户端、调用范围、Route 接口声明、参数类型与读写类别、检索模式）+ `src/modules/` 31 个领域模块 + `src/events/` MCP Events 扩展，工具清单见 `mcp/TOOLS.md` |
+| `mcp/` | Rust MCP 服务：rmcp（官方 SDK），`src/` 内核（客户端、调用范围、Route 接口声明、参数类型与读写类别、检索模式）+ `src/modules/` 32 个领域模块 + `src/events/` MCP Events 扩展，工具清单见 `mcp/TOOLS.md` |
 
 ## 测法
 

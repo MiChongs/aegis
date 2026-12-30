@@ -1,27 +1,40 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import * as api from "@/lib/api/organization";
 import { useAdminToken } from "@/lib/admin-hooks";
+import * as api from "@/lib/api/organization";
 
 // 组织域的 React Query hooks。
 //
-// 失效策略：组织架构的读取面高度交叉（改一个部门会同时影响树、成员列表、
-// 概览统计三处），因此写操作一律按「组织」整体失效，不做细粒度 key 维护 ——
-// 精确失效在这里省不下几个请求，却很容易漏掉一处让界面显示旧数据。
+// 读取面高度交叉（改一个部门同时影响树、成员列表、概览与权限），写操作一律让整个 ["org"] 失效。
+// 查询函数第一个参数恒为令牌；orgId 缺失时查询不发出。
 
-const orgScope = (orgId?: string | null) => ["org", orgId] as const;
+type Id = string | null | undefined;
+type Opts = { enabled?: boolean };
 
-function useInvalidateOrg() {
-  const queryClient = useQueryClient();
-  return (orgId?: string | null) => {
-    void queryClient.invalidateQueries({ queryKey: ["org"] });
-    if (orgId) void queryClient.invalidateQueries({ queryKey: orgScope(orgId) });
-  };
+function useOrgQuery<T>(key: readonly unknown[], fn: (token: string) => Promise<T>, enabled = true, keep = false) {
+  const token = useAdminToken();
+  return useQuery({
+    queryKey: ["org", ...key, token],
+    queryFn: () => fn(token as string),
+    enabled: Boolean(token) && enabled,
+    placeholderData: keep ? keepPreviousData : undefined,
+  });
 }
 
-// ── 元数据 ──
+function useOrgMutation<V, R>(fn: (token: string, vars: V) => Promise<R>) {
+  const token = useAdminToken();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: V) => fn(token as string, vars),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["org"] });
+    },
+  });
+}
+
+// ── 元数据与跨组织 ──
 
 export function useOrgMetadataQuery() {
   const token = useAdminToken();
@@ -33,615 +46,167 @@ export function useOrgMetadataQuery() {
     staleTime: 30 * 60 * 1000,
   });
 }
+export const useOrgSummaryQuery = () => useOrgQuery(["summary"], api.getOrgSummary);
+export const useOrganizationsQuery = (params?: api.OrgListParams, opts?: Opts) =>
+  useOrgQuery(["list", params], (t) => api.listOrganizations(t, params), opts?.enabled ?? true, true);
+export const useOrganizationTreeQuery = (opts?: Opts) =>
+  useOrgQuery(["tree"], api.getOrganizationTree, opts?.enabled ?? true);
+export const useBatchOrgStatusMutation = () => useOrgMutation(api.batchOrgStatus);
 
 // ── 组织 ──
 
-export function useOrganizationsQuery(params?: api.OrgListParams) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["org", "list", params, token],
-    queryFn: () => api.listOrganizations(token as string, params),
-    enabled: Boolean(token),
-  });
-}
-
-export function useOrganizationTreeQuery() {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["org", "tree", token],
-    queryFn: () => api.getOrganizationTree(token as string),
-    enabled: Boolean(token),
-  });
-}
-
-export function useOrganizationQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "detail", token],
-    queryFn: () => api.getOrganization(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useOrgOverviewQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "overview", token],
-    queryFn: () => api.getOrgOverview(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useCreateOrganizationMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: (payload: api.CreateOrgPayload) => api.createOrganization(token as string, payload),
-    onSuccess: () => invalidate(),
-  });
-}
-
-export function useUpdateOrganizationMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: Record<string, unknown> }) =>
-      api.updateOrganization(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useDeleteOrganizationMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: (orgId: string) => api.deleteOrganization(token as string, orgId),
-    onSuccess: () => invalidate(),
-  });
-}
-
-export function useTransferOrganizationMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, newOwnerAdminId }: { orgId: string; newOwnerAdminId: number }) =>
-      api.transferOrganization(token as string, orgId, newOwnerAdminId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useOrgActivityQuery(orgId?: string | null, params?: { action?: string; page?: number; limit?: number }) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "activity", params, token],
-    queryFn: () => api.listOrgActivity(token as string, orgId as string, params),
-    enabled: Boolean(token && orgId),
-  });
-}
+export const useOrganizationQuery = (orgId: Id) =>
+  useOrgQuery([orgId, "detail"], (t) => api.getOrganization(t, orgId as string), Boolean(orgId));
+export const useOrgOverviewQuery = (orgId: Id) =>
+  useOrgQuery([orgId, "overview"], (t) => api.getOrgOverview(t, orgId as string), Boolean(orgId));
+export const useOrgActivityQuery = (orgId: Id, params?: api.ActivityParams, opts?: Opts) =>
+  useOrgQuery([orgId, "activity", params], (t) => api.listOrgActivity(t, orgId as string, params), Boolean(orgId) && (opts?.enabled ?? true), true);
+export const useCreateOrganizationMutation = () => useOrgMutation(api.createOrganization);
+export const useUpdateOrganizationMutation = (orgId: string) =>
+  useOrgMutation((t, p: api.UpdateOrgPayload) => api.updateOrganization(t, orgId, p));
+export const useDeleteOrganizationMutation = () => useOrgMutation((t, orgId: string) => api.deleteOrganization(t, orgId));
+export const useOrganizationStatusMutation = () =>
+  useOrgMutation((t, { orgId, ...p }: { orgId: string; status: api.OrgStatus; reason?: string }) => api.setOrganizationStatus(t, orgId, p));
+export const useMoveOrganizationMutation = () =>
+  useOrgMutation((t, { orgId, parentId }: { orgId: string; parentId: string }) => api.moveOrganization(t, orgId, { parentId }));
+export const useTransferOrganizationMutation = () =>
+  useOrgMutation((t, { orgId, adminId }: { orgId: string; adminId: number }) => api.transferOrganization(t, orgId, adminId));
+export const useOrgQuotaMutation = () =>
+  useOrgMutation((t, { orgId, ...p }: { orgId: string; expiresAt: string | null } & api.OrgQuota) => api.updateOrgQuota(t, orgId, p));
+export const useOrgRulesMutation = (orgId: string) => useOrgMutation((t, p: api.OrgRules) => api.updateOrgRules(t, orgId, p));
+export const useLeaveOrganizationMutation = () => useOrgMutation((t, orgId: string) => api.leaveOrganization(t, orgId));
 
 // ── 部门 ──
 
-export function useDepartmentTreeQuery(orgId?: string | null, status?: string) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "dept-tree", status, token],
-    queryFn: () => api.getDepartmentTree(token as string, orgId as string, status),
-    enabled: Boolean(token && orgId),
-  });
-}
+export const useDepartmentTreeQuery = (orgId: Id, opts?: Opts) =>
+  useOrgQuery([orgId, "departments"], (t) => api.getDepartmentTree(t, orgId as string), Boolean(orgId) && (opts?.enabled ?? true));
+export const useDepartmentMembersQuery = (orgId: Id, deptId: Id) =>
+  useOrgQuery([orgId, "dept-members", deptId], (t) => api.listDepartmentMembers(t, orgId as string, deptId as string), Boolean(orgId && deptId));
+export const useReportingLinesQuery = (orgId: Id, opts?: Opts) =>
+  useOrgQuery([orgId, "reporting-lines"], (t) => api.listReportingLines(t, orgId as string), Boolean(orgId) && (opts?.enabled ?? true));
+export const useCreateDepartmentMutation = (orgId: string) =>
+  useOrgMutation((t, p: api.CreateDeptPayload) => api.createDepartment(t, orgId, p));
+export const useBatchCreateDepartmentsMutation = (orgId: string) =>
+  useOrgMutation((t, p: { parentId?: string; items: api.DeptOutline[] }) => api.batchCreateDepartments(t, orgId, p));
+export const useUpdateDepartmentMutation = (orgId: string) =>
+  useOrgMutation((t, { deptId, ...p }: { deptId: string } & api.UpdateDeptPayload) => api.updateDepartment(t, orgId, deptId, p));
+export const useMoveDepartmentMutation = (orgId: string) =>
+  useOrgMutation((t, { deptId, ...p }: { deptId: string; parentId: string; position?: number }) => api.moveDepartment(t, orgId, deptId, p));
+export const useMergeDepartmentMutation = (orgId: string) =>
+  useOrgMutation((t, { deptId, targetId }: { deptId: string; targetId: string }) => api.mergeDepartment(t, orgId, deptId, targetId));
+export const useDeleteDepartmentMutation = (orgId: string) =>
+  useOrgMutation((t, { deptId, strategy }: { deptId: string; strategy: api.DeleteDeptStrategy }) => api.deleteDepartment(t, orgId, deptId, strategy));
+export const useAddDepartmentMembersMutation = (orgId: string) =>
+  useOrgMutation((t, { deptId, adminIds }: { deptId: string; adminIds: number[] }) => api.addDepartmentMembers(t, orgId, deptId, adminIds));
+export const useSetDepartmentMemberMutation = (orgId: string) =>
+  useOrgMutation((t, { deptId, adminId, ...p }: { deptId: string; adminId: number } & api.SetDeptMemberPayload) =>
+    api.setDepartmentMember(t, orgId, deptId, adminId, p));
+export const useRemoveDepartmentMemberMutation = (orgId: string) =>
+  useOrgMutation((t, { deptId, adminId }: { deptId: string; adminId: number }) => api.removeDepartmentMember(t, orgId, deptId, adminId));
 
-export function useCreateDepartmentMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: api.CreateDeptPayload }) =>
-      api.createDepartment(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
+// ── 成员 ──
 
-export function useUpdateDepartmentMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, deptId, payload }: { orgId: string; deptId: string; payload: Record<string, unknown> }) =>
-      api.updateDepartment(token as string, orgId, deptId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useMoveDepartmentMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, deptId, parentId, sortOrder }: { orgId: string; deptId: string; parentId: string; sortOrder?: number }) =>
-      api.moveDepartment(token as string, orgId, deptId, parentId, sortOrder),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useDeleteDepartmentMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, deptId, strategy }: { orgId: string; deptId: string; strategy?: string }) =>
-      api.deleteDepartment(token as string, orgId, deptId, strategy),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useReorderDepartmentsMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, order }: { orgId: string; order: Record<string, number> }) =>
-      api.reorderDepartments(token as string, orgId, order),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-// ── 组织成员 ──
-
-export function useOrgMembersQuery(orgId?: string | null, params?: api.MemberListParams) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "members", params, token],
-    queryFn: () => api.listOrgMembers(token as string, orgId as string, params),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useAddOrgMemberMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: api.AddMemberPayload }) =>
-      api.addOrgMember(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useUpdateOrgMemberMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, adminId, payload }: { orgId: string; adminId: number; payload: Record<string, unknown> }) =>
-      api.updateOrgMember(token as string, orgId, adminId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useRemoveOrgMemberMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, adminId }: { orgId: string; adminId: number }) =>
-      api.removeOrgMember(token as string, orgId, adminId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useAssignMemberDeptsMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, adminId, deptIds, primaryDeptId, replace }: {
-      orgId: string; adminId: number; deptIds: string[]; primaryDeptId?: string; replace?: boolean;
-    }) => api.assignMemberDepartments(token as string, orgId, adminId, { deptIds, primaryDeptId, replace }),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useAssignableAdminsQuery(orgId?: string | null, keyword = "") {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "assignable", keyword, token],
-    queryFn: () => api.searchAssignableAdmins(token as string, orgId as string, keyword),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-// ── 部门成员 ──
-
-export function useDepartmentMembersQuery(orgId?: string | null, deptId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "dept-members", deptId, token],
-    queryFn: () => api.listDepartmentMembers(token as string, orgId as string, deptId as string),
-    enabled: Boolean(token && orgId && deptId),
-  });
-}
-
-export function useSetDeptMemberMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, deptId, adminId, payload }: {
-      orgId: string; deptId: string; adminId: number; payload: api.SetDeptMemberPayload;
-    }) => api.setDepartmentMember(token as string, orgId, deptId, adminId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useRemoveDeptMemberMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, deptId, adminId }: { orgId: string; deptId: string; adminId: number }) =>
-      api.removeDepartmentMember(token as string, orgId, deptId, adminId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useReportingChainQuery(orgId?: string | null, deptId?: string | null, adminId?: number | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "reporting-chain", deptId, adminId, token],
-    queryFn: () => api.getReportingChain(token as string, orgId as string, deptId as string, adminId as number),
-    enabled: Boolean(token && orgId && deptId && adminId),
-  });
-}
+export const useOrgMembersQuery = (orgId: Id, params?: api.MemberListParams, opts?: Opts) =>
+  useOrgQuery([orgId, "members", params], (t) => api.listOrgMembers(t, orgId as string, params), Boolean(orgId) && (opts?.enabled ?? true), true);
+export const useOrgMemberQuery = (orgId: Id, adminId?: number | null) =>
+  useOrgQuery([orgId, "member", adminId], (t) => api.getOrgMember(t, orgId as string, adminId as number), Boolean(orgId && adminId));
+export const useOrgMemberAccessQuery = (orgId: Id, adminId?: number | null, opts?: Opts) =>
+  useOrgQuery([orgId, "member-access", adminId], (t) => api.getOrgMemberAccess(t, orgId as string, adminId as number),
+    Boolean(orgId && adminId) && (opts?.enabled ?? true));
+export const useAssignableAdminsQuery = (orgId: Id, keyword: string, opts?: Opts & { excludeExisting?: boolean }) =>
+  useOrgQuery([orgId, "assignable", keyword, opts?.excludeExisting ?? true],
+    (t) => api.searchAssignableAdmins(t, orgId as string, keyword, opts?.excludeExisting ?? true), Boolean(orgId) && (opts?.enabled ?? true), true);
+export const useAddOrgMemberMutation = (orgId: string) => useOrgMutation((t, p: api.AddMemberPayload) => api.addOrgMember(t, orgId, p));
+export const useUpdateOrgMemberMutation = (orgId: string) =>
+  useOrgMutation((t, { adminId, ...p }: { adminId: number } & api.UpdateMemberPayload) => api.updateOrgMember(t, orgId, adminId, p));
+export const useRemoveOrgMemberMutation = (orgId: string) => useOrgMutation((t, adminId: number) => api.removeOrgMember(t, orgId, adminId));
+export const useBatchOrgMembersMutation = (orgId: string) => useOrgMutation((t, p: api.MemberBatchPayload) => api.batchOrgMembers(t, orgId, p));
+export const useAssignMemberDepartmentsMutation = (orgId: string) =>
+  useOrgMutation((t, { adminId, ...p }: { adminId: number; deptIds: string[]; primaryDeptId?: string; replace: boolean }) =>
+    api.assignMemberDepartments(t, orgId, adminId, p));
 
 // ── 邀请 ──
 
-export function useInviteMembersMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: api.InvitePayload }) =>
-      api.inviteOrgMembers(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useMyInvitationsQuery(role: "sent" | "received", status?: string) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["org-invitations", role, status, token],
-    queryFn: () => api.listMyInvitations(token as string, { role, status }),
-    enabled: Boolean(token),
-  });
-}
-
-export function usePendingInvitationCountQuery() {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["org-invitations", "count", token],
-    queryFn: () => api.countPendingInvitations(token as string),
-    enabled: Boolean(token),
-  });
-}
-
-export function useRespondInvitationMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ inviteId, action }: { inviteId: string; action: "accept" | "reject" | "cancel" }) =>
-      api.respondInvitation(token as string, inviteId, action),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["org-invitations"] });
-      void queryClient.invalidateQueries({ queryKey: ["org"] });
-    },
-  });
-}
+export const useOrgInvitationsQuery = (orgId: Id, params?: { status?: string; keyword?: string; page?: number; limit?: number }) =>
+  useOrgQuery([orgId, "invitations", params], (t) => api.listOrgInvitations(t, orgId as string, params), Boolean(orgId), true);
+export const useInviteOrgMembersMutation = (orgId: string) => useOrgMutation((t, p: api.InvitePayload) => api.inviteOrgMembers(t, orgId, p));
+export const useManageOrgInvitationMutation = (orgId: string) =>
+  useOrgMutation((t, { inviteId, action }: { inviteId: string; action: "cancel" | "resend" }) => api.manageOrgInvitation(t, orgId, inviteId, action));
+export const useMyInvitationsQuery = (params?: { role?: "received" | "sent"; status?: string; page?: number; limit?: number }) =>
+  useOrgQuery(["my-invitations", params], (t) => api.listMyInvitations(t, params), true, true);
+export const useRespondInvitationMutation = () =>
+  useOrgMutation((t, { inviteId, action }: { inviteId: string; action: "accepted" | "rejected" | "cancelled" }) => api.respondInvitation(t, inviteId, action));
 
 // ── 岗位 ──
 
-export function usePositionsQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "positions", token],
-    queryFn: () => api.listPositions(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useCreatePositionMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: api.PositionPayload }) =>
-      api.createPosition(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useUpdatePositionMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, posId, payload }: { orgId: string; posId: string; payload: api.PositionPayload }) =>
-      api.updatePosition(token as string, orgId, posId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useDeletePositionMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, posId }: { orgId: string; posId: string }) =>
-      api.deletePosition(token as string, orgId, posId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
+export const usePositionsQuery = (orgId: Id, opts?: Opts) =>
+  useOrgQuery([orgId, "positions"], (t) => api.listPositions(t, orgId as string), Boolean(orgId) && (opts?.enabled ?? true));
+export const useCreatePositionMutation = (orgId: string) => useOrgMutation((t, p: api.PositionPayload) => api.createPosition(t, orgId, p));
+export const useUpdatePositionMutation = (orgId: string) =>
+  useOrgMutation((t, { positionId, ...p }: { positionId: string } & api.PositionPayload) => api.updatePosition(t, orgId, positionId, p));
+export const useDeletePositionMutation = (orgId: string) => useOrgMutation((t, id: string) => api.deletePosition(t, orgId, id));
 
 // ── 组织角色 ──
 
-export function useOrgRolesQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "roles", token],
-    queryFn: () => api.listOrgRoles(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useCreateOrgRoleMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: api.OrgRolePayload }) =>
-      api.createOrgRole(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useUpdateOrgRoleMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, roleId, payload }: { orgId: string; roleId: string; payload: api.OrgRolePayload }) =>
-      api.updateOrgRole(token as string, orgId, roleId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useDeleteOrgRoleMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, roleId }: { orgId: string; roleId: string }) =>
-      api.deleteOrgRole(token as string, orgId, roleId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useOrgRoleGrantsQuery(orgId?: string | null, roleId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "role-grants", roleId, token],
-    queryFn: () => api.listOrgRoleGrants(token as string, orgId as string, roleId as string),
-    enabled: Boolean(token && orgId && roleId),
-  });
-}
-
-export function useGrantOrgRoleMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, roleId, adminIds, scopeDeptId }: {
-      orgId: string; roleId: string; adminIds: number[]; scopeDeptId?: string;
-    }) => api.grantOrgRole(token as string, orgId, roleId, adminIds, scopeDeptId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useRevokeOrgRoleMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, roleId, adminId }: { orgId: string; roleId: string; adminId: number }) =>
-      api.revokeOrgRole(token as string, orgId, roleId, adminId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-// ── 应用绑定 ──
-
-export function useOrgAppsQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "apps", token],
-    queryFn: () => api.listOrgApps(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useBindOrgAppMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, appId, owned }: { orgId: string; appId: number; owned?: boolean }) =>
-      api.bindOrgApp(token as string, orgId, appId, owned),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useUnbindOrgAppMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, appId }: { orgId: string; appId: number }) =>
-      api.unbindOrgApp(token as string, orgId, appId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
+export const useOrgRolesQuery = (orgId: Id, opts?: Opts) =>
+  useOrgQuery([orgId, "roles"], (t) => api.listOrgRoles(t, orgId as string), Boolean(orgId) && (opts?.enabled ?? true));
+export const useOrgRoleGrantsQuery = (orgId: Id, roleId: Id) =>
+  useOrgQuery([orgId, "role-grants", roleId], (t) => api.listOrgRoleGrants(t, orgId as string, roleId as string), Boolean(orgId && roleId));
+export const useCreateOrgRoleMutation = (orgId: string) => useOrgMutation((t, p: api.OrgRolePayload) => api.createOrgRole(t, orgId, p));
+export const useUpdateOrgRoleMutation = (orgId: string) =>
+  useOrgMutation((t, { roleId, ...p }: { roleId: string } & api.OrgRolePayload) => api.updateOrgRole(t, orgId, roleId, p));
+export const useDeleteOrgRoleMutation = (orgId: string) => useOrgMutation((t, id: string) => api.deleteOrgRole(t, orgId, id));
+export const useGrantOrgRoleMutation = (orgId: string) =>
+  useOrgMutation((t, { roleId, ...p }: { roleId: string; adminIds: number[]; scopeDeptId?: string }) => api.grantOrgRole(t, orgId, roleId, p));
+export const useRevokeOrgRoleMutation = (orgId: string) =>
+  useOrgMutation((t, { roleId, adminId, scopeDeptId }: { roleId: string; adminId: number; scopeDeptId?: string }) =>
+    api.revokeOrgRole(t, orgId, roleId, adminId, scopeDeptId));
 
 // ── 审批 ──
 
-export function useApprovalChainsQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "approval-chains", token],
-    queryFn: () => api.listApprovalChains(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
+export const useApprovalChainsQuery = (orgId: Id, opts?: Opts) =>
+  useOrgQuery([orgId, "chains"], (t) => api.listApprovalChains(t, orgId as string), Boolean(orgId) && (opts?.enabled ?? true));
+export const useCreateApprovalChainMutation = (orgId: string) =>
+  useOrgMutation((t, p: api.ApprovalChainPayload) => api.createApprovalChain(t, orgId, p));
+export const useUpdateApprovalChainMutation = (orgId: string) =>
+  useOrgMutation((t, { chainId, ...p }: { chainId: string; name?: string; steps?: api.ApprovalStep[]; isActive?: boolean }) =>
+    api.updateApprovalChain(t, orgId, chainId, p));
+export const useDeleteApprovalChainMutation = (orgId: string) => useOrgMutation((t, id: string) => api.deleteApprovalChain(t, orgId, id));
+export const useApprovalInstancesQuery = (orgId: Id, params?: api.ApprovalListParams) =>
+  useOrgQuery([orgId, "approvals", params], (t) => api.listApprovalInstances(t, orgId as string, params), Boolean(orgId), true);
+export const useReassignApprovalMutation = (orgId: string) =>
+  useOrgMutation((t, { instanceId, ...p }: { instanceId: string; adminId: number; comment?: string }) => api.reassignApproval(t, orgId, instanceId, p));
+export const useRetryApprovalMutation = (orgId: string) => useOrgMutation((t, id: string) => api.retryApproval(t, orgId, id));
+export const useMyApprovalsQuery = (params?: { box?: "pending" | "submitted" | "handled"; page?: number; limit?: number }) =>
+  useOrgQuery(["my-approvals", params], (t) => api.listMyApprovals(t, params), true, true);
+export const useDecideApprovalMutation = () =>
+  useOrgMutation((t, { instanceId, ...p }: { instanceId: string; action: "approved" | "rejected"; comment?: string }) => api.decideApproval(t, instanceId, p));
+export const useWithdrawApprovalMutation = () => useOrgMutation((t, id: string) => api.withdrawApproval(t, id));
 
-export function useCreateApprovalChainMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: Parameters<typeof api.createApprovalChain>[2] }) =>
-      api.createApprovalChain(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
+// ── 应用与协作组 ──
 
-export function useUpdateApprovalChainMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, chainId, payload }: { orgId: string; chainId: string; payload: Parameters<typeof api.updateApprovalChain>[3] }) =>
-      api.updateApprovalChain(token as string, orgId, chainId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useDeleteApprovalChainMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, chainId }: { orgId: string; chainId: string }) =>
-      api.deleteApprovalChain(token as string, orgId, chainId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useApprovalInstancesQuery(orgId?: string | null, params?: { status?: string; page?: number; limit?: number }) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "approvals", params, token],
-    queryFn: () => api.listApprovalInstances(token as string, orgId as string, params),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useMyPendingApprovalsQuery() {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: ["org-approvals", "pending", token],
-    queryFn: () => api.listMyPendingApprovals(token as string),
-    enabled: Boolean(token),
-  });
-}
-
-export function useDecideApprovalMutation() {
-  const token = useAdminToken();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ instanceId, action, comment }: { instanceId: string; action: "approved" | "rejected"; comment?: string }) =>
-      api.decideApproval(token as string, instanceId, action, comment),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["org-approvals"] });
-      void queryClient.invalidateQueries({ queryKey: ["org"] });
-    },
-  });
-}
-
-// ── 权限模板 ──
-
-export function useOrgPermTemplatesQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "perm-templates", token],
-    queryFn: () => api.listOrgPermTemplates(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useCreatePermTemplateMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: Parameters<typeof api.createOrgPermTemplate>[2] }) =>
-      api.createOrgPermTemplate(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useDeletePermTemplateMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, templateId }: { orgId: string; templateId: string }) =>
-      api.deleteOrgPermTemplate(token as string, orgId, templateId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useApplyPermTemplateMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, templateId, adminIds, scopeDeptId, roleName }: {
-      orgId: string; templateId: string; adminIds: number[]; scopeDeptId?: string; roleName?: string;
-    }) => api.applyPermTemplate(token as string, orgId, templateId, { adminIds, scopeDeptId, roleName }),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-// ── 协作组 ──
-
-export function useCollabGroupsQuery(orgId?: string | null) {
-  const token = useAdminToken();
-  return useQuery({
-    queryKey: [...orgScope(orgId), "collab-groups", token],
-    queryFn: () => api.listCollabGroups(token as string, orgId as string),
-    enabled: Boolean(token && orgId),
-  });
-}
-
-export function useCreateCollabGroupMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, payload }: { orgId: string; payload: api.CollabGroupPayload }) =>
-      api.createCollabGroup(token as string, orgId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useUpdateCollabGroupMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, groupId, payload }: { orgId: string; groupId: string; payload: api.CollabGroupPayload }) =>
-      api.updateCollabGroup(token as string, orgId, groupId, payload),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
-
-export function useDeleteCollabGroupMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, groupId }: { orgId: string; groupId: string }) =>
-      api.deleteCollabGroup(token as string, orgId, groupId),
-    onSuccess: (_data, { orgId }) => invalidate(orgId),
-  });
-}
+export const useOrgAppsQuery = (orgId: Id) =>
+  useOrgQuery([orgId, "apps"], (t) => api.listOrgApps(t, orgId as string), Boolean(orgId));
+export const useBindableAppsQuery = (orgId: Id, keyword: string, opts?: Opts) =>
+  useOrgQuery([orgId, "bindable-apps", keyword], (t) => api.listBindableApps(t, orgId as string, keyword), Boolean(orgId) && (opts?.enabled ?? true), true);
+export const useBindOrgAppMutation = (orgId: string) =>
+  useOrgMutation((t, p: { appId: number; owned?: boolean }) => api.bindOrgApp(t, orgId, p));
+export const useUnbindOrgAppMutation = (orgId: string) => useOrgMutation((t, appId: number) => api.unbindOrgApp(t, orgId, appId));
+export const useCollabGroupsQuery = (orgId: Id) =>
+  useOrgQuery([orgId, "collab"], (t) => api.listCollabGroups(t, orgId as string), Boolean(orgId));
+export const useSaveCollabGroupMutation = (orgId: string) =>
+  useOrgMutation((t, { groupId, ...p }: { groupId?: string } & api.CollabGroupPayload) =>
+    groupId ? api.updateCollabGroup(t, orgId, groupId, p) : api.createCollabGroup(t, orgId, p));
+export const useDeleteCollabGroupMutation = (orgId: string) => useOrgMutation((t, id: string) => api.deleteCollabGroup(t, orgId, id));
 
 // ── 导入导出 ──
 
-export function useOrgExport() {
+export const useImportOrganizationMutation = (orgId: string) =>
+  useOrgMutation((t, { file, dryRun }: { file: File; dryRun: boolean }) => api.importOrganization(t, orgId, file, dryRun));
+export function useOrgDownloads(orgId: string) {
   const token = useAdminToken();
   return {
-    exportOrg: (orgId: string) => api.downloadOrgExport(token as string, orgId),
-    downloadTemplate: (orgId: string) => api.downloadImportTemplate(token as string, orgId),
+    exportXlsx: () => api.downloadOrgExport(token as string, orgId),
+    template: () => api.downloadImportTemplate(token as string, orgId),
   };
-}
-
-export function useImportOrgMutation() {
-  const token = useAdminToken();
-  const invalidate = useInvalidateOrg();
-  return useMutation({
-    mutationFn: ({ orgId, file, dryRun }: { orgId: string; file: File; dryRun: boolean }) =>
-      api.importOrganization(token as string, orgId, file, dryRun),
-    // 仅校验不落库，没必要刷缓存
-    onSuccess: (_data, { orgId, dryRun }) => {
-      if (!dryRun) invalidate(orgId);
-    },
-  });
 }

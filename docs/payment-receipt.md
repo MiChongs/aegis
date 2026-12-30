@@ -4,76 +4,48 @@
 
 用户和管理员都能为一笔支付订单导出一份 A4 凭证 PDF：
 收款方、付款方、商品明细、税费与折扣、支付信息、退款记录、附注一应俱全，
-**默认英文**，共 10 种语言，中日韩由外部字体承载。
+**默认英文**，共 10 种语言。字体随二进制内嵌，Linux 容器里不装任何字体也能完整输出中文。
 
-## 版式与配色
+## 版式
 
-整份凭证的视觉语言是 **暖象牙纸面 + 暖近黑文字 + 单一珊瑚强调色**，
-与 Claude / Anthropic 的调子一致：**全页只有一个彩色**，其余层级全部由暖中性灰承担。
-这比多色方案更耐看，也更像一份正式凭证而不是一张宣传单。
+一页 A4，从上到下：品牌与标题 → 票头 → 双方 → 明细 → 汇总 → 退款记录 → 交易信息 → 备注。
 
-| 角色 | 值 | 用在哪 |
-|---|---|---|
-| 珊瑚强调 | `#D97757` | 页首色带下沿、附注卡片的竖条 |
-| 强调文字 | 珊瑚的深色调 | 合计金额 |
-| 品牌标记底 | 珊瑚再深一档 | 圆角方块 + 品牌首字母 |
-| 象牙 | `#F0EEE6` | 页首色带、表头行、汇总面板 |
-| 纸色 | `#FAF9F5` | 附注卡片 |
-| 主文字 | `#141413` | 正文（暖近黑，纯黑在暖底上显脏） |
-| 中性灰 | `#3D3D3A` / `#6B6B66` / `#76766F` | 次级正文 / 说明 / 标签 |
-| 状态色 | 绿 `#3F7A55`、琥珀 `#B0742A`、砖红 `#B4432F` | 徽标；**文字另用深一档** |
+- **票头**是唯一有底色的区块：撕线以上是主金额，以下是编号、开具日期、支付时间、支付方式。
+  主金额随类型变化：收据是合计，待支付账单是应付金额，退款凭证是退款金额；
+  部分退款的收据在右侧同时给出实收净额。
+- **明细表只用线、不用底色**。全部数量为 1 时不出「数量」「单价」两列。
+- **标签在上、值在下**。俄语、德语的标签比中文长一倍，左右排会挤压单号。
+- 长单号、长名称折行而不截断；中文折行遵守避头尾。跨页时明细表重画表头，每页都有页码。
+- `Document.VerifyURL` 非空时，汇总左侧画一枚矢量二维码。
 
-版式上的几处具体决定：
+配色定义在 `pkg/receipt/palette.go`，`TestPaletteMeetsContrastRequirements` 穷举每一组
+「文字色 / 底色」核对 WCAG 4.5:1，新增上色时要同步补一行。
 
-- **页首是一整条色带而不是一条分隔线**。线只是把两部分分开，色带能立住抬头。
-- **合计做成带描边的圆角面板**。它是整份凭证上唯一被反复查看的数字，需要一个明确的边界。
-- **小标签全大写并拉开字距**。8pt 的全大写不拉字距会挤成一团黑块。
-- **同一表格行里的数字与品名同字号**。gopdf 按行盒顶部定位，字号不同的文字给同一个 y
-  会落在不同基线上 —— 表格看起来就是错行的。层级差异改由颜色表达。
-- **核验二维码放在汇总面板左边那片空白里**。塞进「支付信息」区会把两列键值挤到
-  「Payment meth…」的程度，而对账字段被截断比没有二维码严重得多。
+出一批样张人工核对：
 
-### 颜色不是审美，是可断言的事实
+```bash
+RECEIPT_SAMPLE_DIR=/tmp/receipts go test ./pkg/receipt -run TestWriteSamples -v
+```
 
-`TestPaletteMeetsContrastRequirements` **穷举渲染器真正画出来的每一组「文字色 / 底色」**，
-逐组核对 WCAG 对比度：小字 4.5:1，大字 3:1。凭证会被打印成灰度、会被视力不佳的人阅读，
-"看着还行"不是标准。这条测试已经挡下过三处问题：
+## 凭证上不会出现什么
 
-- 珊瑚原色在象牙底上只有 2.6:1 —— 够画一条线，不够印一行字，
-  所以强调文字走它的深色调（`accentText`）；
-- 状态色直接当文字用同样不达标，因此另有一档 `successText / warningText / dangerText`，
-  原色只用于徽标块面；
-- 最初的标签灰 `#91918D` 对白底只有 3.2:1，达不到小字门槛，已加深到 `#76766F`。
+凭证会被转给财务、上传到报销系统，拿到它的人不一定是付款人。
 
-表里刻意**不**做颜色的两两组合 —— 那会为了让根本不存在的组合达标而把配色改坏。
-新增一处上色时要同步补一行，漏了就等于那处颜色没人守。
-
-### 用到的库，以及为什么不换 PDF 引擎
-
-| 库 | 承担什么 |
+| 不印 | 印什么 |
 |---|---|
-| `github.com/signintech/gopdf` | PDF 引擎 |
-| `github.com/lucasb-eyer/go-colorful` | Lab 空间的色彩派生（浅调、深调）与对比度计算 |
-| `github.com/boombuler/barcode` | 二维码矩阵 |
+| 账号、邮箱原文；形如手机号或邮箱的昵称 | 脱敏形式（`138****5678`、`z***n@example.com`） |
+| 用户主键 | 对外用户 ID（`users.public_id`） |
+| 应用编号 | 应用名 |
+| 聚合渠道名（易支付、码支付、V免签等）与通道类型 | 付款人当时看到的支付方式；认不出时为「在线支付」 |
+| 客户端 IP、退款原因、经办人、管理员调账备注 | — |
+| 钱包变动前后余额 | — （核对余额走应用内的流水明细） |
+| 默认的平台名「Aegis」 | 应用名；平台改过名称后用平台名 |
 
-**浅色调走 Lab 而不是 sRGB 线性插值**：sRGB 里插出来的浅色会发灰发脏，珊瑚色尤其明显 ——
-它的浅调在 sRGB 下会偏向粉褐，Lab 下才保持干净的暖橘。`TestTintKeepsChromaInLabSpace`
-用彩度直接比对两种算法，确保这个依赖换来了实际差异而不只是多一行 import。
+PDF 的文件属性（作者、生成程序）同样只写品牌名。邮件正文与 PDF 用同一份数据，规则一致。
+订单号与上游交易流水号保留：前者用户在订单列表里就能看到，后者是向支付平台查账的唯一依据。
 
-**二维码逐模块画成矢量小方块**，不嵌位图：凭证是要打印的，位图二维码放大后边缘发糊。
-`TestVerifyURLProducesVectorQRCode` 数内容流里的矩形算子来确认它真的画出来了 ——
-只断言「没报错」是不够的，画了零个模块同样不会报错。
-
-**PDF 引擎仍是 gopdf**。评估过两个替代：
-
-- `go-pdf/fpdf` 有内建的圆角矩形、渐变与裁剪，看起来更强 ——
-  但这套设计语言是扁平的，用不到渐变；圆角矩形用多边形逼近即可
-  （8 段/角，6pt 半径下最大偏差 0.03pt，远低于 300dpi 的一个像素）。
-  换引擎要重写全部排版代码、重新验证中日韩子集嵌入，还会作废现有的版面校验工具链。
-- `maroto` 是声明式网格布局，但它会**削弱**排版控制力（自定义徽标、字距、基线对齐都做不了），
-  且其中日韩支持未经验证。
-
-换掉引擎的收益是「少写一个圆角矩形函数」，代价是重写与重新验证。这笔账不划算。
+换算集中在 `payment_receipt.go` 的 `buildReceiptCustomer`、`receiptMethodKey`、`receiptBrand`，
+由 `TestWalletReceiptDisclosesNoInternalData` 等测试钉住。
 
 ## 两类凭证主体
 
@@ -131,12 +103,9 @@
 |---|---|
 | 合计 | 流水金额的**绝对值**。方向由类型与附注表达 —— 印一个负数总额会让任何一款报销系统都拒收 |
 | 商品栏 | 平台生成的标题走译文键（「余额支付订单」→ Order paid with balance）；`consume` 的标题是**接入方填的**消费说明，原样保留 |
-| 支付明细 | 支付方式恒为「余额」，时间取流水创建时间。**没有「交易流水号」行** —— 内部账本没有上游单号，填一个会让人拿着它去找渠道对账 |
-| 附加信息 | 流水号、类型、资金方向、**变动前后余额**、关联订单、经办人、套餐快照 |
+| 票头 | 支付方式恒为「余额」，时间取流水创建时间。**没有「交易流水号」行** —— 内部账本没有上游单号，填一个会让人拿着它去找渠道对账 |
+| 交易信息 | 流水号、类型、资金方向、关联订单、套餐快照 |
 | 附注 | 出账「本笔款项从该账号的钱包余额中扣除，未经过任何第三方支付渠道」；入账则相反 |
-
-变动前后余额一定要印：一份只写「扣了 50」的凭证无法自证，
-而「变动前 200 → 变动后 150」是可以与对账单逐行核对的。
 
 ## 接口
 
@@ -149,7 +118,7 @@
 | `POST` | `/orders/{orderNo}/receipt/email` | 寄到账号绑定的邮箱 |
 | `GET`·`POST` | `/orders/{orderNo}/bill` | 生成并落盘，返回一次性下载凭据（链接可分享） |
 | `GET` | `/bills/{billId}/download` | 取回上一步生成的文件 |
-| `GET` | `/receipt/options` | 可选语言 + 当前环境的字体能力 |
+| `GET` | `/receipt/options` | 可选语言 |
 
 钱包流水的三条与订单**逐条同构**（`/api/wallet`，需用户会话）：
 
@@ -187,7 +156,7 @@
 |---|---|---|
 | `POST` | `/orders/receipt` | 代开任意订单的凭证（客服 / 对账留档），**不落盘** |
 | `POST` | `/orders/receipt/email` | 寄到**指定**邮箱（走审计中间件） |
-| `POST` | `/receipt/options` | 同上的能力自述 |
+| `POST` | `/receipt/options` | 可选语言，另附 `fontStatus` |
 
 钱包侧挂在应用命名空间下（`/api/admin/apps/{appkey}`，需管理员）：
 
@@ -263,18 +232,8 @@
 
 内置 10 种语言：
 
-| 语言 | 标签 | 需要中日韩字体 |
-|---|---|:--:|
-| English（默认） | `en` | |
-| 简体中文 | `zh-Hans` | ✅ |
-| 繁體中文 | `zh-Hant` | ✅ |
-| 日本語 | `ja` | ✅ |
-| 한국어 | `ko` | ✅ |
-| Deutsch | `de` | |
-| Español | `es` | |
-| Français | `fr` | |
-| Português (Brasil) | `pt-BR` | |
-| Русский | `ru` | |
+English（默认，`en`）、简体中文（`zh-Hans`）、繁體中文（`zh-Hant`）、日本語（`ja`）、한국어（`ko`）、
+Deutsch（`de`）、Español（`es`）、Français（`fr`）、Português do Brasil（`pt-BR`）、Русский（`ru`）。
 
 金额按币种的 **ISO 4217 标准小数位**格式化（日元 / 韩元没有小数位，给它们补两位是外行错误），
 千位与小数分隔符、货币符号位置、日期格式都随语言变化：
@@ -292,90 +251,40 @@
 `TestLocaleCatalogsAreKeyComplete` 会以英文目录为基准，钉住每个语言的键完整性 ——
 少一条译文，凭证上就会露出原始 key。
 
-## 中日韩字体
+## 字体
 
-这是整个功能唯一需要外部资源的地方，也是最容易踩坑的地方。
+字体内嵌在二进制里（`pkg/receipt/fonts/*.ttf.gz`，共约 10MB），凭证与运行环境无关。
 
-### 为什么拉丁不用配、中日韩必须配
+此前依赖系统字体，而 Linux 发行版的 Noto CJK（Alpine `font-noto-cjk`、Debian `fonts-noto-cjk`）
+是 CFF 轮廓，PDF 引擎只能嵌 TrueType 轮廓 —— 装了也用不上，中文凭证会整份变成英文。
 
-拉丁 / 西里尔 / 希腊字形来自**内嵌在二进制里**的 Go 字体（`golang.org/x/image/font/gofont`），
-不依赖任何外部文件。因此「一份凭证出不来」这件事在任何环境下都不会发生 ——
-最差情况是降级成英文，而不是报错。
+| 文件 | 覆盖 |
+|---|---|
+| `sc-regular` / `sc-bold` | 简繁中文（GBK、Big5 全部汉字，常规体另含扩展 A 区）、日文假名、拉丁、希腊、西里尔 |
+| `kr-regular` / `kr-bold` | 韩文 |
+| `ext-regular` / `ext-bold` | 拉丁扩展与 ₽ ₹ ฿ 等货币符号 |
 
-中日韩字形动辄上万个字，无法内嵌，只能来自系统或镜像里的字体文件。
+- **逐字符选字型**：一份凭证里中韩俄混排也各自用对的字形。粗体没有的生僻字用常规体。
+- **按需解压**：用到哪个字型才解压哪个，进程内只做一次，之后复用。
+- PDF 只嵌入用到的字符，一份收据约 80–120KB。
+- 表情与双向控制字符会被去掉；画不出来的文字印成 `□`，列在 `degradedGlyphs` 里并记一条 warn。
 
-### PDF 引擎只吃 TrueType 轮廓的独立字体
+重新生成字体（需要 Python 与 fontTools）：`python scripts/receiptfonts/build.py --help`。
+字体许可为 SIL OFL 1.1，见 `pkg/receipt/fonts/OFL.txt`。
 
-`gopdf` 的解析器只接受 sfnt 版本 `0x00010000` 的**独立**字体。而现实是：
+### 补充字体
 
-| 文件 | 真实格式 | 原样喂给 gopdf |
-|---|---|---|
-| `msyh.ttc`、`NotoSansCJK-Regular.ttc`、`PingFang.ttc` | TrueType **Collection** | ❌ Incorrect magic number |
-| `NotoSansCJKsc-Regular.otf` | CFF / OpenType 轮廓 | ❌ 同上，且无法转换 |
-| `simhei.ttf` | 独立 TrueType | ✅ |
-
-也就是说系统上的中日韩字体**几乎没有一个能直接用** ——
-这正是历史上「明明装了中文字体，导出的 PDF 里中文还是没有」的根因。
-
-`pkg/fontkit` 解决了前一类：从 TTC 中抽出指定字型、重建表目录与校验和，
-产出一份独立 sfnt。后一类（`.otf`）无解，会给出一条明确的错误让运维换文件，
-而不是静默跳过让人反复换不同的 `.otf` 重试。
-
-### 配置
+只有要印内嵌字体没有的字符（扩展 B 区生僻字、泰文、阿拉伯文等）时才需要：
 
 ```bash
-# 显式指定（系统里字体名字不常规时唯一的出路）
-PAYMENT_RECEIPT_FONT_PATH=/opt/fonts/NotoSansCJK-Regular.ttc
-PAYMENT_RECEIPT_FONT_BOLD_PATH=          # 可留空，层级会改由字号与颜色表达
-PAYMENT_RECEIPT_FONT_DIRS=               # 额外搜索目录，逗号分隔
+PAYMENT_RECEIPT_FONT_PATH=        # .ttf / .ttc，须为 TrueType 轮廓；启动时会试读，不可用则告警
+PAYMENT_RECEIPT_FONT_BOLD_PATH=   # 第二个补充字体文件
+PAYMENT_RECEIPT_FONT_DIRS=        # 额外搜索目录，逗号分隔
 PAYMENT_RECEIPT_DISABLE_SYSTEM_FONTS=false
 ```
 
-留空时的查找顺序：
-
-```
-显式路径 → PAYMENT_RECEIPT_FONT_DIRS → assets/fonts → data/fonts → 系统字体目录
-```
-
-系统字体目录按**文件名特征**过滤后才解析（noto-cjk / 思源 / 雅黑 / 黑体 / 宋体 /
-PingFang / WQY / Sarasa / 霞鹜文楷 / meiryo / malgun …）。
-不这样做就得逐个解析几百个字体，每个都要读全文件并建 cmap，启动会明显变慢。
-装了非常规命名字体的环境用 `PAYMENT_RECEIPT_FONT_PATH` 直接指。
-
-**Docker 镜像已预装 `font-noto-cjk`**，容器部署通常什么都不用配。
-
-### 找不到字体时会怎样
-
-不会报错，会**降级并如实上报**：
-
-- 中文 / 日文 / 韩文凭证降级为英文，`localeFallback: true`，`requestedLocale` 保留降级前的语言；
-- 用户数据里的中日韩字符（昵称、商品名）画不出来时替换成 `?`，
-  并在 `degradedGlyphs` 里列出具体是哪些字符 —— 留一片空白无从察觉，一串问号至少看得出来。
-
-两种情况都会打 warn 日志。启动时也会打一条字体能力摘要：
-
-```
-payment receipt renderer ready  fonts=拉丁：Go（内嵌）；中日韩：Noto Sans CJK SC（…ttc），无粗体伴侣  cjk=true
-```
-
-等到用户点「下载收据」才发现出不来中文，排查会从支付一路查到前端，
-而根因只是镜像里没装字体 —— 所以这条信息在启动时就要说清楚。
-
-`/receipt/options` 把同样的信息下发给客户端与控制台：
-
-```json
-{
-  "defaultLocale": "en",
-  "supportsCJK": true,
-  "fontStatus": "拉丁：Go（内嵌）；中日韩：Noto Sans CJK SC（/usr/share/fonts/noto/NotoSansCJK-Regular.ttc）…",
-  "locales": [
-    { "tag": "en", "nativeName": "English", "default": true, "needsFont": false, "available": true },
-    { "tag": "zh-Hans", "nativeName": "简体中文", "needsFont": true, "available": true }
-  ]
-}
-```
-
-`available: false` 的语言选了也会被降级，客户端应当直接置灰。
+查找顺序：内嵌字体 → 显式路径 → `PAYMENT_RECEIPT_FONT_DIRS` → `assets/fonts` → `data/fonts` → 系统字体目录。
+排版引擎不做复杂文字整形，阿拉伯文等需要连写的文字只能逐字印出。
 
 ## 邮件寄送
 
@@ -517,7 +426,8 @@ https://api.example.com/api/pay/receipts/12/9f2c…/download?expires=1774000000&
 |---|---|
 | `pkg/i18n` | 通用国际化：语言协商、CLDR 复数、定点金额与日期格式化 |
 | `pkg/fontkit` | sfnt 归一化（TTC 拆分 / CFF 拒绝）与字符覆盖度查询 |
-| `pkg/receipt` | 凭证文档模型、字体决策、A4 排版渲染、10 份语言目录 |
+| `pkg/receipt` | 凭证文档模型、内嵌字体、A4 排版渲染、10 份语言目录 |
+| `scripts/receiptfonts` | 由 Noto 可变字体生成内嵌字体 |
 | `internal/service/payment_receipt.go` | 订单 → 凭证文档的装配，语言 / 时区 / 币种解析，落盘与清理，订单上的凭证入口 |
 | `internal/service/payment_receipt_wallet.go` | 钱包流水 → 凭证文档的装配，订单委派判定，流水上的凭证入口 |
 | `internal/service/payment_receipt_email.go` | 邮件投递：签名链接、本地化正文、频次限制、支付成功自动寄送 |

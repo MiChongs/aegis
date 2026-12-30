@@ -358,7 +358,11 @@ func (s *StorageService) CreateMigration(ctx context.Context, input storagedomai
 	if source == nil || target == nil {
 		return nil, apperrors.New(40480, http.StatusNotFound, "存储配置不存在")
 	}
-	if target.Scope != storagedomain.ScopeGlobal {
+	if input.AppID != nil {
+		if !configOwnedBy(source, input.AppID) || !configOwnedBy(target, input.AppID) {
+			return nil, apperrors.New(40480, http.StatusNotFound, "存储配置不存在")
+		}
+	} else if target.Scope != storagedomain.ScopeGlobal {
 		return nil, apperrors.New(42279, http.StatusUnprocessableEntity, "迁移目标需为平台级存储")
 	}
 	if !target.Enabled {
@@ -387,9 +391,21 @@ func (s *StorageService) CreateMigration(ctx context.Context, input storagedomai
 	return m, nil
 }
 
-// ListMigrations 最近的迁移任务。
-func (s *StorageService) ListMigrations(ctx context.Context) ([]storagedomain.Migration, error) {
-	return s.pg.ListStorageMigrations(ctx, 50)
+// ListMigrations 最近的迁移任务。appID 为 nil 是平台级，否则是该应用自有存储源之间的。
+func (s *StorageService) ListMigrations(ctx context.Context, appID *int64) ([]storagedomain.Migration, error) {
+	return s.pg.ListStorageMigrations(ctx, appID, 50)
+}
+
+// RequireMigration 取一个归该作用域管的迁移任务，不归它管的按不存在处理。
+func (s *StorageService) RequireMigration(ctx context.Context, appID *int64, id int64) (*storagedomain.Migration, error) {
+	m, err := s.GetMigration(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !m.OwnedBy(appID) {
+		return nil, apperrors.New(40488, http.StatusNotFound, "迁移任务不存在")
+	}
+	return m, nil
 }
 
 // GetMigration 一个迁移任务。
@@ -439,13 +455,27 @@ func (s *StorageService) ControlMigration(ctx context.Context, id int64, action 
 }
 
 // ClearRedirect 撤销一个存储配置的读取转向。
-func (s *StorageService) ClearRedirect(ctx context.Context, configID int64) error {
+//
+// 应用只能撤销自有存储源之间的转向；转向平台存储源的那种由平台迁移设定，也只能由平台撤销。
+func (s *StorageService) ClearRedirect(ctx context.Context, appID *int64, configID int64) error {
 	cfg, err := s.pg.GetStorageConfigByID(ctx, configID)
 	if err != nil {
 		return err
 	}
-	if cfg == nil {
+	if cfg == nil || (appID != nil && !configOwnedBy(cfg, appID)) {
 		return apperrors.New(40480, http.StatusNotFound, "存储配置不存在")
+	}
+	if cfg.RedirectConfigID != nil {
+		target, err := s.pg.GetStorageConfigByID(ctx, *cfg.RedirectConfigID)
+		if err != nil {
+			return err
+		}
+		if target != nil && !configOwnedBy(target, appID) {
+			if appID != nil {
+				return apperrors.New(40316, http.StatusForbidden, "这个读取转向由平台设置，需由平台管理员撤销")
+			}
+			return apperrors.New(40480, http.StatusNotFound, "存储配置不存在")
+		}
 	}
 	if err := s.pg.SetStorageConfigRedirect(ctx, configID, nil); err != nil {
 		return err

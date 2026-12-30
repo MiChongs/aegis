@@ -105,3 +105,16 @@ func (e *longChineseError) Error() string {
 type discardWriter struct{ gin.ResponseWriter }
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// 导出文件的响应体带 0x00，原样入库会让整条审计丢失
+func TestExtractResponseSnippetSkipsBinary(t *testing.T) {
+	for _, raw := range [][]byte{[]byte("PK\x03\x04\x14\x00\x08"), []byte("%PDF-1.7\n%\xe2\xe3")} {
+		snippet, _, _ := extractResponseSnippet(raw, 200)
+		if strings.ContainsRune(snippet, 0) || strings.Contains(snippet, "PDF-1.7") {
+			t.Fatalf("二进制内容不应进入审计摘要: %q", snippet)
+		}
+	}
+	if snippet, _, _ := extractResponseSnippet([]byte(`{"code":0}`), 200); snippet != `{"code":0}` {
+		t.Fatalf("文本响应应原样保留: %q", snippet)
+	}
+}

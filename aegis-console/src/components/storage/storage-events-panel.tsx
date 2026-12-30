@@ -1,29 +1,30 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { parseAsInteger, parseAsStringLiteral, useQueryStates } from "nuqs";
 import {
+  Activity,
   ArrowRightLeft,
   CircleCheck,
   CircleX,
   Gauge,
   Layers,
-  RefreshCw,
   Settings2,
   Timer,
   TriangleAlert,
-  Truck
+  Truck,
+  type LucideIcon
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { Segmented } from "@/components/traffic/traffic-kit";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { StorageEvent, StorageEventLevel, StoragePool, StorageSource } from "@/lib/api/storage-center";
+import type { StorageEvent, StorageEventLevel } from "@/lib/api/storage-center";
 import { formatDate, formatDateTime, formatRelative } from "@/lib/datetime";
-import { useStorageEventsQuery } from "@/lib/storage-center-hooks";
+import { useStorageCatalog, useStorageEventsQuery } from "@/lib/storage-center-hooks";
 import { cn } from "@/lib/utils";
+import { InlineEmpty, SourceSelect, StorageCard, StorageEmpty, errorText } from "./storage-kit";
 
 const KIND_META: Record<string, { label: string; icon: LucideIcon }> = {
   failover: { label: "切换", icon: ArrowRightLeft },
@@ -37,152 +38,157 @@ const KIND_META: Record<string, { label: string; icon: LucideIcon }> = {
 };
 
 const LEVEL_TONE: Record<StorageEventLevel, string> = {
-  info: "bg-sky-500/10 text-sky-600 ring-sky-500/20 dark:text-sky-400",
-  warn: "bg-amber-500/10 text-amber-600 ring-amber-500/20 dark:text-amber-400",
-  error: "bg-red-500/10 text-red-600 ring-red-500/20 dark:text-red-400"
+  info: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+  warn: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+  error: "bg-red-500/12 text-red-600 dark:text-red-400"
 };
 
+const LEVELS = ["all", "error", "warn", "info"] as const;
+const FILTERS = {
+  level: parseAsStringLiteral(LEVELS).withDefault("all"),
+  pool: parseAsInteger,
+  source: parseAsInteger
+};
+
+/** 事件时间线，按天分组。`compact` 用在概览里，不分组。 */
 export function StorageEventList({ events, compact }: { events: StorageEvent[]; compact?: boolean }) {
   const groups = useMemo(() => {
+    if (compact) return [["", events]] as Array<[string, StorageEvent[]]>;
     const map = new Map<string, StorageEvent[]>();
     for (const event of events) {
       const day = formatDate(event.createdAt);
-      if (!map.has(day)) map.set(day, []);
-      map.get(day)!.push(event);
+      const items = map.get(day);
+      if (items) items.push(event);
+      else map.set(day, [event]);
     }
     return [...map.entries()];
-  }, [events]);
+  }, [events, compact]);
 
-  if (events.length === 0) {
-    return <div className="py-10 text-center text-xs text-muted-foreground">暂无事件</div>;
-  }
+  if (events.length === 0) return <InlineEmpty>暂无事件</InlineEmpty>;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {groups.map(([day, items]) => (
-        <div key={day} className="space-y-1">
-          {!compact ? <div className="px-1 text-[11px] font-medium text-muted-foreground">{day}</div> : null}
-          <ol className="relative space-y-1">
-            {items.map((event) => {
-              const meta = KIND_META[event.kind] ?? { label: event.kind, icon: TriangleAlert };
-              const Icon = meta.icon;
-              return (
-                <li key={event.id} className="flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-muted/50">
-                  <span className={cn("mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg ring-1 ring-inset", LEVEL_TONE[event.level])}>
-                    <Icon className="size-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold">{meta.label}</span>
-                      {event.poolName ? (
-                        <Badge variant="outline" size="sm" className="gap-1">
-                          <Layers className="size-3" />
-                          {event.poolName}
-                        </Badge>
-                      ) : null}
-                      {event.configName ? (
-                        <Badge variant="outline" size="sm">
-                          {event.configName}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <div className="mt-0.5 break-words text-sm">{event.message}</div>
-                    {typeof event.detail?.error === "string" && event.detail.error ? (
-                      <div className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">{event.detail.error}</div>
-                    ) : null}
-                  </div>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{formatRelative(event.createdAt)}</span>
-                    </TooltipTrigger>
-                    <TooltipContent>{formatDateTime(event.createdAt)}</TooltipContent>
-                  </Tooltip>
-                </li>
-              );
-            })}
+        <section key={day || "all"}>
+          {day ? <h4 className="mb-3 text-xs font-medium text-muted-foreground tabular-nums">{day}</h4> : null}
+          <ol>
+            {items.map((event, index) => (
+              <EventRow key={event.id} event={event} last={index === items.length - 1} compact={compact} />
+            ))}
           </ol>
-        </div>
+        </section>
       ))}
     </div>
   );
 }
 
-export function StorageEventsPanel({ pools, sources }: { pools: StoragePool[]; sources: StorageSource[] }) {
-  const [level, setLevel] = useState<"all" | StorageEventLevel>("all");
-  const [poolId, setPoolId] = useState<string>("all");
-  const [configId, setConfigId] = useState<string>("all");
+function EventRow({ event, last, compact }: { event: StorageEvent; last: boolean; compact?: boolean }) {
+  const meta = KIND_META[event.kind] ?? { label: event.kind, icon: TriangleAlert };
+  const Icon = meta.icon;
+  const error = typeof event.detail?.error === "string" ? event.detail.error : "";
+  return (
+    <li className="relative flex gap-3 pb-4 last:pb-0">
+      {!last ? <span aria-hidden className="absolute top-8 bottom-1 left-[13px] w-px bg-border" /> : null}
+      <span className={cn("grid size-7 shrink-0 place-items-center rounded-full", LEVEL_TONE[event.level] ?? LEVEL_TONE.info)}>
+        <Icon className="size-3.5" />
+      </span>
+      <div className="min-w-0 flex-1 pt-1">
+        <div className="flex items-start gap-3">
+          <p className={cn("min-w-0 flex-1 text-sm break-words", compact && "line-clamp-2")}>{event.message}</p>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="shrink-0 text-[11px] leading-5 text-muted-foreground tabular-nums">{formatRelative(event.createdAt)}</span>
+            </TooltipTrigger>
+            <TooltipContent>{formatDateTime(event.createdAt)}</TooltipContent>
+          </Tooltip>
+        </div>
+        {!compact ? (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Badge variant="secondary" size="sm">
+              {meta.label}
+            </Badge>
+            {event.poolName ? (
+              <Badge variant="outline" size="sm" className="gap-1">
+                <Layers className="size-3" />
+                {event.poolName}
+              </Badge>
+            ) : null}
+            {event.configName ? (
+              <Badge variant="outline" size="sm">
+                {event.configName}
+              </Badge>
+            ) : null}
+          </div>
+        ) : null}
+        {error && !compact ? (
+          <div className="mt-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 font-mono text-[11px] break-all text-muted-foreground">{error}</div>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+export function StorageEventsPanel() {
+  const { pools } = useStorageCatalog();
+  const [filters, setFilters] = useQueryStates(FILTERS, { history: "replace", clearOnDefault: true });
   const query = useStorageEventsQuery({
-    level: level === "all" ? undefined : level,
-    poolId: poolId === "all" ? undefined : Number(poolId),
-    configId: configId === "all" ? undefined : Number(configId),
+    level: filters.level === "all" ? undefined : filters.level,
+    poolId: filters.pool ?? undefined,
+    configId: filters.source ?? undefined,
     limit: 200
   });
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <ToggleGroup
-          type="single"
-          size="sm"
-          variant="outline"
-          value={level}
-          onValueChange={(value) => value && setLevel(value as typeof level)}
-        >
-          <ToggleGroupItem value="all" className="px-3 text-xs">
-            全部
-          </ToggleGroupItem>
-          <ToggleGroupItem value="error" className="px-3 text-xs">
-            错误
-          </ToggleGroupItem>
-          <ToggleGroupItem value="warn" className="px-3 text-xs">
-            警告
-          </ToggleGroupItem>
-          <ToggleGroupItem value="info" className="px-3 text-xs">
-            信息
-          </ToggleGroupItem>
-        </ToggleGroup>
-        <Select value={poolId} onValueChange={setPoolId}>
-          <SelectTrigger size="sm" className="w-40 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部存储池</SelectItem>
-            {pools.map((pool) => (
-              <SelectItem key={pool.id} value={String(pool.id)}>
-                {pool.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={configId} onValueChange={setConfigId}>
-          <SelectTrigger size="sm" className="w-40 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部存储源</SelectItem>
-            {sources.map((source) => (
-              <SelectItem key={source.id} value={String(source.id)}>
-                {source.config_name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => query.refetch()} disabled={query.isFetching}>
-          <RefreshCw className={cn("size-3.5", query.isFetching && "animate-spin")} />
-          刷新
-        </Button>
+        <Segmented
+          ariaLabel="级别"
+          value={filters.level}
+          onChange={(level) => setFilters({ level })}
+          options={[
+            { value: "all", label: "全部" },
+            { value: "error", label: "错误" },
+            { value: "warn", label: "警告" },
+            { value: "info", label: "信息" }
+          ]}
+        />
+        {pools.length > 0 ? (
+          <Select
+            value={filters.pool === null ? "all" : String(filters.pool)}
+            onValueChange={(value) => setFilters({ pool: value === "all" ? null : Number(value) })}
+          >
+            <SelectTrigger size="sm" className="w-40 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部存储池</SelectItem>
+              {pools.map((pool) => (
+                <SelectItem key={pool.id} value={String(pool.id)}>
+                  {pool.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
+        <SourceSelect all="全部存储源" value={filters.source} onChange={(source) => setFilters({ source })} />
       </div>
-      <div className="rounded-2xl border bg-card p-2">
-        {query.isLoading ? (
-          <div className="space-y-2 p-2">
+      {query.isLoading ? (
+        <StorageCard>
+          <div className="space-y-3">
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} className="h-12 rounded-xl" />
             ))}
           </div>
-        ) : (
-          <StorageEventList events={query.data ?? []} />
-        )}
-      </div>
+        </StorageCard>
+      ) : !query.data ? (
+        <StorageEmpty icon={TriangleAlert} title={errorText(query.error, "加载失败")} />
+      ) : query.data.length === 0 ? (
+        <StorageEmpty icon={Activity} title="暂无事件" />
+      ) : (
+        <StorageCard bodyClassName="p-5">
+          <StorageEventList events={query.data} />
+        </StorageCard>
+      )}
     </div>
   );
 }

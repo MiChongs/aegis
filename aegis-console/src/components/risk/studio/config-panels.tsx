@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { Field, NumberField, SettingRow } from "@/components/traffic/traffic-kit";
+import { Field, NumberField, SettingRow } from "@/components/risk/kit/surface";
 import { KindBadge } from "@/components/risk/kit/badges";
 import { LEVEL_WORD } from "@/components/risk/kit/humanize";
 import {

@@ -115,6 +115,7 @@ AdminService.Authorize(access, permission, appID)
   拆成约 270 个细分权限点，旧代码成为「兼容组」，不在树上、只在策略里出现。
 - `objMatch(r.obj, p.obj)` = `Implies(granted, requested)`：前缀通配 + 细分 → 旧代码。
   持有旧代码（或旧前缀通配）的一切策略原样生效，旧代码上的 deny 压住名下细分项。
+- 旧代码可以再有上一级（`legacyParents`，如 `system:storage:read` → `system:admin:manage`），`Implies` 沿 `LegacyChain` 逐级看。
 - **请求侧一律用细分代码**：只持有细分代码的人满足不了一次对旧代码的请求（方向是细分 → 旧组）。
 - `compat_test.go` 用拆分前快照逐条钉住：每个旧授予模式、每个内置角色的路由访问不变。
 

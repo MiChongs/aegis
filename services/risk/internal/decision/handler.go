@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"aegis/services/risk/control"
 	"aegis/services/risk/events"
 	"aegis/services/risk/geopolicy"
 	"aegis/services/risk/internal/bundle"
@@ -30,6 +31,8 @@ type Handler struct {
 	Models   engine.ModelLoader
 	// Geo 地理策略（区域与异地判定阈值），见 geopolicy
 	Geo      *geopolicy.Watcher
+	// Control 风控开关：自动处置关着时照常给结论，但不拉黑、不发处置命令
+	Control  *control.Watcher
 	Instance string
 	Deps     func(context.Context) map[string]string
 	Logf     func(string, ...any)
@@ -189,7 +192,7 @@ func (readOnly) Velocity(context.Context, []engine.VelocityQuery) (map[string]fl
 
 // execute 处置：名单当场写 Redis（下一次请求立即生效），全部命令进 RISK_CMD 由各执行方持久化 / 执行
 func (h *Handler) execute(ctx context.Context, req engine.Request, decisionID string, cmds []engine.Command) {
-	if len(cmds) == 0 {
+	if len(cmds) == 0 || !h.Control.Current().Allow(req.AppID, control.ModuleDisposal) {
 		return
 	}
 	var entries []lists.Entry

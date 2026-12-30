@@ -19,8 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { Field, Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Field, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -29,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { RiskStatus, Scene, SceneView } from "@/lib/api/risk";
 import { useRiskMeta, useRiskScenes, useRiskStatus, useSaveScene } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { when } from "./kit/humanize";
@@ -143,6 +143,7 @@ export function RiskScenes() {
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState<Effect | "all">("all");
   const [keyword, setKeyword] = useState("");
+  const canWrite = useRiskScope().can("scene.write");
 
   const infos = useMemo(() => {
     const loaded = new Map((status.data?.decision?.scenes ?? []).map((s) => [s.scene, s]));
@@ -186,10 +187,12 @@ export function RiskScenes() {
             tone="primary"
             title="全部场景"
             aside={
-              <Button size="sm" onClick={() => setCreating(true)}>
-                <Plus />
-                新建场景
-              </Button>
+              canWrite ? (
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  <Plus />
+                  新建场景
+                </Button>
+              ) : null
             }
             bodyClassName="px-0 pb-0 sm:px-0 sm:pb-0"
           >
@@ -210,11 +213,13 @@ export function RiskScenes() {
             </div>
             {infos.length === 0 ? (
               <div className="flex flex-col items-center gap-1 border-t pb-6">
-                <CardEmpty icon={Workflow} title="还没有场景" description="场景对应一个需要风控判断的业务动作，如登录、抽奖" />
-                <Button size="sm" onClick={() => setCreating(true)}>
-                  <Plus />
-                  新建场景
-                </Button>
+                <CardEmpty icon={Workflow} title="还没有场景" />
+                {canWrite ? (
+                  <Button size="sm" onClick={() => setCreating(true)}>
+                    <Plus />
+                    新建场景
+                  </Button>
+                ) : null}
               </div>
             ) : shown.length === 0 ? (
               <div className="flex flex-col items-center gap-3 border-t px-5 py-10 text-center">
@@ -474,7 +479,7 @@ function TrafficBar({ info: i }: { info: SceneInfo }) {
 function ScenesSkeleton() {
   return (
     <>
-      <div className="flex flex-col gap-5 rounded-2xl border bg-card p-4 sm:p-5">
+      <div className="flex flex-col gap-5 rounded-xl border bg-card p-4 sm:p-5">
         <Skeleton className="h-5 w-28" />
         <Skeleton className="h-9 rounded-xl" />
         <div className="grid gap-3 sm:grid-cols-3">
@@ -483,7 +488,7 @@ function ScenesSkeleton() {
           ))}
         </div>
       </div>
-      <div className="flex flex-col rounded-2xl border bg-card">
+      <div className="flex flex-col rounded-xl border bg-card">
         <div className="flex items-center gap-3 p-4 sm:px-5">
           <Skeleton className="size-7 rounded-lg" />
           <Skeleton className="h-4 w-20" />

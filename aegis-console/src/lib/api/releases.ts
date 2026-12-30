@@ -1,6 +1,16 @@
 import { apiRequest, buildQuery } from "./client";
 import type {
   Release,
+  ReleaseAudience,
+  ReleaseBulkResult,
+  ReleaseChecklist,
+  ReleaseClientStats,
+  ReleaseHistoryPage,
+  ReleaseReachEstimate,
+  ReleaseReachInput,
+  ReleaseRolloutPlan,
+  ReleaseRule,
+  ReleaseRuleCatalog,
   ReleaseAssetUploadResult,
   ReleaseStorageTargets,
   ReleaseListResult,
@@ -29,6 +39,7 @@ export type ReleaseListParams = {
   platform?: string;
   channelId?: number;
   keyword?: string;
+  sort?: string;
 };
 
 const base = (appKey: string) => `/api/admin/apps/${encodeURIComponent(appKey)}/releases`;
@@ -68,20 +79,90 @@ export function publishAdminRelease(token: string, appKey: string, releaseId: nu
 
 export type ReleaseTransition = "pause" | "resume" | "revoke";
 
-export function transitionAdminRelease(token: string, appKey: string, releaseId: number, action: ReleaseTransition) {
-  return apiRequest<Release>(`${base(appKey)}/${releaseId}/${action}`, { method: "POST", token, body: "{}" });
+export function transitionAdminRelease(token: string, appKey: string, releaseId: number, action: ReleaseTransition, reason?: string) {
+  return apiRequest<Release>(`${base(appKey)}/${releaseId}/${action}`, { method: "POST", token, body: JSON.stringify(reason ? { reason } : {}) });
 }
 
-export function setAdminReleaseRollout(token: string, appKey: string, releaseId: number, rolloutPct: number) {
+export function setAdminReleaseRollout(token: string, appKey: string, releaseId: number, rolloutBps: number) {
   return apiRequest<Release>(`${base(appKey)}/${releaseId}/rollout`, {
     method: "PUT",
     token,
-    body: JSON.stringify({ rolloutPct })
+    body: JSON.stringify({ rolloutBps })
   });
 }
 
-export function getAdminReleaseStats(token: string, appKey: string, releaseId: number) {
-  return apiRequest<ReleaseStats>(`${base(appKey)}/${releaseId}/stats`, { token });
+export function getAdminReleaseStats(token: string, appKey: string, releaseId: number, days = 14) {
+  return apiRequest<ReleaseStats>(`${base(appKey)}/${releaseId}/stats${buildQuery({ days })}`, { token });
+}
+
+export function setAdminReleaseRolloutPlan(token: string, appKey: string, releaseId: number, plan: ReleaseRolloutPlan) {
+  return apiRequest<Release>(`${base(appKey)}/${releaseId}/rollout-plan`, { method: "PUT", token, body: JSON.stringify(plan) });
+}
+
+/** 立即进入放量计划的下一阶段。 */
+export function advanceAdminRelease(token: string, appKey: string, releaseId: number) {
+  return apiRequest<Release>(`${base(appKey)}/${releaseId}/advance`, { method: "POST", token, body: "{}" });
+}
+
+export function duplicateAdminRelease(
+  token: string,
+  appKey: string,
+  releaseId: number,
+  payload: { version: string; versionCode: number; platform?: string }
+) {
+  return apiRequest<Release>(`${base(appKey)}/${releaseId}/duplicate`, { method: "POST", token, body: JSON.stringify(payload) });
+}
+
+export function getAdminReleaseChecklist(token: string, appKey: string, releaseId: number) {
+  return apiRequest<ReleaseChecklist>(`${base(appKey)}/${releaseId}/checklist`, { token });
+}
+
+/** 不传 releaseId 时是整个应用的发布记录。 */
+export function getAdminReleaseHistory(token: string, appKey: string, params: { releaseId?: number | null; cursor?: number; limit?: number }) {
+  const path = params.releaseId ? `${base(appKey)}/${params.releaseId}/history` : `${base(appKey)}/history`;
+  return apiRequest<ReleaseHistoryPage>(`${path}${buildQuery({ cursor: params.cursor || undefined, limit: params.limit })}`, { token });
+}
+
+export type ReleaseBulkAction = "publish" | "pause" | "resume" | "revoke";
+
+export function bulkAdminReleases(token: string, appKey: string, payload: { ids: number[]; action: ReleaseBulkAction; reason?: string }) {
+  return apiRequest<ReleaseBulkResult[]>(`${base(appKey)}/bulk`, { method: "POST", token, body: JSON.stringify(payload) });
+}
+
+// ── 定向 ──
+
+export function getAdminReleaseRuleCatalog(token: string, appKey: string) {
+  return apiRequest<ReleaseRuleCatalog>(`${base(appKey)}/catalog`, { token });
+}
+
+export function getAdminReleaseAudiences(token: string, appKey: string) {
+  return apiRequest<ReleaseAudience[] | null>(`${base(appKey)}/audiences`, { token });
+}
+
+export function saveAdminReleaseAudience(
+  token: string,
+  appKey: string,
+  audienceId: number | null,
+  payload: { name: string; description: string; rule: ReleaseRule }
+) {
+  return apiRequest<ReleaseAudience>(`${base(appKey)}/audiences${audienceId ? `/${audienceId}` : ""}`, {
+    method: audienceId ? "PUT" : "POST",
+    token,
+    body: JSON.stringify(payload)
+  });
+}
+
+export function deleteAdminReleaseAudience(token: string, appKey: string, audienceId: number) {
+  return apiRequest<unknown>(`${base(appKey)}/audiences/${audienceId}`, { method: "DELETE", token });
+}
+
+/** 按近期活跃客户端估算这套定向与比例能触达多少人。 */
+export function estimateAdminReleaseReach(token: string, appKey: string, input: ReleaseReachInput, signal?: AbortSignal) {
+  return apiRequest<ReleaseReachEstimate>(`${base(appKey)}/audience-estimate`, { method: "POST", token, body: JSON.stringify(input), signal });
+}
+
+export function getAdminReleaseClientStats(token: string, appKey: string, params: { platform?: string; days?: number }) {
+  return apiRequest<ReleaseClientStats>(`${base(appKey)}/clients/stats${buildQuery(params)}`, { token });
 }
 
 export function simulateAdminRelease(token: string, appKey: string, input: ReleaseSimulateInput) {
@@ -125,14 +206,7 @@ export function getAdminReleaseStorageTargets(token: string, appKey: string) {
   return apiRequest<ReleaseStorageTargets>(`${base(appKey)}/storage-targets`, { token });
 }
 
-export function uploadAdminReleaseAsset(token: string, appKey: string, file: File, configName?: string) {
-  const form = new FormData();
-  form.append("file", file);
-  if (configName) form.append("config_name", configName);
-  return apiRequest<ReleaseAssetUploadResult>(`${base(appKey)}/assets`, { method: "POST", token, body: form });
-}
-
-/** 直传准备结果：mode=direct 时浏览器直接 PUT 到 uploadUrl；mode=server 表示存储不支持直传，改走 multipart 上传。 */
+/** 直传准备结果：mode=direct 时浏览器直接 PUT 到 uploadUrl；mode=server 表示存储不支持直传，改走分片上传。 */
 export type ReleaseDirectUploadTicket = {
   mode: "direct" | "server";
   method?: string;
@@ -162,6 +236,44 @@ export function completeAdminReleaseAsset(token: string, appKey: string, payload
     token,
     body: JSON.stringify(payload)
   });
+}
+
+/** 分片上传会话。received 是已收到的区间，按位置升序且互不相交。 */
+export type ReleaseUploadSession = {
+  id: string;
+  status: "uploading" | "storing" | "done" | "failed";
+  fileSize: number;
+  partMax: number;
+  received: Array<{ offset: number; size: number }>;
+  error?: string;
+  errorCode?: number;
+  result?: ReleaseAssetUploadResult;
+};
+
+const uploadsBase = (appKey: string) => `${base(appKey)}/assets/uploads`;
+
+export function releaseUploadPartPath(appKey: string, id: string, offset: number, size: number) {
+  return `${uploadsBase(appKey)}/${id}?offset=${offset}&size=${size}`;
+}
+
+export function openReleaseUpload(
+  token: string,
+  appKey: string,
+  payload: { fileName: string; fileSize: number; sha256: string; contentType?: string; configName?: string }
+) {
+  return apiRequest<ReleaseUploadSession>(uploadsBase(appKey), { method: "POST", token, body: JSON.stringify(payload) });
+}
+
+export function getReleaseUpload(token: string, appKey: string, id: string) {
+  return apiRequest<ReleaseUploadSession>(`${uploadsBase(appKey)}/${id}`, { token });
+}
+
+export function completeReleaseUpload(token: string, appKey: string, id: string) {
+  return apiRequest<ReleaseUploadSession>(`${uploadsBase(appKey)}/${id}/complete`, { method: "POST", token });
+}
+
+export function cancelReleaseUpload(token: string, appKey: string, id: string) {
+  return apiRequest<null>(`${uploadsBase(appKey)}/${id}`, { method: "DELETE", token });
 }
 
 // ── 渠道 ──

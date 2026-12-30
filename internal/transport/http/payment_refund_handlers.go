@@ -31,8 +31,11 @@ type AdminPaymentRefundListRequest struct {
 	Status  string `json:"status" form:"status"`
 	Method  string `json:"payment_method" form:"payment_method"`
 	Keyword string `json:"keyword" form:"keyword"`
-	Page    int    `json:"page" form:"page"`
-	Limit   int    `json:"limit" form:"limit"`
+	// Start / End 申请时间窗 [start, end)，RFC3339
+	Start string `json:"start" form:"start"`
+	End   string `json:"end" form:"end"`
+	Page  int    `json:"page" form:"page"`
+	Limit int    `json:"limit" form:"limit"`
 }
 
 // AdminPaymentRefundOrderRequest 按订单查询退款单 / 可退额度
@@ -113,6 +116,8 @@ func (h *Handler) AdminPaymentRefundList(c *gin.Context) {
 		Status:  req.Status,
 		Method:  req.Method,
 		Keyword: req.Keyword,
+		Start:   parseTimeWindow(req.Start),
+		End:     parseTimeWindow(req.End),
 		Page:    req.Page,
 		Limit:   req.Limit,
 	})

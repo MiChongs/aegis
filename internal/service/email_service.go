@@ -838,7 +838,7 @@ func (s *EmailService) resetTokenKey(appID int64, email string) string {
 }
 
 // appNameHolder 是几个服务共用的「只要应用名」的极简载体
-//（storage / payment / workflow 各有一个 requireApp 返回它）。
+//（storage / payment 各有一个 requireApp 返回它）。
 type appNameHolder struct {
 	Name string
 }

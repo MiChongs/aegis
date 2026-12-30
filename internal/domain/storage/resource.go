@@ -20,9 +20,16 @@ type StorageObject struct {
 	DeletedAt    *time.Time     `json:"deletedAt,omitempty"`
 }
 
+// 上传规则的归属。平台规则由平台设定，应用只能看到、不能改；应用规则由应用自己维护。
+const (
+	RuleScopePlatform = "platform"
+	RuleScopeApp      = "app"
+)
+
 // StorageRule 存储规则
 type StorageRule struct {
 	ID        int64          `json:"id"`
+	Scope     string         `json:"scope"` // platform / app
 	ConfigID  *int64         `json:"configId,omitempty"`
 	AppID     *int64         `json:"appId,omitempty"`
 	Name      string         `json:"name"`
@@ -34,18 +41,18 @@ type StorageRule struct {
 
 // CDNConfig CDN 与防盗链配置
 type CDNConfig struct {
-	ID               int64     `json:"id"`
-	ConfigID         int64     `json:"configId"`
-	CDNDomain        string    `json:"cdnDomain"`
-	CDNProtocol      string    `json:"cdnProtocol"`
-	CacheMaxAge      int       `json:"cacheMaxAge"`
-	RefererWhitelist []string  `json:"refererWhitelist"`
-	RefererBlacklist []string  `json:"refererBlacklist"`
-	IPWhitelist      []string  `json:"ipWhitelist"`
-	SignURLEnabled   bool      `json:"signUrlEnabled"`
-	SignURLSecret    string    `json:"signUrlSecret,omitempty"`
+	ID               int64    `json:"id"`
+	ConfigID         int64    `json:"configId"`
+	CDNDomain        string   `json:"cdnDomain"`
+	CDNProtocol      string   `json:"cdnProtocol"`
+	CacheMaxAge      int      `json:"cacheMaxAge"`
+	RefererWhitelist []string `json:"refererWhitelist"`
+	RefererBlacklist []string `json:"refererBlacklist"`
+	IPWhitelist      []string `json:"ipWhitelist"`
+	SignURLEnabled   bool     `json:"signUrlEnabled"`
+	SignURLSecret    string   `json:"signUrlSecret,omitempty"`
 	// SignURLSecretSet 出网时签名密钥被抹掉，这里告诉控制台是否已配置。
-	SignURLSecretSet bool `json:"signUrlSecretSet"`
+	SignURLSecretSet bool      `json:"signUrlSecretSet"`
 	SignURLTTL       int       `json:"signUrlTtl"`
 	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
@@ -118,8 +125,8 @@ type ObjectListQuery struct {
 // ObjectFolder 对象键前缀聚合出的「目录」。
 // 存储服务本身没有目录概念，这里是按 object_key 的斜杠分段现算的视图。
 type ObjectFolder struct {
-	Name      string `json:"name"`   // 目录名（当前层级的那一段）
-	Path      string `json:"path"`   // 完整路径（可直接作为下一次查询的 folder）
+	Name      string `json:"name"` // 目录名（当前层级的那一段）
+	Path      string `json:"path"` // 完整路径（可直接作为下一次查询的 folder）
 	FileCount int64  `json:"fileCount"`
 	TotalSize int64  `json:"totalSize"`
 }
@@ -151,7 +158,7 @@ type ObjectListResult struct {
 const (
 	BatchActionDelete  = "delete"  // 移入回收站（软删）
 	BatchActionRestore = "restore" // 从回收站恢复
-	BatchActionPurge   = "purge"   // 永久删除（限超管）
+	BatchActionPurge   = "purge"   // 永久删除
 )
 
 // BatchObjectResult 批量操作结果
@@ -184,6 +191,32 @@ type UsageStats struct {
 	ActiveFiles  int64      `json:"activeFiles"`
 	DeletedFiles int64      `json:"deletedFiles"`
 	TopTypes     []TypeStat `json:"topTypes"`
+	// Daily 最近 30 天每天新增的文件。
+	Daily []DailyUploadStat `json:"daily"`
+	// Configs 按存储源的分布；Apps 按应用的分布（仅平台级）。
+	Configs []UsageShare `json:"configs"`
+	Apps    []UsageShare `json:"apps,omitempty"`
+}
+
+// UsageFilter 用量统计的范围，空字段不限。
+type UsageFilter struct {
+	ConfigID *int64
+	AppID    *int64
+}
+
+// DailyUploadStat 一天新增的文件数与字节数。
+type DailyUploadStat struct {
+	Date  string `json:"date"`
+	Count int64  `json:"count"`
+	Size  int64  `json:"size"`
+}
+
+// UsageShare 一个存储源或应用占用的文件数与字节数。ID 为 0 表示不属于任何应用。
+type UsageShare struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
+	Size  int64  `json:"size"`
 }
 
 // TypeStat 文件类型统计
@@ -196,6 +229,8 @@ type TypeStat struct {
 // ── 输入类型 ──
 
 type CreateRuleInput struct {
+	// Scope 归属，取自鉴权通过的作用域；空为平台规则。
+	Scope    string         `json:"-"`
 	ConfigID *int64         `json:"configId,omitempty"`
 	AppID    *int64         `json:"appId,omitempty"`
 	Name     string         `json:"name"`

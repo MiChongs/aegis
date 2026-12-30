@@ -192,6 +192,8 @@ type PoolEvent struct {
 
 // EventQuery 事件查询。
 type EventQuery struct {
+	// AppID 只看这个应用自有存储源的事件；nil 为平台级（存储池与平台存储源）。
+	AppID    *int64
 	PoolID   *int64
 	ConfigID *int64
 	Level    string
@@ -234,14 +236,27 @@ type Migration struct {
 	UpdatedAt      time.Time  `json:"updatedAt"`
 	SourceName     string     `json:"sourceName,omitempty"`
 	TargetName     string     `json:"targetName,omitempty"`
+	// SourceAppID / TargetAppID 源与目标所属的应用；平台级存储源为空。
+	SourceAppID *int64 `json:"sourceAppId,omitempty"`
+	TargetAppID *int64 `json:"targetAppId,omitempty"`
+}
+
+// OwnedBy 这个任务归谁管：appID 为 nil 是平台级（目标为平台存储源），否则源与目标都要是该应用自有的。
+func (m Migration) OwnedBy(appID *int64) bool {
+	if appID == nil {
+		return m.TargetAppID == nil
+	}
+	return m.SourceAppID != nil && *m.SourceAppID == *appID && m.TargetAppID != nil && *m.TargetAppID == *appID
 }
 
 // MigrationInput 新建迁移。
 type MigrationInput struct {
-	SourceConfigID int64 `json:"sourceConfigId"`
-	TargetConfigID int64 `json:"targetConfigId"`
-	DeleteSource   bool  `json:"deleteSource"`
-	SetRedirect    bool  `json:"setRedirect"`
+	// AppID 非空时是应用内迁移：源与目标都必须是该应用自有的存储源。取自鉴权通过的作用域。
+	AppID          *int64 `json:"-"`
+	SourceConfigID int64  `json:"sourceConfigId"`
+	TargetConfigID int64  `json:"targetConfigId"`
+	DeleteSource   bool   `json:"deleteSource"`
+	SetRedirect    bool   `json:"setRedirect"`
 }
 
 // ProbeStep 深度检测的一步。

@@ -52,8 +52,6 @@ type ReceiptEmailResult struct {
 	LinkExpiresAt time.Time `json:"linkExpiresAt"`
 	// MessageID 邮件出口回执
 	MessageID string `json:"messageId,omitempty"`
-	// LocaleFallback 是否因缺字体把语言降级成了默认语言
-	LocaleFallback bool `json:"localeFallback,omitempty"`
 }
 
 // ── 对外入口 ──
@@ -256,7 +254,7 @@ func (s *PaymentService) sendReceiptDocumentEmail(
 
 	loc := s.receipts.Localizer(rendered.Locale)
 	mailSubject, body := s.buildReceiptEmail(loc, receiptEmailView{
-		Brand:       s.platformBrand(ctx),
+		Brand:       doc.Brand,
 		Doc:         doc,
 		Subject:     subject,
 		Customer:    profile,
@@ -280,14 +278,13 @@ func (s *PaymentService) sendReceiptDocumentEmail(
 		return nil, err
 	}
 	return &ReceiptEmailResult{
-		To:             to,
-		Locale:         rendered.Locale,
-		DocumentType:   string(doc.Type),
-		Attached:       capability.Attachments,
-		DownloadURL:    downloadURL,
-		LinkExpiresAt:  export.ExpiresAt,
-		MessageID:      messageID,
-		LocaleFallback: rendered.LocaleFallback,
+		To:            to,
+		Locale:        rendered.Locale,
+		DocumentType:  string(doc.Type),
+		Attached:      capability.Attachments,
+		DownloadURL:   downloadURL,
+		LinkExpiresAt: export.ExpiresAt,
+		MessageID:     messageID,
 	}, nil
 }
 
@@ -314,20 +311,18 @@ func (s *PaymentService) persistEmailReceipt(ctx context.Context, subject receip
 	}
 	now := time.Now().UTC()
 	export := paymentdomain.ReceiptExport{
-		BillID:          randomReceiptID(16),
-		OrderNo:         doc.OrderNo,
-		TransactionNo:   subject.TransactionNo,
-		FileName:        receiptFileName(doc.Type, receiptSubjectNo(doc), rendered.Locale),
-		DocumentType:    string(doc.Type),
-		Locale:          rendered.Locale,
-		RequestedLocale: rendered.RequestedLocale,
-		LocaleFallback:  rendered.LocaleFallback,
-		DegradedGlyphs:  string(rendered.MissingGlyphs),
-		Currency:        doc.Currency,
-		Pages:           rendered.Pages,
-		Size:            len(rendered.PDF),
-		CreatedAt:       now,
-		ExpiresAt:       now.Add(ttl),
+		BillID:         randomReceiptID(16),
+		OrderNo:        doc.OrderNo,
+		TransactionNo:  subject.TransactionNo,
+		FileName:       receiptFileName(doc.Type, receiptSubjectNo(doc), rendered.Locale),
+		DocumentType:   string(doc.Type),
+		Locale:         rendered.Locale,
+		DegradedGlyphs: string(rendered.MissingGlyphs),
+		Currency:       doc.Currency,
+		Pages:          rendered.Pages,
+		Size:           len(rendered.PDF),
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(ttl),
 	}
 	if err := s.persistReceipt(ctx, subject.AppID, subject.UserID, export, rendered.PDF); err != nil {
 		return paymentdomain.ReceiptExport{}, err
@@ -479,7 +474,7 @@ func (s *PaymentService) buildReceiptEmail(loc *i18n.Localizer, view receiptEmai
 		emailDetail{Label: loc.T("payment.orderNo"), Value: view.Doc.OrderNo},
 		emailDetail{Label: loc.T("meta.walletTxnNo"), Value: view.Subject.TransactionNo},
 		emailDetail{Label: loc.T("totals.total"), Value: loc.MoneyWithCode(view.Doc.Total, view.Doc.Currency)},
-		emailDetail{Label: loc.T("payment.method"), Value: s.receiptMethodLabel(loc, view.Subject.PaymentMethod)},
+		emailDetail{Label: loc.T("payment.method"), Value: receipt.MethodLabel(loc, view.Doc.Payment.MethodKey)},
 		emailDetail{Label: loc.T("payment.paidAt"), Value: formatReceiptTime(loc, view.Subject.PaidAt, view.Timezone)},
 		emailDetail{Label: loc.T("refunds.status"), Value: loc.T(receipt.StatusKey(view.Doc.Status))},
 	))
@@ -510,15 +505,6 @@ func (s *PaymentService) buildReceiptEmail(loc *i18n.Localizer, view receiptEmai
 		LayoutSource: view.Visual.Layout,
 	})
 	return subject, html
-}
-
-// receiptMethodLabel 渠道展示名，优先取译文；与 PDF 上的写法保持一致。
-func (s *PaymentService) receiptMethodLabel(loc *i18n.Localizer, method string) string {
-	key := "method." + strings.TrimSpace(method)
-	if method != "" && loc.Has(key) {
-		return loc.T(key)
-	}
-	return method
 }
 
 func formatReceiptTime(loc *i18n.Localizer, at *time.Time, tz *time.Location) string {

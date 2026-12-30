@@ -16,16 +16,18 @@ fn query(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 #[tokio::test]
 async fn list_and_get() {
     let h = Harness::new().await;
-    let data = h.call("releases_list", json!({"app": "demo", "status": "published", "overview": true})).await;
+    let data = h
+        .call("releases_list", json!({"app": "demo", "status": "published", "sort": "downloads", "overview": true}))
+        .await;
     let mut keys: Vec<&String> = data.as_object().unwrap().keys().collect();
     keys.sort();
     assert_eq!(keys, vec!["overview", "releases"]);
     assert_eq!(
         h.find("GET", &format!("{A}/releases")).query,
-        query(&[("status", "published"), ("page", "1"), ("limit", "20")])
+        query(&[("status", "published"), ("sort", "downloads"), ("page", "1"), ("limit", "20")])
     );
-    h.call("releases_get", json!({"app": "demo", "release_id": 3})).await;
-    h.find("GET", &format!("{A}/releases/3/stats"));
+    h.call("releases_get", json!({"app": "demo", "release_id": 3, "days": 30})).await;
+    assert_eq!(h.find("GET", &format!("{A}/releases/3/stats")).query, query(&[("days", "30")]));
 }
 
 #[tokio::test]
@@ -40,8 +42,7 @@ async fn save_release() {
     assert_eq!((req.method.as_str(), req.path.clone()), ("POST", format!("{A}/releases")));
     assert_eq!(
         req.body(),
-        json!({"version": "2.0.0", "versionCode": 200, "platform": "android", "notesMarkdown": "# 新功能", "notesFormat": "markdown",
-               "updateType": "optional", "visibility": "public", "rolloutPct": 100})
+        json!({"version": "2.0.0", "versionCode": 200, "platform": "android", "notesMarkdown": "# 新功能", "notesFormat": "markdown"})
     );
     h.call(
         "releases_save",
@@ -52,6 +53,21 @@ async fn save_release() {
     assert_eq!(
         (req.method.as_str(), req.path.clone(), req.body()["rolloutPct"].clone()),
         ("PUT", format!("{A}/releases/3"), json!(10))
+    );
+    let plan = json!({"enabled": true, "stages": [{"bps": 50, "holdMinutes": 1440}, {"bps": 10000, "holdMinutes": 0}],
+                      "guard": {"enabled": true, "minSamples": 50, "maxFailurePct": 5, "windowDays": 2}});
+    let targeting = json!({"brands": ["Xiaomi"], "minOsVersionName": "14.0", "audienceIds": [2],
+                           "rule": {"match": "all", "conditions": [{"field": "level", "op": "gte", "values": ["3"]}]}});
+    h.call(
+        "releases_save",
+        json!({"app": "demo", "version": "2.0.0", "version_code": 200, "platform": "android",
+               "rollout_bps": 50, "rollout_plan": plan, "targeting": targeting}),
+    )
+    .await;
+    let body = h.last().body();
+    assert_eq!(
+        (&body["rolloutBps"], &body["rolloutPlan"], &body["targeting"], body.get("rolloutPct")),
+        (&json!(50), &plan, &targeting, None)
     );
 }
 
@@ -74,7 +90,14 @@ async fn control() {
         (req.method.as_str(), req.path.clone(), req.body()),
         ("PUT", format!("{A}/releases/3/rollout"), json!({"rolloutPct": 50}))
     );
+    h.call("releases_control", json!({"app": "demo", "release_id": 3, "action": "rollout", "rollout_bps": 25})).await;
+    assert_eq!(h.last().body(), json!({"rolloutBps": 25}));
     h.call_error("releases_control", json!({"app": "demo", "release_id": 3, "action": "rollout"})).await;
+    h.call("releases_control", json!({"app": "demo", "release_id": 3, "action": "advance"})).await;
+    let req = h.last();
+    assert_eq!((req.method.as_str(), req.path), ("POST", format!("{A}/releases/3/advance")));
+    h.call("releases_control", json!({"app": "demo", "release_id": 3, "action": "pause", "reason": "闪退"})).await;
+    assert_eq!(h.last().body(), json!({"reason": "闪退"}));
     for action in ["pause", "resume", "revoke"] {
         h.call("releases_control", json!({"app": "demo", "release_id": 3, "action": action})).await;
         assert_eq!(h.last().path, format!("{A}/releases/3/{action}"));
@@ -88,6 +111,17 @@ async fn simulate_and_preview() {
     let h = Harness::new().await;
     h.call("releases_simulate", json!({"app": "demo", "platform": "android", "version_code": 100, "user_id": 5})).await;
     assert_eq!(h.last().body(), json!({"platform": "android", "versionCode": 100, "userId": 5}));
+    h.call(
+        "releases_simulate",
+        json!({"app": "demo", "platform": "ios", "version_code": 1, "version_name": "1.0", "os_name": "iOS",
+               "os_version_name": "17.4", "brand": "Apple", "country": "CN", "attributes": {"tier": "gold"}}),
+    )
+    .await;
+    assert_eq!(
+        h.last().body(),
+        json!({"platform": "ios", "versionCode": 1, "versionName": "1.0", "osName": "iOS", "osVersionName": "17.4",
+               "brand": "Apple", "country": "CN", "attributes": {"tier": "gold"}})
+    );
     h.call("releases_preview_notes", json!({"app": "demo", "markdown": "**x**"})).await;
     assert_eq!(h.last().body(), json!({"format": "markdown", "markdown": "**x**"}));
 }
@@ -243,4 +277,72 @@ async fn upload_to_chosen_storage() {
     h.call("releases_complete_upload", json!({"app": "demo", "token": "tk", "sha256": "ab"})).await;
     let req = h.find("POST", &format!("{A}/releases/assets/complete"));
     assert_eq!(req.body(), json!({"token": "tk", "sha256": "ab"}));
+}
+
+#[tokio::test]
+async fn rollout_plan_and_lifecycle() {
+    let h = Harness::new().await;
+    let stages = json!([{"bps": 100, "holdMinutes": 60}, {"bps": 10000, "holdMinutes": 0}]);
+    h.call("releases_set_rollout_plan", json!({"app": "demo", "release_id": 3, "stages": stages})).await;
+    let req = h.last();
+    assert_eq!(
+        (req.method.as_str(), req.path.clone(), req.body()),
+        ("PUT", format!("{A}/releases/3/rollout-plan"), json!({"enabled": true, "stages": stages}))
+    );
+    h.call("releases_checklist", json!({"app": "demo", "release_id": 3})).await;
+    h.find("GET", &format!("{A}/releases/3/checklist"));
+    h.call("releases_history", json!({"app": "demo"})).await;
+    assert_eq!(h.find("GET", &format!("{A}/releases/history")).query, query(&[("limit", "30")]));
+    h.call("releases_history", json!({"app": "demo", "release_id": 3, "cursor": 9, "limit": 5})).await;
+    assert_eq!(h.find("GET", &format!("{A}/releases/3/history")).query, query(&[("cursor", "9"), ("limit", "5")]));
+    h.call("releases_duplicate", json!({"app": "demo", "release_id": 3, "version_code": 201})).await;
+    let req = h.last();
+    assert_eq!((req.path.clone(), req.body()), (format!("{A}/releases/3/duplicate"), json!({"versionCode": 201})));
+    h.call("releases_bulk", json!({"app": "demo", "release_ids": [3, 4], "action": "pause", "reason": "闪退"})).await;
+    let req = h.last();
+    assert_eq!(
+        (req.path.clone(), req.body()),
+        (format!("{A}/releases/bulk"), json!({"ids": [3, 4], "action": "pause", "reason": "闪退"}))
+    );
+}
+
+#[tokio::test]
+async fn audiences_and_clients() {
+    let h = Harness::new().await;
+    h.call("releases_rule_catalog", json!({"app": "demo"})).await;
+    h.find("GET", &format!("{A}/releases/catalog"));
+    h.call("releases_audiences", json!({"app": "demo"})).await;
+    h.find("GET", &format!("{A}/releases/audiences"));
+    let rule = json!({"match": "any", "conditions": [{"field": "vip", "op": "is", "values": ["true"]}]});
+    h.call("releases_save_audience", json!({"app": "demo", "name": "会员", "rule": rule})).await;
+    let req = h.last();
+    assert_eq!(
+        (req.method.as_str(), req.path.clone(), req.body()),
+        ("POST", format!("{A}/releases/audiences"), json!({"name": "会员", "description": "", "rule": rule}))
+    );
+    h.call("releases_save_audience", json!({"app": "demo", "name": "会员", "rule": rule, "audience_id": 2})).await;
+    let req = h.last();
+    assert_eq!((req.method.as_str(), req.path), ("PUT", format!("{A}/releases/audiences/2")));
+    h.call("releases_delete_audience", json!({"app": "demo", "audience_id": 2})).await;
+    let req = h.last();
+    assert_eq!((req.method.as_str(), req.path), ("DELETE", format!("{A}/releases/audiences/2")));
+    h.call(
+        "releases_estimate_audience",
+        json!({"app": "demo", "platform": "android", "version_code": 200, "targeting": {"audienceIds": [2]}}),
+    )
+    .await;
+    let req = h.last();
+    assert_eq!(
+        (req.path.clone(), req.body()),
+        (
+            format!("{A}/releases/audience-estimate"),
+            json!({"platform": "android", "versionCode": 200, "visibility": "public",
+                   "targeting": {"audienceIds": [2]}, "rolloutBps": 10000, "days": 30})
+        )
+    );
+    h.call("releases_client_stats", json!({"app": "demo", "platform": "ios", "days": 7})).await;
+    assert_eq!(
+        h.find("GET", &format!("{A}/releases/clients/stats")).query,
+        query(&[("platform", "ios"), ("days", "7")])
+    );
 }

@@ -30,7 +30,6 @@ import (
 //   - /api/admin/system/admins/online → 在线管理员轮询
 //   - /api/admin/system/sessions    → 会话列表轮询
 //   - /api/admin/apps/:appkey/stats / signin-reward / signin/stats → 仪表盘图表刷新
-//   - /api/admin/app/workflow/engine/status → 引擎状态轮询
 //   - /api/admin/apps/.*/monitor → 应用监控
 //   - /api/admin/system/banners/active → 横幅轮询（总览页每次渲染都请求）
 //   - /api/system/monitor 公开监控接口
@@ -48,7 +47,6 @@ var auditExcludePaths = []string{
 	"/api/admin/system/sessions",
 	"/api/admin/system/banners/active",
 	"/api/admin/system/crashlogs",
-	"/api/admin/app/workflow/engine/status",
 	// MCP 事件出口：订阅方按游标长轮询
 	"/api/admin/mcp/events",
 	"/api/system/monitor",
@@ -681,6 +679,11 @@ func extractResponseSnippet(raw []byte, statusCode int) (string, string, string)
 	if len(raw) == 0 {
 		return "", "", ""
 	}
+	// 文件下载（Excel、PDF、图片）不留正文：没有可读内容，而且 0x00 在 PostgreSQL 的文本列里
+	// 不合法，会让整条审计写不进去。
+	if bytes.IndexByte(raw, 0) >= 0 || bytes.HasPrefix(raw, []byte("%PDF-")) {
+		return "[二进制内容]", "", ""
+	}
 	snippet := textutil.TruncateBytes(string(raw), maxAuditResponseSnippet)
 	if len(snippet) < len(raw) {
 		snippet += "...<truncated>"
@@ -712,7 +715,7 @@ func extractResponseSnippet(raw []byte, statusCode int) (string, string, string)
 //	优先级剥掉 `/api/admin/` 前缀（后台路径）；其次剥 `/api/` 前缀（开放 / 兼容路径）
 //	例：
 //	  /api/admin/app/role-application/list   → app.role-application
-//	  /api/app/workflow/logs                 → app.workflow       （不再把 "api" 当成资源段）
+//	  /api/app/points/logs                   → app.points         （不再把 "api" 当成资源段）
 //	  /api/user/settings                     → user.settings
 func classifyAuditResource(fullPath string) string {
 	trimmed := fullPath

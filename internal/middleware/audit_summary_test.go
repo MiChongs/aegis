@@ -159,18 +159,6 @@ func TestAuditActionInference(t *testing.T) {
 			wantSeverity: systemdomain.AuditSeverityHigh,
 		},
 		{
-			// /api/app/... 兼容路径（非 /api/admin/*）
-			name:         "工作流日志查询（POST-as-read，/api/app 下）",
-			method:       http.MethodPost,
-			route:        "/api/app/workflow/logs",
-			resource:     "app.workflow",
-			statusCode:   http.StatusOK,
-			wantCategory: "app",
-			wantAction:   "app.workflow.logs",
-			wantSummary:  "查询日志 工作流",
-			wantSeverity: systemdomain.AuditSeverityInfo,
-		},
-		{
 			// 末段 "settings" 的标签翻译成"平台设置"（resourceLabelMap 末段回退规则）
 			name:         "用户侧 settings 列表查询",
 			method:       http.MethodPost,

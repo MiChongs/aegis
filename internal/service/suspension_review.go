@@ -16,6 +16,7 @@ import (
 	userdomain "aegis/internal/domain/user"
 	pgrepo "aegis/internal/repository/postgres"
 	apperrors "aegis/pkg/errors"
+	riskcontrol "aegis/services/risk/control"
 
 	"go.uber.org/zap"
 )
@@ -168,11 +169,11 @@ func (s *SuspensionService) riskEvidence(ctx context.Context, a *suspension.Appe
 	s.mu.RLock()
 	risk := s.risk
 	s.mu.RUnlock()
-	if risk == nil || !risk.Enabled() {
+	if risk == nil || !risk.Enabled() || !risk.Allowed(a.AppID, riskcontrol.ModuleDecision) {
 		ev["available"] = false
 		return suspension.RiskMedium, ev
 	}
-	ins, err := risk.RiskOpsInspect(ctx, a.AppID, []int64{a.UserID}, true)
+	ins, err := risk.RiskOpsInspect(ctx, a.AppID, []int64{a.UserID}, true, false)
 	if err != nil || ins == nil || len(ins.Subjects) == 0 {
 		ev["available"] = false
 		return suspension.RiskMedium, ev
@@ -378,7 +379,7 @@ func (s *SuspensionService) decide(ctx context.Context, appealID int64, approve 
 func (s *SuspensionService) releaseRisk(ctx context.Context, risk *RiskService, a *suspension.Appeal, op userdomain.BanOperator, allowDays int) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	ins, err := risk.RiskOpsInspect(ctx, a.AppID, []int64{a.UserID}, false)
+	ins, err := risk.RiskOpsInspect(ctx, a.AppID, []int64{a.UserID}, false, false)
 	if err != nil || ins == nil || len(ins.Subjects) == 0 {
 		return
 	}

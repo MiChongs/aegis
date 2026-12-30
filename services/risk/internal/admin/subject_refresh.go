@@ -157,14 +157,14 @@ func (s *Server) recomputeBanned(ctx context.Context, removed []lists.Entry) {
 		switch e.ListType {
 		case bundle.ListDevice:
 			if s.Graph() != nil {
-				_ = s.Graph().SetBanned(graph.DeviceVID(e.Value), blocked)
+				_ = s.Graph().SetBanned(graph.DeviceVID(e.Value), s.hasBlock(ctx, 0, bundle.ListDevice, e.Value))
 			}
 			if s.Vector() != nil && e.AppID > 0 {
 				_ = s.Vector().SetBanned(ctx, e.AppID, e.Value, blocked)
 			}
 		case bundle.ListIP:
 			if s.Graph() != nil && graph.IPKey(e.Value) == e.Value {
-				_ = s.Graph().SetBanned(graph.IPVID(e.Value), blocked)
+				_ = s.Graph().SetBanned(graph.IPVID(e.Value), s.hasBlock(ctx, 0, bundle.ListIP, e.Value))
 			}
 		case bundle.ListUser:
 			// 用户点的封禁还取决于主服务的封号：由 release 按主服务给的结果重写
@@ -194,7 +194,7 @@ func (s *Server) refreshAfterRelease(ctx context.Context, nb *neighborhood, stil
 				if d == "" {
 					continue
 				}
-				blocked := s.hasBlock(ctx, nb.appID, bundle.ListDevice, d)
+				blocked := s.hasBlock(ctx, 0, bundle.ListDevice, d)
 				if err := s.Graph().SetBanned(vid, blocked); err != nil && gerr == nil {
 					gerr = err
 				}
@@ -203,7 +203,7 @@ func (s *Server) refreshAfterRelease(ctx context.Context, nb *neighborhood, stil
 				if strings.Contains(ip, "/") {
 					continue
 				}
-				if err := s.Graph().SetBanned(vid, s.hasBlock(ctx, nb.appID, bundle.ListIP, ip)); err != nil && gerr == nil {
+				if err := s.Graph().SetBanned(vid, s.hasBlock(ctx, 0, bundle.ListIP, ip)); err != nil && gerr == nil {
 					gerr = err
 				}
 			}

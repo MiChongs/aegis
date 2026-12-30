@@ -5,7 +5,7 @@
 
 ```mermaid
 graph LR
-  console["控制台 /risk-control?tab=geo"] -->|"/api/admin/system/risk/geo/*"| admin["risk-admin<br/>草稿 · 发布 · 回测 · 态势"]
+  console["控制台 /risk-control/platform?tab=geo"] -->|"/api/admin/system/risk/geo/*"| admin["risk-admin<br/>草稿 · 发布 · 回测 · 态势"]
   admin -->|"整份发布"| etcd[("etcd<br/>/aegis/risk/release/geo")]
   etcd --> fw["主服务防火墙<br/>GeoAccess：访问规则"]
   etcd --> decision["risk-decision<br/>geo.* 变量"]
@@ -122,7 +122,8 @@ graph LR
 | `GET draft`、`POST publish`、`GET releases`、`POST rollback`、`POST withdraw` | 草稿全貌、发布、历史、回滚、撤下 |
 | `GET heatmap`、`GET clusters`、`GET trail` | 位置热力（登录、异地、风控拦截、防火墙拦截）；来源聚集区（geohash 3 位，约 156 公里见方）；账号登录轨迹与画像 |
 
-读接口对能进风控平台的管理员开放，写接口限超级管理员（与风控平台其余接口一致）。MCP 工具是 `risk_geo_*` 一组。
+权限点：查看 `system:risk:geo:read`，编辑 `system:risk:geo:write`，发布、回滚与撤下 `system:risk:geo:publish`。应用作用域只有 `GET trail`（`app:user:risk:read`）。
+关闭地理访问见 [风控开关](risk-center.md#风控开关)。MCP 工具是 `risk_geo_*` 一组。
 
 写态势查询时，聚合结果的别名不要和源表列名相同（例如用 `center_lat`、`total`，不用 `lat`、`hits`）。ClickHouse 会把别名代入同一条查询里的其他表达式：
 聚类查询的分组键 `geohashEncode(lng, lat, 3)` 遇到 `avg(lat) AS lat` 会变成对聚合值分组，`hits[1]` 遇到 `count() AS hits` 会报

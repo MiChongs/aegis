@@ -254,7 +254,11 @@ VALUES ($1,$2,$3,$4,$5,$6)`, event.PoolID, event.ConfigID, event.Level, event.Ki
 // ListStoragePoolEvents 最近的事件，新的在前。
 func (r *Repository) ListStoragePoolEvents(ctx context.Context, query storagedomain.EventQuery) ([]storagedomain.PoolEvent, error) {
 	args := []any{}
-	where := []string{"TRUE"}
+	where := []string{"(c.id IS NULL OR c.scope = 'global')"}
+	if query.AppID != nil {
+		args = append(args, *query.AppID)
+		where[0] = fmt.Sprintf("c.scope = 'app' AND c.appid = $%d", len(args))
+	}
 	if query.PoolID != nil {
 		args = append(args, *query.PoolID)
 		where = append(where, fmt.Sprintf("e.pool_id = $%d", len(args)))
@@ -310,7 +314,7 @@ func (r *Repository) PruneStoragePoolEvents(ctx context.Context, before time.Tim
 const storageMigrationColumns = `m.id, m.source_config_id, m.target_config_id, m.status, m.delete_source, m.set_redirect,
 m.total_objects, m.total_bytes, m.copied_objects, m.copied_bytes, m.recovered_objects, m.skipped_objects, m.failed_objects, m.last_object_id,
 m.last_error, m.created_by, m.created_at, m.started_at, m.finished_at, m.updated_at,
-COALESCE(s.config_name, ''), COALESCE(t.config_name, '')`
+COALESCE(s.config_name, ''), COALESCE(t.config_name, ''), s.appid, t.appid`
 
 const storageMigrationFrom = ` FROM storage_migrations m
 LEFT JOIN storage_configs s ON s.id = m.source_config_id
@@ -320,7 +324,7 @@ func scanStorageMigration(row pgx.Row) (*storagedomain.Migration, error) {
 	var m storagedomain.Migration
 	if err := row.Scan(&m.ID, &m.SourceConfigID, &m.TargetConfigID, &m.Status, &m.DeleteSource, &m.SetRedirect,
 		&m.TotalObjects, &m.TotalBytes, &m.CopiedObjects, &m.CopiedBytes, &m.RecoveredObjects, &m.SkippedObjects, &m.FailedObjects, &m.LastObjectID,
-		&m.LastError, &m.CreatedBy, &m.CreatedAt, &m.StartedAt, &m.FinishedAt, &m.UpdatedAt, &m.SourceName, &m.TargetName); err != nil {
+		&m.LastError, &m.CreatedBy, &m.CreatedAt, &m.StartedAt, &m.FinishedAt, &m.UpdatedAt, &m.SourceName, &m.TargetName, &m.SourceAppID, &m.TargetAppID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrStorageMigrationNotFound
 		}
@@ -347,12 +351,14 @@ func (r *Repository) GetStorageMigration(ctx context.Context, id int64) (*storag
 	return scanStorageMigration(r.pool.QueryRow(ctx, `SELECT `+storageMigrationColumns+storageMigrationFrom+` WHERE m.id = $1`, id))
 }
 
-// ListStorageMigrations 最近的迁移任务。
-func (r *Repository) ListStorageMigrations(ctx context.Context, limit int) ([]storagedomain.Migration, error) {
+// ListStorageMigrations 最近的迁移任务。appID 为 nil 是平台级（目标为平台存储源），否则源与目标都归该应用。
+func (r *Repository) ListStorageMigrations(ctx context.Context, appID *int64, limit int) ([]storagedomain.Migration, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := r.pool.Query(ctx, `SELECT `+storageMigrationColumns+storageMigrationFrom+` ORDER BY m.id DESC LIMIT $1`, limit)
+	rows, err := r.pool.Query(ctx, `SELECT `+storageMigrationColumns+storageMigrationFrom+`
+WHERE CASE WHEN $2::BIGINT IS NULL THEN t.appid IS NULL ELSE s.appid = $2 AND t.appid = $2 END
+ORDER BY m.id DESC LIMIT $1`, limit, appID)
 	if err != nil {
 		return nil, err
 	}
@@ -580,9 +586,9 @@ WHERE app_id = $1 AND ($2::BIGINT IS NULL OR config_id = $2)`, appID, configID).
 }
 
 // DeletedStorageObjectsBefore 回收站里删除时间早于 cutoff 的对象（清理用，按批取）。
-func (r *Repository) DeletedStorageObjectsBefore(ctx context.Context, cutoff time.Time, limit int) ([]storagedomain.StorageObject, error) {
+func (r *Repository) DeletedStorageObjectsBefore(ctx context.Context, appID *int64, cutoff time.Time, limit int) ([]storagedomain.StorageObject, error) {
 	rows, err := r.pool.Query(ctx, `SELECT `+storageObjectColumns+` FROM storage_objects
-WHERE status = 'deleted' AND deleted_at < $1 ORDER BY id LIMIT $2`, cutoff, limit)
+WHERE status = 'deleted' AND deleted_at < $1 AND ($3::BIGINT IS NULL OR app_id = $3) ORDER BY id LIMIT $2`, cutoff, limit, appID)
 	if err != nil {
 		return nil, err
 	}

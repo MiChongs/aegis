@@ -121,7 +121,7 @@ export function WalletToggleRow({
   disabled
 }: {
   label: string;
-  hint: ReactNode;
+  hint?: ReactNode;
   checked: boolean;
   onChange: (value: boolean) => void;
   disabled?: boolean;
@@ -135,7 +135,7 @@ export function WalletToggleRow({
     >
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="text-sm font-medium">{label}</span>
-        <span className="text-xs text-muted-foreground">{hint}</span>
+        {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
       </div>
       <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
     </label>

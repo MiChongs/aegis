@@ -33,7 +33,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	redislib "github.com/redis/go-redis/v9"
-	"go.temporal.io/sdk/client"
 	"go.uber.org/zap"
 )
 
@@ -49,7 +48,6 @@ type APIApp struct {
 	Redis           *redislib.Client
 	NATSConn        *nats.Conn
 	JetStream       nats.JetStreamContext
-	Temporal        client.Client
 	Realtime        *service.RealtimeService
 	OnlineLive      *service.OnlineLiveHub
 	Payment         *service.PaymentService
@@ -72,6 +70,8 @@ type APIApp struct {
 	Risk           *service.RiskService
 	// GeoAccess 防火墙的地理访问规则：后台 watch 风控平台的发布并按分钟上报命中
 	GeoAccess *service.GeoAccess
+	// RiskControl 平台级与应用级风控开关
+	RiskControl *service.RiskControlService
 	// Governance 平台治理：后台循环负责到期解冻与跨实例快照收敛，退出时必须 Stop
 	Governance *service.PlatformGovernanceService
 	// CloudStorage 用户云存储：后台循环清理过期回收站，退出时必须 Stop
@@ -90,6 +90,8 @@ type APIApp struct {
 	Suspension *service.SuspensionService
 	// RegisterIP 注册 IP 控制：台账与拦截记录批量写入协程，退出时必须 Stop 把队列写完
 	RegisterIP *service.RegisterIPService
+	// Organization 组织：补执行已通过但进程中断的审批，退出时必须 Stop
+	Organization *service.OrganizationService
 	// Leaderboard 积分排行榜：后台循环结算到期的周期榜并发放奖励，退出时必须 Stop
 	Leaderboard *service.LeaderboardService
 	// Coupons 优惠系统的后台循环：过期订单释放券与名额、已付款补结算、过期券标记（docs/coupons.md）
@@ -102,6 +104,8 @@ type APIApp struct {
 	AppFunction *service.AppFunctionService
 	// Notifications 站内信：群发任务执行器（认领、分批发送、撤回、接管中断的任务），退出时必须 StopCampaigns
 	Notifications *service.NotificationService
+	// Release 发布中心：计数落库、放量计划与熔断、快照失效订阅，退出时必须 Stop
+	Release *service.ReleaseService
 	// Level 等级体系：后台循环发放达成奖励、发送升级通知、接管中断的重算任务，退出时必须 Stop
 	Level *service.LevelService
 	// AIGateway AI 中转网关：后台循环放回超时未结算的暂扣，退出时必须 Stop
@@ -218,26 +222,10 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Elector:  cluster.NewElector(postgres, nodeID, cfg.Cluster.LeaseTTL, log),
 		Bus:      cluster.NewBus(natsConn, nodeID, log),
 	}
-	// Temporal 为可选依赖：不可达时仅告警并降级（WorkflowService 已做 nil-guard，
-	// 管理后台访问 Workflow 功能会返回 503，但 API / 用户认证 / 应用管理等核心链路继续运行）。
-	temporalClient, err := db.NewTemporal(cfg.Temporal, log)
-	if err != nil {
-		log.Warn("temporal 不可达，Workflow 功能降级；启动继续", zap.String("hostPort", cfg.Temporal.HostPort), zap.Error(err))
-		temporalClient = nil
-		err = nil
-	}
-	// 统一 close：nil 安全（temporalClient.Close 直调以避免递归）
-	closeTemporal := func() {
-		if temporalClient != nil {
-			temporalClient.Close()
-		}
-	}
-
 	pg := pgrepo.New(postgres)
 	reserveTransactionNoNode(ctx, pg, log)
 	adminUserSearch, err := service.NewAdminUserSearchService(log, pg, cfg.AdminUserSearch)
 	if err != nil {
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -250,7 +238,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	publisher.SetConn(natsConn)
 	accountBanService, err := service.NewAccountBanService(cfg.AccountBan, log, pg, sessions)
 	if err != nil {
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -278,7 +265,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		return buildErr
 	})
 	if err != nil {
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -293,7 +279,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	}
 	adminService, err := service.NewAdminService(cfg, log, pg, sessions, authzEngine)
 	if err != nil {
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -316,7 +301,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	pointsService.SetPublicIDs(userService.PublicIDs())
 	realtimeService, err := service.NewRealtimeService(log, authService, realtimeRepo, natsConn, cfg.CORS.AllowOrigins)
 	if err != nil {
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -336,6 +320,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	versionService := service.NewVersionService(pg)
 	releaseService := service.NewReleaseService(log, pg, redisClient, nil)
 	releaseService.SetAppEventPublisher(realtimeService)
+	versionService.SetChangeListener(releaseService.Invalidate)
 	// 版本管控：加密上报 + 签名裁决 + 网关闸门（docs/client-control.md）
 	clientControlService := service.NewClientControlService(log, pg, redisClient, cfg)
 	clientControlService.SetAppEventPublisher(realtimeService)
@@ -346,7 +331,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	paymentService := service.NewPaymentService(log, pg, cfg.PaymentReceipt)
 	walletService := service.NewWalletService(log, pg)
 	vipService := service.NewVipService(log, pg)
-	workflowService := service.NewWorkflowService(log, pg, temporalClient, cfg.Temporal)
 	storageService := service.NewStorageService(log, pg, redisClient, cfg.Redis.KeyPrefix)
 	storageService.SetLinkSigningKey(cfg.Security.MasterKey)
 	avatarService := service.NewAvatarService(log, storageService, userService, adminService,
@@ -371,7 +355,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 注册短信服务商（启动时注册，运行时可动态扩展）
 	captchaService.RegisterSMSProvider("aliyun", service.NewAliyunSMSProvider())
 	captchaService.RegisterSMSProvider("tencent", service.NewTencentSMSProvider())
-	monitorService := service.NewMonitorService(cfg, log, postgres, redisClient, natsConn, temporalClient, authService, adminService, userService, signInService, pointsService, notificationService, appService, siteService, versionService, roleApplicationService, emailService, paymentService, workflowService, storageService, avatarService, realtimeService, nil, nil, nil)
+	monitorService := service.NewMonitorService(cfg, log, postgres, redisClient, natsConn, authService, adminService, userService, signInService, pointsService, notificationService, appService, siteService, versionService, roleApplicationService, emailService, paymentService, storageService, avatarService, realtimeService, nil, nil, nil)
 	ipBanRepo := redisrepo.NewIPBanRepository(redisClient, cfg.Redis.KeyPrefix)
 	locationService := service.NewLocationService(log, redisClient, cfg.Redis.KeyPrefix, cfg.GeoIP)
 	userService.SetLocationService(locationService)
@@ -393,7 +377,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	if err != nil {
 		locationService.Close()
 		realtimeService.Close(context.Background())
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -403,6 +386,14 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 否则「IP 查询」显示 403、实际却按控制台设置的方式响应。
 	ipBanService.SetDefaultModeReader(func() string { return firewall.CurrentConfig().DefaultBanMode })
 	// 自定义规则里引用 country / asn 等变量时按需查归属地（防火墙自带 30 分钟缓存）
+	// 应用级地理访问开关：命中地理规则时按 appKey 认出请求属于哪个应用
+	firewall.SetAppKeyResolver(func(ctx context.Context, appKey string) int64 {
+		app, err := appService.GetAppByKey(ctx, appKey)
+		if err != nil || app == nil {
+			return 0
+		}
+		return app.ID
+	})
 	firewall.SetGeoResolver(func(ctx context.Context, ip string) middleware.GeoInfo {
 		loc := locationService.Resolve(ctx, ip)
 		return middleware.GeoInfo{Country: loc.CountryCode, Region: loc.Region, City: loc.City, ISP: loc.ISP, ASN: loc.Network.ASN}
@@ -438,14 +429,13 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 其余实例改了角色会广播策略变更，这里跟着刷新角色元数据（数据权限、启停状态）
 	adminService.SetupRoleSync()
 	firewallLogService := service.NewFirewallLogService(log, pg, locationService, ipBanService)
-	monitorService = service.NewMonitorService(cfg, log, postgres, redisClient, natsConn, temporalClient, authService, adminService, userService, signInService, pointsService, notificationService, appService, siteService, versionService, roleApplicationService, emailService, paymentService, workflowService, storageService, avatarService, realtimeService, firewall, systemService, locationService)
+	monitorService = service.NewMonitorService(cfg, log, postgres, redisClient, natsConn, authService, adminService, userService, signInService, pointsService, notificationService, appService, siteService, versionService, roleApplicationService, emailService, paymentService, storageService, avatarService, realtimeService, firewall, systemService, locationService)
 	monitorRepo := redisrepo.NewMonitorRepository(redisClient, cfg.Redis.KeyPrefix)
 	monitorService.SetMonitorRepo(monitorRepo)
 	monitorService.SetCrashLog(cl)
 	if err := adminService.EnsureBootstrapSuperAdmin(ctx); err != nil {
 		locationService.Close()
 		realtimeService.Close(context.Background())
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -457,7 +447,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	if err := systemService.Initialize(ctx); err != nil {
 		locationService.Close()
 		realtimeService.Close(context.Background())
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -493,9 +482,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	}
 	orgService := service.NewOrganizationService(log, pg, orgAccessControl)
 	orgService.SetRealtimeService(realtimeService)
-	approvalService := service.NewOrgApprovalService(log, pg, orgAccessControl, orgService)
-	approvalService.SetRealtimeService(realtimeService)
-	orgService.SetApprovalService(approvalService)
 	templateService := service.NewTemplateService(log, pg)
 	auditService := service.NewAuditService(log, pg)
 	// 目录改版后把历史审计的模块与类型对齐到新目录（只处理版本落后的行）
@@ -693,6 +679,9 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	riskService.SetNotificationService(notificationService)
 	// 地理访问规则：风控平台发布到 etcd 的地理策略，防火墙按它对每个请求判定（见 service.GeoAccess）
 	geoAccess := service.NewGeoAccess(log, riskService)
+	// 风控开关：平台一份、应用各一份，全部风控执行点判定前先看它（docs/risk-center.md#风控开关）
+	riskControlService := service.NewRiskControlService(log, pg, appService, riskService)
+	riskService.SetControl(riskControlService)
 	ipBanService.SetGeoAccess(geoAccess)
 	riskService.SetSessionRevoker(userService)
 	riskService.SetOps(pg, userService)
@@ -749,6 +738,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 注册 IP 控制：四条建号路径写库前过准入，按地址 / 网段 / 属地 / 应用配额、名单、惩罚期与突增判定（docs/register-ip.md）
 	registerIPService := service.NewRegisterIPService(log, pg, redisrepo.NewRegisterIPRepository(redisClient, cfg.Redis.KeyPrefix),
 		appService, locationService)
+	registerIPService.SetControl(riskControlService)
 	authService.SetRegisterIPService(registerIPService)
 	// 删号、解除风控时主服务里的计数一起更新：注册准入台账与计数、登录防爆破、在线连接、排行榜缓存、风险分缓存
 	accountCounters := service.NewAccountCounters(log, registerIPService, loginGuardService, realtimeRepo, sessions, riskService)
@@ -764,7 +754,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	// 写入成功后经 RealtimeService 推 admin.notification.created 驱动控制台角标
 	adminInboxService := service.NewAdminInboxService(log, pg, realtimeService)
 	orgService.SetAdminInbox(adminInboxService)
-	approvalService.SetAdminInbox(adminInboxService)
 
 	// ── 平台治理 ──
 	// 超级管理员 / 平台管理员对全站应用的强制管控（冻结 / 限制 / 封禁 / 归档）。
@@ -840,7 +829,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		_ = accountBanService.Close(context.Background())
 		locationService.Close()
 		realtimeService.Close(context.Background())
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -853,7 +841,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		_ = accountBanService.Close(context.Background())
 		locationService.Close()
 		realtimeService.Close(context.Background())
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -865,9 +852,14 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 
 	// 在线记录带上 IP 归属地（建连时只读本地库与缓存）
 	realtimeService.SetLocationService(locationService)
+	// 没有接实时连接的客户端按接口请求推断在线；登录态被撤销时随之下线
+	authService.SetActivityObserver(realtimeService.ObserveActivity)
+	sessions.OnTokenRevoked(realtimeService.OnTokenRevoked)
+	realtimeService.StartActivityPresence(cfg.Presence)
 	// 管理端实时在线统计：加密长连接推送快照、曲线与上下线动态
 	onlineLiveHub := service.NewOnlineLiveHub(log, realtimeService, adminService, appService, pg, cfg.CORS.AllowOrigins)
 	router, err := httptransport.NewRouter(httptransport.RouterDeps{
+		RiskControl:        riskControlService,
 		Auth:               authService,
 		Admin:              adminService,
 		User:               userService,
@@ -920,7 +912,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		AIAgent:          aiAgentService,
 
 		Organization:    orgService,
-		OrgApproval:     approvalService,
 		RoleApplication: roleApplicationService,
 
 		SignIn:       signInService,
@@ -935,7 +926,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Wallet:       walletService,
 		Vip:          vipService,
 		Payment:      paymentService,
-		Workflow:     workflowService,
 		Ticket:       ticketService,
 		Announcement: announcementService,
 
@@ -960,6 +950,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Dashboard:       dashboardService,
 		AdminEvents:     adminEventService,
 		Report:          reportService,
+		Finance:         service.NewFinanceService(log, pg, appService, paymentService, reportService),
 		DeviceMarketing: deviceMarketingService,
 		MemoryManager:   memoryManager,
 		DatabaseManager: databaseManager,
@@ -982,7 +973,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		_ = accountBanService.Close(context.Background())
 		locationService.Close()
 		realtimeService.Close(context.Background())
-		closeTemporal()
 		natsConn.Close()
 		_ = redisClient.Close()
 		pgHandle.Close(context.Background())
@@ -1001,6 +991,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 	databaseManager.SetCluster(clusterHandle)
 	storageService.SetCluster(clusterHandle)
 	lotteryService.SetCluster(clusterHandle)
+	riskControlService.SetCluster(clusterHandle)
 	notificationService.SetCluster(clusterHandle)
 	couponService.SetCluster(clusterHandle)
 
@@ -1026,7 +1017,6 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Redis:              redisClient,
 		NATSConn:           natsConn,
 		JetStream:          js,
-		Temporal:           temporalClient,
 		Realtime:           realtimeService,
 		OnlineLive:         onlineLiveHub,
 		Payment:            paymentService,
@@ -1042,6 +1032,7 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Security:           securityService,
 		Risk:               riskService,
 		GeoAccess:          geoAccess,
+		RiskControl:        riskControlService,
 		Governance:         governanceService,
 		CloudStorage:       cloudStorageService,
 		Storage:            storageService,
@@ -1052,11 +1043,13 @@ func NewAPIAppWithConfigManager(ctx context.Context, cl *crashlog.Logger, manage
 		Suspension:         suspensionService,
 		RegisterIP:         registerIPService,
 		Leaderboard:        leaderboardService,
+		Organization:       orgService,
 		Coupons:            couponService,
 		Lottery:            lotteryService,
 		ItemGrant:          itemGrantService,
 		AppFunction:        appFunctionService,
 		Notifications:      notificationService,
+		Release:            releaseService,
 		Level:              levelService,
 		AIGateway:          aiGatewayService,
 		AuthProviderHealth: authProviderHealthService,
@@ -1128,6 +1121,9 @@ func (a *APIApp) Start(ctx context.Context) error {
 	if a.RegisterIP != nil {
 		a.RegisterIP.Start(ctx)
 	}
+	if a.Organization != nil {
+		a.Organization.Start(ctx)
+	}
 	if a.Leaderboard != nil {
 		a.Leaderboard.Start(ctx)
 	}
@@ -1137,6 +1133,7 @@ func (a *APIApp) Start(ctx context.Context) error {
 	if a.Lottery != nil {
 		a.Lottery.Start(ctx)
 	}
+	a.RiskControl.Start(ctx)
 	a.GeoAccess.Start(ctx)
 	if a.Risk != nil {
 		if err := a.Risk.StartCommands(ctx); err != nil {
@@ -1151,6 +1148,9 @@ func (a *APIApp) Start(ctx context.Context) error {
 	}
 	if a.Notifications != nil {
 		a.Notifications.StartCampaigns(ctx)
+	}
+	if a.Release != nil {
+		a.Release.Start(ctx)
 	}
 	if a.Level != nil {
 		a.Level.Start(ctx)
@@ -1198,7 +1198,7 @@ func (a *APIApp) Close(ctx context.Context) {
 }
 
 // close 先关监听：不再接新请求，在途请求在 ctx（ShutdownTimeout）内跑完；
-// 之后才停后台协程，最后断开 Redis / NATS / Temporal / Postgres。
+// 之后才停后台协程，最后断开 Redis / NATS / Postgres。
 // 反过来的顺序会让还在处理的请求撞上已经关掉的连接池。
 func (a *APIApp) close(ctx context.Context) {
 	// 流式 AI 对话不会在 Shutdown 的期限内自己结束：先约好宽限后主动取消，让它们带着
@@ -1249,12 +1249,19 @@ func (a *APIApp) close(ctx context.Context) {
 	if a.Lottery != nil {
 		a.Lottery.Close(ctx)
 	}
+	if a.Organization != nil {
+		a.Organization.Stop()
+	}
 	if a.Leaderboard != nil {
 		a.Leaderboard.Stop()
 	}
 	if a.Notifications != nil {
 		// 手上的群发任务写完当前一批后放回去，别的实例（或重启后的自己）从游标接着发
 		a.Notifications.StopCampaigns()
+	}
+	if a.Release != nil {
+		// 把内存里还没落库的更新漏斗计数写完
+		a.Release.Stop()
 	}
 	if a.ItemGrant != nil {
 		a.ItemGrant.Stop()
@@ -1312,9 +1319,6 @@ func (a *APIApp) close(ctx context.Context) {
 	drainNATS(ctx, a.NATSConn)
 	if a.Redis != nil {
 		_ = a.Redis.Close()
-	}
-	if a.Temporal != nil {
-		a.Temporal.Close()
 	}
 	// 连接池最后关闭，且先排空在途查询再断开
 	if a.PostgresHandle != nil {

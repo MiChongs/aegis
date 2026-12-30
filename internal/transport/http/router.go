@@ -38,7 +38,6 @@ type Handler struct {
 	payment         *service.PaymentService
 	wallet          *service.WalletService
 	vip             *service.VipService
-	workflow        *service.WorkflowService
 	storage         *service.StorageService
 	avatar          *service.AvatarService
 	monitor         *service.MonitorService
@@ -85,12 +84,13 @@ type Handler struct {
 	authProtocol    *service.AuthProtocolService
 	dashboard       *service.DashboardService
 	adminEvents     *service.AdminEventService
-	orgApproval     *service.OrgApprovalService
 	sessionMgmt     *service.SessionMgmtService
 	storageResource *service.StorageResourceService
 	userMaster      *service.UserMasterService
 	report          *service.ReportService
+	finance         *service.FinanceService
 	risk            *service.RiskService
+	riskControl     *service.RiskControlService
 	deviceMarketing *service.DeviceMarketingService
 	platformBanner  *service.PlatformBannerService
 	// ticket 工单系统（管理端 + 用户端），权限判定在 service 层收敛
@@ -237,7 +237,6 @@ func NewRouter(deps RouterDeps) (*gin.Engine, error) {
 	registerAdminAppConfigRoutes(router, h, deps)
 	registerPlatformStorageRoutes(router, h, deps)
 	registerCommerceRoutes(router, h, deps)
-	registerWorkflowCompatRoutes(router, h, deps)
 	registerAdminSystemRoutes(router, h, deps)
 	registerPlatformBannerActiveRoute(router, h, deps)
 	registerOAuth2Routes(router, h, deps)

@@ -5,7 +5,7 @@ import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { ErrorState, errorText } from "@/components/risk/decisions";
-import { Field, FieldError, NumberField, Segmented, SettingRow } from "@/components/traffic/traffic-kit";
+import { Field, FieldError, NumberField, Segmented, SettingRow } from "@/components/risk/kit/surface";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";

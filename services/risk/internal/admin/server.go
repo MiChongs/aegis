@@ -234,6 +234,7 @@ func (s *Server) Run(ctx context.Context, reg registry.Registry) error {
 		c.String(http.StatusOK, "ok")
 	})
 	s.routes(h.Group("/v1", s.auth))
+	s.appRoutes(h.Group("/v1/apps/:app", s.auth, s.appScope))
 	h.GET("/internal/cep/patterns", s.auth, s.wrap(s.internalPatterns))
 	// Spin 而不是 Run：注册到 etcd 是挂在 Spin 的启动钩子上的，收到 SIGTERM 时它会先注销再优雅关闭
 	_ = ctx

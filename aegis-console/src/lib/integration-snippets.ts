@@ -282,7 +282,7 @@ NONCE=$(uuidgen)
 BODY_HASH=$(printf '%s' "$BODY" | openssl dgst -sha256 -hex | awk '{print $2}')
 
 # 换行必须是真正的 \\n，字段顺序不能变。
-# 第 5 行是原样 query string；这个请求没有 query，所以留一个空行 —— 不能省
+# 第 5 行是原样 query string；这个请求没有 query，所以留一个空行，不能省
 CANONICAL=$(printf 'aegis-hmac-sha256\\n%s\\nPOST\\n%s\\n\\n%s\\n%s\\n%s' \\
   "$APP_KEY" "$REQ_PATH" "$TS" "$NONCE" "$BODY_HASH")
 SIG=$(printf '%s' "$CANONICAL" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $2}')
@@ -307,7 +307,7 @@ const hex = (buffer: ArrayBuffer) =>
 /* 待签名字符串：
 ${CANONICAL.split("\n").map((line) => `   ${line}`).join("\n")}
 */
-// query 是原样的查询串（不含 ?），没有就传空串 —— 那一行必须留着
+// query 是原样的查询串（不含 ?），没有就传空串，那一行必须留着
 async function sign(method: string, path: string, query: string, body: string) {
   const enc = new TextEncoder();
   const timestamp = Math.floor(Date.now() / 1000).toString();
@@ -354,7 +354,7 @@ def sign_headers(method: str, path: str, body: str, query: str = "") -> dict:
     timestamp = str(int(time.time()))
     nonce = str(uuid.uuid4())
     body_hash = hashlib.sha256(body.encode()).hexdigest()
-    # query 原样参与，没有就是空串 —— 那一行必须留着
+    # query 原样参与，没有就是空串，那一行必须留着
     canonical = "\\n".join(
         ["aegis-hmac-sha256", APP_KEY, method, path, query, timestamp, nonce, body_hash]
     )
@@ -384,7 +384,7 @@ def login(account: str, password: str) -> dict:
     secret = "${SECRET}"
 )
 
-// query 是原样的查询串（不含 ?），没有就传空串 —— 那一行必须留着
+// query 是原样的查询串（不含 ?），没有就传空串，那一行必须留着
 func signHeaders(method, path, query string, body []byte) map[string]string {
     timestamp := strconv.FormatInt(time.Now().Unix(), 10)
     nonce := uuid.NewString()
@@ -415,7 +415,7 @@ private static String hex(byte[] bytes) {
     return sb.toString();
 }
 
-// query 是原样的查询串（不含 ?），没有就传空串 —— 那一行必须留着
+// query 是原样的查询串（不含 ?），没有就传空串，那一行必须留着
 Map<String, String> signHeaders(String method, String path, String query, String body)
         throws Exception {
     String timestamp = String.valueOf(Instant.now().getEpochSecond());
@@ -441,7 +441,7 @@ private const val SECRET = "${SECRET}"
 
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
-// query 是原样的查询串（不含 ?），没有就传空串 —— 那一行必须留着
+// query 是原样的查询串（不含 ?），没有就传空串，那一行必须留着
 fun signHeaders(
     method: String, path: String, body: String, query: String = ""
 ): Map<String, String> {
@@ -472,7 +472,7 @@ function aegis_sign_headers(string $method, string $path, string $body, string $
     $timestamp = (string) time();
     $nonce = bin2hex(random_bytes(16));
     $bodyHash = hash('sha256', $body);
-    // query 原样参与，没有就是空串 —— 那一行必须留着
+    // query 原样参与，没有就是空串，那一行必须留着
     $canonical = implode("\\n", [
         'aegis-hmac-sha256', AEGIS_APP_KEY, $method, $path, $query, $timestamp, $nonce, $bodyHash,
     ]);
@@ -491,7 +491,7 @@ function aegis_sign_headers(string $method, string $path, string $body, string $
       code: `const string AppKey = "${appKey}";
 const string Secret = "${SECRET}";
 
-// query 是原样的查询串（不含 ?），没有就传空串 —— 那一行必须留着
+// query 是原样的查询串（不含 ?），没有就传空串，那一行必须留着
 static Dictionary<string, string> SignHeaders(string method, string path, string body, string query = "")
 {
     var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
@@ -674,7 +674,7 @@ func sealPayload(keyID, serverPublicB64, path, timestamp string, payload []byte)
       lang: "kotlin",
       code: `// 依赖：OkHttp + BouncyCastle(bcprov-jdk18on)。
 // 这一层是**三档通用**的：standard 只补 App-Key 头，signed 追加签名，
-// sealed 再叠一层加密 —— 业务代码一行不动，换档只换这个拦截器的配置。
+// sealed 再叠一层加密。换档只改这个拦截器的配置，业务代码不动。
 // 完整可用版本见仓库 sdk/kotlin，下面是最小骨架。
 class AegisInterceptor(
     private val appKey: String,
@@ -1202,8 +1202,8 @@ val client = AegisClient.builder("${baseUrl}", "${appKey}")${secretLine}
     .tokenStore(prefsTokenStore)   // 默认在内存；Android 换成 EncryptedSharedPreferences
     .build()
 
-// 登录。二次认证时 accessToken 是空的，会话还没建立 ——
-// 把这一步当成"登录成功"是最常见的接入错误
+// 登录。二次认证时 accessToken 是空的，会话还没建立，
+// 这时不能当成登录成功
 val first = client.auth.loginWithPassword("alice", "secret")
 val session = if (first.requiresSecondFactor) {
     client.auth.verifySecondFactor(first.challenge!!.challengeId, code = userInput)
@@ -1234,8 +1234,8 @@ try {
     }
     JsonElement profile = client.getMe().profile();
 } catch (AegisException error) {
-    // 按"调用方该怎么办"分类，而不是按 HTTP 状态码 ——
-    // 「签名算错了」和「密码输错了」都是 400，不分类每次都得人肉看 code
+    // kind 说明调用方该怎么处理。签名算错和密码输错都可能返回 400，
+    // 只看 HTTP 状态码分不出来
     switch (error.getKind()) {
         case BUSINESS:  showToast(error.getMessage()); break;   // 原样显示给用户
         case AUTH:      goToLogin(); break;
@@ -1246,27 +1246,25 @@ try {
     },
     {
       lang: "text",
-      code: `SDK 替你处理掉的三件事（自己实现 transport 时这三处最容易出问题）
+      code: `SDK 已经处理好的三件事（自己写请求层时，这三处最容易出错）
 
   时钟漂移    signed / sealed 档最常见的线上故障：设备时钟偏差超过 5 分钟后
-              一路 40071，而用户只看到"登录失败"。SDK 从 /config 的 serverTime
-              学到偏移量，之后所有请求都用校准后的时间戳。
+              请求都会返回 40071。SDK 从 /config 的 serverTime 算出偏移量，
+              之后的请求都用校准后的时间戳。
 
   密钥轮换    sealed 档的服务端公钥会轮换，旧钥最多保留 24 小时。收到 40074 时
-              自动重拉一次 /config 并重试一次 —— 只重试一次，无限重试只会把
-              一个明确的失败拖成一串超时。
+              自动重拉一次 /config，并且只重试一次。
 
   令牌过期    40100 且本地有 refreshToken 时自动刷新并重试一次。
 
-不用 SDK 也完全可以：协议规格在 docs/app-integration.md 里逐字节写明，
-上面几个场景就是照着它写的。包装对不上时，请应用管理员运行控制台的「接入自检」，
-服务端会按同一套规格实跑一遍，直接告诉你是签名、时间戳还是 AAD 出错。
+不用 SDK 也可以自己写，完整规格在 docs/app-integration.md。
+签名或加密对不上时，请应用管理员在控制台运行「接入自检」，
+服务端会按同一套规格跑一遍，指出是哪一步出错。
 
 安全等级与密钥
-  standard  移动端 / 前端停在这里。不需要 appSecret，安全性由 HTTPS 提供，
-            并不比"把密钥硬编码进 APK"差。
-  signed    有自己服务端时用。appSecret 是真正的密钥，只能放服务端。
-  sealed    强合规场景。在 signed 之上再叠端到端加密。`
+  standard  移动端和前端用这一档。不需要 appSecret，由 HTTPS 保护传输。
+  signed    请求从你自己的服务端发出时用。appSecret 只能放在服务端。
+  sealed    请求内容也要加密时用。在 signed 之上再加密请求和响应。`
     }
   ];
 }

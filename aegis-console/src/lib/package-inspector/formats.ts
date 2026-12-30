@@ -3,6 +3,7 @@
  */
 
 import { sha256Hex } from "./sha256";
+import { parseXml, type XmlNode } from "./xml";
 import type { ZipReader } from "./zip";
 
 // ── APK 签名块（v2 / v3） ──────────────────────────
@@ -176,6 +177,7 @@ function parseBinaryPlist(bytes: Uint8Array): PlistValue {
   const numObjects = Number(view.getBigUint64(trailer + 8));
   const top = Number(view.getBigUint64(trailer + 16));
   const tableOffset = Number(view.getBigUint64(trailer + 24));
+  if (numObjects > bytes.byteLength) return null; // 每个对象至少占一个字节
   const readUint = (offset: number, size: number) => {
     let v = 0;
     for (let i = 0; i < size; i++) v = v * 256 + bytes[offset + i];
@@ -251,24 +253,21 @@ function parseBinaryPlist(bytes: Uint8Array): PlistValue {
 }
 
 function parseXmlPlist(text: string): PlistValue {
-  if (typeof DOMParser === "undefined") return null;
-  const doc = new DOMParser().parseFromString(text, "application/xml");
-  const read = (el: Element): PlistValue => {
-    switch (el.tagName) {
+  const read = (el: XmlNode): PlistValue => {
+    switch (el.name) {
       case "dict": {
         const out: Record<string, PlistValue> = {};
-        const items = Array.from(el.children);
-        for (let i = 0; i + 1 < items.length; i += 2) out[items[i].textContent ?? ""] = read(items[i + 1]);
+        for (let i = 0; i + 1 < el.children.length; i += 2) out[el.children[i].text] = read(el.children[i + 1]);
         return out;
       }
       case "array":
-        return Array.from(el.children).map(read);
+        return el.children.map(read);
       case "string":
       case "date":
-        return el.textContent ?? "";
+        return el.text;
       case "integer":
       case "real":
-        return Number(el.textContent);
+        return Number(el.text);
       case "true":
         return true;
       case "false":
@@ -277,7 +276,7 @@ function parseXmlPlist(text: string): PlistValue {
         return null;
     }
   };
-  const root = doc.documentElement?.firstElementChild;
+  const root = parseXml(text)?.children[0];
   return root ? read(root) : null;
 }
 
@@ -329,12 +328,15 @@ export type PbElement = { name: string; attrs: Record<string, string | number>; 
 const pbText = new TextDecoder();
 
 /** XmlNode{element=1} → XmlElement{name=3, attribute=4, child=5}；属性 XmlAttribute{name=2, value=3, compiled_item=6} */
-export function parseProtoXml(bytes: Uint8Array): PbElement | null {
+export function parseProtoXml(bytes: Uint8Array, depth = 0): PbElement | null {
+  if (depth > PB_MAX_DEPTH) throw new Error("清单层级过多");
   const elementBytes = pbFields(bytes).find((f) => f.field === 1 && f.bytes)?.bytes;
-  return elementBytes ? parseProtoElement(elementBytes) : null;
+  return elementBytes ? parseProtoElement(elementBytes, depth) : null;
 }
 
-function parseProtoElement(bytes: Uint8Array): PbElement {
+const PB_MAX_DEPTH = 64;
+
+function parseProtoElement(bytes: Uint8Array, depth: number): PbElement {
   const el: PbElement = { name: "", attrs: {}, children: [] };
   for (const f of pbFields(bytes)) {
     if (f.field === 3 && f.bytes) el.name = pbText.decode(f.bytes);
@@ -353,7 +355,7 @@ function parseProtoElement(bytes: Uint8Array): PbElement {
       }
       if (name) el.attrs[name] = value;
     } else if (f.field === 5 && f.bytes) {
-      const child = parseProtoXml(f.bytes);
+      const child = parseProtoXml(f.bytes, depth + 1);
       if (child) el.children.push(child);
     }
   }

@@ -8,10 +8,9 @@ import {
 } from "lucide-react";
 
 import { TonalIcon } from "@/components/apps/detail/app-detail-kit";
-import { CardEmpty } from "@/components/overview/overview-kit";
 import { ListPagination } from "@/components/payment/payment-list-parts";
 import { remaining } from "@/components/risk/kit/humanize";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Segmented } from "@/components/risk/kit/surface";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -19,7 +18,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { CandidateSource, OpsCandidate, OpsCluster, OpsUser } from "@/lib/api/risk-ops";
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
-import { useCanOperateRisk, useRiskCandidates } from "@/lib/risk-ops-hooks";
+import { useRiskCandidates } from "@/lib/risk-ops-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
@@ -59,7 +59,9 @@ const usesDays = (s: CandidateSource) => s === "blocked" || s === "score" || s =
 const LIMIT = 20;
 
 export function RiskAccounts({ app }: { app?: number }) {
-  const canOperate = useCanOperateRisk();
+  const { can } = useRiskScope();
+  const canRelease = can("account.release");
+  const canPurge = can("account.purge");
   const apps = useAdminAppsQuery();
   const appKey = useMemo(() => new Map((apps.data ?? []).map((a) => [a.id, a.appKey])), [apps.data]);
   const [source, setSource] = useState<CandidateSource>("banned");
@@ -114,7 +116,6 @@ export function RiskAccounts({ app }: { app?: number }) {
     setFlow({ mode, appId, ids, manual: isManual });
   };
 
-  const meta = SOURCES.find((s) => s.value === source)!;
   const threshold_ = THRESHOLDS[source];
   const summary = found.isLoading
     ? "正在查找"
@@ -128,59 +129,39 @@ export function RiskAccounts({ app }: { app?: number }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <ExplainCard
-            icon={ShieldCheck}
-            tone="emerald"
-            title="一键解除风控"
-            text="误判时使用。撤销风控下发的封号、防火墙封禁和名单，待复核单按「判定为正常」结案，可加一段白名单保护。"
-          />
-          <ExplainCard
-            icon={UserX}
-            tone="rose"
-            title="删除风险账号"
-            text="确认是刷量或作弊账号时使用。在下面按风控信号找出账号，连同关联账号一起删除，可同时拉黑它们用过的设备。"
-          />
-        </div>
-        <div className="rounded-xl border bg-card p-4">
-          <div className="flex items-center gap-2">
-            <UserSearch className="size-4 text-muted-foreground" />
-            <h3 className="text-sm font-medium">按用户 ID 处置</h3>
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {app ? "填一个或多个用户 ID，用空格或逗号分隔，最多 100 个" : "先在右上角选择应用，再填用户 ID"}
-          </p>
-          <Input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="例如 3660 3661" className="mt-3" disabled={!app} />
-          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-            <Button size="sm" variant="outline" disabled={!app || !manualIds.length || !canOperate} onClick={() => start("release", app, manualIds, true)}>
-              <ShieldOff className="size-3.5" />
-              解除风控
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
-              disabled={!app || !manualIds.length || !canOperate}
-              onClick={() => start("purge", app, manualIds, true)}
-            >
-              <UserX className="size-3.5" />
-              删除账号
-            </Button>
-          </div>
-        </div>
-      </div>
+      <section className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3">
+        <UserSearch className="size-4 shrink-0 text-muted-foreground" />
+        <Input
+          value={manual}
+          onChange={(e) => setManual(e.target.value)}
+          placeholder={app ? "用户 ID，多个用空格分隔" : "先选择应用"}
+          aria-label="用户 ID"
+          className="h-8 min-w-48 flex-1 font-mono text-xs"
+          disabled={!app}
+        />
+        <Button size="sm" variant="outline" disabled={!app || !manualIds.length || !canRelease} onClick={() => start("release", app, manualIds, true)}>
+          <ShieldOff className="size-3.5" />
+          解除风控
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-red-600 hover:text-red-700 dark:text-red-400"
+          disabled={!app || !manualIds.length || !canPurge}
+          onClick={() => start("purge", app, manualIds, true)}
+        >
+          <UserX className="size-3.5" />
+          删除账号
+        </Button>
+      </section>
 
       <section className="overflow-hidden rounded-xl border bg-card">
         <div className="space-y-3 border-b px-4 py-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3">
-              <TonalIcon icon={Radar} tone="rose" />
-              <div>
-                <h3 className="text-sm font-medium">发现风险账号</h3>
-                <p className="text-xs text-muted-foreground">{meta.hint}</p>
-              </div>
-            </div>
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              <Radar className="size-4 text-muted-foreground" />
+              风险账号
+            </h3>
             <div className="relative sm:w-64">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -189,7 +170,7 @@ export function RiskAccounts({ app }: { app?: number }) {
                   setKeyword(e.target.value);
                   setPage(1);
                 }}
-                placeholder="在结果里搜登录名、昵称或用户 ID"
+                placeholder="登录名、昵称或用户 ID"
                 className="h-8 pl-8 text-sm"
               />
             </div>
@@ -229,7 +210,7 @@ export function RiskAccounts({ app }: { app?: number }) {
         </div>
 
         {selected.size ? (
-          <div className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+          <div className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background px-4 py-2.5  sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm">
               已选 <span className="font-medium tabular-nums">{selected.size}</span> 个账号
               {selectedApps.size > 1 ? <span className="ml-2 text-xs text-amber-600 dark:text-amber-400">分属 {selectedApps.size} 个应用，请只选同一应用的账号</span> : null}
@@ -237,11 +218,11 @@ export function RiskAccounts({ app }: { app?: number }) {
             </p>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="ghost" onClick={() => setSelected(new Map())}>取消选择</Button>
-              <Button size="sm" variant="outline" disabled={!oneApp || !canOperate || selected.size > 100} onClick={() => start("release", oneApp, [...selected.keys()])}>
+              <Button size="sm" variant="outline" disabled={!oneApp || !canRelease || selected.size > 100} onClick={() => start("release", oneApp, [...selected.keys()])}>
                 <ShieldOff className="size-3.5" />
                 解除风控
               </Button>
-              <Button size="sm" variant="destructive" disabled={!oneApp || !canOperate || selected.size > 100} onClick={() => start("purge", oneApp, [...selected.keys()])}>
+              <Button size="sm" variant="destructive" disabled={!oneApp || !canPurge || selected.size > 100} onClick={() => start("purge", oneApp, [...selected.keys()])}>
                 <UserX className="size-3.5" />
                 删除 {selected.size} 个账号
               </Button>
@@ -252,9 +233,9 @@ export function RiskAccounts({ app }: { app?: number }) {
         {found.isLoading ? (
           <LoadingList />
         ) : found.isError ? (
-          <CardEmpty icon={Radar} title="暂时查不到风险账号" description={(found.error as Error)?.message} />
+          <CardEmpty icon={Radar} title="暂时查不到风险账号" />
         ) : (source === "device" ? !clusters.length : !items.length) ? (
-          <CardEmpty icon={ShieldCheck} title={q ? "没有匹配的账号" : "没有找到风险账号"} description={q ? "换个关键词试试" : "可以放宽时间范围或门槛再看看"} />
+          <CardEmpty icon={ShieldCheck} title={q ? "没有匹配的账号" : "没有找到风险账号"} />
         ) : (
           <>
             <div className="flex items-center gap-3 border-b px-4 py-2 text-xs text-muted-foreground">
@@ -271,7 +252,7 @@ export function RiskAccounts({ app }: { app?: number }) {
                     selected={selected}
                     onToggle={(u, v) => setMany([u], v)}
                     onToggleAll={(v) => setMany(c.members, v)}
-                    canOperate={canOperate}
+                    canPurge={canPurge}
                     onPurge={() => start("purge", c.appid, c.members.map((m) => m.id))}
                   />
                 ))}
@@ -288,7 +269,8 @@ export function RiskAccounts({ app }: { app?: number }) {
                     onToggle={(v) => setMany([it.user], v)}
                     showApp={!app}
                     href={appKey.get(it.user.appid) ? `/app-users/${appKey.get(it.user.appid)}/${it.user.id}?tab=risk` : undefined}
-                    canOperate={canOperate}
+                    canRelease={canRelease}
+                    canPurge={canPurge}
                     onRelease={() => start("release", it.user.appid, [it.user.id])}
                     onPurge={() => start("purge", it.user.appid, [it.user.id])}
                   />
@@ -319,18 +301,6 @@ export function RiskAccounts({ app }: { app?: number }) {
           if (flow?.manual) setManual("");
         }}
       />
-    </div>
-  );
-}
-
-function ExplainCard({ icon, tone, title, text }: { icon: LucideIcon; tone: "emerald" | "rose"; title: string; text: string }) {
-  return (
-    <div className="flex items-start gap-3 rounded-xl border bg-card p-4">
-      <TonalIcon icon={icon} tone={tone} />
-      <div className="min-w-0">
-        <h3 className="text-sm font-medium">{title}</h3>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">{text}</p>
-      </div>
     </div>
   );
 }
@@ -372,7 +342,7 @@ function signalText(it: OpsCandidate, source: CandidateSource, days: number): Re
 }
 
 function CandidateRow({
-  item, source, days, checked, onToggle, showApp, href, canOperate, onRelease, onPurge,
+  item, source, days, checked, onToggle, showApp, href, canRelease, canPurge, onRelease, onPurge,
 }: {
   item: OpsCandidate;
   source: CandidateSource;
@@ -381,7 +351,8 @@ function CandidateRow({
   onToggle: (v: boolean) => void;
   showApp: boolean;
   href?: string;
-  canOperate: boolean;
+  canRelease: boolean;
+  canPurge: boolean;
   onRelease: () => void;
   onPurge: () => void;
 }) {
@@ -399,12 +370,12 @@ function CandidateRow({
         <p className="truncate text-xs text-muted-foreground">{accountMeta(u, u.id)}</p>
         <p className="mt-1 text-xs leading-5 text-foreground/80">{signalText(item, source, days)}</p>
       </div>
-      <RowActions href={href} canOperate={canOperate} onRelease={onRelease} onPurge={onPurge} />
+      <RowActions href={href} canRelease={canRelease} canPurge={canPurge} onRelease={onRelease} onPurge={onPurge} />
     </li>
   );
 }
 
-function RowActions({ href, canOperate, onRelease, onPurge }: { href?: string; canOperate: boolean; onRelease: () => void; onPurge: () => void }) {
+function RowActions({ href, canRelease, canPurge, onRelease, onPurge }: { href?: string; canRelease: boolean; canPurge: boolean; onRelease: () => void; onPurge: () => void }) {
   return (
     <div className="flex shrink-0 items-center gap-1 sm:opacity-60 sm:transition-opacity sm:group-hover:opacity-100">
       {href ? (
@@ -414,11 +385,11 @@ function RowActions({ href, canOperate, onRelease, onPurge }: { href?: string; c
           </Link>
         </Button>
       ) : null}
-      <Button size="sm" variant="ghost" className="h-8 px-2" disabled={!canOperate} onClick={onRelease} title="解除风控">
+      <Button size="sm" variant="ghost" className="h-8 px-2" disabled={!canRelease} onClick={onRelease} title="解除风控">
         <ShieldOff className="size-3.5" />
         <span className="hidden md:inline">解除</span>
       </Button>
-      <Button size="sm" variant="ghost" className="h-8 px-2 text-rose-600 hover:text-rose-700 dark:text-rose-400" disabled={!canOperate} onClick={onPurge} title="删除账号">
+      <Button size="sm" variant="ghost" className="h-8 px-2 text-rose-600 hover:text-rose-700 dark:text-rose-400" disabled={!canPurge} onClick={onPurge} title="删除账号">
         <UserX className="size-3.5" />
         <span className="hidden md:inline">删除</span>
       </Button>
@@ -427,14 +398,14 @@ function RowActions({ href, canOperate, onRelease, onPurge }: { href?: string; c
 }
 
 function ClusterCard({
-  cluster, showApp, selected, onToggle, onToggleAll, canOperate, onPurge,
+  cluster, showApp, selected, onToggle, onToggleAll, canPurge, onPurge,
 }: {
   cluster: OpsCluster;
   showApp: boolean;
   selected: Map<number, OpsUser>;
   onToggle: (u: OpsUser, v: boolean) => void;
   onToggleAll: (v: boolean) => void;
-  canOperate: boolean;
+  canPurge: boolean;
   onPurge: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -470,7 +441,7 @@ function ClusterCard({
           size="sm"
           variant="ghost"
           className="h-8 shrink-0 px-2 text-rose-600 hover:text-rose-700 dark:text-rose-400"
-          disabled={!canOperate || cluster.members.length > 100}
+          disabled={!canPurge || cluster.members.length > 100}
           title={cluster.members.length > 100 ? "一次最多删除 100 个账号，请勾选部分账号" : "删除这台设备上的全部账号"}
           onClick={onPurge}
         >

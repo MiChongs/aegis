@@ -4,8 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ChevronRight, Network, Search, Users } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +14,7 @@ import type { GraphNode, GraphNodeKind, Subgraph, getGraph } from "@/lib/api/ris
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
 import { formatDateTime } from "@/lib/datetime";
 import { useRiskGraph } from "@/lib/risk-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { errorText } from "./decisions";
@@ -57,6 +57,7 @@ interface Crumb {
 }
 
 export function RiskGraphExplorer({ app }: { app?: number }) {
+  const { isPlatform } = useRiskScope();
   const [type, setType] = useState<SearchType>("user");
   const [formApp, setFormApp] = useState<number | undefined>(app);
   const [input, setInput] = useState("");
@@ -91,9 +92,9 @@ export function RiskGraphExplorer({ app }: { app?: number }) {
 
   return (
     <TabStack>
-      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-4 sm:px-5">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-4 sm:px-5">
         <Segmented value={type} options={SEARCH_TYPES} onChange={setType} ariaLabel="对象类型" />
-        {type === "user" || type === "account" ? (
+        {isPlatform && (type === "user" || type === "account") ? (
           <AppScopeSelect value={formApp} onChange={setFormApp} className="h-8 w-44" allLabel={type === "user" ? "选择应用" : "全部应用"} />
         ) : null}
         <Input
@@ -163,8 +164,8 @@ export function RiskGraphExplorer({ app }: { app?: number }) {
         </Panel>
       ) : !graph.data ? (
         <div className="grid min-w-0 gap-4 @4xl:grid-cols-[minmax(0,1fr)_320px]">
-          <Skeleton className="h-[600px] rounded-2xl" />
-          <Skeleton className="h-[600px] rounded-2xl" />
+          <Skeleton className="h-[600px] rounded-xl" />
+          <Skeleton className="h-[600px] rounded-xl" />
         </div>
       ) : graph.data.nodes.length === 0 ? (
         <Panel icon={Network} tone="violet" title="关系图谱">

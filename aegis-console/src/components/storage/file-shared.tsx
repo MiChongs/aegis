@@ -9,7 +9,9 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { storageThumbnailUrl } from "@/lib/api/storage-resource";
 import { useAdminToken } from "@/lib/admin-hooks";
+import { storageTargetKey } from "@/lib/api/storage-center";
 import type { StorageObject } from "@/lib/api/types";
+import { useStorageScope } from "@/lib/storage-scope";
 import { cn } from "@/lib/utils";
 
 /* ================================================================== */
@@ -123,10 +125,9 @@ function evictThumbLRU() {
 }
 
 /** 对象被删除 / 重传后调用，避免继续显示已经不对的旧图 */
-export function evictThumbnailCache(objectId?: number) {
-  const prefix = objectId ? `${objectId}:` : "";
+export function evictThumbnailCache(objectId: number) {
   for (const [key, url] of THUMB_CACHE) {
-    if (!prefix || key.startsWith(prefix)) {
+    if (key.includes(`|${objectId}:`)) {
       URL.revokeObjectURL(url);
       THUMB_CACHE.delete(key);
     }
@@ -173,8 +174,10 @@ export function FileThumbnail({
   iconClassName?: string;
 }) {
   const token = useAdminToken();
+  const { target } = useStorageScope();
   const eligible = canThumbnail(object);
-  const cacheKey = `${object.id}:${object.etag || object.size}:${size}`;
+  // 平台与应用是两个接口，地址与缓存键都带作用域
+  const cacheKey = `${storageTargetKey(target)}|${object.id}:${object.etag || object.size}:${size}`;
 
   /*
    * 缓存命中在**渲染期派生**，不用 effect 往 state 里回写 —— 后者既触发
@@ -187,11 +190,11 @@ export function FileThumbnail({
   React.useEffect(() => {
     if (!eligible || !token || THUMB_CACHE.has(cacheKey)) return;
     let alive = true;
-    loadThumbnail(cacheKey, storageThumbnailUrl(object.id, size), token).then((url) => {
+    loadThumbnail(cacheKey, storageThumbnailUrl(target, object.id, size), token).then((url) => {
       if (alive) setFetched({ key: cacheKey, url });
     });
     return () => { alive = false; };
-  }, [cacheKey, eligible, object.id, size, token]);
+  }, [cacheKey, eligible, target, object.id, size, token]);
 
   const resolved = fetched?.key === cacheKey ? fetched.url : syncHit;
   const state: ThumbnailState = !eligible
@@ -238,7 +241,7 @@ const STATUS_META: Record<string, { label: string; variant: "success" | "danger"
 
 export function ObjectStatusBadge({ status, className }: { status: string; className?: string }) {
   const meta = STATUS_META[status] ?? { label: status, variant: "outline" as const };
-  return <Badge variant={meta.variant} className={cn("text-[9px]", className)}>{meta.label}</Badge>;
+  return <Badge variant={meta.variant} size="sm" className={className}>{meta.label}</Badge>;
 }
 
 /**
@@ -252,8 +255,8 @@ export function MasqueradeBadge({ metadata }: { metadata: Record<string, unknown
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge variant="warning" className="gap-1 text-[9px]">
-          <ShieldAlert className="size-2.5" />
+        <Badge variant="warning" size="sm" className="gap-1">
+          <ShieldAlert className="size-3" />
           类型不符
         </Badge>
       </TooltipTrigger>
@@ -263,17 +266,8 @@ export function MasqueradeBadge({ metadata }: { metadata: Record<string, unknown
 }
 
 /* ================================================================== */
-/*  格式化                                                             */
+/*  大小与路径                                                           */
 /* ================================================================== */
-
-const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
-
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), SIZE_UNITS.length - 1);
-  const value = bytes / 1024 ** exponent;
-  return `${value.toFixed(exponent === 0 ? 0 : value >= 100 ? 0 : 1)} ${SIZE_UNITS[exponent]}`;
-}
 
 /** 解析「10MB」「512k」这类输入；解析不出来返回 undefined，由调用方当作没填 */
 export function parseSizeInput(raw: string): number | undefined {
@@ -283,18 +277,6 @@ export function parseSizeInput(raw: string): number | undefined {
   if (!Number.isFinite(value)) return undefined;
   const scale = { "": 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 1024 ** 4 }[matched[2]!.toLowerCase()] ?? 1;
   return Math.round(value * scale);
-}
-
-export function formatDateTime(value?: string | null): string {
-  if (!value) return "--";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "--" : date.toLocaleString("zh-CN", { hour12: false });
-}
-
-export function formatDate(value?: string | null): string {
-  if (!value) return "--";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "--" : date.toLocaleDateString("zh-CN");
 }
 
 export function baseName(objectKey: string): string {

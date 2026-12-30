@@ -10,9 +10,8 @@ import type { Layer, PickingInfo } from "@deck.gl/core";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Crosshair, Flame, MapPinned, Radar } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
 import { MapLibreMap } from "@/components/maps/maplibre-map";
-import { Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { CountryFlag } from "@/components/ui/country-flag";
 import { Skeleton } from "@/components/ui/skeleton";

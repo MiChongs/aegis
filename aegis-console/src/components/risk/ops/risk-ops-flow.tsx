@@ -10,7 +10,7 @@ import { toast } from "sonner";
 
 import { TonalIcon } from "@/components/apps/detail/app-detail-kit";
 import { listEntrySentence, remaining } from "@/components/risk/kit/humanize";
-import { Segmented } from "@/components/traffic/traffic-kit";
+import { Segmented } from "@/components/risk/kit/surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -26,7 +26,8 @@ import {
   type OpsUserResult,
 } from "@/lib/api/risk-ops";
 import { formatDateTime, formatRelative } from "@/lib/datetime";
-import { useCanOperateRisk, usePurgeAccounts, useReleaseAccounts, useRiskInspection } from "@/lib/risk-ops-hooks";
+import { usePurgeAccounts, useReleaseAccounts, useRiskInspection } from "@/lib/risk-ops-hooks";
+import { useRiskScope } from "@/lib/risk-scope";
 import { cn } from "@/lib/utils";
 
 import { AccountAvatar, AccountState, MeasureRow, ReasonChip, StatTile, Stepper, accountMeta, accountName } from "./ops-kit";
@@ -109,7 +110,7 @@ function FlowBody({
   onFinished?: (result: { mode: RiskOpsMode; done: number[] }) => void;
 }) {
   const meta = MODE[mode];
-  const canOperate = useCanOperateRisk();
+  const canOperate = useRiskScope().can(mode === "release" ? "account.release" : "account.purge");
   const [step, setStep] = useState(0);
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const scope = useRiskInspection(appId, seed, true);
@@ -703,7 +704,7 @@ function ReleaseStep({
         <Button
           onClick={submit}
           disabled={!canOperate || release.isPending || q.isLoading || !!q.error || !summary.length}
-          title={canOperate ? undefined : "缺少「风控运维：清理与解除」权限"}
+          title={canOperate ? undefined : "没有权限"}
           className="bg-emerald-600 text-white hover:bg-emerald-600/90"
         >
           {release.isPending ? <Loader2 className="size-4 animate-spin" /> : <ShieldOff className="size-4" />}
@@ -839,7 +840,7 @@ function PurgeStep({
           variant="destructive"
           onClick={submit}
           disabled={!canOperate || !ready || purge.isPending || q.isLoading}
-          title={canOperate ? undefined : "缺少「风控运维：清理与解除」权限"}
+          title={canOperate ? undefined : "没有权限"}
         >
           {purge.isPending ? <Loader2 className="size-4 animate-spin" /> : <UserX className="size-4" />}
           删除 {targets.length} 个账号

@@ -9,6 +9,7 @@ const APP: &str = "/api/admin/app/storage-config";
 const GLOBAL: &str = "/api/admin/platform/storage-config";
 const CENTER: &str = "/api/admin/platform/storage";
 const SYSTEM: &str = "/api/admin/system/storage";
+const OWN: &str = "/api/admin/apps/demo/storage";
 
 #[tokio::test]
 async fn providers_can_be_narrowed_to_one() {
@@ -91,8 +92,8 @@ async fn test_and_delete_config() {
     assert_eq!(h.find("POST", &format!("{GLOBAL}/test")).body(), json!({"config_id": 3}));
     h.call("storage_test_config", json!({"config_id": 3, "deep": true})).await;
     h.find("POST", &format!("{CENTER}/configs/3/probe"));
-    let text = h.call_error("storage_test_config", json!({"app": "demo", "config_id": 3, "deep": true})).await;
-    assert!(text.contains("平台级"), "{text}");
+    h.call("storage_test_config", json!({"app": "demo", "config_id": 3, "deep": true})).await;
+    h.find("POST", &format!("{OWN}/configs/3/probe"));
     h.call("storage_delete_config", json!({"app": "demo", "config_id": 3})).await;
     assert_eq!(h.find("POST", &format!("{APP}/delete")).body(), json!({"appid": 42, "config_id": 3}));
     h.call("storage_reset_health", json!({"config_id": 3})).await;
@@ -187,11 +188,11 @@ async fn cdn_save_merges_current_settings() {
 #[tokio::test]
 async fn rules_by_category() {
     let h = Harness::new().await;
-    h.call("storage_rules", json!({"app": "demo"})).await;
-    assert_eq!(h.find("GET", &format!("{SYSTEM}/rules")).query["appId"], "42");
+    h.call("storage_rules", json!({})).await;
+    h.find("GET", &format!("{SYSTEM}/rules"));
     h.call(
         "storage_save_rule",
-        json!({"name": "限制大小", "rule_type": "upload_limit", "rule_data": {"maxBytes": 1024}, "app": "demo"}),
+        json!({"name": "限制大小", "rule_type": "upload_limit", "rule_data": {"maxBytes": 1024}, "target_app": "demo"}),
     )
     .await;
     assert_eq!(
@@ -200,6 +201,21 @@ async fn rules_by_category() {
     );
     h.call("storage_save_rule", json!({"rule_id": 4, "is_active": false})).await;
     assert_eq!(h.find("PUT", &format!("{SYSTEM}/rules/4")).body(), json!({"isActive": false}));
+    // 应用级规则走应用自己的接口，应用取自路径
+    h.call("storage_rules", json!({"app": "demo"})).await;
+    h.find("GET", &format!("{OWN}/rules"));
+    h.call(
+        "storage_save_rule",
+        json!({"app": "demo", "name": "限制大小", "rule_type": "upload_limit", "rule_data": {"maxBytes": 1024}}),
+    )
+    .await;
+    assert_eq!(
+        h.find("POST", &format!("{OWN}/rules")).body(),
+        json!({"name": "限制大小", "ruleType": "upload_limit", "ruleData": {"maxBytes": 1024}})
+    );
+    h.call("storage_delete_rule", json!({"app": "demo", "rule_id": 5})).await;
+    h.find("DELETE", &format!("{OWN}/rules/5"));
+    h.call_error("storage_delete_rule", json!({"app": "demo", "category": "image", "rule_id": 5})).await;
     h.call_error("storage_save_rule", json!({"category": "image", "rule_id": 4, "name": "x"})).await;
     h.call("storage_delete_rule", json!({"category": "image", "rule_id": 4})).await;
     h.find("DELETE", &format!("{SYSTEM}/image-rules/4"));
@@ -209,14 +225,17 @@ async fn rules_by_category() {
 async fn objects_and_usage() {
     let h = Harness::new().await;
     h.call("storage_objects", json!({"app": "demo", "prefix": "releases/", "limit": 5})).await;
-    let query = h.find("GET", &format!("{SYSTEM}/objects")).query;
-    assert_eq!((query["appId"].as_str(), query["prefix"].as_str(), query["limit"].as_str()), ("42", "releases/", "5"));
+    let query = h.find("GET", &format!("{OWN}/objects")).query;
+    assert_eq!((query["prefix"].as_str(), query["limit"].as_str()), ("releases/", "5"));
     h.call("storage_objects", json!({"trash": true, "config_id": 1})).await;
-    assert_eq!(h.find("GET", &format!("{SYSTEM}/trash")).query["configId"], "1");
+    let query = h.find("GET", &format!("{SYSTEM}/objects")).query;
+    assert_eq!((query["configId"].as_str(), query["status"].as_str()), ("1", "deleted"));
     h.call("storage_object_link", json!({"object_id": 8, "download": true})).await;
     assert_eq!(h.find("POST", &format!("{SYSTEM}/objects/8/link")).body(), json!({"download": true}));
     h.call("storage_manage_objects", json!({"object_ids": [8, 9], "action": "delete"})).await;
-    assert_eq!(h.find("POST", &format!("{SYSTEM}/objects/batch")).body(), json!({"ids": [8, 9], "action": "delete"}));
+    assert_eq!(h.find("POST", &format!("{SYSTEM}/objects/batch/delete")).body(), json!({"ids": [8, 9]}));
+    h.call("storage_manage_objects", json!({"app": "demo", "object_ids": [8], "action": "purge"})).await;
+    assert_eq!(h.find("POST", &format!("{OWN}/objects/batch/purge")).body(), json!({"ids": [8]}));
     h.call("storage_cleanup_trash", json!({"older_than_days": 30})).await;
     assert_eq!(h.find("POST", &format!("{SYSTEM}/trash/cleanup")).body(), json!({"olderThanDays": 30}));
     h.call("storage_usage", json!({"config_id": 1, "history_days": 7})).await;

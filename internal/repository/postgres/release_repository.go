@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,13 +24,14 @@ COALESCE(c.code, ''), COALESCE(c.name, ''), COALESCE(c.level, ''), COALESCE(c.co
 v.publish_at, COALESCE(v.published_at, CASE WHEN v.status = 'published' THEN v.created_at END),
 v.download_count, v.created_by, v.created_at, v.updated_at,
 COALESCE(v.download_url, ''), v.file_size, COALESCE(v.file_hash, ''),
-v.notes_format, v.notes_markdown, COALESCE(v.tool_changes, '[]'::jsonb)`
+v.notes_format, v.notes_markdown, COALESCE(v.tool_changes, '[]'::jsonb),
+v.rollout_bps, v.rollout_plan, v.rollout_stage, v.rollout_stage_at, v.rollout_next_at, v.status_reason`
 
 const releaseFrom = ` FROM app_versions v LEFT JOIN app_version_channels c ON c.id = v.channel_id`
 
 func scanRelease(row interface{ Scan(dest ...any) error }) (*appdomain.Release, error) {
 	var item appdomain.Release
-	var targetingRaw, toolChangesRaw []byte
+	var targetingRaw, toolChangesRaw, planRaw []byte
 	var channelID *int64
 	var channelCode, channelName, channelLevel, channelColor string
 	var legacyURL, legacyHash string
@@ -41,11 +43,16 @@ func scanRelease(row interface{ Scan(dest ...any) error }) (*appdomain.Release, 
 		&item.PublishAt, &item.PublishedAt,
 		&item.DownloadCount, &item.CreatedBy, &item.CreatedAt, &item.UpdatedAt,
 		&legacyURL, &legacySize, &legacyHash,
-		&item.NotesFormat, &item.NotesMarkdown, &toolChangesRaw); err != nil {
+		&item.NotesFormat, &item.NotesMarkdown, &toolChangesRaw,
+		&item.RolloutBps, &planRaw, &item.RolloutStage, &item.RolloutStageAt, &item.RolloutNextAt, &item.StatusReason); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(targetingRaw, &item.Targeting)
 	_ = json.Unmarshal(toolChangesRaw, &item.ToolChanges)
+	if len(planRaw) > 0 {
+		_ = json.Unmarshal(planRaw, &item.RolloutPlan)
+	}
+	item.RolloutPct = appdomain.ReleaseBpsToPct(item.RolloutBps)
 	if item.ToolChanges == nil {
 		item.ToolChanges = []appdomain.ReleaseToolChange{}
 	}
@@ -73,7 +80,7 @@ func (r *Repository) attachReleaseAssets(ctx context.Context, items []appdomain.
 		ids[i] = items[i].ID
 		index[items[i].ID] = i
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id, version_id, abi, label, url, file_size, sha256, position, download_count
+	rows, err := r.pool.Query(ctx, `SELECT id, version_id, abi, label, url, file_size, sha256, position, download_count, meta
 FROM app_version_assets WHERE version_id = ANY($1) ORDER BY version_id, position, id`, ids)
 	if err != nil {
 		return err
@@ -83,8 +90,12 @@ FROM app_version_assets WHERE version_id = ANY($1) ORDER BY version_id, position
 	for rows.Next() {
 		var asset appdomain.ReleaseAsset
 		var versionID int64
-		if err := rows.Scan(&asset.ID, &versionID, &asset.Abi, &asset.Label, &asset.URL, &asset.FileSize, &asset.SHA256, &asset.Position, &asset.DownloadCount); err != nil {
+		var metaRaw []byte
+		if err := rows.Scan(&asset.ID, &versionID, &asset.Abi, &asset.Label, &asset.URL, &asset.FileSize, &asset.SHA256, &asset.Position, &asset.DownloadCount, &metaRaw); err != nil {
 			return err
+		}
+		if len(metaRaw) > 2 {
+			_ = json.Unmarshal(metaRaw, &asset.Meta)
 		}
 		i, ok := index[versionID]
 		if !ok {
@@ -152,8 +163,17 @@ func (r *Repository) ListReleases(ctx context.Context, appID int64, query appdom
 		return []appdomain.Release{}, 0, nil
 	}
 	args = append(args, query.Limit, (query.Page-1)*query.Limit)
-	items, err := r.queryReleases(ctx, fmt.Sprintf(`SELECT %s%s WHERE %s ORDER BY v.version_code DESC, v.id DESC LIMIT $%d OFFSET $%d`,
-		releaseColumns, releaseFrom, where, len(args)-1, len(args)), args...)
+	order := "v.version_code DESC, v.id DESC"
+	switch query.Sort {
+	case "updated":
+		order = "v.updated_at DESC, v.id DESC"
+	case "published":
+		order = "COALESCE(v.publish_at, v.published_at) DESC NULLS LAST, v.id DESC"
+	case "downloads":
+		order = "v.download_count DESC, v.id DESC"
+	}
+	items, err := r.queryReleases(ctx, fmt.Sprintf(`SELECT %s%s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d`,
+		releaseColumns, releaseFrom, where, order, len(args)-1, len(args)), args...)
 	return items, total, err
 }
 
@@ -183,7 +203,11 @@ WHERE appid = $1 AND platform = $2 AND version_code = $3 AND id <> $4 AND status
 	return exists, err
 }
 
+// ErrReleaseChanged 读出之后、写回之前版本被别处改过（后台推进放量、熔断暂停或另一次保存）。
+var ErrReleaseChanged = errors.New("release changed since it was read")
+
 // SaveRelease 新建或更新一个版本，并整组替换安装包（item.Assets 为 nil 时不动安装包）。
+// 更新以 item.UpdatedAt 为准：库里的行在读出之后变过就返回 ErrReleaseChanged，不覆盖。
 // 主下载地址同步写回 download_url / file_size / file_hash，旧检测接口读到的仍是最新的包。
 func (r *Repository) SaveRelease(ctx context.Context, item appdomain.Release, assets []appdomain.ReleaseAssetInput) (int64, error) {
 	targeting, _ := json.Marshal(item.Targeting)
@@ -207,14 +231,16 @@ func (r *Repository) SaveRelease(ctx context.Context, item appdomain.Release, as
 channel_id = $3, version = $4, version_code = $5, title = $6, release_notes = $7, notes_summary = $8::text, description = $8::text,
 platform = $9, min_os_version = $10, update_type = $11::text, force_update = $11::text = 'force', min_supported_code = $12,
 status = $13, visibility = $14, targeting = $15, rollout_pct = $16, publish_at = $17, published_at = $18,
-notes_format = $19, notes_markdown = $20, tool_changes = $21, updated_at = NOW()
-WHERE appid = $1 AND id = $2`,
+notes_format = $19, notes_markdown = $20, tool_changes = $21, rollout_bps = $22, rollout_plan = $23,
+rollout_stage = $24, rollout_stage_at = $25, rollout_next_at = $26, updated_at = NOW()
+WHERE appid = $1 AND id = $2 AND updated_at = $27`,
 			item.AppID, id, channelID, item.Version, item.VersionCode, item.Title, item.Notes, item.Summary,
 			item.Platform, item.MinOSVersion, item.UpdateType, item.MinSupportedCode,
 			item.Status, item.Visibility, targeting, item.RolloutPct, item.PublishAt, item.PublishedAt,
-			item.NotesFormat, item.NotesMarkdown, toolChanges)
+			item.NotesFormat, item.NotesMarkdown, toolChanges, item.RolloutBps, releasePlanJSON(item.RolloutPlan),
+			item.RolloutStage, item.RolloutStageAt, item.RolloutNextAt, item.UpdatedAt)
 		if err == nil && tag.RowsAffected() == 0 {
-			return 0, pgx.ErrNoRows
+			return 0, ErrReleaseChanged
 		}
 	}
 	if err != nil {
@@ -243,15 +269,25 @@ func insertRelease(ctx context.Context, tx pgx.Tx, item appdomain.Release, creat
 	err := tx.QueryRow(ctx, `INSERT INTO app_versions
 (appid, channel_id, version, version_code, title, release_notes, notes_summary, description, platform, min_os_version,
  update_type, force_update, min_supported_code, status, visibility, targeting, rollout_pct, publish_at, published_at, created_by,
- notes_format, notes_markdown, created_at, updated_at, tool_changes)
+ notes_format, notes_markdown, created_at, updated_at, tool_changes, rollout_bps, rollout_plan)
 VALUES ($1, $2, $3, $4, $5, $6, $7::text, $7::text, $8, $9, $10::text, $10::text = 'force', $11, $12, $13, $14, $15, $16, $17, $18,
- $19, $20, COALESCE($21::timestamptz, NOW()), NOW(), $22)
+ $19, $20, COALESCE($21::timestamptz, NOW()), NOW(), $22, $23, $24)
 RETURNING id`,
 		item.AppID, channelID, item.Version, item.VersionCode, item.Title, item.Notes, item.Summary, item.Platform, item.MinOSVersion,
 		item.UpdateType, item.MinSupportedCode, item.Status, item.Visibility, targeting, item.RolloutPct, item.PublishAt, item.PublishedAt, item.CreatedBy,
 		item.NotesFormat, item.NotesMarkdown, createdAt, releaseToolChangesJSON(item.ToolChanges),
+		item.RolloutBps, releasePlanJSON(item.RolloutPlan),
 	).Scan(&id)
 	return id, err
+}
+
+// releasePlanJSON 没有计划时写 NULL。
+func releasePlanJSON(plan *appdomain.ReleaseRolloutPlan) []byte {
+	if plan == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(plan)
+	return raw
 }
 
 // releaseToolChangesJSON 工具变更写库用的 JSON；nil 写成空数组，列上不出现 null。
@@ -348,8 +384,9 @@ func replaceReleaseAssets(ctx context.Context, tx pgx.Tx, appID int64, versionID
 	}
 	for position, asset := range assets {
 		if asset.ID > 0 {
-			tag, err := tx.Exec(ctx, `UPDATE app_version_assets SET abi = $3, label = $4, url = $5, file_size = $6, sha256 = $7, position = $8, updated_at = NOW()
-WHERE id = $1 AND version_id = $2`, asset.ID, versionID, asset.Abi, asset.Label, asset.URL, asset.FileSize, asset.SHA256, position)
+			tag, err := tx.Exec(ctx, `UPDATE app_version_assets SET abi = $3, label = $4, url = $5, file_size = $6, sha256 = $7, position = $8,
+meta = COALESCE($9::jsonb, CASE WHEN url = $5 THEN meta ELSE '{}'::jsonb END), updated_at = NOW()
+WHERE id = $1 AND version_id = $2`, asset.ID, versionID, asset.Abi, asset.Label, asset.URL, asset.FileSize, asset.SHA256, position, releaseAssetMetaJSON(asset.Meta))
 			if err != nil {
 				return err
 			}
@@ -357,8 +394,8 @@ WHERE id = $1 AND version_id = $2`, asset.ID, versionID, asset.Abi, asset.Label,
 				continue
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO app_version_assets (version_id, appid, abi, label, url, file_size, sha256, position)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, versionID, appID, asset.Abi, asset.Label, asset.URL, asset.FileSize, asset.SHA256, position); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO app_version_assets (version_id, appid, abi, label, url, file_size, sha256, position, meta)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::jsonb, '{}'::jsonb))`, versionID, appID, asset.Abi, asset.Label, asset.URL, asset.FileSize, asset.SHA256, position, releaseAssetMetaJSON(asset.Meta)); err != nil {
 			return err
 		}
 	}
@@ -376,25 +413,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, versionID, appID, asset.Abi, asset.Lab
 	}
 	_, err := tx.Exec(ctx, `UPDATE app_versions SET download_url = $2, file_size = $3, file_hash = $4 WHERE id = $1`, versionID, primary, size, hash)
 	return err
-}
-
-// SetReleaseStatus 改状态与发布时间。返回 false 表示版本不存在。
-func (r *Repository) SetReleaseStatus(ctx context.Context, appID int64, releaseID int64, status string, publishAt *time.Time, publishedAt *time.Time) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `UPDATE app_versions SET status = $3, publish_at = $4,
-published_at = COALESCE(published_at, $5), updated_at = NOW() WHERE appid = $1 AND id = $2`,
-		appID, releaseID, status, publishAt, publishedAt)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
-}
-
-func (r *Repository) SetReleaseRollout(ctx context.Context, appID int64, releaseID int64, pct int) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `UPDATE app_versions SET rollout_pct = $3, updated_at = NOW() WHERE appid = $1 AND id = $2`, appID, releaseID, pct)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
 }
 
 func (r *Repository) DeleteRelease(ctx context.Context, appID int64, releaseID int64) (bool, error) {
@@ -453,47 +471,6 @@ func (r *Repository) LeaveVersionChannel(ctx context.Context, appID int64, chann
 
 /* ───────────────────── 漏斗统计 ───────────────────── */
 
-var releaseEventColumns = map[string]string{
-	appdomain.ReleaseEventOffered:    "offered",
-	appdomain.ReleaseEventDownloaded: "downloaded",
-	appdomain.ReleaseEventInstalled:  "installed",
-	appdomain.ReleaseEventFailed:     "failed",
-	appdomain.ReleaseEventDismissed:  "dismissed",
-}
-
-// RecordReleaseEvent 计一次漏斗事件。下载事件同时累加版本与安装包的下载数。
-func (r *Repository) RecordReleaseEvent(ctx context.Context, releaseID int64, event string, assetID int64, day time.Time) error {
-	column, ok := releaseEventColumns[event]
-	if !ok {
-		return fmt.Errorf("unknown release event %q", event)
-	}
-	if _, err := r.pool.Exec(ctx, fmt.Sprintf(`INSERT INTO app_version_daily_stats (version_id, day, %[1]s) VALUES ($1, $2, 1)
-ON CONFLICT (version_id, day) DO UPDATE SET %[1]s = app_version_daily_stats.%[1]s + 1`, column), releaseID, day.Format("2006-01-02")); err != nil {
-		return err
-	}
-	if event != appdomain.ReleaseEventDownloaded {
-		return nil
-	}
-	if _, err := r.pool.Exec(ctx, `UPDATE app_versions SET download_count = download_count + 1 WHERE id = $1`, releaseID); err != nil {
-		return err
-	}
-	if assetID > 0 {
-		_, err := r.pool.Exec(ctx, `UPDATE app_version_assets SET download_count = download_count + 1 WHERE id = $1 AND version_id = $2`, assetID, releaseID)
-		return err
-	}
-	return nil
-}
-
-// RecordReleaseInstallIssue 计一次安装问题明细。调用方负责校验与截断各字段。
-func (r *Repository) RecordReleaseInstallIssue(ctx context.Context, releaseID int64, event string, detail appdomain.ReleaseInstallDetail, day time.Time) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO app_version_install_issues (version_id, day, event, method, stage, status, message, sdk, brand, count)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
-ON CONFLICT (version_id, day, event, method, stage, status, message, sdk, brand)
-DO UPDATE SET count = app_version_install_issues.count + 1`,
-		releaseID, day.Format("2006-01-02"), event, detail.Method, detail.Stage, detail.Status, detail.Message, detail.SDK, detail.Brand)
-	return err
-}
-
 func (r *Repository) releaseInstallIssues(ctx context.Context, releaseID int64, since time.Time) ([]appdomain.ReleaseInstallIssue, error) {
 	rows, err := r.pool.Query(ctx, `SELECT event, method, stage, status, message, sdk, brand, SUM(count) AS total
 FROM app_version_install_issues WHERE version_id = $1 AND day >= $2
@@ -521,20 +498,12 @@ FROM app_version_daily_stats WHERE version_id = $1`, releaseID).Scan(
 		&stats.Total.Offered, &stats.Total.Downloaded, &stats.Total.Installed, &stats.Total.Failed, &stats.Total.Dismissed); err != nil {
 		return nil, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT to_char(day, 'YYYY-MM-DD'), offered, downloaded, installed, failed, dismissed
-FROM app_version_daily_stats WHERE version_id = $1 AND day >= $2 ORDER BY day`, releaseID, since.Format("2006-01-02"))
+	daily, err := r.releaseDaily(ctx, `v.id = $1`, releaseID, since)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var day appdomain.ReleaseDailyStat
-		if err := rows.Scan(&day.Day, &day.Offered, &day.Downloaded, &day.Installed, &day.Failed, &day.Dismissed); err != nil {
-			return nil, err
-		}
-		stats.Daily = append(stats.Daily, day)
-	}
-	if err := rows.Err(); err != nil {
+	stats.Daily = daily
+	if stats.Dimensions, err = r.releaseDimensions(ctx, releaseID, since); err != nil {
 		return nil, err
 	}
 	issues, err := r.releaseInstallIssues(ctx, releaseID, since)
@@ -547,14 +516,14 @@ FROM app_version_daily_stats WHERE version_id = $1 AND day >= $2 ORDER BY day`, 
 
 // ReleaseOverviewCounts 各状态计数与近 14 天漏斗。到点的定时发布计入下发中。
 func (r *Repository) ReleaseOverviewCounts(ctx context.Context, appID int64, now time.Time) (*appdomain.ReleaseOverview, error) {
-	overview := &appdomain.ReleaseOverview{Latest: []appdomain.Release{}}
+	overview := &appdomain.ReleaseOverview{Latest: []appdomain.Release{}, Daily: []appdomain.ReleaseDailyStat{}}
 	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*),
 COUNT(*) FILTER (WHERE status = 'draft'),
 COUNT(*) FILTER (WHERE status = 'scheduled' AND (publish_at IS NULL OR publish_at > $2)),
 COUNT(*) FILTER (WHERE status = 'published' OR (status = 'scheduled' AND publish_at <= $2)),
 COUNT(*) FILTER (WHERE status = 'paused'),
 COUNT(*) FILTER (WHERE status = 'revoked'),
-COUNT(*) FILTER (WHERE (status = 'published' OR (status = 'scheduled' AND publish_at <= $2)) AND rollout_pct < 100)
+COUNT(*) FILTER (WHERE (status = 'published' OR (status = 'scheduled' AND publish_at <= $2)) AND rollout_bps < 10000)
 FROM app_versions WHERE appid = $1`, appID, now).Scan(
 		&overview.Total, &overview.Draft, &overview.Scheduled, &overview.Live, &overview.Paused, &overview.Revoked, &overview.RollingOut); err != nil {
 		return nil, err
@@ -566,5 +535,7 @@ WHERE v.appid = $1 AND s.day >= $2`, appID, since).Scan(
 		&overview.Last14d.Offered, &overview.Last14d.Downloaded, &overview.Last14d.Installed, &overview.Last14d.Failed, &overview.Last14d.Dismissed); err != nil {
 		return nil, err
 	}
-	return overview, nil
+	daily, err := r.releaseDaily(ctx, `v.appid = $1`, appID, now.AddDate(0, 0, -13))
+	overview.Daily = daily
+	return overview, err
 }

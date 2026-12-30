@@ -1390,6 +1390,130 @@ export type ReleaseTargeting = {
   maxOsVersion?: number;
   minSourceVersionCode?: number;
   maxSourceVersionCode?: number;
+  brands?: string[];
+  minOsVersionName?: string;
+  maxOsVersionName?: string;
+  audienceIds?: number[];
+  excludeAudienceIds?: number[];
+  rule?: ReleaseRule | null;
+};
+
+/** 定向规则：一组条件，可嵌套。取值一律是字符串，按字段类型解释。 */
+export type ReleaseRule = {
+  match: "all" | "any";
+  not?: boolean;
+  conditions: ReleaseCondition[];
+  groups?: ReleaseRule[];
+};
+
+export type ReleaseCondition = { field: string; op: string; values: string[] };
+
+export type ReleaseRuleField = {
+  key: string;
+  title: string;
+  group: string;
+  type: "string" | "enum" | "number" | "version" | "bool";
+  source: string;
+  ops: string[];
+  options?: Array<{ value: string; label: string }>;
+  suggest?: string;
+};
+
+export type ReleaseRuleCatalog = {
+  fields: ReleaseRuleField[];
+  ops: Array<{ value: string; label: string }>;
+  attributePrefix: string;
+  attributeOps: string[];
+  maxDepth: number;
+  maxConditions: number;
+};
+
+export type ReleaseAudience = {
+  id: number;
+  name: string;
+  description?: string;
+  rule: ReleaseRule;
+  usedBy: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ReleaseRolloutStage = { bps: number; holdMinutes: number };
+
+export type ReleaseRolloutGuard = { enabled: boolean; minSamples: number; maxFailurePct: number; windowDays: number };
+
+export type ReleaseRolloutPlan = { enabled: boolean; stages: ReleaseRolloutStage[]; guard: ReleaseRolloutGuard };
+
+export type ReleaseAssetMeta = {
+  kind?: string;
+  fileName?: string;
+  appName?: string;
+  packageName?: string;
+  versionName?: string;
+  versionCode?: number;
+  minSdk?: number;
+  targetSdk?: number;
+  minOsLabel?: string;
+  nativeAbis?: string[];
+  signerSha256?: string;
+};
+
+export type ReleaseHistoryEntry = {
+  id: number;
+  releaseId: number;
+  version: string;
+  versionCode: number;
+  platform: string;
+  action: string;
+  detail: Record<string, unknown> | null;
+  adminId?: number;
+  adminName?: string;
+  createdAt: string;
+};
+
+export type ReleaseHistoryPage = { items: ReleaseHistoryEntry[]; nextCursor: number };
+
+export type ReleaseChecklist = {
+  items: Array<{ key: string; title: string; level: "ok" | "warning" | "error" | string; message?: string }>;
+  errors: number;
+  warnings: number;
+};
+
+export type ReleaseBulkResult = { id: number; ok: boolean; message?: string };
+
+export type ReleaseClientBucket = { value: string; label?: string; count: number };
+
+export type ReleaseClientStats = {
+  days: number;
+  platform?: string;
+  total: number;
+  signedIn: number;
+  platforms: ReleaseClientBucket[];
+  versions: ReleaseClientBucket[];
+  systems: ReleaseClientBucket[];
+  brands: ReleaseClientBucket[];
+  regions: ReleaseClientBucket[];
+  locales: ReleaseClientBucket[];
+};
+
+export type ReleaseReachInput = {
+  releaseId?: number;
+  platform: string;
+  versionCode: number;
+  visibility: ReleaseVisibility;
+  channelId?: number;
+  targeting: ReleaseTargeting;
+  rolloutBps: number;
+  days?: number;
+};
+
+export type ReleaseReachEstimate = {
+  days: number;
+  total: number;
+  sampled: number;
+  targeted: number;
+  reached: number;
+  reasons: Array<{ reason: string; count: number }>;
 };
 
 export type ReleaseAsset = {
@@ -1404,6 +1528,7 @@ export type ReleaseAsset = {
   sha256?: string;
   position: number;
   downloadCount: number;
+  meta?: ReleaseAssetMeta | null;
 };
 
 export type ReleaseChannelRef = {
@@ -1469,6 +1594,13 @@ export type Release = {
   visibility: ReleaseVisibility;
   targeting: ReleaseTargeting;
   rolloutPct: number;
+  /** 灰度比例，万分位：10000 为全量 */
+  rolloutBps: number;
+  rolloutPlan?: ReleaseRolloutPlan | null;
+  rolloutStage: number;
+  rolloutStageAt?: string | null;
+  rolloutNextAt?: string | null;
+  statusReason?: string;
   channel?: ReleaseChannelRef | null;
   assets: ReleaseAsset[];
   publishAt?: string | null;
@@ -1494,6 +1626,7 @@ export type ReleaseAssetInput = {
   url: string;
   fileSize?: number;
   sha256?: string;
+  meta?: ReleaseAssetMeta;
 };
 
 export type ReleaseSavePayload = {
@@ -1511,7 +1644,8 @@ export type ReleaseSavePayload = {
   minSupportedCode?: number;
   visibility?: ReleaseVisibility;
   targeting?: ReleaseTargeting;
-  rolloutPct?: number;
+  rolloutBps?: number;
+  rolloutPlan?: ReleaseRolloutPlan;
   channelId?: number | null;
   assets?: ReleaseAssetInput[];
 };
@@ -1540,6 +1674,10 @@ export type ReleaseStats = {
   releaseId: number;
   total: ReleaseFunnel;
   daily: Array<ReleaseFunnel & { day: string }>;
+  days: number;
+  window: ReleaseFunnel;
+  /** source 来源版本 / os 系统 / brand 品牌 / region 地区 */
+  dimensions: Record<string, Array<ReleaseFunnel & { value: string }>>;
   /** 近 14 天，按次数从多到少，最多 50 组；旧服务端没有这一项。 */
   issues?: ReleaseInstallIssue[];
 };
@@ -1554,6 +1692,7 @@ export type ReleaseOverview = {
   rollingOut: number;
   latest: Release[];
   last14d: ReleaseFunnel;
+  daily: Array<ReleaseFunnel & { day: string }>;
 };
 
 export type ReleaseAssetUploadResult = {
@@ -1591,7 +1730,7 @@ export type ReleaseStorageTargets = {
 
 /** 服务端解析出的安装包信息，字段与浏览器端 PackageInfo 一致（图标是 data URL）。后端 pkg/pkginspect.Info */
 export type RemotePackageInfo = {
-  kind: "apk" | "aab" | "ipa" | "hap" | "desktop" | "unknown";
+  kind: "apk" | "aab" | "apks" | "ipa" | "hap" | "desktop" | "wgt" | "unknown";
   platform: string;
   fileName: string;
   fileSize: number;
@@ -1603,6 +1742,12 @@ export type RemotePackageInfo = {
   targetSdk?: number;
   compileSdk?: number;
   minOsLabel?: string;
+  /** CFBundleVersion 或 rpm 的 RELEASE */
+  buildNumber?: string;
+  publisher?: string;
+  /** MSI 产品代码 */
+  productCode?: string;
+  installedSize?: number;
   nativeAbis: string[];
   abi: string;
   iconDataUrl?: string;
@@ -1636,6 +1781,15 @@ export type ReleaseSimulateInput = {
   deviceModel?: string;
   locale?: string;
   region?: string;
+  versionName?: string;
+  osName?: string;
+  osVersionName?: string;
+  brand?: string;
+  country?: string;
+  province?: string;
+  city?: string;
+  isp?: string;
+  attributes?: Record<string, string>;
 };
 
 export type ReleaseChangelogEntry = {
@@ -1655,7 +1809,7 @@ export type ReleaseCheckResult = {
   currentVersionCode: number;
   updateType?: ReleaseUpdateType;
   forceReason?: "release" | "skipped" | "unsupported";
-  release?: Omit<Release, "status" | "effectiveStatus" | "visibility" | "targeting" | "rolloutPct" | "minSupportedCode" | "downloadCount" | "createdAt" | "updatedAt" | "appid"> | null;
+  release?: Omit<Release, "status" | "effectiveStatus" | "visibility" | "targeting" | "rolloutPct" | "rolloutBps" | "rolloutPlan" | "rolloutStage" | "rolloutStageAt" | "rolloutNextAt" | "statusReason" | "minSupportedCode" | "downloadCount" | "createdAt" | "updatedAt" | "appid"> | null;
   asset?: ReleaseAsset | null;
   changelog?: ReleaseChangelogEntry[];
   checkedAt: string;
@@ -2117,341 +2271,6 @@ export type BrandingSettings = BrandingConfig & {
   updatedAt?: string | null;
 };
 
-// ── 组织架构 ──
-//
-// 所有组织域实体的 id 都是后端下发的 UUID 字符串（对外稳定标识），
-// 只有 adminId / appId 仍是数字 —— 它们属于管理员与应用两个既有主键空间。
-
-export type OrgContact = { name: string; email: string; phone: string };
-export type OrgQuota = { memberLimit: number; deptLimit: number; appLimit: number };
-export type OrgStats = { memberCount: number; deptCount: number; appCount: number; childCount: number };
-
-export type Organization = {
-  id: string;
-  parentId?: string;
-  parentName?: string;
-  depth: number;
-  name: string;
-  code: string;
-  kind: string;
-  description: string;
-  logoURL: string;
-  status: string;
-  ownerId?: number | null;
-  ownerName?: string;
-  ownerAccount?: string;
-  contact: OrgContact;
-  industry: string;
-  region: string;
-  quota: OrgQuota;
-  expiresAt?: string | null;
-  settings?: Record<string, unknown>;
-  stats: OrgStats;
-  createdBy?: number | null;
-  createdAt: string;
-  updatedAt: string;
-  viewerRole?: string;
-};
-
-export type OrganizationNode = Organization & { children: OrganizationNode[] };
-
-/** 调用者在某组织内的有效权限，按钮显隐一律读它 —— 与服务端判定同源 */
-export type OrgAccess = {
-  orgId: string;
-  adminId: number;
-  isSuperAdmin: boolean;
-  isPlatformAdmin: boolean;
-  orgRole: string;
-  customRoles: string[];
-  permissions: string[];
-};
-
-export type Department = {
-  id: string;
-  orgId: string;
-  parentId?: string;
-  depth: number;
-  name: string;
-  code: string;
-  kind: string;
-  description: string;
-  sortOrder: number;
-  leaderId?: number | null;
-  leaderName?: string;
-  status: string;
-  memberLimit: number;
-  settings?: Record<string, unknown>;
-  memberCount: number;
-  totalMemberCount: number;
-  childCount: number;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type DepartmentNode = Department & { children: DepartmentNode[] };
-
-export type DeptRef = { id: string; name: string; fullName?: string; isLeader?: boolean };
-
-export type OrgMember = {
-  id: string;
-  orgId: string;
-  adminId: number;
-  account: string;
-  displayName: string;
-  email: string;
-  avatar: string;
-  orgRole: string;
-  primaryDept?: DeptRef;
-  departments: DeptRef[];
-  employeeNo: string;
-  title: string;
-  status: string;
-  joinedAt: string;
-  leftAt?: string | null;
-  invitedBy?: number | null;
-  isSuperAdmin?: boolean;
-};
-
-export type DepartmentMember = {
-  adminId: number;
-  account: string;
-  displayName: string;
-  avatar: string;
-  orgRole: string;
-  isLeader: boolean;
-  joinedAt: string;
-  positionId?: string;
-  positionName?: string;
-  jobTitle?: string;
-  reportingTo?: number | null;
-  reportingName?: string;
-  delegateTo?: number | null;
-  delegateName?: string;
-  delegateExpiresAt?: string | null;
-};
-
-export type ReportingNode = {
-  adminId: number;
-  account: string;
-  displayName: string;
-  avatar: string;
-  jobTitle: string;
-  depth: number;
-};
-
-export type Position = {
-  id: string;
-  orgId: string;
-  name: string;
-  code: string;
-  level: number;
-  description: string;
-  memberCount: number;
-  createdAt: string;
-};
-
-export type OrgRole = {
-  id: string;
-  orgId: string;
-  roleKey: string;
-  name: string;
-  description: string;
-  permissions: string[];
-  isBuiltin: boolean;
-  memberCount: number;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type OrgRoleGrant = {
-  roleId: string;
-  roleName: string;
-  adminId: number;
-  account: string;
-  displayName: string;
-  scopeDept?: DeptRef;
-  grantedBy?: number | null;
-  grantedAt: string;
-};
-
-export type OrgInvitation = {
-  id: string;
-  orgId: string;
-  orgName: string;
-  deptId?: string;
-  deptName?: string;
-  inviterId: number;
-  inviterName: string;
-  inviteeId: number;
-  inviteeName: string;
-  orgRole: string;
-  isLeader: boolean;
-  status: string;
-  message: string;
-  respondedAt?: string | null;
-  expiresAt: string;
-  createdAt: string;
-};
-
-export type OrgActivityLog = {
-  orgId: string;
-  actorId?: number | null;
-  actorName?: string;
-  action: string;
-  targetType?: string;
-  targetId?: string;
-  summary: string;
-  detail?: Record<string, unknown>;
-  createdAt: string;
-};
-
-export type OrgAppBinding = {
-  orgId: string;
-  appId: number;
-  appName: string;
-  appKey?: string;
-  owned: boolean;
-  createdAt: string;
-};
-
-export type OrgOverviewStats = {
-  memberTotal: number;
-  memberActive: number;
-  memberSuspended: number;
-  deptTotal: number;
-  deptMaxDepth: number;
-  positionTotal: number;
-  appTotal: number;
-  pendingInvites: number;
-  unassignedMembers: number;
-  childOrgs: number;
-};
-
-export type OrgOverview = {
-  organization: Organization;
-  stats: OrgOverviewStats;
-  roleBreakdown: Record<string, number>;
-  topDepartments: DeptRef[];
-  recentActivity: OrgActivityLog[];
-};
-
-export type OrgPage<T> = {
-  items: T[];
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-};
-
-// ── 组织审批与权限模板 ──
-
-export type ApprovalStep = {
-  approverType: string;
-  approverId: number;
-  approverRole?: string;
-  name?: string;
-  order: number;
-};
-
-export type ApprovalChain = {
-  id: string;
-  orgId: string;
-  name: string;
-  triggerType: string;
-  steps: ApprovalStep[];
-  isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type ApproverRef = { adminId: number; account: string; displayName: string };
-
-export type StepResult = {
-  step: number;
-  approverId: number;
-  approverName?: string;
-  action: string;
-  comment: string;
-  at: string;
-};
-
-export type ApprovalInstance = {
-  id: string;
-  chainId: string;
-  chainName?: string;
-  orgId: string;
-  triggerType: string;
-  requesterId: number;
-  requesterName?: string;
-  subjectData: Record<string, unknown>;
-  currentStep: number;
-  totalSteps: number;
-  status: string;
-  stepsResult: StepResult[];
-  pendingApprovers?: ApproverRef[];
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type OrgPermissionTemplate = {
-  id: string;
-  orgId: string;
-  name: string;
-  description: string;
-  permissions: string[];
-  isDefault: boolean;
-  createdAt: string;
-};
-
-export type CollaborationGroup = {
-  id: string;
-  orgId: string;
-  name: string;
-  description: string;
-  departments: DeptRef[];
-  permissions: string[];
-  memberCount: number;
-  createdAt: string;
-};
-
-// ── 组织元数据（驱动前端下拉与权限勾选树） ──
-
-export type OrgEnumOption = { value: string; label: string };
-export type OrgPermissionItem = { code: string; name: string };
-export type OrgPermissionGroup = { key: string; name: string; permissions: OrgPermissionItem[] };
-export type OrgBuiltinRole = { key: string; name: string; description: string; level: number };
-
-export type OrgMetadata = {
-  builtinRoles: OrgBuiltinRole[];
-  permissionCatalog: OrgPermissionGroup[];
-  rolePermissions: Record<string, string[]>;
-  orgKinds: OrgEnumOption[];
-  deptKinds: OrgEnumOption[];
-  orgStatuses: OrgEnumOption[];
-  memberStatuses: OrgEnumOption[];
-  approvalTriggers: OrgEnumOption[];
-  approverTypes: OrgEnumOption[];
-  deleteStrategies: OrgEnumOption[];
-};
-
-export type OrgImportIssue = {
-  rowNo: number;
-  field: string;
-  value: string;
-  message: string;
-  fatal: boolean;
-};
-
-export type OrgImportResult = {
-  dryRun: boolean;
-  totalRows: number;
-  deptCreated: number;
-  memberAdded: number;
-  memberUpdated: number;
-  skipped: number;
-  issues: OrgImportIssue[];
-};
-
 // ── 会话管理 ──
 
 export type AdminSessionRecord = {
@@ -2603,6 +2422,8 @@ export type StorageObjectAccessLink = {
 
 export type StorageRule = {
   id: number;
+  /** 归属：平台规则在应用里只读 */
+  scope: "platform" | "app";
   configId?: number | null;
   appId?: number | null;
   name: string;
@@ -2622,20 +2443,11 @@ export type StorageCDNConfig = {
   refererBlacklist: string[];
   ipWhitelist: string[];
   signUrlEnabled: boolean;
-  signUrlSecret?: string;
+  /** 签名密钥出网已抹除，这里只说明是否配置过 */
+  signUrlSecretSet: boolean;
   signUrlTtl: number;
   createdAt: string;
   updatedAt: string;
-};
-
-export type StorageImageRule = {
-  id: number;
-  configId?: number | null;
-  name: string;
-  ruleType: string;
-  ruleData: Record<string, unknown>;
-  isActive: boolean;
-  createdAt: string;
 };
 
 export type StorageUsageSnapshot = {
@@ -2649,6 +2461,9 @@ export type StorageUsageSnapshot = {
   snapshotAt: string;
 };
 
+/** 一个存储源或应用占用的文件；id 为 0 表示不属于任何应用 */
+export type StorageUsageShare = { id: number; name: string; count: number; size: number };
+
 export type StorageUsageStats = {
   configId: number;
   totalFiles: number;
@@ -2656,6 +2471,11 @@ export type StorageUsageStats = {
   activeFiles: number;
   deletedFiles: number;
   topTypes: Array<{ contentType: string; count: number; size: number }>;
+  /** 最近 30 天每天新增 */
+  daily: Array<{ date: string; count: number; size: number }>;
+  configs: StorageUsageShare[];
+  /** 仅平台级 */
+  apps?: StorageUsageShare[];
 };
 
 // ── 用户主数据 ──
@@ -2832,157 +2652,6 @@ export type PermissionGroup = {
 
 export type RoleWithPermissions = RoleDefinition & {
   permissionGroups: PermissionGroup[];
-};
-
-export type WorkflowStatistics = {
-  appid: number;
-  totalWorkflows: number;
-  activeWorkflows: number;
-  totalInstances: number;
-  runningInstances: number;
-  completedInstances: number;
-  failedInstances: number;
-  pendingTasks: number;
-  statusCounts?: Record<string, number>;
-};
-
-export type WorkflowItem = {
-  id: number;
-  appid: number;
-  name: string;
-  description?: string;
-  category?: string;
-  status: string;
-  version: number;
-  createdAt?: string;
-  updatedAt?: string;
-  [key: string]: unknown;
-};
-
-export type WorkflowNode = {
-  id: string;
-  type: string;
-  name: string;
-  config?: Record<string, unknown>;
-};
-
-export type WorkflowEdge = {
-  id?: string;
-  source: string;
-  target: string;
-  condition?: string;
-};
-
-export type WorkflowDefinition = {
-  nodes: WorkflowNode[];
-  edges: WorkflowEdge[];
-};
-
-export type WorkflowListResult = {
-  items: WorkflowItem[];
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-};
-
-export type WorkflowDetail = WorkflowItem & {
-  definition?: WorkflowDefinition | Record<string, unknown>;
-  triggerConfig?: Record<string, unknown>;
-  uiConfig?: Record<string, unknown>;
-  permissions?: unknown[];
-};
-
-export type WorkflowInstance = {
-  id: number;
-  workflowId?: number;
-  workflowName?: string;
-  instanceName?: string;
-  status?: string;
-  currentNode?: string;
-  currentStep?: string;
-  initiatorId?: number;
-  initiatorAccount?: string;
-  priority?: string | number;
-  startedAt?: string;
-  completedAt?: string;
-  createdAt?: string;
-  updatedAt?: string;
-  [key: string]: unknown;
-};
-
-export type WorkflowInstancesResult = {
-  items: WorkflowInstance[];
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-};
-
-export type WorkflowLogEntry = {
-  id?: number;
-  level?: string;
-  message?: string;
-  nodeId?: string;
-  nodeName?: string;
-  createdAt?: string;
-  timestamp?: string;
-  [key: string]: unknown;
-};
-
-export type WorkflowTask = {
-  id: number;
-  workflow_id?: number;
-  instance_id?: number;
-  appid?: number;
-  node_id?: string;
-  name?: string;
-  type?: string;
-  status?: string;
-  priority?: number;
-  assigned_to?: number | null;
-  input_data?: Record<string, unknown>;
-  output_data?: Record<string, unknown>;
-  form_schema?: Record<string, unknown>;
-  comment?: string;
-  due_at?: string | null;
-  completed_at?: string | null;
-  createdAt?: string;
-  updatedAt?: string;
-  [key: string]: unknown;
-};
-
-export type WorkflowTaskListResult = {
-  items: WorkflowTask[];
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-};
-
-export type WorkflowNodeType = {
-  type: string;
-  label: string;
-  [key: string]: unknown;
-};
-
-export type WorkflowTemplate = {
-  id: number;
-  name?: string;
-  description?: string;
-  category?: string;
-  isPublic?: boolean;
-  createdAt?: string;
-  updatedAt?: string;
-  [key: string]: unknown;
-};
-
-export type WorkflowTemplatesResult = {
-  items: WorkflowTemplate[];
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
 };
 
 export type PagedResult<T> = {
@@ -3431,6 +3100,13 @@ export type OnlinePresenceConnection = {
   connectedAt: string;
   lastSeenAt: string;
   serverId?: string;
+  /** 数据来源：ws 实时连接，http 接口请求 */
+  source?: string;
+  countryCode?: string;
+  lat?: number;
+  lng?: number;
+  /** 坐标精度：city / province / country，空为没有位置 */
+  precision?: string;
 };
 
 /**
@@ -3448,7 +3124,9 @@ export type OnlineUserItem = {
   ip?: string;
   /** IP 归属地（国家 省份 城市） */
   location?: string;
+  /** 在线设备数：实时连接，加上只有接口请求的设备 */
   connections: number;
+  realtimeConnections: number;
   connectedAt?: string;
   lastSeenAt: string;
   sampleConnection?: OnlinePresenceConnection;
@@ -3769,19 +3447,19 @@ export type PaymentReceiptLocale = {
   direction: string;
   script: string;
   default: boolean;
-  /** 该语言需要中日韩字体 */
+  /** 恒为 false：字体随服务端内嵌 */
   needsFont: boolean;
-  /** 当前环境能否真正输出该语言 */
+  /** 能否输出该语言 */
   available: boolean;
 };
 
-/** 凭证能力自述：这台机器能不能出中文凭证 */
+/** 凭证能力自述 */
 export type PaymentReceiptCapability = {
   locales: PaymentReceiptLocale[];
   defaultLocale: string;
   supportsCJK: boolean;
-  fontStatus: string;
-  fontNotes?: string[];
+  /** 仅管理端下发 */
+  fontStatus?: string;
 };
 
 export type PaymentReceiptEmailResult = {
@@ -3793,7 +3471,6 @@ export type PaymentReceiptEmailResult = {
   downloadUrl?: string;
   linkExpiresAt: string;
   messageId?: string;
-  localeFallback?: boolean;
 };
 
 /** 一个时间桶上的资金往来 */

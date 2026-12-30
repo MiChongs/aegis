@@ -6,6 +6,7 @@ import (
 	"time"
 
 	firewalldomain "aegis/internal/domain/firewall"
+	riskcontrol "aegis/services/risk/control"
 	riskevents "aegis/services/risk/events"
 	"aegis/services/risk/geopolicy"
 
@@ -96,14 +97,23 @@ func (g *GeoAccess) Inspect(ip string) (geopolicy.Verdict, bool) {
 	return prog.Access(geopolicy.Locate(ip), g.now()), true
 }
 
-// Check 防火墙判定并计入命中。没有启用的规则时不查属地
-func (g *GeoAccess) Check(ip string) firewalldomain.BanDecision {
+// Check 防火墙判定并计入命中。没有启用的规则时不查属地。
+//
+// 平台关了地理访问时一律放行；应用级的开关要先认出这次请求属于哪个应用，解析请求比判规则贵，
+// 所以只在命中之后才认（见 firewalldomain.WithApps，由防火墙中间件放进上下文）。
+func (g *GeoAccess) Check(ctx context.Context, ip string) firewalldomain.BanDecision {
 	prog := g.Current()
+	if prog != nil && !g.risk.Allowed(0, riskcontrol.ModuleGeo) {
+		return firewalldomain.BanDecision{}
+	}
 	now := g.now()
 	if prog == nil || !prog.HasRules(now) {
 		return firewalldomain.BanDecision{}
 	}
 	v := prog.Access(geopolicy.Locate(ip), now)
+	if (v.Rule != nil || v.Outside || len(v.Monitors) > 0) && g.appsExempt(ctx) {
+		return firewalldomain.BanDecision{}
+	}
 	if v.Rule != nil || v.Outside {
 		ref := geopolicy.RuleRef{Action: geopolicy.ActionBlock}
 		if v.Rule != nil {
@@ -118,6 +128,23 @@ func (g *GeoAccess) Check(ip string) firewalldomain.BanDecision {
 		return firewalldomain.BanDecision{}
 	}
 	return firewalldomain.BanDecision{Banned: true, Mode: v.Mode, Reason: v.Reason}
+}
+
+// appsExempt 这次请求涉及的应用是否全部关了地理访问。认不出应用时不豁免
+func (g *GeoAccess) appsExempt(ctx context.Context) bool {
+	if !g.risk.controls().AnyAppOff(riskcontrol.ModuleGeo) {
+		return false
+	}
+	apps := firewalldomain.AppsFrom(ctx)
+	if len(apps) == 0 {
+		return false
+	}
+	for _, id := range apps {
+		if g.risk.Allowed(id, riskcontrol.ModuleGeo) {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *GeoAccess) count(r geopolicy.RuleRef, outside bool, p geopolicy.Place) {

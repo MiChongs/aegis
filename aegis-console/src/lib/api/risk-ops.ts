@@ -1,12 +1,11 @@
 import { apiRequest, buildQuery } from "./client";
-import type { ListEntry, RiskCase } from "./risk";
+import type { ListEntry, RiskCase, RiskClient } from "./risk";
 
 /**
- * 账号处置：一键解除风控、关联删除风险账号（主服务 /api/admin/system/risk-ops/*，见 internal/service/risk_ops.go）。
- * 主服务把封号、防火墙与风控平台的名单、复核单、关系图合成一份清单；解除与删除限超级管理员。
+ * 账号处置：一键解除风控、关联删除风险账号（主服务 {作用域}/risk-ops/*，见 internal/service/risk_ops.go）。
+ * 主服务把封号、防火墙与风控平台的名单、复核单、关系图合成一份清单；解除与删除各有权限点。
+ * 应用作用域动不了防火墙封禁、全站封禁与全平台名单。
  */
-
-const P = "/api/admin/system/risk-ops";
 
 export interface OpsBan {
   id: number;
@@ -168,15 +167,15 @@ export interface OpsBannedPage { items: OpsUser[]; total: number; page: number }
 /** 删除前要求输入的确认文字（与后端 RiskOpsConfirmText 一致） */
 export const purgeConfirmText = (n: number) => `删除 ${n} 个账号`;
 
-const post = <T,>(t: string, path: string, body: unknown) =>
-  apiRequest<T>(`${P}${path}`, { method: "POST", token: t, body: JSON.stringify(body) });
+const post = <T,>(t: RiskClient, path: string, body: unknown) =>
+  apiRequest<T>(`${t.base}/risk-ops${path}`, { method: "POST", token: t.token, body: JSON.stringify(body) });
 
-export const inspectAccounts = (t: string, appId: number, userIds: number[], related: boolean) =>
+export const inspectAccounts = (t: RiskClient, appId: number, userIds: number[], related: boolean) =>
   post<OpsInspection>(t, "/inspect", { appId, userIds, related });
-export const releaseAccounts = (t: string, input: OpsReleaseInput) => post<OpsReleaseResult>(t, "/release", input);
-export const purgeAccounts = (t: string, input: OpsPurgeInput) => post<OpsPurgeResult>(t, "/purge", input);
-export const listRiskBanned = (t: string, q: { app?: number; q?: string; page?: number; limit?: number }) =>
-  apiRequest<OpsBannedPage>(`${P}/banned${buildQuery(q)}`, { token: t });
+export const releaseAccounts = (t: RiskClient, input: OpsReleaseInput) => post<OpsReleaseResult>(t, "/release", input);
+export const purgeAccounts = (t: RiskClient, input: OpsPurgeInput) => post<OpsPurgeResult>(t, "/purge", input);
+export const listRiskBanned = (t: RiskClient, q: { app?: number; q?: string; page?: number; limit?: number }) =>
+  apiRequest<OpsBannedPage>(`${t.base}/risk-ops/banned${buildQuery(q)}`, { token: t.token });
 
 // ── 风险账号发现（不需要先打开某个用户） ──
 
@@ -213,6 +212,6 @@ export interface OpsCandidates {
 }
 
 export const findCandidates = (
-  t: string,
+  t: RiskClient,
   q: { app?: number; source: CandidateSource; days?: number; min?: number; q?: string; page?: number; limit?: number },
-) => apiRequest<OpsCandidates>(`${P}/candidates${buildQuery(q)}`, { token: t });
+) => apiRequest<OpsCandidates>(`${t.base}/risk-ops/candidates${buildQuery(q)}`, { token: t.token });

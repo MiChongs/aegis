@@ -56,3 +56,6 @@ Dockerfile      text eol=lf
 *.otf           binary
 *.mmdb          binary
 *.pdf           binary
+
+# 内嵌字体（gzip）：二进制，不参与换行转换与文本 diff
+*.gz            binary

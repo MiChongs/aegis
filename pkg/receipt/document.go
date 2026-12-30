@@ -4,12 +4,14 @@
 // 退了多少。业务侧（PaymentService）负责把订单、用户、应用、退款单装配成 Document，
 // 本包负责把它排成一份任何语言下都读得懂的 A4 凭证。
 //
-// 两个刻意的设计约束：
+// 三个刻意的设计约束：
 //
-//   - **默认语言恒为英文**。凭证可能被寄往任何地方，英文是最不会读不懂的兜底；
-//     同时英文只需要内嵌的拉丁字体，因此「一份凭证出不来」这种事在任何环境下都不会发生。
-//   - **字体在渲染前决定**。先扫一遍整份文档要画哪些字符，再挑能画出它们的字体；
-//     挑不出来就降级语言并如实上报，而不是产出一份满是豆腐块的凭证。
+//   - **字体随二进制走**。简繁中文、日文、韩文、拉丁、西里尔字形全部内嵌（见 fonts.go），
+//     凭证长什么样与运行环境无关：空容器、没装字体的 Linux、开发机产出的是同一份文件。
+//   - **系统内部信息没有字段可放**。凭证会被转发、报销、存档，Document 里因此刻意没有
+//     客户端 IP、应用编号、用户主键、支付通道、经办人、退款原因与账户余额 ——
+//     不是「渲染时不画」，而是装配方根本填不进来。
+//   - 默认语言是英文：没有任何语言线索时，它是最不会读不懂的兜底。
 package receipt
 
 import (
@@ -46,11 +48,12 @@ const (
 
 // Party 凭证上的一方（收款方或付款方）。
 type Party struct {
-	Name      string   // 主名称
-	Subtitle  string   // 副标题，如应用标识
-	Lines     []string // 自由文本行（地址、税号等）
-	Email     string
-	Reference string // 客户号 / 商户号
+	Name     string   // 主名称
+	Subtitle string   // 副标题，如脱敏后的账号
+	Lines    []string // 自由文本行（地址、税号等）
+	Email    string   // 脱敏后的邮箱
+	// CustomerID 对外用户 ID。只能填用户自己在 App 里看得到的那个号，不能填数据库主键。
+	CustomerID string
 }
 
 // LineItem 一行商品。数量与单价可以为零值 —— 单件商品的凭证不必强行凑出「x1」。
@@ -71,23 +74,21 @@ type LineItem struct {
 
 // PaymentInfo 支付详情。
 type PaymentInfo struct {
-	// MethodKey 渠道标识（alipay_native / stripe / …）。译文按 method.<key> 查，
-	// 查不到时退回 MethodLabel —— 新增渠道不该因为漏翻译就在凭证上显示成空白。
+	// MethodKey 付款人认得的支付方式（alipay_native / stripe / …），译文按 method.<key> 查。
+	// 没有译文的键一律显示为「在线支付」：把原始渠道标识印出来等于公开平台接了哪家通道。
 	MethodKey       string
-	MethodLabel     string
-	ProviderType    string
 	ProviderOrderNo string
 	PaidAt          *time.Time
-	ClientIP        string
 }
 
 // RefundInfo 一笔退款。
+//
+// 没有「原因」字段：退款原因是客服在后台写的内部记录，不是写给付款人看的正式文案。
 type RefundInfo struct {
 	Number string
 	Amount decimal.Decimal
 	// Status 退款单状态键，译文按 refund.status.<status> 查
 	Status string
-	Reason string
 	At     *time.Time
 }
 
@@ -104,6 +105,9 @@ type KeyValue struct {
 	Value string
 	// ValueKey 值的译文键（用于枚举值）；非空时取代 Value
 	ValueKey string
+	// CountKey 带复数形式的译文键（「365 天」「1 day」），与 Count 搭配；非空时取代 Value
+	CountKey string
+	Count    int64
 }
 
 // Note 一条备注。Key 非空时取译文，否则直接展示 Text。
@@ -151,9 +155,9 @@ type Document struct {
 
 	// Brand 抬头处的品牌名，通常是平台名
 	Brand string
-	// FooterNote 页脚补充说明；空则用译文里的默认免责声明
+	// FooterNote 页脚说明；空则用译文里的默认声明
 	FooterNote string
-	// VerifyURL 核验地址，展示在页脚
+	// VerifyURL 核验地址，以二维码形式印在汇总区左侧
 	VerifyURL string
 }
 
@@ -177,33 +181,6 @@ func (d *Document) NetPaid() decimal.Decimal {
 // HasRefunds 是否需要展示退款区块。
 func (d *Document) HasRefunds() bool {
 	return len(d.Refunds) > 0 || d.RefundedTotal.IsPositive()
-}
-
-// texts 收集整份文档里要绘制的**数据**文本（不含译文）。
-// 字体选择据此判断「这份凭证需要什么字」，因此凡是会画到纸上的用户数据都要在这里出现，
-// 漏一个字段就会在那个字段上出现豆腐块。
-func (d *Document) texts() []string {
-	out := []string{
-		d.Number, d.OrderNo, d.Brand, d.FooterNote, d.VerifyURL, d.Currency,
-		d.Issuer.Name, d.Issuer.Subtitle, d.Issuer.Email, d.Issuer.Reference,
-		d.Customer.Name, d.Customer.Subtitle, d.Customer.Email, d.Customer.Reference,
-		d.Payment.MethodLabel, d.Payment.ProviderType, d.Payment.ProviderOrderNo, d.Payment.ClientIP,
-	}
-	out = append(out, d.Issuer.Lines...)
-	out = append(out, d.Customer.Lines...)
-	for _, note := range d.Notes {
-		out = append(out, note.Text)
-	}
-	for _, item := range d.Items {
-		out = append(out, item.Name, item.Description)
-	}
-	for _, refund := range d.Refunds {
-		out = append(out, refund.Number, refund.Reason)
-	}
-	for _, kv := range d.Metadata {
-		out = append(out, kv.Value)
-	}
-	return out
 }
 
 // normalize 补齐可推导的字段，让渲染器不必到处判空。

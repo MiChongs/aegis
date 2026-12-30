@@ -17,21 +17,21 @@ import { archLayers, capabilityGroups, faqs } from "@/components/brand/home/home
 
 export function CapabilityCatalog() {
   return (
-    <div className="grid gap-x-8 gap-y-7 md:grid-cols-2">
+    <div className="grid gap-x-10 gap-y-9 md:grid-cols-2">
       {capabilityGroups.map((group) => (
         <div key={group.key} className="min-w-0">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <h3 className="flex items-center gap-2 text-[15px] font-semibold">
             <group.icon className="size-4 text-muted-foreground" aria-hidden />
             {group.label}
           </h3>
           <p className="mt-1 text-[13px] text-muted-foreground">{group.summary}</p>
-          <ul className="mt-3 divide-y rounded-lg border">
+          <ul className="mt-3 divide-y border-y">
             {group.items.map((item) => (
-              <li key={item.title} className="flex gap-3 px-3 py-2.5">
+              <li key={item.title} className="flex gap-3 py-2.5">
                 <item.icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="min-w-0">
-                  <p className="text-[13px] font-medium">{item.title}</p>
-                  <p className="text-[13px] text-muted-foreground">{item.description}</p>
+                  <p className="text-sm font-medium">{item.title}</p>
+                  <p className="text-sm leading-6 text-muted-foreground">{item.description}</p>
                 </div>
               </li>
             ))}
@@ -44,11 +44,11 @@ export function CapabilityCatalog() {
 
 export function ArchitectureLayers() {
   return (
-    <ol className="divide-y rounded-lg border">
+    <ol className="divide-y border-y">
       {archLayers.map((layer, index) => (
-        <li key={layer.name} className="flex gap-4 px-4 py-3">
+        <li key={layer.name} className="flex gap-4 py-3.5">
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {String(index + 1).padStart(2, "0")}
+            {index + 1}
           </span>
           <div className="min-w-0">
             <p className="text-sm font-medium">{layer.name}</p>
@@ -68,8 +68,8 @@ export function FaqList() {
     <Accordion type="single" collapsible className="w-full">
       {faqs.map((faq) => (
         <AccordionItem key={faq.question} value={faq.question}>
-          <AccordionTrigger className="text-sm hover:no-underline">{faq.question}</AccordionTrigger>
-          <AccordionContent className="max-w-3xl text-[13px] leading-relaxed text-pretty text-muted-foreground">
+          <AccordionTrigger className="text-[15px] hover:no-underline">{faq.question}</AccordionTrigger>
+          <AccordionContent className="max-w-3xl text-sm leading-7 text-pretty text-muted-foreground">
             {faq.answer}
           </AccordionContent>
         </AccordionItem>

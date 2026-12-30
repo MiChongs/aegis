@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	admindomain "aegis/internal/domain/admin"
@@ -12,638 +13,668 @@ import (
 	apperrors "aegis/pkg/errors"
 )
 
-// 组织成员 / 邀请 / 岗位 / 角色，都挂在 OrganizationService 上，
-// 共用同一套 orgContext 权限解析，不另起服务 —— 拆开只会让「谁能改成员」
-// 这条判定在两个地方各写一遍。
+// ── 部门的写操作（可能要审批） ──
 
-// ── 组织成员 ──
-
-// ListMembers 组织成员列表
-func (s *OrganizationService) ListMembers(ctx context.Context, access *admindomain.AccessContext, orgUUID string, q orgdomain.MemberListQuery) (*orgdomain.Page[orgdomain.Member], error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberRead)
-	if err != nil {
-		return nil, err
-	}
-	// 被限定部门范围的管理员，成员列表也跟着收敛
-	if oc.Access.ScopedToDepts() && q.DeptUUID == "" {
-		depts, err := s.scopedDeptUUIDs(ctx, oc)
-		if err != nil {
-			return nil, err
-		}
-		if len(depts) == 0 {
-			return &orgdomain.Page[orgdomain.Member]{Items: []orgdomain.Member{}, Page: 1, Limit: q.Limit}, nil
-		}
-		q.DeptUUID = depts[0]
-		q.IncludeSubDept = true
-	}
-	return s.pg.ListOrgMembers(ctx, oc.OrgID, q)
-}
-
-// GetMember 组织成员详情
-func (s *OrganizationService) GetMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64) (*orgdomain.Member, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberRead)
-	if err != nil {
-		return nil, err
-	}
-	member, err := s.pg.GetOrgMember(ctx, oc.OrgID, adminID)
-	if err != nil {
-		return nil, err
-	}
-	if member == nil {
-		return nil, pgrepo.ErrMemberNotFound
-	}
-	return member, nil
-}
-
-// AddMember 直接把管理员加入组织（跳过邀请）
-func (s *OrganizationService) AddMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, input orgdomain.AddMemberInput) (*orgdomain.Member, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberWrite)
-	if err != nil {
-		return nil, err
-	}
-	if err := assertWritable(oc.Org); err != nil {
-		return nil, err
-	}
-	if input.AdminID <= 0 {
-		return nil, apperrors.New(40062, http.StatusBadRequest, "请指定要加入的管理员")
-	}
-	// 不能凭空造出一个比自己权限更大的成员
-	if input.OrgRole != "" {
-		if err := s.access.CanActOnMember(oc.Access, input.OrgRole); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.checkMemberQuota(ctx, oc); err != nil {
-		return nil, err
-	}
-
-	member, err := s.pg.AddOrgMember(ctx, oc.OrgID, input, access.AdminID)
-	if err != nil {
-		return nil, err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "member.add", "member", fmt.Sprint(input.AdminID),
-		fmt.Sprintf("将 %s 加入组织", member.DisplayName), map[string]any{"orgRole": member.OrgRole})
-	s.notifyAdmins(ctx, []int64{input.AdminID}, "org.member.added", "加入组织",
-		fmt.Sprintf("你已被加入组织「%s」", oc.Org.Name), map[string]any{"orgId": oc.UUID})
-	return member, nil
-}
-
-// UpdateMember 更新成员档案（角色 / 工号 / 职位 / 状态）
-func (s *OrganizationService) UpdateMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64, input orgdomain.UpdateMemberInput) (*orgdomain.Member, error) {
-	oc, current, err := s.memberContext(ctx, access, orgUUID, adminID, orgdomain.PermMemberWrite)
-	if err != nil {
-		return nil, err
-	}
-	if input.OrgRole != nil {
-		if !orgdomain.IsValidRole(*input.OrgRole) {
-			return nil, apperrors.New(40063, http.StatusBadRequest, "组织角色取值无效")
-		}
-		// 目标角色也要在自己能操作的范围内，否则等于自助提权
-		if err := s.access.CanActOnMember(oc.Access, *input.OrgRole); err != nil {
-			return nil, err
-		}
-	}
-	if input.Status != nil && !orgdomain.IsValidMemberStatus(*input.Status) {
-		return nil, apperrors.New(40064, http.StatusBadRequest, "成员状态取值无效")
-	}
-
-	member, err := s.pg.UpdateOrgMember(ctx, oc.OrgID, adminID, input)
-	if err != nil {
-		return nil, err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "member.update", "member", fmt.Sprint(adminID),
-		fmt.Sprintf("更新成员 %s", current.DisplayName), nil)
-	return member, nil
-}
-
-// RemoveMember 移出组织
-func (s *OrganizationService) RemoveMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64) error {
-	oc, current, err := s.memberContext(ctx, access, orgUUID, adminID, orgdomain.PermMemberWrite)
-	if err != nil {
-		return err
-	}
-	if err := s.pg.RemoveOrgMember(ctx, oc.OrgID, adminID); err != nil {
-		return err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "member.remove", "member", fmt.Sprint(adminID),
-		fmt.Sprintf("将 %s 移出组织", current.DisplayName), nil)
-	s.notifyAdmins(ctx, []int64{adminID}, "org.member.removed", "退出组织",
-		fmt.Sprintf("你已被移出组织「%s」", oc.Org.Name), map[string]any{"orgId": oc.UUID})
-	return nil
-}
-
-// AssignMemberDepartments 调整成员的部门归属
-func (s *OrganizationService) AssignMemberDepartments(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64, input orgdomain.AssignDeptInput) error {
-	oc, _, err := s.memberContext(ctx, access, orgUUID, adminID, orgdomain.PermMemberWrite)
-	if err != nil {
-		return err
-	}
-	for _, deptUUID := range input.DeptUUIDs {
-		deptID, err := s.pg.ResolveDeptID(ctx, oc.OrgID, deptUUID)
-		if err != nil {
-			return err
-		}
-		if !oc.Access.AllowsDept(deptID) {
-			return apperrors.New(40391, http.StatusForbidden, "该部门不在你的管理范围内")
-		}
-	}
-	if err := s.pg.AssignMemberDepartments(ctx, oc.OrgID, adminID, input); err != nil {
-		return err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "member.assign_dept", "member", fmt.Sprint(adminID),
-		"调整成员部门归属", map[string]any{"deptIds": input.DeptUUIDs, "replace": input.Replace})
-	return nil
-}
-
-// memberContext 解析成员并校验「能否操作这个人」
-func (s *OrganizationService) memberContext(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64, permission string) (*orgContext, *orgdomain.Member, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, permission)
+// CreateDepartment 新建部门
+func (s *OrganizationService) CreateDepartment(ctx context.Context, access *admindomain.AccessContext, orgUUID string, in orgdomain.CreateDeptInput) (*orgdomain.Department, *orgdomain.ApprovalInstance, error) {
+	sess, err := s.write(ctx, access, orgUUID, orgdomain.PermDeptWrite)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := assertWritable(oc.Org); err != nil {
-		return nil, nil, err
+	inst, res, err := s.submit(ctx, sess, orgAction{trigger: orgdomain.TriggerDeptCreate, permission: orgdomain.PermDeptWrite,
+		summary: "新建部门「" + strings.TrimSpace(in.Name) + "」", payload: orgdomain.ApprovalPayload{Kind: orgdomain.ActionCreateDept, CreateDept: &in}})
+	if err != nil || inst != nil {
+		return nil, inst, err
 	}
-	member, err := s.pg.GetOrgMember(ctx, oc.OrgID, adminID)
+	d, err := s.pg.Org().Dept(ctx, sess.org.ID, res.deptUUID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if member == nil {
-		return nil, nil, pgrepo.ErrMemberNotFound
-	}
-	// 改自己的档案不受层级限制（改不了自己的角色，那由 CanActOnMember 之外的角色校验兜住）
-	if adminID != access.AdminID {
-		if err := s.access.CanActOnMember(oc.Access, member.OrgRole); err != nil {
-			return nil, nil, err
-		}
-	}
-	return oc, member, nil
+	dept, err := s.pg.Org().GetDepartment(ctx, sess.org.ID, d.ID)
+	return dept, nil, err
 }
 
-func (s *OrganizationService) checkMemberQuota(ctx context.Context, oc *orgContext) error {
-	if oc.Org.Quota.MemberLimit <= 0 {
-		return nil
-	}
-	count, err := s.pg.CountOrgMembers(ctx, oc.OrgID)
+// CreateDepartments 按大纲批量新建
+func (s *OrganizationService) CreateDepartments(ctx context.Context, access *admindomain.AccessContext, orgUUID, parentUUID string, items []orgdomain.DeptOutline) (int, *orgdomain.ApprovalInstance, error) {
+	sess, err := s.write(ctx, access, orgUUID, orgdomain.PermDeptWrite)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	if count >= oc.Org.Quota.MemberLimit {
-		return apperrors.New(40947, http.StatusConflict,
-			fmt.Sprintf("已达组织成员配额上限（%d）", oc.Org.Quota.MemberLimit))
+	inst, res, err := s.submit(ctx, sess, orgAction{trigger: orgdomain.TriggerDeptCreate, permission: orgdomain.PermDeptWrite,
+		summary: fmt.Sprintf("批量新建 %d 个部门", orgdomain.CountOutline(items)),
+		payload: orgdomain.ApprovalPayload{Kind: orgdomain.ActionBatchDept, ParentUUID: parentUUID, Outline: items}})
+	if err != nil || inst != nil {
+		return 0, inst, err
 	}
-	return nil
+	return res.created, nil, nil
 }
 
-func (s *OrganizationService) scopedDeptUUIDs(ctx context.Context, oc *orgContext) ([]string, error) {
-	depts, err := s.pg.ListDepartments(ctx, oc.OrgID, "")
+// DeleteDepartment 删除部门
+func (s *OrganizationService) DeleteDepartment(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID, strategy string) (*orgdomain.ApprovalInstance, error) {
+	if strategy == "" {
+		strategy = string(orgdomain.DeleteRestrict)
+	}
+	if err := checkOption(orgdomain.DeleteStrategies, strategy, 40000, "删除方式取值无效"); err != nil {
+		return nil, err
+	}
+	sess, d, err := s.writeDept(ctx, access, orgUUID, deptUUID, orgdomain.PermDeptDelete)
 	if err != nil {
 		return nil, err
 	}
-	var uuids []string
-	for _, d := range depts {
-		if oc.Access.AllowsDept(d.ID) {
-			uuids = append(uuids, d.UUID)
-		}
-	}
-	return uuids, nil
-}
-
-// SearchAssignableAdmins 成员选择器：搜索可加入组织的管理员。
-// 需要 org:member:write —— 能看到平台管理员名录本身就是敏感信息。
-func (s *OrganizationService) SearchAssignableAdmins(ctx context.Context, access *admindomain.AccessContext, orgUUID, keyword string, excludeExisting bool, limit int) ([]orgdomain.Member, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberWrite)
-	if err != nil {
-		return nil, err
-	}
-	excludeOrgID := int64(0)
-	if excludeExisting {
-		excludeOrgID = oc.OrgID
-	}
-	return s.pg.SearchAssignableAdmins(ctx, keyword, excludeOrgID, limit)
+	inst, _, err := s.submit(ctx, sess, orgAction{trigger: orgdomain.TriggerDeptDelete, permission: orgdomain.PermDeptDelete, summary: "删除部门「" + d.Name + "」",
+		payload: orgdomain.ApprovalPayload{Kind: orgdomain.ActionDeleteDept, DeptUUID: d.UUID, Strategy: strategy}})
+	return inst, err
 }
 
 // ── 部门成员 ──
 
-// ListDepartmentMembers 部门内成员
-func (s *OrganizationService) ListDepartmentMembers(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string) ([]orgdomain.DepartmentMember, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberRead)
+// DepartmentMembers 部门直属成员
+func (s *OrganizationService) DepartmentMembers(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string) ([]orgdomain.DepartmentMember, error) {
+	_, d, err := s.readDept(ctx, access, orgUUID, deptUUID, orgdomain.PermMemberRead)
 	if err != nil {
 		return nil, err
 	}
-	deptID, err := s.pg.ResolveDeptID(ctx, oc.OrgID, deptUUID)
-	if err != nil {
-		return nil, err
-	}
-	if !oc.Access.AllowsDept(deptID) {
-		return nil, apperrors.New(40391, http.StatusForbidden, "该部门不在你的管理范围内")
-	}
-	return s.pg.ListDepartmentMembers(ctx, oc.OrgID, deptID)
+	return s.pg.Org().ListDepartmentMembers(ctx, d.ID)
 }
 
-// SetDepartmentMember 设置部门内成员属性（岗位 / 汇报线 / 代理 / 负责人）
-func (s *OrganizationService) SetDepartmentMember(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string, adminID int64, input orgdomain.SetDeptMemberInput) error {
-	oc, deptID, err := s.deptContext(ctx, access, orgUUID, deptUUID, orgdomain.PermMemberWrite)
+// AddDepartmentMembers 把组织成员加进部门，逐人给出结果
+func (s *OrganizationService) AddDepartmentMembers(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string, adminIDs []int64) (*orgdomain.BatchResult, error) {
+	sess, d, err := s.writeDept(ctx, access, orgUUID, deptUUID, orgdomain.PermMemberWrite)
+	if err != nil {
+		return nil, err
+	}
+	return s.eachMember(sess, adminIDs, func(id int64) (bool, error) {
+		return false, s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+			m, err := tx.GetMember(ctx, sess.org.ID, id)
+			if err != nil {
+				return pgrepo.OrgActivity{}, err
+			}
+			if m.Status != "active" {
+				return pgrepo.OrgActivity{}, apperrors.New(40048, http.StatusBadRequest, m.DisplayName+" 不是在职成员")
+			}
+			return sess.log(orgdomain.ActMemberDept, "member", fmt.Sprint(id), m.DisplayName+" 加入「"+d.Name+"」"), tx.AddToDepts(ctx, sess.org.ID, []int64{id}, []int64{d.ID})
+		})
+	})
+}
+
+// UpdateDepartmentMember 部门内的任职信息
+func (s *OrganizationService) UpdateDepartmentMember(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string, adminID int64, in orgdomain.SetDeptMemberInput) error {
+	sess, d, err := s.writeDept(ctx, access, orgUUID, deptUUID, orgdomain.PermMemberWrite)
 	if err != nil {
 		return err
 	}
-	// 任命部门负责人是人事动作，要求主管及以上
-	if input.IsLeader != nil && *input.IsLeader {
-		if err := s.access.RequireRoleAtLeast(oc.Access, orgdomain.RoleManager); err != nil {
+	if err := orgTextPtr(in.JobTitle, "职务", 64, false, 0); err != nil {
+		return err
+	}
+	if (in.IsLeader != nil && *in.IsLeader) || (in.DelegateTo != nil && *in.DelegateTo > 0) {
+		if err := sess.checkAppoint(d.ID); err != nil {
 			return err
 		}
 	}
-	if err := s.pg.SetDepartmentMember(ctx, oc.OrgID, deptID, adminID, input); err != nil {
-		return err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "dept.member_update", "member", fmt.Sprint(adminID),
-		"更新部门成员属性", map[string]any{"deptId": deptUUID})
-	return nil
+	return s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+		names, err := tx.AdminNames(ctx, []int64{adminID})
+		if err != nil {
+			return pgrepo.OrgActivity{}, err
+		}
+		return sess.log(orgdomain.ActMemberDept, "member", fmt.Sprint(adminID), "调整 "+names[adminID]+" 在「"+d.Name+"」的任职"), tx.SetDepartmentMember(ctx, sess.org.ID, d.ID, adminID, in)
+	})
 }
 
-// RemoveDepartmentMember 把成员移出部门（保留组织籍）
+// RemoveDepartmentMember 移出部门，仍留在组织
 func (s *OrganizationService) RemoveDepartmentMember(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string, adminID int64) error {
-	oc, deptID, err := s.deptContext(ctx, access, orgUUID, deptUUID, orgdomain.PermMemberWrite)
+	sess, d, err := s.writeDept(ctx, access, orgUUID, deptUUID, orgdomain.PermMemberWrite)
 	if err != nil {
 		return err
 	}
-	if err := s.pg.RemoveDepartmentMember(ctx, oc.OrgID, deptID, adminID); err != nil {
-		return err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "dept.member_remove", "member", fmt.Sprint(adminID),
-		"将成员移出部门", map[string]any{"deptId": deptUUID})
-	return nil
+	return s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+		m, err := tx.GetMember(ctx, sess.org.ID, adminID)
+		if err != nil {
+			return pgrepo.OrgActivity{}, err
+		}
+		if !slices.Contains(memberDeptIDs(m), d.ID) {
+			return pgrepo.OrgActivity{}, apperrors.New(40474, http.StatusNotFound, "成员不在该部门")
+		}
+		return sess.log(orgdomain.ActMemberDept, "member", fmt.Sprint(adminID), m.DisplayName+" 移出「"+d.Name+"」"), tx.RemoveFromDepts(ctx, sess.org.ID, adminID, []int64{d.ID})
+	})
 }
 
-// ReportingChain 汇报链
-func (s *OrganizationService) ReportingChain(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string, adminID int64) ([]orgdomain.ReportingNode, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberRead)
+// ── 组织成员 ──
+
+// ListMembers 成员列表，只含调用者看得到的人
+func (s *OrganizationService) ListMembers(ctx context.Context, access *admindomain.AccessContext, orgUUID string, q orgdomain.MemberListQuery) (*orgdomain.Page[orgdomain.Member], error) {
+	sess, err := s.read(ctx, access, orgUUID, orgdomain.PermMemberRead)
 	if err != nil {
 		return nil, err
 	}
-	deptID, err := s.pg.ResolveDeptID(ctx, oc.OrgID, deptUUID)
-	if err != nil {
-		return nil, err
-	}
-	return s.pg.GetReportingChain(ctx, oc.OrgID, deptID, adminID)
+	q.DeptScope, q.ViewerID = sess.can.DeptFilter(orgdomain.PermMemberRead), access.AdminID
+	return s.pg.Org().ListMembers(ctx, sess.org.ID, q)
 }
 
-// DirectReports 直接下属
-func (s *OrganizationService) DirectReports(ctx context.Context, access *admindomain.AccessContext, orgUUID, deptUUID string, adminID int64) ([]orgdomain.ReportingNode, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberRead)
+// member 取一个看得到的成员
+func (s *OrganizationService) member(ctx context.Context, sess *orgSession, adminID int64) (*orgdomain.Member, error) {
+	m, err := s.pg.Org().GetMember(ctx, sess.org.ID, adminID)
 	if err != nil {
 		return nil, err
 	}
-	deptID, err := s.pg.ResolveDeptID(ctx, oc.OrgID, deptUUID)
+	if adminID != sess.actor() && !sess.can.CanAnyDept(orgdomain.PermMemberRead, memberDeptIDs(m)) {
+		return nil, apperrors.New(40474, http.StatusNotFound, "成员不存在")
+	}
+	return m, nil
+}
+
+// GetMember 成员档案
+func (s *OrganizationService) GetMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64) (*orgdomain.Member, error) {
+	sess, err := s.read(ctx, access, orgUUID, orgdomain.PermMemberRead)
 	if err != nil {
 		return nil, err
 	}
-	return s.pg.ListDirectReports(ctx, deptID, adminID)
+	return s.member(ctx, sess, adminID)
+}
+
+// MemberAccess 某个成员在组织里的有效权限与来源
+func (s *OrganizationService) MemberAccess(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64) (*orgdomain.MemberAccess, error) {
+	sess, err := s.read(ctx, access, orgUUID, orgdomain.PermRoleRead)
+	if err != nil {
+		return nil, err
+	}
+	m, err := s.member(ctx, sess, adminID)
+	if err != nil {
+		return nil, err
+	}
+	target, err := s.access.Explain(ctx, sess.org, adminID)
+	if err != nil {
+		return nil, err
+	}
+	return &orgdomain.MemberAccess{Member: m, Access: target, Items: orgdomain.ExplainAccess(target)}, nil
+}
+
+// AssignableAdmins 可以加进来的平台管理员
+func (s *OrganizationService) AssignableAdmins(ctx context.Context, access *admindomain.AccessContext, orgUUID, keyword string, excludeExisting bool, limit int) ([]orgdomain.Member, error) {
+	sess, err := s.open(ctx, access, orgUUID)
+	if err != nil {
+		return nil, err
+	}
+	if !sess.can.Can(orgdomain.PermMemberWrite) && !sess.can.Can(orgdomain.PermMemberInvite) {
+		return nil, denyOrg(sess.can, orgdomain.PermMemberInvite)
+	}
+	return s.pg.Org().SearchAssignable(ctx, sess.org.ID, keyword, excludeExisting, limit)
+}
+
+func (s *OrganizationService) submitAdd(ctx context.Context, sess *orgSession, in orgdomain.AddMemberInput, name string) (*orgdomain.ApprovalInstance, error) {
+	inst, _, err := s.submit(ctx, sess, orgAction{trigger: orgdomain.TriggerMemberJoin, permission: orgdomain.PermMemberWrite, summary: name + " 加入组织",
+		payload: orgdomain.ApprovalPayload{Kind: orgdomain.ActionAddMember, AddMember: &in}})
+	return inst, err
+}
+
+func (s *OrganizationService) submitRemove(ctx context.Context, sess *orgSession, adminID int64, name string, self bool) (*orgdomain.ApprovalInstance, error) {
+	summary := "移出成员 " + name
+	if self {
+		summary = name + " 退出组织"
+	}
+	inst, _, err := s.submit(ctx, sess, orgAction{trigger: orgdomain.TriggerMemberLeave, permission: orgdomain.PermMemberRemove, summary: summary,
+		payload: orgdomain.ApprovalPayload{Kind: orgdomain.ActionRemoveMember, AdminID: adminID, SelfService: self}})
+	return inst, err
+}
+
+func (s *OrganizationService) submitRole(ctx context.Context, sess *orgSession, adminID int64, name, role string) (*orgdomain.ApprovalInstance, error) {
+	inst, _, err := s.submit(ctx, sess, orgAction{trigger: orgdomain.TriggerRoleChange, permission: orgdomain.PermMemberRole, summary: name + " 的角色改为" + orgdomain.RoleName(role),
+		payload: orgdomain.ApprovalPayload{Kind: orgdomain.ActionMemberRole, AdminID: adminID, OrgRole: role}})
+	return inst, err
+}
+
+func (s *OrganizationService) adminName(ctx context.Context, adminID int64) (string, error) {
+	names, err := s.pg.Org().AdminNames(ctx, []int64{adminID})
+	if err == nil && names[adminID] == "" {
+		err = apperrors.New(40450, http.StatusNotFound, "管理员不存在")
+	}
+	return names[adminID], err
+}
+
+// AddMember 直接加人
+func (s *OrganizationService) AddMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, in orgdomain.AddMemberInput) (*orgdomain.Member, *orgdomain.ApprovalInstance, error) {
+	sess, err := s.write(ctx, access, orgUUID, orgdomain.PermMemberWrite)
+	if err != nil {
+		return nil, nil, err
+	}
+	name, err := s.adminName(ctx, in.AdminID)
+	if err != nil {
+		return nil, nil, err
+	}
+	inst, err := s.submitAdd(ctx, sess, in, name)
+	if err != nil || inst != nil {
+		return nil, inst, err
+	}
+	m, err := s.pg.Org().GetMember(ctx, sess.org.ID, in.AdminID)
+	return m, nil, err
+}
+
+// UpdateMember 改档案、状态与主部门立即生效；改角色单独判定，可能进入审批
+func (s *OrganizationService) UpdateMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64, in orgdomain.UpdateMemberInput) (*orgdomain.Member, *orgdomain.ApprovalInstance, error) {
+	permission := orgdomain.PermMemberWrite
+	profile := in.Title != nil || in.Status != nil || in.PrimaryDept != nil
+	if !profile {
+		permission = orgdomain.PermMemberRole
+	}
+	sess, err := s.write(ctx, access, orgUUID, permission)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := orgTextPtr(in.Title, "职位", 64, false, 0); err != nil {
+		return nil, nil, err
+	}
+	m, err := s.member(ctx, sess, adminID)
+	if err != nil {
+		return nil, nil, err
+	}
+	roleChanged := in.OrgRole != nil && *in.OrgRole != m.OrgRole
+	if roleChanged { // 先判角色：判不过时档案也不该只改一半
+		if err := firstErr(checkAssignRole(sess.can, *in.OrgRole), s.manageMember(sess, orgdomain.PermMemberRole, m)); err != nil {
+			return nil, nil, err
+		}
+	}
+	if profile {
+		if err := s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) { return s.updateProfile(ctx, tx, sess, m, in) }); err != nil {
+			return nil, nil, err
+		}
+	}
+	var inst *orgdomain.ApprovalInstance
+	if roleChanged {
+		if inst, err = s.submitRole(ctx, sess, adminID, m.DisplayName, *in.OrgRole); err != nil {
+			return nil, nil, err
+		}
+	}
+	m, err = s.pg.Org().GetMember(ctx, sess.org.ID, adminID)
+	return m, inst, err
+}
+
+func (s *OrganizationService) updateProfile(ctx context.Context, tx *pgrepo.OrgStore, sess *orgSession, m *orgdomain.Member, in orgdomain.UpdateMemberInput) (pgrepo.OrgActivity, error) {
+	none := pgrepo.OrgActivity{}
+	if !sess.can.CanAnyDept(orgdomain.PermMemberWrite, memberDeptIDs(m)) {
+		return none, apperrors.New(40391, http.StatusForbidden, m.DisplayName+" 不在你的管理范围内")
+	}
+	summary := "修改 " + m.DisplayName + " 的成员档案"
+	if in.Status != nil && *in.Status != m.Status {
+		if *in.Status != "active" && *in.Status != "suspended" {
+			return none, apperrors.New(40064, http.StatusBadRequest, "成员状态只能是在职或停用")
+		}
+		if err := s.manageMember(sess, orgdomain.PermMemberWrite, m); err != nil {
+			return none, err
+		}
+		summary = m.DisplayName + " 的状态改为" + orgdomain.OptionLabel(orgdomain.MemberStatuses, *in.Status)
+	}
+	if in.PrimaryDept != nil && *in.PrimaryDept != "" {
+		d, err := tx.Dept(ctx, sess.org.ID, *in.PrimaryDept)
+		if err != nil {
+			return none, err
+		}
+		if err := tx.SetPrimaryDept(ctx, sess.org.ID, m.AdminID, d.ID); err != nil {
+			return none, err
+		}
+	}
+	return sess.log(orgdomain.ActMemberUpdate, "member", fmt.Sprint(m.AdminID), summary), tx.UpdateMember(ctx, sess.org.ID, m.AdminID, in.Title, in.Status)
+}
+
+// RemoveMember 移出组织
+func (s *OrganizationService) RemoveMember(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64) (*orgdomain.ApprovalInstance, error) {
+	sess, err := s.write(ctx, access, orgUUID, orgdomain.PermMemberRemove)
+	if err != nil {
+		return nil, err
+	}
+	m, err := s.member(ctx, sess, adminID)
+	if err != nil {
+		return nil, err
+	}
+	return s.submitRemove(ctx, sess, adminID, m.DisplayName, false)
+}
+
+// Leave 自己退出组织
+func (s *OrganizationService) Leave(ctx context.Context, access *admindomain.AccessContext, orgUUID string) (*orgdomain.ApprovalInstance, error) {
+	sess, err := s.open(ctx, access, orgUUID)
+	if err != nil {
+		return nil, err
+	}
+	if key := access.MCPKey; key != nil && len(keyAllowed(access, []string{orgdomain.PermMemberRemove})) == 0 {
+		return nil, apperrors.New(40164, http.StatusForbidden, "MCP 密钥「"+key.Name+"」的权限范围不包含「"+orgdomain.PermMemberRemove+"」")
+	}
+	if !sess.can.IsMember() {
+		return nil, apperrors.New(40394, http.StatusForbidden, "你不是该组织的成员")
+	}
+	if sess.org.Status == "archived" {
+		return nil, sess.writable(orgdomain.PermOrgRead)
+	}
+	name, err := s.adminName(ctx, access.AdminID)
+	if err != nil {
+		return nil, err
+	}
+	return s.submitRemove(ctx, sess, access.AdminID, name, true)
+}
+
+// SetMemberDepartments 调整部门归属：只能加进、移出自己范围内的部门
+func (s *OrganizationService) SetMemberDepartments(ctx context.Context, access *admindomain.AccessContext, orgUUID string, adminID int64, in orgdomain.AssignDeptInput) (*orgdomain.Member, error) {
+	sess, err := s.write(ctx, access, orgUUID, orgdomain.PermMemberWrite)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.assignDepts(ctx, sess, adminID, in); err != nil {
+		return nil, err
+	}
+	return s.pg.Org().GetMember(ctx, sess.org.ID, adminID)
+}
+
+func (s *OrganizationService) assignDepts(ctx context.Context, sess *orgSession, adminID int64, in orgdomain.AssignDeptInput) error {
+	return s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+		none := pgrepo.OrgActivity{}
+		m, err := tx.GetMember(ctx, sess.org.ID, adminID)
+		if err != nil {
+			return none, err
+		}
+		depts, err := tx.Depts(ctx, sess.org.ID, in.DeptUUIDs)
+		if err != nil {
+			return none, err
+		}
+		current := memberDeptIDs(m)
+		var add, remove, want []int64
+		for i := range depts {
+			want = append(want, depts[i].ID)
+			if slices.Contains(current, depts[i].ID) {
+				continue
+			}
+			if err := sess.dept(orgdomain.PermMemberWrite, &depts[i]); err != nil {
+				return none, err
+			}
+			add = append(add, depts[i].ID)
+		}
+		if in.Replace {
+			for _, d := range m.Departments {
+				if slices.Contains(want, d.ID) {
+					continue
+				}
+				if !sess.can.CanDept(orgdomain.PermMemberWrite, d.ID) {
+					return none, apperrors.New(40391, http.StatusForbidden, "「"+d.Name+"」不在你的管理范围内，不能移出")
+				}
+				remove = append(remove, d.ID)
+			}
+		}
+		if len(add) > 0 && m.Status != "active" {
+			return none, apperrors.New(40048, http.StatusBadRequest, m.DisplayName+" 不是在职成员")
+		}
+		if err := tx.AddToDepts(ctx, sess.org.ID, []int64{adminID}, add); err != nil {
+			return none, err
+		}
+		if err := tx.RemoveFromDepts(ctx, sess.org.ID, adminID, remove); err != nil {
+			return none, err
+		}
+		if in.PrimaryDept != "" {
+			d, err := tx.Dept(ctx, sess.org.ID, in.PrimaryDept)
+			if err != nil {
+				return none, err
+			}
+			if !sess.can.CanAnyDept(orgdomain.PermMemberWrite, append(current, d.ID)) {
+				return none, sess.dept(orgdomain.PermMemberWrite, d)
+			}
+			if err := tx.SetPrimaryDept(ctx, sess.org.ID, adminID, d.ID); err != nil {
+				return none, err
+			}
+		}
+		return sess.log(orgdomain.ActMemberDept, "member", fmt.Sprint(adminID), fmt.Sprintf("调整 %s 的部门：加入 %d 个，移出 %d 个", m.DisplayName, len(add), len(remove))), nil
+	})
+}
+
+// eachMember 逐人执行并收集结果；fn 返回 true 表示进入审批
+func (s *OrganizationService) eachMember(sess *orgSession, adminIDs []int64, fn func(int64) (bool, error)) (*orgdomain.BatchResult, error) {
+	ids := uniqueIDs(adminIDs)
+	if len(ids) == 0 || len(ids) > orgMaxBatchPeople {
+		return nil, apperrors.New(40000, http.StatusBadRequest, fmt.Sprintf("请选择 1 到 %d 人", orgMaxBatchPeople))
+	}
+	out := orgdomain.NewBatchResult()
+	for _, id := range ids {
+		pending, err := fn(id)
+		switch {
+		case err != nil:
+			out.Failed = append(out.Failed, orgdomain.MemberFailure{AdminID: id, Message: s.failureText(err)})
+		case pending:
+			out.Pending = append(out.Pending, id)
+		default:
+			out.Succeeded = append(out.Succeeded, id)
+		}
+	}
+	return out, nil
+}
+
+// BatchMembers 批量操作：逐人判权、逐人提交，一个人失败不影响其他人
+func (s *OrganizationService) BatchMembers(ctx context.Context, access *admindomain.AccessContext, orgUUID string, in orgdomain.BatchMemberInput) (*orgdomain.BatchResult, error) {
+	permission, ok := map[string]string{"add": orgdomain.PermMemberWrite, "remove": orgdomain.PermMemberRemove, "status": orgdomain.PermMemberWrite,
+		"role": orgdomain.PermMemberRole, "departments": orgdomain.PermMemberWrite}[in.Action]
+	if !ok {
+		return nil, apperrors.New(40000, http.StatusBadRequest, "批量操作取值无效")
+	}
+	sess, err := s.write(ctx, access, orgUUID, permission)
+	if err != nil {
+		return nil, err
+	}
+	names, err := s.pg.Org().AdminNames(ctx, uniqueIDs(in.AdminIDs))
+	if err != nil {
+		return nil, err
+	}
+	return s.eachMember(sess, in.AdminIDs, func(id int64) (bool, error) {
+		switch in.Action {
+		case "add":
+			inst, err := s.submitAdd(ctx, sess, orgdomain.AddMemberInput{AdminID: id, OrgRole: in.OrgRole, DeptUUIDs: in.DeptUUIDs}, names[id])
+			return inst != nil, err
+		case "remove":
+			inst, err := s.submitRemove(ctx, sess, id, names[id], false)
+			return inst != nil, err
+		case "role":
+			inst, err := s.submitRole(ctx, sess, id, names[id], in.OrgRole)
+			return inst != nil, err
+		case "status":
+			return false, s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+				m, err := tx.GetMember(ctx, sess.org.ID, id)
+				if err != nil {
+					return pgrepo.OrgActivity{}, err
+				}
+				return s.updateProfile(ctx, tx, sess, m, orgdomain.UpdateMemberInput{Status: &in.Status})
+			})
+		}
+		return false, s.assignDepts(ctx, sess, id, orgdomain.AssignDeptInput{DeptUUIDs: in.DeptUUIDs, Replace: in.Replace})
+	})
 }
 
 // ── 邀请 ──
 
-// InviteMembers 发起邀请（可同时邀多人）
-func (s *OrganizationService) InviteMembers(ctx context.Context, access *admindomain.AccessContext, orgUUID string, input orgdomain.InviteInput) ([]orgdomain.Invitation, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermMemberInvite)
+// Invite 邀请管理员加入组织（可带部门与负责人身份）
+func (s *OrganizationService) Invite(ctx context.Context, access *admindomain.AccessContext, orgUUID string, in orgdomain.InviteInput) ([]orgdomain.Invitation, error) {
+	sess, err := s.write(ctx, access, orgUUID, orgdomain.PermMemberInvite)
 	if err != nil {
 		return nil, err
 	}
-	if err := assertWritable(oc.Org); err != nil {
+	in.AdminIDs = uniqueIDs(in.AdminIDs)
+	if len(in.AdminIDs) == 0 || len(in.AdminIDs) > 200 {
+		return nil, apperrors.New(40065, http.StatusBadRequest, "请选择 1 到 200 名受邀人")
+	}
+	if slices.Contains(in.AdminIDs, access.AdminID) {
+		return nil, apperrors.New(40066, http.StatusBadRequest, "不能邀请自己")
+	}
+	if in.OrgRole == "" {
+		in.OrgRole = orgdomain.RoleMember
+	}
+	if err := firstErr(checkAssignRole(sess.can, in.OrgRole), orgText(&in.Message, "附言", 200, false, 0)); err != nil {
 		return nil, err
 	}
-	if len(input.AdminIDs) == 0 {
-		return nil, apperrors.New(40065, http.StatusBadRequest, "请至少选择一位受邀人")
+	if in.IsLeader && in.DeptUUID == "" {
+		return nil, apperrors.New(40065, http.StatusBadRequest, "邀请负责人需要指定部门")
 	}
-	if len(input.AdminIDs) > 200 {
-		return nil, apperrors.New(40066, http.StatusBadRequest, "单次最多邀请 200 人")
-	}
-	if input.OrgRole != "" {
-		if err := s.access.CanActOnMember(oc.Access, input.OrgRole); err != nil {
-			return nil, err
+	var items []orgdomain.Invitation
+	err = s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+		none := pgrepo.OrgActivity{}
+		var dept *pgrepo.OrgDept
+		if in.DeptUUID != "" {
+			var err error
+			if dept, err = tx.Dept(ctx, sess.org.ID, in.DeptUUID); err != nil {
+				return none, err
+			}
+			if err := sess.dept(orgdomain.PermMemberInvite, dept); err != nil {
+				return none, err
+			}
+			if dept.Status == "disabled" {
+				return none, apperrors.New(40977, http.StatusConflict, "「"+dept.Name+"」已停用，不能加入新成员")
+			}
+			if in.IsLeader {
+				if err := sess.checkAppoint(dept.ID); err != nil {
+					return none, err
+				}
+			}
+		} else if !sess.can.CanWide(orgdomain.PermMemberInvite) {
+			return none, apperrors.New(40391, http.StatusForbidden, "请选择你管理范围内的部门")
 		}
-	}
-	if input.DeptUUID != "" {
-		deptID, err := s.pg.ResolveDeptID(ctx, oc.OrgID, input.DeptUUID)
+		roles, err := tx.MemberRoles(ctx, sess.org.ID, in.AdminIDs)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
-		if !oc.Access.AllowsDept(deptID) {
-			return nil, apperrors.New(40391, http.StatusForbidden, "该部门不在你的管理范围内")
+		if dept == nil && len(roles) > 0 {
+			return none, apperrors.New(40976, http.StatusConflict, fmt.Sprintf("有 %d 人已经是组织成员", len(roles)))
 		}
-	}
-
-	invitations, err := s.pg.CreateInvitations(ctx, oc.OrgID, input, access.AdminID)
+		if items, err = tx.CreateInvitations(ctx, sess.org, dept, in, sess.actor()); err != nil {
+			return none, err
+		}
+		if len(items) == 0 {
+			return none, apperrors.New(40450, http.StatusNotFound, "受邀的管理员不存在")
+		}
+		return sess.log(orgdomain.ActInviteSend, "invitation", "", fmt.Sprintf("邀请 %d 人", len(items))), nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for _, inv := range invitations {
-		target := inv.OrgName
+	s.notifyInvitees(ctx, sess, items)
+	return items, nil
+}
+
+func (s *OrganizationService) notifyInvitees(ctx context.Context, sess *orgSession, items []orgdomain.Invitation) {
+	for _, inv := range items {
+		target := "「" + sess.org.Name + "」"
 		if inv.DeptName != "" {
-			target = inv.OrgName + " · " + inv.DeptName
+			target += "的「" + inv.DeptName + "」"
 		}
-		s.notifyAdmins(ctx, []int64{inv.InviteeID}, "org.invitation.received", "组织邀请",
-			fmt.Sprintf("%s 邀请你加入 %s", inv.InviterName, target),
-			map[string]any{"invitationId": inv.UUID, "orgId": inv.OrgUUID, "deptId": inv.DeptUUID})
+		s.notify(ctx, []int64{inv.InviteeID}, "org.invitation.received", "组织邀请", inv.InviterName+" 邀请你加入"+target,
+			map[string]any{"orgId": sess.org.UUID, "invitationId": inv.UUID})
 	}
-	if len(invitations) > 0 {
-		s.recordActivity(ctx, oc.OrgID, access.AdminID, "member.invite", "invitation", "",
-			fmt.Sprintf("发出 %d 份邀请", len(invitations)), nil)
-	}
-	return invitations, nil
 }
 
-// ListMyInvitations 我收到 / 发出的邀请
-func (s *OrganizationService) ListMyInvitations(ctx context.Context, access *admindomain.AccessContext, q orgdomain.InvitationQuery) (*orgdomain.Page[orgdomain.Invitation], error) {
-	if access == nil {
-		return nil, apperrors.New(40110, http.StatusUnauthorized, "管理员未认证")
+// ListInvitations 组织发出的邀请
+func (s *OrganizationService) ListInvitations(ctx context.Context, access *admindomain.AccessContext, orgUUID string, q orgdomain.InvitationQuery) (*orgdomain.Page[orgdomain.Invitation], error) {
+	sess, err := s.read(ctx, access, orgUUID, orgdomain.PermMemberInvite)
+	if err != nil {
+		return nil, err
 	}
-	q.AdminID = access.AdminID
-	return s.pg.ListInvitations(ctx, q)
+	q.OrgID, q.DeptScope = sess.org.ID, sess.can.DeptFilter(orgdomain.PermMemberInvite)
+	return s.pg.Org().ListInvitations(ctx, q)
 }
 
-// CountPendingInvitations 待处理邀请数
-func (s *OrganizationService) CountPendingInvitations(ctx context.Context, access *admindomain.AccessContext) (int64, error) {
-	if access == nil {
-		return 0, apperrors.New(40110, http.StatusUnauthorized, "管理员未认证")
+// ManageInvitation 撤回或重发，不限于邀请人本人
+func (s *OrganizationService) ManageInvitation(ctx context.Context, access *admindomain.AccessContext, orgUUID, inviteUUID, action string) (*orgdomain.Invitation, error) {
+	if action != "cancel" && action != "resend" {
+		return nil, apperrors.New(40067, http.StatusBadRequest, "邀请操作取值无效")
 	}
-	return s.pg.CountPendingInvitations(ctx, access.AdminID)
-}
-
-// RespondInvitation 接受 / 拒绝 / 取消邀请。
-// 权限不看组织角色 —— 被邀请的人本来就还不在组织里。
-func (s *OrganizationService) RespondInvitation(ctx context.Context, access *admindomain.AccessContext, inviteUUID, action string) (*orgdomain.Invitation, error) {
-	if access == nil {
-		return nil, apperrors.New(40110, http.StatusUnauthorized, "管理员未认证")
+	sess, err := s.write(ctx, access, orgUUID, orgdomain.PermMemberInvite)
+	if err != nil {
+		return nil, err
 	}
-	switch action {
-	case "accepted":
-		inv, err := s.pg.AcceptInvitation(ctx, inviteUUID, access.AdminID)
+	err = s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+		none := pgrepo.OrgActivity{}
+		inv, err := tx.GetInvitation(ctx, inviteUUID)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
-		orgID, err := s.pg.ResolveOrgID(ctx, inv.OrgUUID)
-		if err == nil {
-			s.recordActivity(ctx, orgID, access.AdminID, "member.invite_accept", "invitation", inv.UUID,
-				fmt.Sprintf("%s 接受了邀请", inv.InviteeName), nil)
+		if inv.OrgID != sess.org.ID {
+			return none, apperrors.New(40461, http.StatusNotFound, "邀请不存在")
 		}
-		s.notifyAdmins(ctx, []int64{inv.InviterID}, "org.invitation.responded", "邀请已被接受",
-			fmt.Sprintf("%s 接受了你的邀请", inv.InviteeName),
-			map[string]any{"invitationId": inv.UUID, "status": "accepted"})
-		return inv, nil
-
-	case "rejected", "cancelled":
-		inv, err := s.pg.RespondInvitation(ctx, inviteUUID, access.AdminID, action)
-		if err != nil {
-			return nil, err
+		if !sess.can.CanWide(orgdomain.PermMemberInvite) && (inv.DeptID == nil || !sess.can.CanDept(orgdomain.PermMemberInvite, *inv.DeptID)) {
+			return none, apperrors.New(40391, http.StatusForbidden, "这条邀请不在你的管理范围内")
 		}
-		if action == "rejected" {
-			s.notifyAdmins(ctx, []int64{inv.InviterID}, "org.invitation.responded", "邀请被拒绝",
-				fmt.Sprintf("%s 拒绝了你的邀请", inv.InviteeName),
-				map[string]any{"invitationId": inv.UUID, "status": "rejected"})
+		if action == "cancel" {
+			return sess.log(orgdomain.ActInviteCancel, "invitation", inv.UUID, "撤回对 "+inv.InviteeName+" 的邀请"), tx.CloseInvitation(ctx, inv.ID, "cancelled")
 		}
-		return inv, nil
-
-	default:
-		return nil, apperrors.New(40067, http.StatusBadRequest, "无效的邀请操作")
+		// 重发等于以自己的名义再邀请一次，角色与负责人身份要重新判定
+		if err := checkAssignRole(sess.can, inv.OrgRole); err != nil {
+			return none, err
+		}
+		if inv.IsLeader && inv.DeptID != nil {
+			if err := sess.checkAppoint(*inv.DeptID); err != nil {
+				return none, err
+			}
+		}
+		return sess.log(orgdomain.ActInviteResend, "invitation", inv.UUID, "重新邀请 "+inv.InviteeName), tx.ResendInvitation(ctx, inv.ID, sess.org.Rules.InviteExpireDays)
+	})
+	if err != nil {
+		return nil, err
 	}
+	inv, err := s.pg.Org().GetInvitation(ctx, inviteUUID)
+	if err != nil {
+		return nil, err
+	}
+	if action == "resend" {
+		s.notifyInvitees(ctx, sess, []orgdomain.Invitation{*inv})
+	}
+	return inv, nil
 }
 
-// ── 岗位 ──
-
-// ListPositions 组织岗位
-func (s *OrganizationService) ListPositions(ctx context.Context, access *admindomain.AccessContext, orgUUID string) ([]orgdomain.Position, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermPositionRead)
-	if err != nil {
-		return nil, err
-	}
-	return s.pg.ListPositions(ctx, oc.OrgID)
+// MyInvitations 我收到 / 发出的邀请
+func (s *OrganizationService) MyInvitations(ctx context.Context, access *admindomain.AccessContext, q orgdomain.InvitationQuery) (*orgdomain.Page[orgdomain.Invitation], error) {
+	q.OrgID, q.AdminID = 0, access.AdminID
+	return s.pg.Org().ListInvitations(ctx, q)
 }
 
-// CreatePosition 创建岗位
-func (s *OrganizationService) CreatePosition(ctx context.Context, access *admindomain.AccessContext, orgUUID string, input orgdomain.PositionInput) (*orgdomain.Position, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermPositionWrite)
-	if err != nil {
-		return nil, err
-	}
-	if err := assertWritable(oc.Org); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Code) == "" {
-		return nil, apperrors.New(40068, http.StatusBadRequest, "岗位名称与代码不能为空")
-	}
-	pos, err := s.pg.CreatePosition(ctx, oc.OrgID, input)
-	if err != nil {
-		return nil, err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "position.create", "position", pos.UUID,
-		"创建岗位 "+pos.Name, nil)
-	return pos, nil
+// CountMyInvitations 待我答复的邀请数
+func (s *OrganizationService) CountMyInvitations(ctx context.Context, access *admindomain.AccessContext) (int64, error) {
+	return s.pg.Org().CountMyInvitations(ctx, access.AdminID)
 }
 
-// UpdatePosition 更新岗位
-func (s *OrganizationService) UpdatePosition(ctx context.Context, access *admindomain.AccessContext, orgUUID, posUUID string, input orgdomain.PositionInput) (*orgdomain.Position, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermPositionWrite)
-	if err != nil {
-		return nil, err
+// RespondInvitation 受邀人接受、拒绝；邀请人撤回
+func (s *OrganizationService) RespondInvitation(ctx context.Context, access *admindomain.AccessContext, inviteUUID, action string) (*orgdomain.Invitation, *orgdomain.ApprovalInstance, error) {
+	if action != "accepted" && action != "rejected" && action != "cancelled" {
+		return nil, nil, apperrors.New(40067, http.StatusBadRequest, "邀请操作取值无效")
 	}
-	if err := assertWritable(oc.Org); err != nil {
-		return nil, err
-	}
-	posID, err := s.pg.ResolvePositionID(ctx, oc.OrgID, posUUID)
-	if err != nil {
-		return nil, err
-	}
-	pos, err := s.pg.UpdatePosition(ctx, oc.OrgID, posID, input)
-	if err != nil {
-		return nil, err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "position.update", "position", pos.UUID,
-		"更新岗位 "+pos.Name, nil)
-	return pos, nil
-}
-
-// DeletePosition 删除岗位
-func (s *OrganizationService) DeletePosition(ctx context.Context, access *admindomain.AccessContext, orgUUID, posUUID string) error {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermPositionWrite)
-	if err != nil {
-		return err
-	}
-	if err := assertWritable(oc.Org); err != nil {
-		return err
-	}
-	posID, err := s.pg.ResolvePositionID(ctx, oc.OrgID, posUUID)
-	if err != nil {
-		return err
-	}
-	if err := s.pg.DeletePosition(ctx, oc.OrgID, posID); err != nil {
-		return err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "position.delete", "position", posUUID, "删除岗位", nil)
-	return nil
-}
-
-// ── 组织角色 ──
-
-// ListRoles 组织角色（内置 + 自定义）
-func (s *OrganizationService) ListRoles(ctx context.Context, access *admindomain.AccessContext, orgUUID string) ([]orgdomain.Role, []orgdomain.BuiltinRoleMeta, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermRoleRead)
+	inv, err := s.pg.Org().GetInvitation(ctx, inviteUUID)
 	if err != nil {
 		return nil, nil, err
 	}
-	roles, err := s.pg.ListOrgRoles(ctx, oc.OrgID)
+	party := inv.InviteeID
+	if action == "cancelled" {
+		party = inv.InviterID
+	}
+	if party != access.AdminID {
+		return nil, nil, apperrors.New(40461, http.StatusNotFound, "邀请不存在")
+	}
+	org, err := s.pg.Org().CoreByID(ctx, inv.OrgID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return roles, orgdomain.BuiltinRoles(), nil
-}
-
-// CreateRole 创建组织自定义角色
-func (s *OrganizationService) CreateRole(ctx context.Context, access *admindomain.AccessContext, orgUUID string, input orgdomain.RoleInput) (*orgdomain.Role, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermRoleWrite)
+	sess, err := s.openCore(ctx, access, org)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := assertWritable(oc.Org); err != nil {
-		return nil, err
-	}
-	if err := s.validateRoleInput(oc, input); err != nil {
-		return nil, err
-	}
-	role, err := s.pg.CreateOrgRole(ctx, oc.OrgID, input, access.AdminID)
-	if err != nil {
-		return nil, err
-	}
-	// 策略必须立刻重载，否则新角色的权限要等重启才生效
-	if err := s.access.Reload(ctx); err != nil {
-		return nil, err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "role.create", "role", role.UUID,
-		"创建组织角色 "+role.Name, map[string]any{"permissions": role.Permissions})
-	return role, nil
-}
-
-// UpdateRole 更新组织角色
-func (s *OrganizationService) UpdateRole(ctx context.Context, access *admindomain.AccessContext, orgUUID, roleUUID string, input orgdomain.RoleInput) (*orgdomain.Role, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermRoleWrite)
-	if err != nil {
-		return nil, err
-	}
-	if err := assertWritable(oc.Org); err != nil {
-		return nil, err
-	}
-	if err := s.validateRoleInput(oc, input); err != nil {
-		return nil, err
-	}
-	roleID, err := s.pg.ResolveOrgRoleID(ctx, oc.OrgID, roleUUID)
-	if err != nil {
-		return nil, err
-	}
-	role, err := s.pg.UpdateOrgRole(ctx, oc.OrgID, roleID, input)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.access.Reload(ctx); err != nil {
-		return nil, err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "role.update", "role", role.UUID,
-		"更新组织角色 "+role.Name, map[string]any{"permissions": role.Permissions})
-	return role, nil
-}
-
-// DeleteRole 删除组织角色
-func (s *OrganizationService) DeleteRole(ctx context.Context, access *admindomain.AccessContext, orgUUID, roleUUID string) error {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermRoleWrite)
-	if err != nil {
-		return err
-	}
-	roleID, err := s.pg.ResolveOrgRoleID(ctx, oc.OrgID, roleUUID)
-	if err != nil {
-		return err
-	}
-	if err := s.pg.DeleteOrgRole(ctx, oc.OrgID, roleID); err != nil {
-		return err
-	}
-	if err := s.access.Reload(ctx); err != nil {
-		return err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "role.delete", "role", roleUUID, "删除组织角色", nil)
-	return nil
-}
-
-// GrantRole 授予组织角色
-func (s *OrganizationService) GrantRole(ctx context.Context, access *admindomain.AccessContext, orgUUID, roleUUID string, input orgdomain.GrantRoleInput) (int, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermRoleWrite)
-	if err != nil {
-		return 0, err
-	}
-	if err := assertWritable(oc.Org); err != nil {
-		return 0, err
-	}
-	roleID, err := s.pg.ResolveOrgRoleID(ctx, oc.OrgID, roleUUID)
-	if err != nil {
-		return 0, err
-	}
-	granted, err := s.pg.GrantOrgRole(ctx, oc.OrgID, roleID, input, access.AdminID)
-	if err != nil {
-		return 0, err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "role.grant", "role", roleUUID,
-		fmt.Sprintf("向 %d 位成员授予角色", granted), map[string]any{"adminIds": input.AdminIDs})
-	return granted, nil
-}
-
-// RevokeRole 撤销组织角色
-func (s *OrganizationService) RevokeRole(ctx context.Context, access *admindomain.AccessContext, orgUUID, roleUUID string, adminID int64) error {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermRoleWrite)
-	if err != nil {
-		return err
-	}
-	roleID, err := s.pg.ResolveOrgRoleID(ctx, oc.OrgID, roleUUID)
-	if err != nil {
-		return err
-	}
-	if err := s.pg.RevokeOrgRole(ctx, oc.OrgID, roleID, adminID); err != nil {
-		return err
-	}
-	s.recordActivity(ctx, oc.OrgID, access.AdminID, "role.revoke", "role", roleUUID,
-		fmt.Sprintf("撤销管理员 #%d 的角色", adminID), nil)
-	return nil
-}
-
-// ListRoleGrants 角色授予记录
-func (s *OrganizationService) ListRoleGrants(ctx context.Context, access *admindomain.AccessContext, orgUUID, roleUUID string) ([]orgdomain.RoleGrant, error) {
-	oc, err := s.orgContext(ctx, access, orgUUID, orgdomain.PermRoleRead)
-	if err != nil {
-		return nil, err
-	}
-	roleID, err := s.pg.ResolveOrgRoleID(ctx, oc.OrgID, roleUUID)
-	if err != nil {
-		return nil, err
-	}
-	return s.pg.ListRoleGrants(ctx, oc.OrgID, roleID)
-}
-
-// validateRoleInput 角色权限不得超出授予者自己持有的范围 —— 否则一个主管
-// 可以造一个「拥有 org:delete」的角色再授给自己，绕过全部层级约束。
-func (s *OrganizationService) validateRoleInput(oc *orgContext, input orgdomain.RoleInput) error {
-	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.RoleKey) == "" {
-		return apperrors.New(40069, http.StatusBadRequest, "角色名称与标识不能为空")
-	}
-	if len(input.Permissions) == 0 {
-		return apperrors.New(40070, http.StatusBadRequest, "请至少选择一项权限")
-	}
-	valid := map[string]bool{}
-	for _, p := range orgdomain.AllPermissions() {
-		valid[p] = true
-	}
-	for _, p := range input.Permissions {
-		if !valid[p] {
-			return apperrors.New(40071, http.StatusBadRequest, "包含未知的权限点："+p)
+	var inst *orgdomain.ApprovalInstance
+	if action == "accepted" {
+		if err := sess.writable(orgdomain.PermMemberWrite); err != nil {
+			return nil, nil, err
 		}
-		if !oc.Access.Can(p) {
-			return apperrors.New(40389, http.StatusForbidden, "不能授予你自己不具备的权限："+p)
+		inst, _, err = s.submit(ctx, sess, orgAction{trigger: orgdomain.TriggerMemberJoin, permission: orgdomain.PermMemberWrite, noApproval: sess.can.IsMember(),
+			summary: inv.InviteeName + " 接受邀请加入组织", payload: orgdomain.ApprovalPayload{Kind: orgdomain.ActionAcceptInvite, InviteUUID: inv.UUID}})
+	} else {
+		act, summary := orgdomain.ActInviteRespond, "拒绝邀请"
+		if action == "cancelled" {
+			act, summary = orgdomain.ActInviteCancel, "撤回对 "+inv.InviteeName+" 的邀请"
+		}
+		err = s.tx(ctx, sess, func(tx *pgrepo.OrgStore) (pgrepo.OrgActivity, error) {
+			return sess.log(act, "invitation", inv.UUID, summary), tx.CloseInvitation(ctx, inv.ID, action)
+		})
+		if err == nil && action == "rejected" {
+			s.notify(ctx, []int64{inv.InviterID}, "org.invitation.responded", "邀请被拒绝", inv.InviteeName+" 拒绝了「"+org.Name+"」的邀请", map[string]any{"orgId": org.UUID})
 		}
 	}
-	return nil
+	if err != nil {
+		return nil, nil, err
+	}
+	inv, err = s.pg.Org().GetInvitation(ctx, inviteUUID)
+	return inv, inst, err
 }

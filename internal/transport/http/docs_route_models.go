@@ -27,6 +27,7 @@ import (
 	"aegis/internal/domain/cosmetic"
 	"aegis/internal/domain/devicelimit"
 	"aegis/internal/domain/egressgraph"
+	"aegis/internal/domain/organization"
 	"aegis/internal/domain/platform"
 	"aegis/internal/domain/regip"
 	"aegis/internal/domain/storage"
@@ -34,6 +35,7 @@ import (
 	"aegis/internal/domain/system"
 	"aegis/internal/domain/usernumber"
 	"aegis/internal/service"
+	"aegis/services/risk/control"
 )
 
 func generatedRouteModels() map[string]any {
@@ -184,7 +186,12 @@ func generatedRouteModels() map[string]any {
 		routeKey("PUT", "/api/admin/apps/{appkey}/cloud-storage/config"):                                                   SaveCloudStorageConfigRequest{},          // AdminSaveCloudStorageConfig
 		routeKey("GET", "/api/admin/apps/{appkey}/cloud-storage/users"):                                                    CloudStorageUserListQuery{},              // AdminCloudStorageUsers
 		routeKey("PUT", "/api/admin/apps/{appkey}/commerce"):                                                               app.CommerceSettings{},                   // UpdateAdminAppCommerceSettings
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/export"):                                                        FinanceListExportParams{},                // AdminFinanceListExport
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/finance"):                                                       FinanceQueryParams{},                     // AdminFinanceReport
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/finance/export"):                                                FinanceExportParams{},                    // AdminFinanceReportExport
+		routeKey("PUT", "/api/admin/apps/{appkey}/commerce/finance/settings"):                                              FinanceSettingsRequest{},                 // UpdateAdminFinanceSettings
 		routeKey("GET", "/api/admin/apps/{appkey}/commerce/overview"):                                                      AdminWalletStatsQuery{},                  // AdminAppCommerceOverview
+		routeKey("GET", "/api/admin/apps/{appkey}/commerce/reconciliation"):                                                FinanceReconcileParams{},                 // AdminFinanceReconcile
 		routeKey("PUT", "/api/admin/apps/{appkey}/cosmetics/item-order"):                                                   CosmeticOrderRequest{},                   // AdminReorderCosmeticItems
 		routeKey("POST", "/api/admin/apps/{appkey}/cosmetics/items"):                                                       CosmeticItemRequest{},                    // AdminCreateCosmeticItem
 		routeKey("PUT", "/api/admin/apps/{appkey}/cosmetics/items/{itemId}"):                                               CosmeticItemRequest{},                    // AdminUpdateCosmeticItem
@@ -346,12 +353,16 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/assets/complete"):                                              releaseAssetCompleteRequest{},            // AdminCompleteReleaseAsset
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/assets/inspect"):                                               releaseAssetInspectRequest{},             // AdminInspectReleaseAsset
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/assets/presign"):                                               releaseAssetPresignRequest{},             // AdminPresignReleaseAsset
+		routeKey("POST", "/api/admin/apps/{appkey}/releases/assets/uploads"):                                               releaseUploadOpenRequest{},               // AdminOpenReleaseUpload
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/import"):                                                       AdminReleaseImportRequest{},              // AdminImportReleases
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/notes/preview"):                                                AdminReleaseNotesPreviewRequest{},        // AdminPreviewReleaseNotes
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/simulate"):                                                     AdminReleaseSimulateRequest{},            // AdminSimulateRelease
 		routeKey("PUT", "/api/admin/apps/{appkey}/releases/tool-catalog"):                                                  AdminToolCatalogSaveRequest{},            // AdminSaveToolCatalog
 		routeKey("PUT", "/api/admin/apps/{appkey}/releases/{rid}"):                                                         AdminReleaseSaveRequest{},                // AdminUpdateRelease
+		routeKey("POST", "/api/admin/apps/{appkey}/releases/{rid}/pause"):                                                  AdminReleaseTransitionRequest{},          // AdminPauseRelease
 		routeKey("POST", "/api/admin/apps/{appkey}/releases/{rid}/publish"):                                                AdminReleasePublishRequest{},             // AdminPublishRelease
+		routeKey("POST", "/api/admin/apps/{appkey}/releases/{rid}/resume"):                                                 AdminReleaseTransitionRequest{},          // AdminResumeRelease
+		routeKey("POST", "/api/admin/apps/{appkey}/releases/{rid}/revoke"):                                                 AdminReleaseTransitionRequest{},          // AdminRevokeRelease
 		routeKey("PUT", "/api/admin/apps/{appkey}/releases/{rid}/rollout"):                                                 AdminReleaseRolloutRequest{},             // AdminSetReleaseRollout
 		routeKey("GET", "/api/admin/apps/{appkey}/reports/active"):                                                         ReportQueryParams{},                      // ReportActive
 		routeKey("GET", "/api/admin/apps/{appkey}/reports/activity"):                                                       ReportQueryParams{},                      // ReportActivity
@@ -370,12 +381,33 @@ func generatedRouteModels() map[string]any {
 		routeKey("GET", "/api/admin/apps/{appkey}/reports/risk"):                                                           ReportQueryParams{},                      // ReportRisk
 		routeKey("PUT", "/api/admin/apps/{appkey}/rewarded-ads/config"):                                                    SaveRewardedAdConfigRequest{},            // AdminSaveRewardedAdConfig
 		routeKey("POST", "/api/admin/apps/{appkey}/rewarded-ads/views/{viewId}/grant"):                                     GrantRewardedAdViewRequest{},             // AdminGrantRewardedAdView
+		routeKey("POST", "/api/admin/apps/{appkey}/risk-ops/purge"):                                                        service.RiskOpsPurgeInput{},              // AdminRiskOpsPurge
+		routeKey("POST", "/api/admin/apps/{appkey}/risk-ops/release"):                                                      service.RiskOpsReleaseInput{},            // AdminRiskOpsRelease
+		routeKey("PUT", "/api/admin/apps/{appkey}/risk/control"):                                                           control.Patch{},                          // AdminUpdateAppRiskControl
 		routeKey("PUT", "/api/admin/apps/{appkey}/signin-reward"):                                                          AdminSignInRewardPolicyUpdateRequest{},   // UpdateAdminAppSignInReward
 		routeKey("POST", "/api/admin/apps/{appkey}/signin-reward/test"):                                                    AdminSignInRewardTestRequest{},           // TestAdminAppSignInReward
 		routeKey("GET", "/api/admin/apps/{appkey}/signin/records"):                                                         AdminAppSignInRecordQuery{},              // AdminAppSignInRecords
 		routeKey("GET", "/api/admin/apps/{appkey}/signin/stats"):                                                           AdminAppSignInStatsQuery{},               // AdminAppSignInStats
 		routeKey("GET", "/api/admin/apps/{appkey}/stats/regions"):                                                          AdminRegionStatsQuery{},                  // AdminAppRegionStats
 		routeKey("GET", "/api/admin/apps/{appkey}/stats/user-trend"):                                                       AdminAppTrendQuery{},                     // AdminAppUserTrend
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/cdn/{configId}"):                                                 UpsertCDNConfigRequest{},                 // UpsertCDNConfig
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/bucket"):                                             service.CloudflareBucketInput{},          // AdminCloudflareBucketDetail
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/buckets"):                                            service.CloudflareBucketInput{},          // AdminCloudflareCreateBucket
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/connect"):                                            service.CloudflareTokenInput{},           // AdminCloudflareConnect
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/resources"):                                          service.CloudflareTokenInput{},           // AdminCloudflareResources
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/cloudflare/setup"):                                              service.CloudflareSetupInput{},           // AdminCloudflareSetup
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/configs"):                                                       AdminStorageConfigSaveRequest{},          // AdminCreateAppStorageConfig
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/configs/{configId}"):                                             AdminStorageConfigSaveRequest{},          // AdminUpdateAppStorageConfig
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/configs/{configId}/cors"):                                        StorageCORSRequest{},                     // AdminSetStorageCORS
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/migrations"):                                                    storage.MigrationInput{},                 // AdminCreateStorageMigration
+		routeKey("GET", "/api/admin/apps/{appkey}/storage/objects"):                                                        ListObjectsQuery{},                       // ListStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/batch/delete"):                                          StorageObjectIDsRequest{},                // BatchTrashStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/batch/purge"):                                           StorageObjectIDsRequest{},                // BatchPurgeStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/batch/restore"):                                         StorageObjectIDsRequest{},                // BatchRestoreStorageObjects
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/objects/{objectId}/link"):                                       ObjectAccessLinkRequest{},                // CreateStorageObjectLink
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/rules"):                                                         CreateRuleRequest{},                      // CreateStorageRule
+		routeKey("PUT", "/api/admin/apps/{appkey}/storage/rules/{ruleId}"):                                                 UpdateRuleRequest{},                      // UpdateStorageRule
+		routeKey("POST", "/api/admin/apps/{appkey}/storage/trash/cleanup"):                                                 CleanupTrashRequest{},                    // CleanupTrash
 		routeKey("GET", "/api/admin/apps/{appkey}/users"):                                                                  AdminUserListQuery{},                     // AdminAppUsers
 		routeKey("POST", "/api/admin/apps/{appkey}/users/bans/batch"):                                                      AdminUserBanBatchCreateRequest{},         // BatchCreateAdminAppUserBan
 		routeKey("GET", "/api/admin/apps/{appkey}/users/export"):                                                           AdminUserListQuery{},                     // ExportAdminAppUsers
@@ -580,40 +612,45 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/system/legal/documents/{docType}/{locale}/preview"):                                   LegalPreviewRequest{},                    // AdminPreviewLegalDocument
 		routeKey("PUT", "/api/admin/system/memory/gogc"):                                                                   AdminMemoryGOGCRequest{},                 // AdminMemorySetGOGC
 		routeKey("POST", "/api/admin/system/oidc/test"):                                                                    AdminOIDCTestRequest{},                   // AdminOIDCTest
-		routeKey("POST", "/api/admin/system/org-approvals/{instanceId}/decision"):                                          ApprovalDecisionRequest{},                // DecideApproval
-		routeKey("GET", "/api/admin/system/org-invitations"):                                                               InvitationListQueryParams{},              // ListMyInvitations
-		routeKey("GET", "/api/admin/system/organizations"):                                                                 OrgListQueryParams{},                     // ListOrganizations
-		routeKey("POST", "/api/admin/system/organizations"):                                                                CreateOrgRequest{},                       // CreateOrganization
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}"):                                                         UpdateOrgRequest{},                       // UpdateOrganization
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/approval-chains"):                                        ApprovalChainRequest{},                   // CreateApprovalChain
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/approval-chains/{chainId}"):                               UpdateApprovalChainRequest{},             // UpdateApprovalChain
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/apps"):                                                   BindOrgAppRequest{},                      // BindOrgApp
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/collab-groups"):                                          CollabGroupRequest{},                     // CreateCollabGroup
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/collab-groups/{groupId}"):                                 CollabGroupRequest{},                     // UpdateCollabGroup
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/departments"):                                            CreateDeptRequest{},                      // CreateDepartment
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/departments/{deptId}"):                                    UpdateDeptRequest{},                      // UpdateDepartment
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/departments/{deptId}/members/{adminId}"):                  SetDeptMemberRequest{},                   // SetDepartmentMember
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/departments/{deptId}/move"):                               MoveDeptRequest{},                        // MoveDepartment
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/dept-order"):                                              ReorderDeptRequest{},                     // ReorderDepartments
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/invitations"):                                            InviteMembersRequest{},                   // InviteOrgMembers
-		routeKey("GET", "/api/admin/system/organizations/{orgId}/members"):                                                 MemberListQueryParams{},                  // ListOrgMembers
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/members"):                                                AddOrgMemberRequest{},                    // AddOrgMember
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/members/{adminId}"):                                       UpdateOrgMemberRequest{},                 // UpdateOrgMember
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/members/{adminId}/departments"):                           AssignDeptRequest{},                      // AssignMemberDepartments
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/perm-templates"):                                         PermTemplateRequest{},                    // CreateOrgPermTemplate
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/perm-templates/{templateId}/apply"):                      ApplyTemplateRequest{},                   // ApplyPermTemplate
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/positions"):                                              PositionRequest{},                        // CreatePosition
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/positions/{posId}"):                                       PositionRequest{},                        // UpdatePosition
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/roles"):                                                  OrgRoleRequest{},                         // CreateOrgRole
-		routeKey("PUT", "/api/admin/system/organizations/{orgId}/roles/{roleId}"):                                          OrgRoleRequest{},                         // UpdateOrgRole
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/roles/{roleId}/grants"):                                  GrantOrgRoleRequest{},                    // GrantOrgRole
-		routeKey("POST", "/api/admin/system/organizations/{orgId}/transfer"):                                               TransferOrgRequest{},                     // TransferOrganization
+		routeKey("POST", "/api/admin/system/org-approvals/{instanceId}/decision"):                                          OrgApprovalDecisionRequest{},             // DecideApproval
+		routeKey("POST", "/api/admin/system/organizations"):                                                                organization.CreateOrgInput{},            // CreateOrganization
+		routeKey("POST", "/api/admin/system/organizations/batch-status"):                                                   OrgBatchStatusRequest{},                  // BatchOrganizationStatus
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}"):                                                         organization.UpdateOrgInput{},            // UpdateOrganization
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/approval-chains"):                                        organization.ApprovalChainInput{},        // CreateApprovalChain
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/approval-chains/{chainId}"):                               organization.UpdateApprovalChainInput{},  // UpdateApprovalChain
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/approvals/{instanceId}/reassign"):                        OrgApprovalReassignRequest{},             // ReassignApproval
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/apps"):                                                   OrgBindAppRequest{},                      // BindOrgApp
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/collab-groups"):                                          organization.CollabGroupInput{},          // CreateCollabGroup
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/collab-groups/{groupId}"):                                 organization.CollabGroupInput{},          // UpdateCollabGroup
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/departments"):                                            organization.CreateDeptInput{},           // CreateDepartment
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/departments/batch"):                                      OrgDeptBatchRequest{},                    // CreateDepartments
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/departments/{deptId}"):                                    organization.UpdateDeptInput{},           // UpdateDepartment
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/departments/{deptId}/members"):                           OrgAdminIDsRequest{},                     // AddDepartmentMembers
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/departments/{deptId}/members/{adminId}"):                  organization.SetDeptMemberInput{},        // SetDepartmentMember
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/departments/{deptId}/merge"):                             OrgDeptMergeRequest{},                    // MergeDepartment
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/departments/{deptId}/move"):                               organization.MoveDeptInput{},             // MoveDepartment
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/invitations"):                                            organization.InviteInput{},               // InviteOrgMembers
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/members"):                                                organization.AddMemberInput{},            // AddOrgMember
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/members/batch"):                                          organization.BatchMemberInput{},          // BatchOrgMembers
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/members/{adminId}"):                                       organization.UpdateMemberInput{},         // UpdateOrgMember
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/members/{adminId}/departments"):                           organization.AssignDeptInput{},           // AssignMemberDepartments
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/move"):                                                   OrgMoveRequest{},                         // MoveOrganization
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/positions"):                                              organization.CreatePositionInput{},       // CreatePosition
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/positions/{posId}"):                                       organization.UpdatePositionInput{},       // UpdatePosition
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/quota"):                                                   organization.QuotaInput{},                // UpdateOrganizationQuota
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/roles"):                                                  organization.CreateRoleInput{},           // CreateOrgRole
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/roles/{roleId}"):                                          organization.UpdateRoleInput{},           // UpdateOrgRole
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/roles/{roleId}/grants"):                                  organization.GrantRoleInput{},            // GrantOrgRole
+		routeKey("PUT", "/api/admin/system/organizations/{orgId}/rules"):                                                   organization.Rules{},                     // UpdateOrganizationRules
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/status"):                                                 OrgStatusRequest{},                       // SetOrganizationStatus
+		routeKey("POST", "/api/admin/system/organizations/{orgId}/transfer"):                                               OrgTransferRequest{},                     // TransferOrganization
 		routeKey("GET", "/api/admin/system/plugins"):                                                                       PluginListQueryParams{},                  // AdminListPlugins
 		routeKey("POST", "/api/admin/system/plugins"):                                                                      PluginCreateRequest{},                    // AdminCreatePlugin
 		routeKey("GET", "/api/admin/system/plugins/executions"):                                                            HookExecutionQueryParams{},               // AdminListHookExecutions
 		routeKey("PUT", "/api/admin/system/plugins/{id}"):                                                                  PluginUpdateRequest{},                    // AdminUpdatePlugin
 		routeKey("POST", "/api/admin/system/risk-ops/purge"):                                                               service.RiskOpsPurgeInput{},              // AdminRiskOpsPurge
 		routeKey("POST", "/api/admin/system/risk-ops/release"):                                                             service.RiskOpsReleaseInput{},            // AdminRiskOpsRelease
+		routeKey("PUT", "/api/admin/system/risk/control"):                                                                  control.Patch{},                          // AdminUpdateRiskControl
 		routeKey("POST", "/api/admin/system/roles"):                                                                        CreateCustomRoleRequest{},                // AdminCreateCustomRole
 		routeKey("PUT", "/api/admin/system/roles/{roleKey}"):                                                               UpdateCustomRoleRequest{},                // AdminUpdateCustomRole
 		routeKey("POST", "/api/admin/system/roles/{roleKey}/copy"):                                                         RoleCopyRequest{},                        // AdminCopyRole
@@ -626,6 +663,9 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/admin/system/storage/image-rules"):                                                          CreateImageRuleRequest{},                 // CreateImageRule
 		routeKey("GET", "/api/admin/system/storage/objects"):                                                               ListObjectsQuery{},                       // ListStorageObjects
 		routeKey("POST", "/api/admin/system/storage/objects/batch"):                                                        BatchObjectsRequest{},                    // BatchMutateStorageObjects
+		routeKey("POST", "/api/admin/system/storage/objects/batch/delete"):                                                 StorageObjectIDsRequest{},                // BatchTrashStorageObjects
+		routeKey("POST", "/api/admin/system/storage/objects/batch/purge"):                                                  StorageObjectIDsRequest{},                // BatchPurgeStorageObjects
+		routeKey("POST", "/api/admin/system/storage/objects/batch/restore"):                                                StorageObjectIDsRequest{},                // BatchRestoreStorageObjects
 		routeKey("POST", "/api/admin/system/storage/objects/{objectId}/link"):                                              ObjectAccessLinkRequest{},                // CreateStorageObjectLink
 		routeKey("POST", "/api/admin/system/storage/rules"):                                                                CreateRuleRequest{},                      // CreateStorageRule
 		routeKey("PUT", "/api/admin/system/storage/rules/{ruleId}"):                                                        UpdateRuleRequest{},                      // UpdateStorageRule
@@ -718,37 +758,6 @@ func generatedRouteModels() map[string]any {
 		routeKey("POST", "/api/app/password-policy/test"):                                                                  PasswordPolicyTestRequest{},              // TestAppPasswordPolicy
 		routeKey("POST", "/api/app/points/stats"):                                                                          AppPointsStatsRequest{},                  // AppPointsStats
 		routeKey("GET", "/api/app/public"):                                                                                 AppIDQuery{},                             // AppPublic
-		routeKey("POST", "/api/app/workflow/create"):                                                                       WorkflowSaveRequest{},                    // WorkflowCreate
-		routeKey("POST", "/api/app/workflow/create-from-template"):                                                         WorkflowCreateFromTemplateRequest{},      // WorkflowCreateFromTemplate
-		routeKey("POST", "/api/app/workflow/delete"):                                                                       WorkflowDetailRequest{},                  // WorkflowDelete
-		routeKey("POST", "/api/app/workflow/detail"):                                                                       WorkflowDetailRequest{},                  // WorkflowDetail
-		routeKey("POST", "/api/app/workflow/info"):                                                                         WorkflowDetailRequest{},                  // WorkflowDetail
-		routeKey("POST", "/api/app/workflow/instance/cancel"):                                                              WorkflowInstanceDetailRequest{},          // WorkflowInstanceCancel
-		routeKey("POST", "/api/app/workflow/instance/detail"):                                                              WorkflowInstanceDetailRequest{},          // WorkflowInstanceDetail
-		routeKey("POST", "/api/app/workflow/instance/pause"):                                                               WorkflowInstanceDetailRequest{},          // WorkflowInstancePause
-		routeKey("POST", "/api/app/workflow/instance/resume"):                                                              WorkflowInstanceDetailRequest{},          // WorkflowInstanceResume
-		routeKey("POST", "/api/app/workflow/instances"):                                                                    WorkflowInstancesRequest{},               // WorkflowInstances
-		routeKey("POST", "/api/app/workflow/instances/cancel"):                                                             WorkflowInstanceDetailRequest{},          // WorkflowInstanceCancel
-		routeKey("POST", "/api/app/workflow/instances/info"):                                                               WorkflowInstanceDetailRequest{},          // WorkflowInstanceDetail
-		routeKey("POST", "/api/app/workflow/instances/list"):                                                               WorkflowInstancesRequest{},               // WorkflowInstances
-		routeKey("POST", "/api/app/workflow/instances/pause"):                                                              WorkflowInstanceDetailRequest{},          // WorkflowInstancePause
-		routeKey("POST", "/api/app/workflow/instances/resume"):                                                             WorkflowInstanceDetailRequest{},          // WorkflowInstanceResume
-		routeKey("POST", "/api/app/workflow/list"):                                                                         WorkflowListRequest{},                    // WorkflowList
-		routeKey("POST", "/api/app/workflow/logs"):                                                                         WorkflowLogsRequest{},                    // WorkflowLogs
-		routeKey("POST", "/api/app/workflow/save-as-template"):                                                             WorkflowSaveAsTemplateRequest{},          // WorkflowSaveAsTemplate
-		routeKey("POST", "/api/app/workflow/start"):                                                                        WorkflowStartRequest{},                   // WorkflowStart
-		routeKey("POST", "/api/app/workflow/statistics"):                                                                   RoleAppIDQuery{},                         // WorkflowStatistics
-		routeKey("POST", "/api/app/workflow/task/assign"):                                                                  WorkflowTaskAssignRequest{},              // WorkflowTaskAssign
-		routeKey("POST", "/api/app/workflow/task/complete"):                                                                WorkflowTaskCompleteRequest{},            // WorkflowTaskComplete
-		routeKey("POST", "/api/app/workflow/task/detail"):                                                                  WorkflowTaskDetailRequest{},              // WorkflowTaskDetail
-		routeKey("POST", "/api/app/workflow/task/history"):                                                                 WorkflowTaskDetailRequest{},              // WorkflowTaskHistory
-		routeKey("POST", "/api/app/workflow/tasks/complete"):                                                               WorkflowTaskCompleteRequest{},            // WorkflowTaskComplete
-		routeKey("POST", "/api/app/workflow/tasks/todo"):                                                                   WorkflowTaskQueryRequest{},               // WorkflowTasksTodo
-		routeKey("POST", "/api/app/workflow/templates"):                                                                    WorkflowTemplatesRequest{},               // WorkflowTemplates
-		routeKey("POST", "/api/app/workflow/templates/create"):                                                             WorkflowCreateFromTemplateRequest{},      // WorkflowCreateFromTemplate
-		routeKey("POST", "/api/app/workflow/templates/list"):                                                               WorkflowTemplatesRequest{},               // WorkflowTemplates
-		routeKey("POST", "/api/app/workflow/update"):                                                                       WorkflowSaveRequest{},                    // WorkflowUpdate
-		routeKey("POST", "/api/app/workflow/validate"):                                                                     WorkflowValidateRequest{},                // WorkflowValidate
 		routeKey("POST", "/api/apps/{appkey}/functions/{functionName}/invoke"):                                             invokeAppFunctionRequest{},               // InvokeAppFunction
 		routeKey("POST", "/api/apps/{appkey}/vip/lifetime"):                                                                VipLifetimeStatusRequest{},               // VipLifetimeStatus
 		routeKey("POST", "/api/apps/{appkey}/vip/verify"):                                                                  VipVerifyRequest{},                       // VerifyVipMembership

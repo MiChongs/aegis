@@ -33,7 +33,23 @@ export type TreeIndex = {
   /** 旧合并代码 → 名下细分代码 */
   legacyChildren: Map<string, string[]>;
   legacyNames: Record<string, string>;
+  /** 旧合并代码 → 它隶属的更早的合并代码 */
+  legacyParents: Record<string, string>;
 };
+
+/** 细分代码隶属的旧合并代码，由近到远 */
+export function legacyChain(
+  parents: Record<string, string>,
+  legacy: string | undefined,
+): string[] {
+  const chain: string[] = [];
+  let current = legacy;
+  while (current && !chain.includes(current)) {
+    chain.push(current);
+    current = parents[current];
+  }
+  return chain;
+}
 
 export function buildTreeIndex(catalog?: PermissionCatalog | null): TreeIndex {
   const entries = new Map<string, TreeEntry>();
@@ -41,6 +57,7 @@ export function buildTreeIndex(catalog?: PermissionCatalog | null): TreeIndex {
   const codes: string[] = [];
   const codeKey = new Map<string, string>();
   const legacyChildren = new Map<string, string[]>();
+  const legacyParents = catalog?.legacyParents ?? {};
 
   const walk = (
     nodes: PermissionNode[],
@@ -57,10 +74,10 @@ export function buildTreeIndex(catalog?: PermissionCatalog | null): TreeIndex {
         entry.leaves = [node.code];
         codes.push(node.code);
         codeKey.set(node.code, node.key);
-        if (node.legacy) {
-          const list = legacyChildren.get(node.legacy) ?? [];
+        for (const legacy of legacyChain(legacyParents, node.legacy)) {
+          const list = legacyChildren.get(legacy) ?? [];
           list.push(node.code);
-          legacyChildren.set(node.legacy, list);
+          legacyChildren.set(legacy, list);
         }
       } else {
         entry.leaves = walk(node.children ?? [], depth + 1, node.key, [
@@ -81,6 +98,7 @@ export function buildTreeIndex(catalog?: PermissionCatalog | null): TreeIndex {
     codeKey,
     legacyChildren,
     legacyNames: catalog?.legacy ?? {},
+    legacyParents,
   };
 }
 
@@ -94,8 +112,9 @@ function patternMatches(pattern: string, code: string) {
 export function implies(index: TreeIndex, granted: string, code: string) {
   if (patternMatches(granted, code)) return true;
   const entry = index.entries.get(index.codeKey.get(code) ?? "");
-  const legacy = entry?.node.legacy;
-  return Boolean(legacy && patternMatches(granted, legacy));
+  return legacyChain(index.legacyParents, entry?.node.legacy).some((legacy) =>
+    patternMatches(granted, legacy),
+  );
 }
 
 /** 把一组授予展开成细分代码集合 */

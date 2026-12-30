@@ -85,10 +85,10 @@
 | `ticket_config_service.go` | — | 分类 / 处理组 / SLA 策略 / 快捷回复配置 |
 | `oauth_provider.go` | — | OAuth2 协议适配器（按 kind 分流：generic/qq/wechat/weibo/github/microsoft） |
 | `login_consistency_service.go` | `LoginConsistencyService` | 登录一致性：设备绑定 / 换绑冷却 / 登录 IP / 登录属地（Redis 基线 + 管理端重置） |
-| `organization_service.go` | `OrganizationService` | 组织 / 部门 / 应用绑定 / 概览；权限判定下沉在此层（`orgContext`） |
-| `org_member_service.go` | — | 组织成员 / 邀请 / 岗位 / 组织角色（挂在 `OrganizationService` 上，共用同一套权限解析） |
-| `org_approval_service.go` | `OrgApprovalService` | 审批链与实例、权限模板、跨部门协作组 |
-| `org_access_control.go` | `OrgAccessControl` | Casbin 组织域（带 domain）判定，下发展开后的权限集给前端 |
+| `organization_service.go` | `OrganizationService` | 组织与部门：目录、汇总、批量、移动合并、规则与配额；读写都经 `orgSession` 判权，见 [docs](../../docs/organization.md) |
+| `org_member_service.go` / `org_role_service.go` | — | 成员、部门任职、邀请 / 岗位、角色与授予、应用绑定、协作组、审批流程 |
+| `org_actions.go` | — | 受审批约束的六类动作：预检、提交、流转、自动执行与重试 |
+| `org_access_control.go` | `OrgAccessControl` | 组织内有效权限的唯一算法（平台级 / 全组织 / 部门范围三层），自定义角色与策略表对账 |
 | `org_import_export.go` | — | 组织架构 Excel 导入导出（excelize），导入两段式：先预检再落库 |
 | `password_policy_service.go` | — | 密码策略规则、模板、校验、生命周期（过期时间 / 防重用） |
 | `password_strength.go` | — | 强度评估引擎：PRECIS 归一化 + zxcvbn 猜测次数估算 + 0~100 映射 + 模式中文化 |
@@ -119,10 +119,12 @@
 | `storage_service.go` | `StorageService` | 存储桶管理、文件上传/下载/配额 |
 | `user_service.go` | `UserService` | 用户 CRUD、状态管理 |
 | `user_settings_admin_service.go` | — | 管理员侧用户设置管理 |
-| `version_service.go` | `VersionService` | App 版本发布管理 |
+| `version_service.go` | `VersionService` | 旧版本接口（compat） |
+| `release_service.go` / `release_center.go` | `ReleaseService` | **发布中心**：版本增改、发布与撤回、人群、批量操作、检查、受众预估，见 [docs](../../docs/releases.md) |
+| `release_engine.go` / `release_rule.go` / `release_snapshot.go` | — | 检测判定（与模拟、预估同一份）、规则求值、内存快照与跨实例失效 |
+| `release_upload.go` | — | 安装包分片上传：续传、后台校验与入库、心跳接管 |
+| `release_rollout.go` / `release_counter.go` | — | 自动放量与失败率熔断；漏斗计数内存聚合后落库 |
 | `worker_event_service.go` | `WorkerEventService` | NATS 事件消费处理（登录审计等） |
-| `workflow_runtime_temporal.go` | — | Temporal 工作流活动注册 |
-| `workflow_service.go` | `WorkflowService` | 工作流定义 CRUD、Temporal 触发 |
 
 ## 依赖关系约束
 
@@ -762,8 +764,11 @@ Banner（投放位）与公告，方法挂在 `AppService` 上。三条结构性
   （那是已占用额度，含在途退款）—— 印一笔还没到账的退款会直接引发客诉。
 - **语言优先级**：请求参数 → 用户设置 → `Accept-Language` → 平台默认。
   用户设置排在请求头前面：那是一次明确表达，不该被浏览器偏好覆盖。
-- **缺中日韩字体时降级而不是报错**：语言退回英文并在 `localeFallback` / `degradedGlyphs`
-  里如实上报。拉丁字形内嵌在二进制里，因此「凭证出不来」在任何环境下都不会发生。
+- **中日韩字体随二进制内嵌**，与系统装没装字体无关，不存在语言降级；
+  极少数画不出来的字印成 `□` 并列在 `degradedGlyphs` 里。
+- **凭证不含内部信息**：付款方只印昵称、脱敏账号 / 邮箱与对外用户 ID；不印应用编号、主键、
+  客户端 IP、聚合渠道名（`receiptMethodKey` 换算成付款人认得的支付方式）、退款原因、
+  账户余额、经办人与调账备注。平台没改过默认名称时抬头用应用名（`receiptBrand`）。
 - **下载校验同时核对 appid 与 userId**，billId 必须是纯十六进制（挡路径穿越）；
   管理端代开不落盘 —— 一次性下载没有分享场景，落盘只会多留一份交易明细在磁盘上。
 - **订单查询自带 `receipt` 区块**（`ListUserOrderViews` / `GetUserOrderView`）：
@@ -1301,6 +1306,8 @@ localStorage、移动端存进本地库、邮件正文里嵌成 `<img>`、中间
 - 每个 WebSocket 连接对应一个 NATS Subject（`realtime.user.{appid}.{userid}`）
 - 支持多设备同时在线（同一用户多连接）
 - 连接状态同步写入 Redis
+- 没有接实时的客户端由 `realtime_activity.go` 按接口请求推断在线：鉴权中间件每次校验通过报一次活动，按设备节流后写成 `source=http` 的记录；同设备连上实时即接管，令牌拉黑后摘除。推送类判断（`FilterOnlineUsers`）只看实时连接
+- 控制台的在线统计长连接在 `online_live_*.go`（`_geo` 地理聚合、`_users` 跨应用搜索与筛选），协议见 [docs/online-live.md](../../docs/online-live.md)
 
 ### LocationService
 - 全部走远程接口，不下载本地库。来源与优先级 `GEOIP_PROVIDERS`（默认 `meituan,btcn,uapis`）

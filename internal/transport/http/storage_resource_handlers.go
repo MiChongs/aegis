@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aegis/internal/authz"
 	storagedomain "aegis/internal/domain/storage"
 	"aegis/internal/service"
 	"aegis/pkg/response"
@@ -22,9 +23,16 @@ import (
 // ListStorageObjects 查询存储对象列表（同时返回子目录与筛选汇总）
 // GET /api/admin/system/storage/objects
 func (h *Handler) ListStorageObjects(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	query, ok := bindObjectListQuery(c)
 	if !ok {
 		return
+	}
+	if appID != nil {
+		query.AppID = appID
 	}
 	result, err := h.storageResource.BrowseStorageObjects(c.Request.Context(), query)
 	if err != nil {
@@ -97,7 +105,14 @@ func parseFlexibleTime(value string, endOfDay bool) (*time.Time, error) {
 	return &parsed, nil
 }
 
-// BatchMutateStorageObjects 批量移入回收站 / 恢复 / 永久删除
+// batchObjectPermissions 平台级批量动作各自要求的权限点。
+var batchObjectPermissions = map[string]string{
+	storagedomain.BatchActionDelete: authz.PermSystemStorageFileDelete,
+	storagedomain.BatchActionPurge:  authz.PermSystemStoragePurge,
+}
+
+// BatchMutateStorageObjects 批量移入回收站 / 恢复 / 永久删除，动作写在请求体里。
+// 路由按「恢复」的权限点放行，另外两个动作在这里按各自的权限点再判一次。
 // POST /api/admin/system/storage/objects/batch
 func (h *Handler) BatchMutateStorageObjects(c *gin.Context) {
 	var req BatchObjectsRequest
@@ -105,14 +120,52 @@ func (h *Handler) BatchMutateStorageObjects(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	// 永久删除与单条接口保持同一道闸：批量入口如果宽松一格，
-	// 那道闸就等于不存在。
-	if req.Action == storagedomain.BatchActionPurge {
-		if _, ok := requireSuperAdminSession(c); !ok {
+	if permission := batchObjectPermissions[req.Action]; permission != "" {
+		access, ok := adminAccessSession(c)
+		if !ok {
+			return
+		}
+		if err := h.admin.Authorize(c.Request.Context(), access, permission, nil); err != nil {
+			h.writeError(c, err)
 			return
 		}
 	}
-	result, err := h.storageResource.BatchMutateObjects(c.Request.Context(), req.Action, req.IDs)
+	h.mutateStorageObjects(c, nil, req.Action, req.IDs)
+}
+
+// BatchTrashStorageObjects 批量移入回收站
+// POST …/storage/objects/batch/delete
+func (h *Handler) BatchTrashStorageObjects(c *gin.Context) {
+	h.batchStorageObjects(c, storagedomain.BatchActionDelete)
+}
+
+// BatchRestoreStorageObjects 批量恢复
+// POST …/storage/objects/batch/restore
+func (h *Handler) BatchRestoreStorageObjects(c *gin.Context) {
+	h.batchStorageObjects(c, storagedomain.BatchActionRestore)
+}
+
+// BatchPurgeStorageObjects 批量永久删除
+// POST …/storage/objects/batch/purge
+func (h *Handler) BatchPurgeStorageObjects(c *gin.Context) {
+	h.batchStorageObjects(c, storagedomain.BatchActionPurge)
+}
+
+func (h *Handler) batchStorageObjects(c *gin.Context, action string) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
+	var req StorageObjectIDsRequest
+	if err := bind(c, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, 40000, err.Error())
+		return
+	}
+	h.mutateStorageObjects(c, appID, action, req.IDs)
+}
+
+func (h *Handler) mutateStorageObjects(c *gin.Context, appID *int64, action string, ids []int64) {
+	result, err := h.storageResource.BatchMutateObjects(c.Request.Context(), appID, action, ids)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -122,9 +175,9 @@ func (h *Handler) BatchMutateStorageObjects(c *gin.Context) {
 		storagedomain.BatchActionRestore: "已恢复",
 		storagedomain.BatchActionPurge:   "已永久删除",
 	}
-	response.Success(c, 200, messages[req.Action], result)
-	h.recordAudit(c, "storage.object.batch_"+req.Action, "storage_object", "",
-		fmt.Sprintf("批量%s存储对象：请求 %d 个，实际影响 %d 个", messages[req.Action], result.Requested, result.Affected))
+	response.Success(c, 200, messages[action], result)
+	h.recordAudit(c, "storage.object.batch_"+action, "storage_object", "",
+		fmt.Sprintf("存储对象%s：请求 %d 个，实际影响 %d 个", messages[action], result.Requested, result.Affected))
 }
 
 // CreateStorageObjectLink 为已索引对象签发访问链接（预览 / 下载）
@@ -203,8 +256,12 @@ func (h *Handler) GetStorageObjectThumbnail(c *gin.Context) {
 	c.Data(http.StatusOK, thumb.ContentType, thumb.Data)
 }
 
-// requireStorageObject 取出路径上的对象，不存在即 404
+// requireStorageObject 取出路径上的对象，不存在或不归当前作用域管即 404
 func (h *Handler) requireStorageObject(c *gin.Context) (*storagedomain.StorageObject, bool) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return nil, false
+	}
 	id, err := pathInt64(c, "objectId")
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, "无效的对象 ID")
@@ -215,7 +272,7 @@ func (h *Handler) requireStorageObject(c *gin.Context) (*storagedomain.StorageOb
 		h.writeError(c, err)
 		return nil, false
 	}
-	if obj == nil {
+	if !service.ObjectInScope(obj, appID) {
 		response.Error(c, http.StatusNotFound, 40400, "对象不存在")
 		return nil, false
 	}
@@ -225,18 +282,8 @@ func (h *Handler) requireStorageObject(c *gin.Context) (*storagedomain.StorageOb
 // GetStorageObjectDetail 获取存储对象详情
 // GET /api/admin/system/storage/objects/:objectId
 func (h *Handler) GetStorageObjectDetail(c *gin.Context) {
-	id, err := pathInt64(c, "objectId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的对象 ID")
-		return
-	}
-	obj, err := h.storageResource.GetStorageObject(c.Request.Context(), id)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	if obj == nil {
-		response.Error(c, http.StatusNotFound, 40400, "对象不存在")
+	obj, ok := h.requireStorageObject(c)
+	if !ok {
 		return
 	}
 	response.Success(c, 200, "ok", obj)
@@ -245,11 +292,11 @@ func (h *Handler) GetStorageObjectDetail(c *gin.Context) {
 // SoftDeleteStorageObject 软删除存储对象（移入回收站）
 // DELETE /api/admin/system/storage/objects/:objectId
 func (h *Handler) SoftDeleteStorageObject(c *gin.Context) {
-	id, err := pathInt64(c, "objectId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的对象 ID")
+	obj, ok := h.requireStorageObject(c)
+	if !ok {
 		return
 	}
+	id := obj.ID
 	if err := h.storageResource.SoftDeleteStorageObject(c.Request.Context(), id); err != nil {
 		h.writeError(c, err)
 		return
@@ -261,11 +308,11 @@ func (h *Handler) SoftDeleteStorageObject(c *gin.Context) {
 // RestoreStorageObject 恢复已软删除的对象
 // POST /api/admin/system/storage/objects/:objectId/restore
 func (h *Handler) RestoreStorageObject(c *gin.Context) {
-	id, err := pathInt64(c, "objectId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的对象 ID")
+	obj, ok := h.requireStorageObject(c)
+	if !ok {
 		return
 	}
+	id := obj.ID
 	if err := h.storageResource.RestoreStorageObject(c.Request.Context(), id); err != nil {
 		h.writeError(c, err)
 		return
@@ -277,15 +324,16 @@ func (h *Handler) RestoreStorageObject(c *gin.Context) {
 // PermanentDeleteStorageObject 永久删除存储对象
 // DELETE /api/admin/system/storage/objects/:objectId/permanent
 func (h *Handler) PermanentDeleteStorageObject(c *gin.Context) {
-	if _, ok := requireSuperAdminSession(c); !ok {
+	obj, ok := h.requireStorageObject(c)
+	if !ok {
 		return
 	}
-	id, err := pathInt64(c, "objectId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的对象 ID")
+	appID, ok := h.storageScope(c)
+	if !ok {
 		return
 	}
-	if err := h.storageResource.PermanentDeleteStorageObject(c.Request.Context(), id); err != nil {
+	id := obj.ID
+	if err := h.storageResource.PermanentDeleteStorageObject(c.Request.Context(), appID, id); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -308,7 +356,7 @@ func (h *Handler) ListTrashObjects(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 
-	items, total, err := h.storageResource.ListDeletedObjects(c.Request.Context(), configID, page, limit)
+	items, total, err := h.storageResource.ListDeletedObjects(c.Request.Context(), configID, nil, page, limit)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -316,10 +364,11 @@ func (h *Handler) ListTrashObjects(c *gin.Context) {
 	response.Success(c, 200, "ok", gin.H{"items": items, "total": total})
 }
 
-// CleanupTrash 清理回收站（超管专用）
-// POST /api/admin/system/storage/trash/cleanup
+// CleanupTrash 清理回收站；应用级只清该应用的
+// POST …/storage/trash/cleanup
 func (h *Handler) CleanupTrash(c *gin.Context) {
-	if _, ok := requireSuperAdminSession(c); !ok {
+	appID, ok := h.storageScope(c)
+	if !ok {
 		return
 	}
 	var req CleanupTrashRequest
@@ -331,7 +380,7 @@ func (h *Handler) CleanupTrash(c *gin.Context) {
 	if days <= 0 {
 		days = 30
 	}
-	count, err := h.storageResource.CleanupDeletedObjects(c.Request.Context(), time.Duration(days)*24*time.Hour)
+	count, err := h.storageResource.CleanupDeletedObjects(c.Request.Context(), appID, time.Duration(days)*24*time.Hour)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -347,6 +396,19 @@ func (h *Handler) CleanupTrash(c *gin.Context) {
 // ListStorageRules 查询存储规则
 // GET /api/admin/system/storage/rules
 func (h *Handler) ListStorageRules(c *gin.Context) {
+	scope, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
+	if scope != nil {
+		items, err := h.storageResource.ListAppStorageRules(c.Request.Context(), *scope)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+		response.Success(c, 200, "ok", items)
+		return
+	}
 	var configID, appID *int64
 	if v := c.Query("configId"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
@@ -364,7 +426,7 @@ func (h *Handler) ListStorageRules(c *gin.Context) {
 		}
 		appID = &id
 	}
-	items, err := h.storageResource.ListStorageRules(c.Request.Context(), configID, appID)
+	items, err := h.storageResource.ListPlatformStorageRules(c.Request.Context(), configID, appID)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -375,12 +437,21 @@ func (h *Handler) ListStorageRules(c *gin.Context) {
 // CreateStorageRule 创建存储规则
 // POST /api/admin/system/storage/rules
 func (h *Handler) CreateStorageRule(c *gin.Context) {
+	scope, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	var req CreateRuleRequest
 	if err := bind(c, &req); err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
+	ruleScope := storagedomain.RuleScopePlatform
+	if scope != nil {
+		ruleScope, req.AppID = storagedomain.RuleScopeApp, scope
+	}
 	rule, err := h.storageResource.CreateStorageRule(c.Request.Context(), storagedomain.CreateRuleInput{
+		Scope:    ruleScope,
 		ConfigID: req.ConfigID,
 		AppID:    req.AppID,
 		Name:     req.Name,
@@ -398,6 +469,10 @@ func (h *Handler) CreateStorageRule(c *gin.Context) {
 // UpdateStorageRule 更新存储规则
 // PUT /api/admin/system/storage/rules/:ruleId
 func (h *Handler) UpdateStorageRule(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	ruleID, err := pathInt64(c, "ruleId")
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, "无效的规则 ID")
@@ -408,20 +483,7 @@ func (h *Handler) UpdateStorageRule(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	// 合并字段：未提供时使用空/默认值
-	name := ""
-	if req.Name != nil {
-		name = *req.Name
-	}
-	var ruleData map[string]any
-	if req.RuleData != nil {
-		ruleData = *req.RuleData
-	}
-	isActive := true
-	if req.IsActive != nil {
-		isActive = *req.IsActive
-	}
-	if err := h.storageResource.UpdateStorageRule(c.Request.Context(), ruleID, name, ruleData, isActive); err != nil {
+	if err := h.storageResource.UpdateStorageRule(c.Request.Context(), appID, ruleID, req.Name, req.RuleData, req.IsActive); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -432,12 +494,16 @@ func (h *Handler) UpdateStorageRule(c *gin.Context) {
 // DeleteStorageRule 删除存储规则
 // DELETE /api/admin/system/storage/rules/:ruleId
 func (h *Handler) DeleteStorageRule(c *gin.Context) {
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
 	ruleID, err := pathInt64(c, "ruleId")
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, "无效的规则 ID")
 		return
 	}
-	if err := h.storageResource.DeleteStorageRule(c.Request.Context(), ruleID); err != nil {
+	if err := h.storageResource.DeleteStorageRule(c.Request.Context(), appID, ruleID); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -452,9 +518,8 @@ func (h *Handler) DeleteStorageRule(c *gin.Context) {
 // GetCDNConfig 获取 CDN 配置
 // GET /api/admin/system/storage/cdn/:configId
 func (h *Handler) GetCDNConfig(c *gin.Context) {
-	configID, err := pathInt64(c, "configId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的配置 ID")
+	configID, ok := h.storageConfigInScope(c)
+	if !ok {
 		return
 	}
 	cdn, err := h.storageResource.GetCDNConfig(c.Request.Context(), configID)
@@ -473,9 +538,8 @@ func (h *Handler) GetCDNConfig(c *gin.Context) {
 // UpsertCDNConfig 创建或更新 CDN 配置
 // PUT /api/admin/system/storage/cdn/:configId
 func (h *Handler) UpsertCDNConfig(c *gin.Context) {
-	configID, err := pathInt64(c, "configId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的配置 ID")
+	configID, ok := h.storageConfigInScope(c)
+	if !ok {
 		return
 	}
 	var req UpsertCDNConfigRequest
@@ -516,9 +580,8 @@ func redactCDNConfig(cdn *storagedomain.CDNConfig) *storagedomain.CDNConfig {
 // DeleteCDNConfig 删除 CDN 配置
 // DELETE /api/admin/system/storage/cdn/:configId
 func (h *Handler) DeleteCDNConfig(c *gin.Context) {
-	configID, err := pathInt64(c, "configId")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "无效的配置 ID")
+	configID, ok := h.storageConfigInScope(c)
+	if !ok {
 		return
 	}
 	if err := h.storageResource.DeleteCDNConfig(c.Request.Context(), configID); err != nil {
@@ -598,17 +661,23 @@ func (h *Handler) DeleteImageRule(c *gin.Context) {
 // GetStorageUsage 获取存储用量统计
 // GET /api/admin/system/storage/usage
 func (h *Handler) GetStorageUsage(c *gin.Context) {
-	var configID int64
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
+	filter := storagedomain.UsageFilter{AppID: appID}
 	if s := c.Query("configId"); s != "" {
-		var err error
-		configID, err = strconv.ParseInt(s, 10, 64)
+		configID, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
 			response.Error(c, http.StatusBadRequest, 40000, "无效的配置 ID")
 			return
 		}
+		// 0 与不传相同：全部存储源
+		if configID > 0 {
+			filter.ConfigID = &configID
+		}
 	}
-	// configID=0 时返回全局汇总
-	stats, err := h.storageResource.GetUsageStats(c.Request.Context(), configID)
+	stats, err := h.storageResource.GetUsageStats(c.Request.Context(), filter)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -628,6 +697,17 @@ func (h *Handler) GetStorageUsageHistory(c *gin.Context) {
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, 40000, "无效的配置 ID")
 		return
+	}
+	appID, ok := h.storageScope(c)
+	if !ok {
+		return
+	}
+	// 快照按存储源记，应用级只能看自有存储源的。
+	if appID != nil {
+		if _, err := h.storage.RequireConfig(c.Request.Context(), appID, configID); err != nil {
+			h.writeError(c, err)
+			return
+		}
 	}
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "30"))
 	if days < 1 {

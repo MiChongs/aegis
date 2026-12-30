@@ -16,7 +16,7 @@ import (
 
 func newReceiptEmailService(t *testing.T) *PaymentService {
 	t.Helper()
-	renderer, err := receipt.NewRenderer(receipt.Config{Producer: "Aegis Test"})
+	renderer, err := receipt.NewRenderer(receipt.Config{})
 	if err != nil {
 		t.Fatalf("构造渲染器失败：%v", err)
 	}

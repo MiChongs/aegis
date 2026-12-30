@@ -101,6 +101,9 @@ func (s *Server) inspectSubjects(ctx context.Context, c *app.RequestContext) (an
 	if err := bind(c, &in); err != nil {
 		return nil, err
 	}
+	if own := scopedApp(c); own > 0 {
+		in.AppID = own
+	}
 	if err := in.check(); err != nil {
 		return nil, err
 	}
@@ -342,6 +345,9 @@ func (s *Server) releaseSubjects(ctx context.Context, c *app.RequestContext) (an
 	if err := bind(c, &in); err != nil {
 		return nil, err
 	}
+	if own := scopedApp(c); own > 0 {
+		in.AppID = own
+	}
 	if err := in.check(); err != nil {
 		return nil, err
 	}
@@ -357,9 +363,13 @@ func (s *Server) releaseSubjects(ctx context.Context, c *app.RequestContext) (an
 	res := map[string]any{}
 	var problems []string
 
-	removed, err := s.Store.RemoveEntries(ctx, in.EntryIDs, by)
+	own := scopedApp(c)
+	removed, err := s.Store.RemoveScopedEntries(ctx, in.EntryIDs, by, own)
 	if err != nil {
 		return nil, err
+	}
+	if left := len(in.EntryIDs) - len(removed); own > 0 && left > 0 {
+		problems = append(problems, fmt.Sprintf("%d 条名单不属于本应用或已失效，没有移除", left))
 	}
 	if err := s.Lists.Remove(ctx, removed); err != nil {
 		problems = append(problems, "名单已移除，索引更新失败（可在系统页重建索引）："+err.Error())
@@ -428,6 +438,9 @@ func (s *Server) forgetSubjects(ctx context.Context, c *app.RequestContext) (any
 	}
 	if err := bind(c, &in); err != nil {
 		return nil, err
+	}
+	if own := scopedApp(c); own > 0 {
+		in.AppID = own
 	}
 	if err := in.check(); err != nil {
 		return nil, err

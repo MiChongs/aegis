@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
-	"net"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,7 +14,6 @@ import (
 	apperrors "aegis/pkg/errors"
 
 	"github.com/gorilla/websocket"
-	"go.uber.org/zap"
 )
 
 // 在线统计长连接的关闭码（4000-4999 为应用自定义区间），控制台据此决定是否重连。
@@ -31,7 +28,6 @@ const (
 	liveWriteWait  = 10 * time.Second
 	livePongWait   = 70 * time.Second
 	livePingPeriod = 25 * time.Second
-	liveSearchCap  = 5000
 	liveAppsCap    = 500
 )
 
@@ -57,6 +53,9 @@ type liveSubscriber struct {
 	focus       int64
 	feed        bool
 	lastVersion int64
+	// geoVersion / geoFocus 最近一次推的地理分布的版本与当时关注的应用
+	geoVersion int64
+	geoFocus   int64
 }
 
 // liveRequest 客户端请求（解密后的 JSON）。id 原样回填到响应的 re 字段。
@@ -69,7 +68,9 @@ type liveRequest struct {
 	Page  int    `json:"page,omitempty"`
 	Limit int    `json:"limit,omitempty"`
 	Query string `json:"q,omitempty"`
-	TS    int64  `json:"ts,omitempty"`
+	// Filter 在线用户列表的筛选条件，键见 liveUserFilterKeys；空串值表示「未上报」
+	Filter map[string]string `json:"filter,omitempty"`
+	TS     int64             `json:"ts,omitempty"`
 }
 
 type liveKeyFrame struct {
@@ -78,12 +79,14 @@ type liveKeyFrame struct {
 }
 
 type liveFocus struct {
-	AppID       int64                     `json:"appid"`
-	Name        string                    `json:"name,omitempty"`
-	AppKey      string                    `json:"appKey,omitempty"`
-	Users       int64                     `json:"users"`
-	Connections int64                     `json:"connections"`
-	Dims        realtimedomain.Dimensions `json:"dims"`
+	AppID               int64                     `json:"appid"`
+	Name                string                    `json:"name,omitempty"`
+	AppKey              string                    `json:"appKey,omitempty"`
+	Users               int64                     `json:"users"`
+	Connections         int64                     `json:"connections"`
+	RealtimeUsers       int64                     `json:"realtimeUsers"`
+	RealtimeConnections int64                     `json:"realtimeConnections"`
+	Dims                realtimedomain.Dimensions `json:"dims"`
 }
 
 type liveSnapshotFrame struct {
@@ -385,6 +388,8 @@ func (s *liveSubscriber) scopeSnapshotLocked(snap *realtimedomain.OnlineSnapshot
 			frame.Apps = append(frame.Apps, app)
 			frame.Totals.Users += app.Users
 			frame.Totals.Connections += app.Connections
+			frame.Totals.RealtimeUsers += app.RealtimeUsers
+			frame.Totals.RealtimeConnections += app.RealtimeConnections
 			frame.Totals.Apps++
 			if d, ok := snap.AppDims[app.AppID]; ok {
 				parts = append(parts, d)
@@ -401,6 +406,7 @@ func (s *liveSubscriber) scopeSnapshotLocked(snap *realtimedomain.OnlineSnapshot
 		for _, app := range snap.Apps {
 			if app.AppID == s.focus {
 				focus.Users, focus.Connections = app.Users, app.Connections
+				focus.RealtimeUsers, focus.RealtimeConnections = app.RealtimeUsers, app.RealtimeConnections
 				focus.Name, focus.AppKey = app.Name, app.AppKey
 				break
 			}
@@ -489,6 +495,7 @@ func (s *liveSubscriber) handleSubscribe(req liveRequest) {
 	s.mu.Unlock()
 	s.reply(map[string]any{"t": "sub", "re": req.ID, "app": req.App})
 	s.forceSnapshot()
+	s.pushGeo(s.hub.geo.Load())
 }
 
 // liveRanges 曲线范围 → （时长，步长）。步长内取峰值，曲线不会把短时高峰抹平。
@@ -538,7 +545,7 @@ func (s *liveSubscriber) handleSeries(ctx context.Context, req liveRequest) {
 	}
 	points := global
 	if sources != nil {
-		sum := make(map[int64][2]int64)
+		sum := make(map[int64][3]int64)
 		for _, appID := range sources {
 			series, err := s.hub.repo.ReadSeries(ctx, appID, from, to)
 			if err != nil {
@@ -547,18 +554,18 @@ func (s *liveSubscriber) handleSeries(ctx context.Context, req liveRequest) {
 			}
 			for _, p := range series {
 				v := sum[p.At]
-				sum[p.At] = [2]int64{v[0] + p.Users, v[1] + p.Connections}
+				sum[p.At] = [3]int64{v[0] + p.Users, v[1] + p.Connections, v[2] + p.RealtimeUsers}
 			}
 		}
 		points = make([]realtimedomain.SeriesPoint, 0, len(global))
 		for _, g := range global {
 			v := sum[g.At]
-			points = append(points, realtimedomain.SeriesPoint{At: g.At, Users: v[0], Connections: v[1]})
+			points = append(points, realtimedomain.SeriesPoint{At: g.At, Users: v[0], Connections: v[1], RealtimeUsers: v[2]})
 		}
 	}
 	showAdmins := super && req.App == 0
 	step := int64(window[1].Seconds())
-	out := make([][4]int64, 0, len(points))
+	out := make([][5]int64, 0, len(points))
 	for _, p := range points {
 		bucket := p.At - p.At%step
 		admins := int64(0)
@@ -569,111 +576,15 @@ func (s *liveSubscriber) handleSeries(ctx context.Context, req liveRequest) {
 			out[n-1][1] = max(out[n-1][1], p.Users)
 			out[n-1][2] = max(out[n-1][2], p.Connections)
 			out[n-1][3] = max(out[n-1][3], admins)
+			out[n-1][4] = max(out[n-1][4], p.RealtimeUsers)
 			continue
 		}
-		out = append(out, [4]int64{bucket, p.Users, p.Connections, admins})
+		out = append(out, [5]int64{bucket, p.Users, p.Connections, admins, p.RealtimeUsers})
 	}
 	s.reply(map[string]any{
 		"t": "series", "re": req.ID, "app": req.App, "range": req.Range,
 		"step": step, "from": from.Unix(), "to": to.Unix(), "points": out,
 	})
-}
-
-func (s *liveSubscriber) handleUsers(ctx context.Context, req liveRequest) {
-	if req.App <= 0 {
-		s.replyError(req, 40000, "缺少应用")
-		return
-	}
-	if !s.allowed(req.App) {
-		s.replyError(req, 40311, "无权查看该应用的在线用户")
-		return
-	}
-	page, limit := max(req.Page, 1), req.Limit
-	if limit <= 0 {
-		limit = 20
-	}
-	limit = min(limit, 100)
-	repo := s.hub.repo
-	keyword := strings.TrimSpace(req.Query)
-	var list *realtimedomain.AppOnlineUserList
-	if keyword == "" {
-		result, err := repo.ListAppOnlineUsers(ctx, req.App, page, limit)
-		if err != nil {
-			s.replyError(req, 50000, "读取在线用户失败")
-			return
-		}
-		list = result
-	} else {
-		matched, err := s.searchOnlineUsers(ctx, req.App, keyword)
-		if err != nil {
-			s.replyError(req, 50000, "搜索在线用户失败")
-			return
-		}
-		total := int64(len(matched))
-		start := min((page-1)*limit, len(matched))
-		end := min(start+limit, len(matched))
-		items, err := repo.BuildAppOnlineUsers(ctx, req.App, matched[start:end])
-		if err != nil {
-			s.replyError(req, 50000, "读取在线用户失败")
-			return
-		}
-		list = &realtimedomain.AppOnlineUserList{
-			AppID: req.App, Page: page, Limit: limit, Total: total,
-			TotalPages: max(1, int((total+int64(limit)-1)/int64(limit))),
-			Items:      items, RefreshedAt: time.Now().UTC(),
-		}
-	}
-	if err := s.hub.realtime.FillOnlineUserIdentities(ctx, req.App, list.Items); err != nil {
-		s.hub.log.Debug("fill online identities failed", zap.Error(err))
-	}
-	if list.Items == nil {
-		list.Items = []realtimedomain.AppOnlineUser{}
-	}
-	s.reply(map[string]any{"t": "users", "re": req.ID, "q": keyword, "list": list})
-}
-
-// searchOnlineUsers 在全部在线用户（最多 liveSearchCap 个）里按账号、昵称、
-// 用户 ID、IP 前缀或设备 ID 找人，保持最近心跳优先的顺序。
-func (s *liveSubscriber) searchOnlineUsers(ctx context.Context, appID int64, keyword string) ([]int64, error) {
-	repo := s.hub.repo
-	ids, err := repo.ListAppOnlineUserIDs(ctx, appID, liveSearchCap)
-	if err != nil {
-		return nil, err
-	}
-	hit := make(map[int64]struct{})
-	if s.hub.pg != nil {
-		found, err := s.hub.pg.MatchOnlineUsers(ctx, appID, ids, keyword)
-		if err != nil {
-			return nil, err
-		}
-		hit = found
-	}
-	// IP 与设备 ID 只在连接元数据里：关键字像地址或标识时才去扫
-	if looksLikeAddressOrID(keyword) {
-		lower := strings.ToLower(keyword)
-		_, err := repo.ScanAppConnections(ctx, appID, liveSearchCap, func(conn realtimedomain.PresenceConnection) {
-			if strings.HasPrefix(conn.IP, keyword) || (conn.DeviceID != "" && strings.Contains(strings.ToLower(conn.DeviceID), lower)) {
-				hit[conn.UserID] = struct{}{}
-			}
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	out := make([]int64, 0, len(hit))
-	for _, id := range ids {
-		if _, ok := hit[id]; ok {
-			out = append(out, id)
-		}
-	}
-	return out, nil
-}
-
-func looksLikeAddressOrID(keyword string) bool {
-	if net.ParseIP(keyword) != nil || strings.Count(keyword, ".") >= 1 || strings.Contains(keyword, ":") {
-		return true
-	}
-	return len(keyword) >= 6 && strings.Trim(strings.ToLower(keyword), "0123456789abcdef-") == ""
 }
 
 func (s *liveSubscriber) handleAdmins(ctx context.Context, req liveRequest) {

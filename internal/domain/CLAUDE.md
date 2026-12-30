@@ -26,11 +26,10 @@
 | `payment` | 支付订单、支付方式 |
 | `points` | 积分交易、积分账户 |
 | `coupon` | 优惠系统：`Template` / `UserCoupon` / `Promotion` / `OrderPromotion`、清洗校验（rules.go）与定价引擎 `PriceQuote`（pricing.go，纯函数；docs/coupons.md） |
-| `realtime` | WebSocket 实时消息结构 |
+| `realtime` | WebSocket 实时消息结构、在线记录（来源 `ws` / `http`）、快照、分布与地理聚合 |
 | `storage` | 存储桶、文件元数据 |
 | `system` | `settings.go` — 平台设置（防火墙规则、CORS、全局配置） |
 | `user` | 用户基本信息、用户设置、等级信息 |
-| `workflow` | Temporal 工作流定义、节点类型 |
 
 ## 使用约定
 

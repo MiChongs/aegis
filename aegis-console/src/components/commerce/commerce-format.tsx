@@ -48,7 +48,9 @@ export const walletTypeLabels: Record<string, string> = {
   invite: "邀请奖励",
   leaderboard: "排行榜奖励",
   item_grant: "物品发放",
-  ai_refund: "AI 调用退款"
+  ai_refund: "AI 调用退款",
+  ai_package: "AI 额度包",
+  recharge_bonus_out: "充值赠送扣回"
 };
 
 export function walletTypeLabel(type: string) {

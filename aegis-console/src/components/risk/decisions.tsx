@@ -27,9 +27,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
 import { ListPagination } from "@/components/payment/payment-list-parts";
-import { Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -113,11 +112,11 @@ export function errorText(error: unknown, fallback = "读取失败") {
 /* ── 处置与分数的视觉（总览、复核共用） ── */
 
 export const ACTION_UI: Record<RiskAction, { icon: LucideIcon; text: string; soft: string; dot: string; color: string }> = {
-  pass: { icon: ShieldCheck, text: "text-emerald-600 dark:text-emerald-400", soft: "bg-emerald-500/12", dot: "bg-emerald-500", color: "var(--color-emerald-500, #10b981)" },
-  review: { icon: Eye, text: "text-sky-600 dark:text-sky-400", soft: "bg-sky-500/12", dot: "bg-sky-500", color: "var(--color-sky-500, #0ea5e9)" },
-  captcha: { icon: Puzzle, text: "text-amber-600 dark:text-amber-400", soft: "bg-amber-500/12", dot: "bg-amber-500", color: "var(--color-amber-500, #f59e0b)" },
-  block: { icon: ShieldX, text: "text-red-600 dark:text-red-400", soft: "bg-red-500/12", dot: "bg-red-500", color: "var(--color-red-500, #ef4444)" },
-  ban: { icon: Ban, text: "text-red-700 dark:text-red-300", soft: "bg-red-700/15", dot: "bg-red-700", color: "var(--color-red-700, #b91c1c)" },
+  pass: { icon: ShieldCheck, text: "text-emerald-600 dark:text-emerald-400", soft: "bg-emerald-500/12", dot: "bg-(--risk-pass)", color: "var(--risk-pass)" },
+  review: { icon: Eye, text: "text-sky-600 dark:text-sky-400", soft: "bg-sky-500/12", dot: "bg-(--risk-review)", color: "var(--risk-review)" },
+  captcha: { icon: Puzzle, text: "text-amber-600 dark:text-amber-400", soft: "bg-amber-500/12", dot: "bg-(--risk-captcha)", color: "var(--risk-captcha)" },
+  block: { icon: ShieldX, text: "text-red-600 dark:text-red-400", soft: "bg-red-500/12", dot: "bg-(--risk-block)", color: "var(--risk-block)" },
+  ban: { icon: Ban, text: "text-violet-700 dark:text-violet-300", soft: "bg-violet-500/12", dot: "bg-(--risk-ban)", color: "var(--risk-ban)" },
 };
 
 const uiOf = (a: string) => ACTION_UI[a as RiskAction] ?? ACTION_UI.pass;
@@ -444,7 +443,7 @@ export function RiskDecisions({ app }: { app?: number }) {
 
   return (
     <TabStack>
-      <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
+      <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
           <div className="flex min-h-12 min-w-0 flex-col gap-1">
             {query.isLoading ? (
@@ -579,7 +578,6 @@ export function RiskDecisions({ app }: { app?: number }) {
             <CardEmpty
               icon={dirty ? SearchX : ScrollText}
               title={dirty ? "没有符合条件的决策" : "这段时间没有决策"}
-              description={dirty ? "可以放宽筛选条件或扩大时间范围" : "场景发布并接入请求后，评估结果会出现在这里"}
             />
             {dirty ? (
               <Button size="sm" variant="outline" onClick={resetFilters}>

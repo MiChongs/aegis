@@ -2,19 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { Reorder, useDragControls } from "motion/react";
-import { GripVertical, ListOrdered, Loader2, Plus, Repeat, Scale, Trash2, TrendingDown, X } from "lucide-react";
+import { GripVertical, ListOrdered, Loader2, Plus, Repeat, Scale, TrendingDown, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { SliderField, SwitchRow } from "@/components/apps/app-config-primitives";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -26,7 +17,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { ApiError } from "@/lib/api/client";
 import type {
   StorageMemberMode,
   StoragePool,
@@ -34,15 +24,11 @@ import type {
   StorageProviderMeta,
   StorageSource
 } from "@/lib/api/storage-center";
-import {
-  useDeleteStoragePoolMutation,
-  useSaveStoragePoolMutation,
-  useStorageProvidersQuery
-} from "@/lib/storage-center-hooks";
+import { useSaveStoragePoolMutation, useStorageProvidersQuery } from "@/lib/storage-center-hooks";
 import { cn } from "@/lib/utils";
+import { GroupLabel, SizeInput, attempt } from "./storage-kit";
 import {
   MODE_META,
-  SIZE_UNITS,
   STRATEGY_META,
   StorageBrandBadge,
   joinSize,
@@ -124,9 +110,7 @@ export function StoragePoolEditor({
 }) {
   const providers = useStorageProvidersQuery().data;
   const save = useSaveStoragePoolMutation();
-  const remove = useDeleteStoragePoolMutation();
   const [draft, setDraft] = useState<{ key: string; value: PoolForm } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const key = String(pool?.id ?? "new");
   const form = draft?.key === key ? draft.value : seed(pool);
   const patch = (next: Partial<PoolForm>) => setDraft({ key, value: { ...form, ...next } });
@@ -147,8 +131,8 @@ export function StoragePoolEditor({
       toast.error("请填写池名称");
       return;
     }
-    try {
-      await save.mutateAsync({
+    const done = await attempt(
+      () => save.mutateAsync({
         poolId: pool?.id,
         input: {
           name: form.name.trim(),
@@ -167,24 +151,10 @@ export function StoragePoolEditor({
             mode: member.mode
           }))
         }
-      });
-      toast.success(pool ? "已保存" : "已创建");
-      close(false);
-    } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "保存失败");
-    }
-  }
-
-  async function confirmRemove() {
-    if (!pool) return;
-    try {
-      await remove.mutateAsync(pool.id);
-      toast.success("已删除");
-      setConfirmDelete(false);
-      close(false);
-    } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "删除失败");
-    }
+      }),
+      { success: pool ? "已保存" : "已创建", failure: "保存失败" }
+    );
+    if (done) close(false);
   }
 
   return (
@@ -214,7 +184,7 @@ export function StoragePoolEditor({
           </section>
 
           <section className="space-y-2">
-            <SectionLabel>选择策略</SectionLabel>
+            <GroupLabel>选择策略</GroupLabel>
             <div className="grid gap-2 sm:grid-cols-2">
               {(Object.keys(STRATEGY_META) as StoragePoolStrategy[]).map((strategy) => {
                 const Icon = STRATEGY_ICONS[strategy];
@@ -226,10 +196,10 @@ export function StoragePoolEditor({
                     onClick={() => patch({ strategy })}
                     className={cn(
                       "flex items-start gap-3 rounded-xl bg-muted px-3 py-2.5 text-left transition-colors hover:bg-muted-foreground/10",
-                      active && "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30 hover:bg-emerald-500/15"
+                      active && "bg-primary/8 ring-1 ring-inset ring-foreground/20"
                     )}
                   >
-                    <Icon className={cn("mt-0.5 size-4 text-muted-foreground", active && "text-emerald-600 dark:text-emerald-400")} />
+                    <Icon className={cn("mt-0.5 size-4 text-muted-foreground", active && "text-foreground")} />
                     <div className="space-y-0.5">
                       <div className="text-sm font-medium">{STRATEGY_META[strategy].label}</div>
                       <div className="text-[11px] text-muted-foreground">{STRATEGY_META[strategy].short}</div>
@@ -242,7 +212,7 @@ export function StoragePoolEditor({
 
           <section className="space-y-2">
             <div className="flex items-center justify-between">
-              <SectionLabel>成员</SectionLabel>
+              <GroupLabel>成员</GroupLabel>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="xs" variant="outline" disabled={available.length === 0}>
@@ -322,12 +292,6 @@ export function StoragePoolEditor({
         </div>
 
         <div className="sticky bottom-0 flex items-center gap-2 border-t bg-background px-5 py-3">
-          {pool ? (
-            <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setConfirmDelete(true)}>
-              <Trash2 className="size-4" />
-              删除
-            </Button>
-          ) : null}
           <div className="ml-auto flex gap-2">
             <Button variant="ghost" onClick={() => close(false)}>
               取消
@@ -339,20 +303,6 @@ export function StoragePoolEditor({
           </div>
         </div>
       </SheetContent>
-
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>删除存储池 {pool?.name}？已写入的对象不受影响。</AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={confirmRemove}>
-              删除
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </Sheet>
   );
 }
@@ -419,34 +369,15 @@ function MemberRow({
           />
         </div>
       ) : null}
-      <div className="flex items-center">
-        <Input
-          value={member.capacity}
-          inputMode="decimal"
-          placeholder="不限"
-          className="h-8 w-20 rounded-r-none font-mono text-xs"
-          onChange={(e) => onPatch({ capacity: e.target.value.replace(/[^\d.]/g, "") })}
-        />
-        <Select value={member.unit} onValueChange={(unit) => onPatch({ unit: unit as SizeUnit })}>
-          <SelectTrigger size="sm" className="w-[64px] rounded-l-none border-l-0 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SIZE_UNITS.map((unit) => (
-              <SelectItem key={unit} value={unit}>
-                {unit}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      <SizeInput
+        className="w-40"
+        value={member.capacity}
+        unit={member.unit}
+        onChange={(capacity, unit) => onPatch({ capacity, unit })}
+      />
       <Button variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={onRemove} aria-label="移除">
         <X className="size-4" />
       </Button>
     </Reorder.Item>
   );
-}
-
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{children}</div>;
 }

@@ -3,7 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Gauge, Layers, MapPinned, ShieldBan } from "lucide-react";
 
-import { TabStack } from "@/components/traffic/traffic-kit";
+import { TabStack } from "@/components/risk/kit/surface";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { GeoAnomalySettings } from "./geo-anomaly";

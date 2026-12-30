@@ -82,7 +82,7 @@ export function PaymentRefundDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-sm">发起退款</DialogTitle>
+          <DialogTitle className="text-base">发起退款</DialogTitle>
         </DialogHeader>
 
         {refundableQuery.isLoading ? (
@@ -96,7 +96,7 @@ export function PaymentRefundDialog({
         ) : (
           <div className="space-y-4">
             {/* 额度概览 */}
-            <dl className="grid grid-cols-3 gap-2 rounded-xl border p-3 text-center">
+            <dl className="grid grid-cols-3 divide-x rounded-xl border py-3">
               <Stat label="订单金额" value={info.amount} />
               <Stat label="已退金额" value={info.refunded_amount} />
               <Stat label="可退金额" value={info.refundable} highlight />
@@ -114,7 +114,7 @@ export function PaymentRefundDialog({
                     退款金额{!partialAllowed && <span className="ml-1 text-muted-foreground">（仅整单退）</span>}
                   </Label>
                   <Input
-                    className="h-8 text-sm"
+                    className="h-9"
                     inputMode="decimal"
                     placeholder="留空全额退款"
                     value={partialAllowed ? amount : info.refundable}
@@ -129,7 +129,6 @@ export function PaymentRefundDialog({
                 <div className="space-y-1">
                   <Label className="text-xs">退款原因</Label>
                   <Textarea
-                    className="text-xs"
                     rows={2}
                     placeholder="选填"
                     value={reason}
@@ -137,21 +136,20 @@ export function PaymentRefundDialog({
                   />
                 </div>
 
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5">
-                  <Switch checked={reverse} onCheckedChange={setReverse} className="mt-0.5" />
-                  <span className="block text-xs">同时回收已发放的权益</span>
+                <label className="flex cursor-pointer items-center justify-between gap-2.5 text-sm">
+                  回收已发放的权益
+                  <Switch checked={reverse} onCheckedChange={setReverse} />
                 </label>
               </>
             )}
 
             <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => onOpenChange(false)}>
+              <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
                 取消
               </Button>
               <Button
                 size="sm"
                 variant="destructive"
-                className="h-8 gap-1 text-xs"
                 disabled={blocked || amountInvalid || createMutation.isPending}
                 onClick={handleSubmit}
               >
@@ -168,9 +166,9 @@ export function PaymentRefundDialog({
 
 function Stat({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
   return (
-    <div className="space-y-0.5">
-      <dt className="text-[10px] text-muted-foreground">{label}</dt>
-      <dd className={`font-mono text-sm tabular-nums ${highlight ? "font-semibold text-foreground" : ""}`}>{value}</dd>
+    <div className="space-y-0.5 px-4">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className={`text-base tabular-nums ${highlight ? "font-semibold text-foreground" : ""}`}>{value}</dd>
     </div>
   );
 }

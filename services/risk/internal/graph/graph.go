@@ -207,6 +207,17 @@ func ParseUserVID(vid string) (appID, userID int64, ok bool) {
 	return appID, userID, true
 }
 
+// InApp 这个点能不能给某个应用看：账号与登录名按应用分，别的应用的不行；设备、IP 等不分应用的点可以
+func InApp(vid string, appID int64) bool {
+	for _, prefix := range []string{"u:", "a:"} {
+		if rest, ok := strings.CutPrefix(vid, prefix); ok {
+			owner, _, _ := strings.Cut(rest, ":")
+			return owner == itoa(appID)
+		}
+	}
+	return true
+}
+
 // AccountVID 登录名点
 func AccountVID(appID int64, account string) string {
 	return hashed("a:"+itoa(appID)+":", strings.ToLower(account))

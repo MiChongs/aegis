@@ -290,10 +290,10 @@ FROM app_crash_reports WHERE resolved_at IS NULL {app} GROUP BY appid, kind, tit
 		{key: "org_invitation", group: AttentionGroupPlatform, scope: attentionScopePersonal,
 			source: func(access *admindomain.AccessContext) pgrepo.AttentionSource {
 				return pgrepo.AttentionSource{
-					From:  "department_invitations i JOIN departments d ON d.id = i.department_id LEFT JOIN admin_accounts a ON a.id = i.inviter_id",
+					From:  "department_invitations i JOIN organizations o ON o.id = i.org_id LEFT JOIN departments d ON d.id = i.department_id LEFT JOIN admin_accounts a ON a.id = i.inviter_id",
 					Where: "i.invitee_id = $1 AND i.status = 'pending' AND i.expires_at > NOW()", Args: []any{access.AdminID},
 					At: "i.created_at", Due: "i.expires_at",
-					ID: "i.id", Title: "d.name", Subtitle: "COALESCE(NULLIF(a.display_name, ''), a.account, '')",
+					ID: "i.id", Title: "COALESCE(d.name, o.name)", Subtitle: "COALESCE(NULLIF(a.display_name, ''), a.account, '')",
 				}
 			}},
 	}
@@ -391,14 +391,20 @@ func (s *DashboardService) buildAttention(ctx context.Context, access *admindoma
 			return s.collectSource(ctx, spec.source(access), scope, q)
 		})
 	}
-	// 风控复核：写操作经代理只放行超管（risk_proxy_handlers.go），能处理的只有超管
-	if access.IsSuperAdmin && s.risk.Enabled() && (!narrowed || len(narrow) == 1) {
-		add("risk_case", AttentionGroupSafety, func(ctx context.Context, q *AttentionQueue) error {
-			return s.collectRiskCases(ctx, narrow, q)
-		})
+	// 风控复核：平台权限看全部应用，应用权限只看授权给自己的应用
+	if s.risk.Enabled() {
+		scope, ok := attentionScopeFor(snapshot, "system:risk:case:review", attentionScopePlatform, narrow, narrowed)
+		if !ok {
+			scope, ok = attentionScopeFor(snapshot, "app:user:risk:review", attentionScopeApp, narrow, narrowed)
+		}
+		if ok {
+			add("risk_case", AttentionGroupSafety, func(ctx context.Context, q *AttentionQueue) error {
+				return s.collectRiskCases(ctx, scope, q)
+			})
+		}
 	}
-	// 组织审批：待我审批的实例（审批人在 SQL 里按步骤解析）
-	if !narrowed && (snapshot.All || slices.Contains(snapshot.Global, "system:org_flow:handle")) {
+	// 组织审批：轮到我处理的，审批人由组织自己的流程指定，与平台权限无关
+	if !narrowed {
 		add("org_approval", AttentionGroupPlatform, func(ctx context.Context, q *AttentionQueue) error {
 			return s.collectApprovals(ctx, access.AdminID, q)
 		})
@@ -580,18 +586,15 @@ func ticketOverdue(item ticketdomain.Ticket, now time.Time) bool {
 
 // collectApprovals 待我审批的组织审批实例。
 func (s *DashboardService) collectApprovals(ctx context.Context, adminID int64, q *AttentionQueue) error {
-	items, err := s.pg.ListPendingApprovalsFor(ctx, adminID)
+	total, items, err := s.pg.MyPendingApprovals(ctx, adminID, attentionItemLimit)
 	if err != nil {
 		return err
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt.Before(items[j].CreatedAt) })
-	q.Count = int64(len(items))
-	for i, item := range items {
+	q.Count = total
+	for _, item := range items {
 		at := item.CreatedAt
 		q.OldestAt = earlier(q.OldestAt, &at)
-		if i < attentionItemLimit {
-			q.Items = append(q.Items, AttentionItem{ID: item.UUID, Title: item.ChainName, Subtitle: item.RequesterName, At: item.CreatedAt})
-		}
+		q.Items = append(q.Items, AttentionItem{ID: item.UUID, Title: item.Summary, Subtitle: item.RequesterName, At: item.CreatedAt})
 	}
 	return nil
 }
@@ -616,31 +619,40 @@ type riskCaseRow struct {
 var attentionHTTP = &http.Client{Timeout: attentionSourceTimeout}
 
 // collectRiskCases 风控复核单：风控服务没有按应用的分布，只给总数、高风险数与最近的待复核单。
-func (s *DashboardService) collectRiskCases(ctx context.Context, narrow []int64, q *AttentionQueue) error {
+func (s *DashboardService) collectRiskCases(ctx context.Context, scope pgrepo.AttentionScope, q *AttentionQueue) error {
 	base, err := s.risk.AdminBaseURL(ctx)
 	if err != nil {
 		return err
 	}
-	params := url.Values{}
-	if len(narrow) == 1 {
-		params.Set("app", strconv.FormatInt(narrow[0], 10))
+	if scope.All {
+		return s.collectRiskCasesFrom(ctx, base+"/v1", q)
 	}
+	for _, id := range scope.AppIDs {
+		if err := s.collectRiskCasesFrom(ctx, base+"/v1/apps/"+strconv.FormatInt(id, 10), q); err != nil {
+			return err
+		}
+	}
+	slices.SortStableFunc(q.Items, func(a, b AttentionItem) int { return a.At.Compare(b.At) })
+	q.Items = q.Items[:min(len(q.Items), attentionItemLimit)]
+	return nil
+}
+
+func (s *DashboardService) collectRiskCasesFrom(ctx context.Context, prefix string, q *AttentionQueue) error {
 	var stats riskCaseStats
-	if err := s.riskGet(ctx, base+"/v1/cases/stats", params, &stats); err != nil {
+	if err := s.riskGet(ctx, prefix+"/cases/stats", nil, &stats); err != nil {
 		return err
 	}
-	q.Count = stats.Pending
-	q.Urgent = stats.PendingByLevel["critical"] + stats.PendingByLevel["high"]
-	q.OldestAt = stats.OldestPendingAt
-	if q.Count == 0 {
+	if stats.Pending == 0 {
 		return nil
 	}
-	params.Set("status", "pending")
-	params.Set("limit", strconv.Itoa(attentionItemLimit))
+	q.Count += stats.Pending
+	q.Urgent += stats.PendingByLevel["critical"] + stats.PendingByLevel["high"]
+	q.OldestAt = earlier(q.OldestAt, stats.OldestPendingAt)
+	params := url.Values{"status": {"pending"}, "limit": {strconv.Itoa(attentionItemLimit)}}
 	var page struct {
 		List []riskCaseRow `json:"list"`
 	}
-	if err := s.riskGet(ctx, base+"/v1/cases", params, &page); err != nil {
+	if err := s.riskGet(ctx, prefix+"/cases", params, &page); err != nil {
 		return err
 	}
 	for _, row := range page.List {

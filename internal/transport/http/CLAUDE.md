@@ -35,8 +35,7 @@ Gin 路由注册、HTTP Handler 实现、请求/响应 DTO、OpenAPI 规范生�
 | `realtime_handlers.go` | WebSocket Handler |
 | `storage_handlers.go` | 存储 Handler |
 | `platform_governance_dto.go` / `platform_governance_handlers.go` | 平台治理：全站总览 / 治理动作 / 批量 / 强制下线 / 流水 / 申诉；应用侧只读视图与申诉 |
-| `organization_dto.go` / `organization_handlers.go` | 组织 / 部门 / 成员 / 岗位 / 角色 / 邀请 / 导入导出（权限判定下沉到 service） |
-| `org_access_handlers.go` | 审批链与实例、权限模板、协作组 |
+| `organization_dto.go` / `organization_handlers.go` | 组织域全部接口（权限判定下沉到 service） |
 | `system_settings_handlers.go` | 平台设置 Handler |
 | `egress_dto.go` / `egress_handlers.go` | 出海代理网关管理端（配置 / 自测 / 路由解释 / 探测，限超管） |
 | `ticket_dto.go` / `ticket_handlers.go` | 工单管理端 + 用户端 Handler（权限判定下沉到 TicketService） |
@@ -111,7 +110,7 @@ GET /api/ws                      实时通信入口
 | `router_platform.go` | `registerPlatformGovernanceRoutes` / `registerPlatformStorageRoutes` | 平台治理与平台级存储（恒全局作用域） |
 | `router_admin_system.go` | `registerAdminSystemRoutes` / `registerPlatformBannerActiveRoute` | `/api/admin/system/*` 平台设置 |
 | `router_org.go` | `registerOrgRoutes` | 组织架构（收 `*gin.RouterGroup`，不自建组） |
-| `router_compat.go` | `registerAppCompatRoutes` / `registerAdminAppConfigRoutes` / `registerWorkflowCompatRoutes` | `/api/app/*` 与 `/api/admin/app/*` 旧命名空间 |
+| `router_compat.go` | `registerAppCompatRoutes` / `registerAdminAppConfigRoutes` | `/api/app/*` 与 `/api/admin/app/*` 旧命名空间 |
 | `router_user.go` | `registerLegacyAuthRoutes` / `registerUserRoutes` / `registerCommerceRoutes` | 旧明文认证、用户端、支付与钱包 |
 
 两条约束：
@@ -213,7 +212,7 @@ gin 只在 debug 档打路由，而「这个部署暴露了哪些接口」恰恰
 type Handler struct {
     auth, admin, user, signin, points, notifications,
     app, site, version, roleApp, email, payment,
-    workflow, storage, avatar, monitor, realtime, system
+    storage, avatar, monitor, realtime, system
 }
 ```
 

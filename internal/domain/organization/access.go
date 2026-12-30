@@ -1,153 +1,212 @@
 package organization
 
-import "time"
+import "slices"
 
-// ── 审批链 ──
-
-// 审批触发场景
+// 部门范围权限的来源
 const (
-	TriggerMemberJoin  = "member_join"
-	TriggerMemberLeave = "member_leave"
-	TriggerDeptCreate  = "dept_create"
-	TriggerDeptDelete  = "dept_delete"
-	TriggerRoleChange  = "role_change"
-	TriggerAppBind     = "app_bind"
+	ScopeRole       = "role"       // 限定部门的角色授予
+	ScopeLeader     = "leader"     // 部门负责人
+	ScopeDelegate   = "delegate"   // 负责人的代理
+	ScopeCollab     = "collab"     // 协作组
+	ScopeVisibility = "visibility" // 所在部门可见
 )
 
-// 审批人类型
-const (
-	ApproverLeader   = "leader"   // 申请人所在部门负责人
-	ApproverPosition = "position" // 指定岗位的任意持有者
-	ApproverAdmin    = "admin"    // 指定管理员本人
-	ApproverOrgRole  = "org_role" // 组织角色（如所有 admin）
-)
-
-// ApprovalChain 组织审批链配置
-type ApprovalChain struct {
-	ID          int64          `json:"-"`
-	UUID        string         `json:"id"`
-	OrgUUID     string         `json:"orgId"`
-	Name        string         `json:"name"`
-	TriggerType string         `json:"triggerType"`
-	Steps       []ApprovalStep `json:"steps"`
-	IsActive    bool           `json:"isActive"`
-	CreatedAt   time.Time      `json:"createdAt"`
-	UpdatedAt   time.Time      `json:"updatedAt"`
+// AccessScope 一组只在某些部门内生效的权限；部门已展开到子部门
+type AccessScope struct {
+	Source      string         `json:"source"`
+	Label       string         `json:"label"`
+	Permissions []string       `json:"permissions"`
+	DeptUUIDs   []string       `json:"deptIds"`
+	DeptIDs     map[int64]bool `json:"-"`
 }
 
-// ApprovalStep 审批步骤
-type ApprovalStep struct {
-	ApproverType string `json:"approverType"`
-	// ApproverID 语义随 ApproverType 变化：admin → 管理员 ID；position → 岗位内部 ID；
-	// leader → 忽略；org_role → 忽略（改用 ApproverRole）
-	ApproverID   int64  `json:"approverId"`
-	ApproverRole string `json:"approverRole,omitempty"`
-	Name         string `json:"name,omitempty"`
-	Order        int    `json:"order"`
+// Access 调用者在某个组织内的有效权限。
+//
+// 三层叠加：平台级（对全部组织生效）→ 全组织（内置角色与全组织授予的自定义角色）→ 部门范围。
+// 前端按钮显隐与服务端判定读的是同一个对象。
+type Access struct {
+	OrgID               int64         `json:"-"`
+	OrgUUID             string        `json:"orgId"`
+	AdminID             int64         `json:"adminId"`
+	IsSuperAdmin        bool          `json:"isSuperAdmin"`
+	IsPlatform          bool          `json:"isPlatformAdmin"`
+	PlatformPermissions []string      `json:"platformPermissions"`
+	OrgRole             string        `json:"orgRole"`
+	CustomRoles         []string      `json:"customRoles"`
+	Permissions         []string      `json:"permissions"`
+	Wide                []string      `json:"wide"`
+	Scopes              []AccessScope `json:"scopes"`
+
+	// RoleSources 全组织权限的来源（权限点 → 角色名），排查「为什么有这项权限」用
+	RoleSources map[string][]string `json:"-"`
 }
 
-// ApprovalInstance 审批实例
-type ApprovalInstance struct {
-	ID            int64          `json:"-"`
-	UUID          string         `json:"id"`
-	ChainUUID     string         `json:"chainId"`
-	ChainName     string         `json:"chainName,omitempty"`
-	OrgUUID       string         `json:"orgId"`
-	TriggerType   string         `json:"triggerType"`
-	RequesterID   int64          `json:"requesterId"`
-	RequesterName string         `json:"requesterName,omitempty"`
-	SubjectData   map[string]any `json:"subjectData"`
-	CurrentStep   int            `json:"currentStep"`
-	TotalSteps    int            `json:"totalSteps"`
-	Status        string         `json:"status"`
-	StepsResult   []StepResult   `json:"stepsResult"`
-	// PendingApprovers 当前步骤解析出的实际审批人，供前端展示「卡在谁那里」
-	PendingApprovers []ApproverRef `json:"pendingApprovers,omitempty"`
-	CreatedAt        time.Time     `json:"createdAt"`
-	UpdatedAt        time.Time     `json:"updatedAt"`
+// Seal 由平台级、全组织与部门范围三部分算出并集，并保证列表字段非空
+func (a *Access) Seal() *Access {
+	wide := map[string]bool{}
+	for _, p := range a.PlatformPermissions {
+		wide[p] = true
+	}
+	for _, p := range a.Wide {
+		wide[p] = true
+	}
+	a.Wide = ordered(wide)
+	union := map[string]bool{}
+	for p := range wide {
+		union[p] = true
+	}
+	scopes := make([]AccessScope, 0, len(a.Scopes))
+	for _, scope := range a.Scopes {
+		if len(scope.DeptIDs) == 0 || len(scope.Permissions) == 0 {
+			continue
+		}
+		for _, p := range scope.Permissions {
+			union[p] = true
+		}
+		if scope.DeptUUIDs == nil {
+			scope.DeptUUIDs = []string{}
+		}
+		scopes = append(scopes, scope)
+	}
+	a.Scopes = scopes
+	a.Permissions = ordered(union)
+	if a.PlatformPermissions == nil {
+		a.PlatformPermissions = []string{}
+	}
+	if a.CustomRoles == nil {
+		a.CustomRoles = []string{}
+	}
+	return a
 }
 
-// ApproverRef 审批人引用
-type ApproverRef struct {
-	AdminID     int64  `json:"adminId"`
-	Account     string `json:"account"`
-	DisplayName string `json:"displayName"`
+func ordered(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for _, code := range PlatformPermissions() {
+		if set[code] {
+			out = append(out, code)
+		}
+	}
+	return out
 }
 
-// StepResult 审批步骤结果
-type StepResult struct {
-	Step         int       `json:"step"`
-	ApproverID   int64     `json:"approverId"`
-	ApproverName string    `json:"approverName,omitempty"`
-	Action       string    `json:"action"` // approved / rejected
-	Comment      string    `json:"comment"`
-	At           time.Time `json:"at"`
+// Can 在任意范围内持有
+func (a *Access) Can(permission string) bool {
+	return a != nil && slices.Contains(a.Permissions, permission)
 }
 
-// CreateApprovalChainInput 创建审批链
-type CreateApprovalChainInput struct {
-	Name        string         `json:"name"`
-	TriggerType string         `json:"triggerType"`
-	Steps       []ApprovalStep `json:"steps"`
-	IsActive    *bool          `json:"isActive,omitempty"`
+// CanWide 对整个组织持有
+func (a *Access) CanWide(permission string) bool {
+	return a != nil && slices.Contains(a.Wide, permission)
 }
 
-// UpdateApprovalChainInput 更新审批链
-type UpdateApprovalChainInput struct {
-	Name     *string         `json:"name,omitempty"`
-	Steps    *[]ApprovalStep `json:"steps,omitempty"`
-	IsActive *bool           `json:"isActive,omitempty"`
+// CanPlatform 由平台级授权直接持有
+func (a *Access) CanPlatform(permission string) bool {
+	return a != nil && slices.Contains(a.PlatformPermissions, permission)
 }
 
-// ── 权限模板 ──
-
-// PermissionTemplate 组织级权限模板
-type PermissionTemplate struct {
-	ID          int64     `json:"-"`
-	UUID        string    `json:"id"`
-	OrgUUID     string    `json:"orgId"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Permissions []string  `json:"permissions"`
-	IsDefault   bool      `json:"isDefault"`
-	CreatedAt   time.Time `json:"createdAt"`
+// CanDept 对某个部门持有
+func (a *Access) CanDept(permission string, deptID int64) bool {
+	if a.CanWide(permission) {
+		return true
+	}
+	return a.scopedHas(permission, deptID)
 }
 
-// CreatePermTemplateInput 创建权限模板
-type CreatePermTemplateInput struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Permissions []string `json:"permissions"`
-	IsDefault   bool     `json:"isDefault"`
+func (a *Access) scopedHas(permission string, deptID int64) bool {
+	if a == nil {
+		return false
+	}
+	for _, scope := range a.Scopes {
+		if scope.DeptIDs[deptID] && slices.Contains(scope.Permissions, permission) {
+			return true
+		}
+	}
+	return false
 }
 
-// ApplyTemplateInput 套用权限模板
-type ApplyTemplateInput struct {
-	AdminIDs      []int64 `json:"adminIds"`
-	ScopeDeptUUID string  `json:"scopeDeptId,omitempty"`
-	// RoleName 套用时创建的组织角色名；留空则用模板名
-	RoleName string `json:"roleName,omitempty"`
+// CanAnyDept 对其中至少一个部门持有（改部门内资料这类影响面限于本部门的动作）
+func (a *Access) CanAnyDept(permission string, deptIDs []int64) bool {
+	return a.CanWide(permission) || slices.ContainsFunc(deptIDs, func(id int64) bool { return a.scopedHas(permission, id) })
 }
 
-// ── 协作组 ──
-
-// CollaborationGroup 跨部门协作组
-type CollaborationGroup struct {
-	ID          int64     `json:"-"`
-	UUID        string    `json:"id"`
-	OrgUUID     string    `json:"orgId"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Depts       []DeptRef `json:"departments"`
-	Permissions []string  `json:"permissions"`
-	MemberCount int       `json:"memberCount"`
-	CreatedAt   time.Time `json:"createdAt"`
+// CanAllDepts 对全部部门都持有（停用、移除这类影响整个人的动作）；没有部门的人只有全组织权限管得到
+func (a *Access) CanAllDepts(permission string, deptIDs []int64) bool {
+	if a.CanWide(permission) {
+		return true
+	}
+	return len(deptIDs) > 0 && !slices.ContainsFunc(deptIDs, func(id int64) bool { return !a.scopedHas(permission, id) })
 }
 
-// CollabGroupInput 创建 / 更新协作组
-type CollabGroupInput struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	DeptUUIDs   []string `json:"deptIds"`
-	Permissions []string `json:"permissions"`
+// DeptFilter 列表查询用的部门范围：nil = 不限；空切片 = 一个部门也看不到
+func (a *Access) DeptFilter(permission string) []int64 {
+	if a.CanWide(permission) {
+		return nil
+	}
+	seen := map[int64]bool{}
+	for _, scope := range a.Scopes {
+		if slices.Contains(scope.Permissions, permission) {
+			for id := range scope.DeptIDs {
+				seen[id] = true
+			}
+		}
+	}
+	out := make([]int64, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// IsMember 是否为在职成员
+func (a *Access) IsMember() bool { return a != nil && a.OrgRole != "" }
+
+// MissingFrom 列出 permissions 里自己没有全组织持有的部分：授予、建角色时不得超出自己
+func (a *Access) MissingFrom(permissions []string) []string {
+	var out []string
+	for _, p := range permissions {
+		if !a.CanWide(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// MemberAccessItem 某项权限的来源
+type MemberAccessItem struct {
+	Code    string   `json:"code"`
+	Name    string   `json:"name"`
+	Group   string   `json:"group"`
+	Wide    bool     `json:"wide"`
+	Sources []string `json:"sources"`
+}
+
+// MemberAccess 「这个人为什么有 / 没有这些权限」
+type MemberAccess struct {
+	Member *Member            `json:"member"`
+	Access *Access            `json:"access"`
+	Items  []MemberAccessItem `json:"items"`
+}
+
+// ExplainAccess 按权限目录逐项列出来源
+func ExplainAccess(a *Access) []MemberAccessItem {
+	items := make([]MemberAccessItem, 0, len(allPermissions))
+	for _, group := range permissionCatalog {
+		for _, perm := range group.Permissions {
+			item := MemberAccessItem{Code: perm.Code, Name: perm.Name, Group: group.Name, Wide: a.CanWide(perm.Code), Sources: []string{}}
+			if a.IsSuperAdmin {
+				item.Sources = append(item.Sources, "超级管理员")
+			} else if a.CanPlatform(perm.Code) {
+				item.Sources = append(item.Sources, "平台授权")
+			}
+			item.Sources = append(item.Sources, a.RoleSources[perm.Code]...)
+			for _, scope := range a.Scopes {
+				if slices.Contains(scope.Permissions, perm.Code) {
+					item.Sources = append(item.Sources, scope.Label)
+				}
+			}
+			items = append(items, item)
+		}
+	}
+	return items
 }

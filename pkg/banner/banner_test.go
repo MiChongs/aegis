@@ -24,7 +24,7 @@ func sampleBanner() Banner {
 				{Key: "PostgreSQL", Value: "aegis@127.0.0.1:5432/aegis", Note: "连接 2/10（空闲 2）", State: StateOK},
 				{Key: "遗留 MySQL", Value: "未配置", Note: "仅 sync-legacy-* 命令需要", State: StateOff},
 				{Key: "NATS", Value: "nats://127.0.0.1:4222", Note: "流 AEGIS_EVENTS", State: StateWarn},
-				{Key: "Temporal", Value: "127.0.0.1:7233", Note: Join("命名空间 default", "队列 aegis-workflow"), State: StateError},
+				{Key: "Broker", Value: "127.0.0.1:7233", Note: Join("命名空间 default", "队列 aegis-jobs"), State: StateError},
 			}},
 		},
 		Footer: []string{"停止  Ctrl+C 优雅关闭"},

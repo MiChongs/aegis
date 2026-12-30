@@ -58,14 +58,14 @@ const PRODUCT_LINKS = [
 ] as const;
 
 const DEVELOPER_LINKS = [
-  { href: "/developers", label: "快速接入", description: "协议规格与多语言示例" },
+  { href: "/developers", label: "接入指南", description: "九步接入流程与多语言示例" },
   { href: "/developers/api", label: "接口文档", description: "支持在线调试的接口参考" },
 ] as const;
 
 const MOBILE_LINKS = [
   { href: "/", label: "首页" },
   ...PRODUCT_LINKS,
-  { href: "/developers", label: "快速接入" },
+  { href: "/developers", label: "接入指南" },
   { href: "/developers/api", label: "接口文档" },
 ] as const;
 

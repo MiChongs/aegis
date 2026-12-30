@@ -50,8 +50,8 @@ export function OrderFulfillmentCard({ appId, order }: { appId?: number | null; 
       <p className="font-medium text-foreground">已收款，{purpose ? `${purpose}还没发放` : "权益还没发放"}</p>
       <p className="mt-1 text-xs text-muted-foreground">
         {legacy
-          ? "下单时没有写明用途（旧版客户端），系统不会自动补发。先确认用户是否已经手工补过，再选择处理方式。"
-          : "下单时写明了用途，系统每 2 分钟自动重试一次；也可以现在补发。"}
+          ? "系统不会自动补发，请先确认没有手工补过"
+          : "系统每 2 分钟自动重试"}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
@@ -109,10 +109,10 @@ export function OrderFulfillmentCard({ appId, order }: { appId?: number | null; 
           <AlertDialogHeader>
             <AlertDialogTitle>标记为已在别处补发</AlertDialogTitle>
             <AlertDialogDescription>
-              适用于已经手工开过会员、调过余额或用物品发放规则补过的订单。标记后平台不再发放，订单移出「待履约」。
+              标记后平台不再发放这笔订单
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注（选填），例如：已手工开通永久会员" rows={3} />
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注" rows={3} />
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction

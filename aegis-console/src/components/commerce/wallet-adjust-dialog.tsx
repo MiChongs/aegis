@@ -1,8 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Loader2, SlidersHorizontal, Wallet } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { Segmented } from "@/components/releases/release-shared";
 import { ApiError } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,14 +11,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAdjustWalletMutation } from "@/lib/commerce-hooks";
 import { useAdminUserWalletQuery } from "@/lib/app-user-hooks";
 import {
   WALLET_BUCKET_OPTIONS,
   formatMoney,
   toAdjustBucket,
-  walletBucketHint,
   walletSplitText,
   type BucketChoice
 } from "./commerce-format";
@@ -124,10 +123,7 @@ export function WalletAdjustDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <SlidersHorizontal className="size-4" />
-            调整用户余额
-          </DialogTitle>
+          <DialogTitle className="text-base">调整余额</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-1.5">
@@ -135,15 +131,14 @@ export function WalletAdjustDialog({
             <UserPicker appKey={appKey} value={user} onChange={setUser} />
             {user ? (
               <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs">
-                <Wallet className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="text-muted-foreground">当前余额</span>
-                <span className="font-mono tabular-nums">
-                  {walletQuery.isLoading ? "读取中..." : formatMoney(balance ?? "0", walletCurrency)}
+                <span className="font-medium tabular-nums">
+                  {walletQuery.isLoading ? "读取中" : formatMoney(balance ?? "0", walletCurrency)}
                 </span>
                 {afterBalance != null ? (
                   <>
                     <span className="text-muted-foreground">→</span>
-                    <span className={`font-mono tabular-nums ${overdraft ? "text-destructive" : "text-foreground"}`}>
+                    <span className={`font-medium tabular-nums ${overdraft ? "text-destructive" : "text-foreground"}`}>
                       {formatMoney(afterBalance, walletCurrency)}
                     </span>
                   </>
@@ -154,46 +149,21 @@ export function WalletAdjustDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs">调整方向</Label>
-            <ToggleGroup
-              type="single"
+            <Label className="block text-xs">方向</Label>
+            <Segmented
+              label="调整方向"
               value={direction}
-              onValueChange={(value) => value && setDirection(value as Direction)}
-              className="grid grid-cols-2 gap-2"
-            >
-              <ToggleGroupItem
-                value="credit"
-                className="h-9 gap-1.5 border text-xs data-[state=on]:border-emerald-500/40 data-[state=on]:bg-emerald-500/10 data-[state=on]:text-emerald-600"
-              >
-                <ArrowUpRight className="size-3.5" />
-                充入余额
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="debit"
-                className="h-9 gap-1.5 border text-xs data-[state=on]:border-amber-500/40 data-[state=on]:bg-amber-500/10 data-[state=on]:text-amber-600"
-              >
-                <ArrowDownLeft className="size-3.5" />
-                扣减余额
-              </ToggleGroupItem>
-            </ToggleGroup>
+              onChange={setDirection}
+              options={[
+                { value: "credit" as const, label: "充入" },
+                { value: "debit" as const, label: "扣减" }
+              ]}
+            />
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs">落在哪一桶</Label>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              value={bucket}
-              onValueChange={(value) => value && setBucket(value as BucketChoice)}
-              className="grid w-full grid-cols-3"
-            >
-              {WALLET_BUCKET_OPTIONS.map((option) => (
-                <ToggleGroupItem key={option.value} value={option.value} className="h-8 text-xs">
-                  {option.label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <p className="text-[11px] text-muted-foreground">{walletBucketHint(bucket, direction === "credit")}</p>
+            <Label className="block text-xs">余额类型</Label>
+            <Segmented label="余额类型" value={bucket} onChange={setBucket} options={[...WALLET_BUCKET_OPTIONS]} />
           </div>
 
           <div className="space-y-1.5">
@@ -206,7 +176,7 @@ export function WalletAdjustDialog({
                   key={value}
                   size="sm"
                   variant={amount === value ? "default" : "outline"}
-                  className="h-7 px-2.5 font-mono text-xs tabular-nums"
+                  className="h-7 px-2.5 text-xs tabular-nums"
                   onClick={() => setAmount(value)}
                 >
                   {direction === "credit" ? "+" : "−"}
@@ -217,8 +187,8 @@ export function WalletAdjustDialog({
             <Input
               id="wallet-adjust-amount"
               inputMode="decimal"
-              className="h-8 font-mono text-xs tabular-nums"
-              placeholder="或直接输入金额"
+              className="h-9 tabular-nums"
+              placeholder="0.00"
               value={amount}
               onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ""))}
             />
@@ -231,7 +201,7 @@ export function WalletAdjustDialog({
 
           <div className="space-y-1.5">
             <Label htmlFor="wallet-adjust-reason" className="text-xs">
-              调整理由
+              理由
             </Label>
             <div className="flex flex-wrap gap-1.5">
               {QUICK_REASONS.map((preset) => (
@@ -247,7 +217,7 @@ export function WalletAdjustDialog({
             </div>
             <Textarea
               id="wallet-adjust-reason"
-              className="min-h-14 text-xs"
+              className="min-h-16"
               placeholder="必填"
               value={reason}
               onChange={(event) => setReason(event.target.value)}
@@ -255,13 +225,13 @@ export function WalletAdjustDialog({
           </div>
 
           <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => onOpenChange(false)}>
+            <Button size="sm" variant="ghost"  onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button size="sm" className="h-8 text-xs" disabled={!valid || mutation.isPending} onClick={() => void handleSubmit()}>
+            <Button size="sm"  disabled={!valid || mutation.isPending} onClick={() => void handleSubmit()}>
               {mutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : null}
               {mutation.isPending
-                ? "提交中..."
+                ? "提交中"
                 : direction === "credit"
                   ? `充入 ${amountValid ? formatMoney(amount, walletCurrency) : ""}`.trim()
                   : `扣减 ${amountValid ? formatMoney(amount, walletCurrency) : ""}`.trim()}

@@ -132,6 +132,7 @@ function applyTiles(map: MapLibreInstance, layers: MapTileLayer[], { corrected, 
       type: "raster",
       tiles: corrected ? [wrapGcj02Tiles(layer.tiles, layer.scheme)] : layer.tiles,
       tileSize: layer.tileSize,
+      ...(layer.minZoom ? { minzoom: layer.minZoom } : {}),
       maxzoom: layer.maxZoom
     };
     // 纠偏模式下 y 轴翻转由协议内部处理：交给 maplibre 的话，

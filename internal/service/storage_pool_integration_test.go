@@ -230,7 +230,7 @@ func TestStoragePoolIntegration(t *testing.T) {
 	if err := resource.SoftDeleteStorageObject(ctx, target.ID); err != nil {
 		t.Fatal(err)
 	}
-	result, err := resource.BatchMutateObjects(ctx, storagedomain.BatchActionPurge, []int64{target.ID})
+	result, err := resource.BatchMutateObjects(ctx, nil, storagedomain.BatchActionPurge, []int64{target.ID})
 	if err != nil || result.Affected != 1 {
 		t.Fatalf("永久删除应成功：%+v %v", result, err)
 	}
@@ -307,4 +307,3 @@ func waitMigration(t *testing.T, storage *StorageService, id int64) {
 	m, _ := storage.GetMigration(context.Background(), id)
 	t.Fatalf("迁移没有在 20 秒内结束：%+v", m)
 }
-

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	paymentdomain "aegis/internal/domain/payment"
-	workflowdomain "aegis/internal/domain/workflow"
 	"aegis/internal/service"
 	"aegis/pkg/response"
 
@@ -94,8 +93,11 @@ type AdminPaymentOrderListRequest struct {
 	Method  string `json:"payment_method" form:"payment_method"`
 	Keyword string `json:"keyword" form:"keyword"`
 	UserID  int64  `json:"user_id" form:"user_id"`
-	Page    int    `json:"page" form:"page"`
-	Limit   int    `json:"limit" form:"limit"`
+	// Start / End 下单时间窗 [start, end)，RFC3339
+	Start string `json:"start" form:"start"`
+	End   string `json:"end" form:"end"`
+	Page  int    `json:"page" form:"page"`
+	Limit int    `json:"limit" form:"limit"`
 }
 
 // AdminPaymentOrderDetailRequest 管理端订单详情请求
@@ -115,6 +117,8 @@ func (h *Handler) AdminPaymentOrderList(c *gin.Context) {
 		Method:  req.Method,
 		Keyword: req.Keyword,
 		UserID:  req.UserID,
+		Start:   parseTimeWindow(req.Start),
+		End:     parseTimeWindow(req.End),
 		Page:    req.Page,
 		Limit:   req.Limit,
 	})
@@ -544,9 +548,13 @@ type AdminPaymentReceiptEmailRequest struct {
 	Timezone     string `json:"timezone" form:"timezone"`
 }
 
-// PaymentReceiptOptions 下发凭证可选语言与当前环境的字体能力。
-// 客户端据此渲染语言选择器，并在缺中日韩字体时提前提示，而不是等下载到一份英文的。
+// PaymentReceiptOptions 用户侧：下发凭证可选语言，供客户端渲染语言选择器。
 func (h *Handler) PaymentReceiptOptions(c *gin.Context) {
+	response.Success(c, 200, "获取成功", h.payment.PublicReceiptCapability())
+}
+
+// AdminPaymentReceiptOptions 管理端：在可选语言之外附带字体诊断信息。
+func (h *Handler) AdminPaymentReceiptOptions(c *gin.Context) {
 	response.Success(c, 200, "获取成功", h.payment.ReceiptCapability())
 }
 
@@ -685,374 +693,6 @@ func (h *Handler) PaymentMethods(c *gin.Context) {
 	response.Success(c, 200, "获取成功", methods)
 }
 
-func (h *Handler) WorkflowList(c *gin.Context) {
-	var req WorkflowListRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	result, err := h.workflow.List(c.Request.Context(), req.AppID, workflowdomain.ListQuery{Page: normalizePage(req.Page), Limit: normalizeLimit(req.Limit), Status: req.Status, Category: req.Category, Keyword: req.Keyword})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", result)
-}
-
-func (h *Handler) WorkflowCreate(c *gin.Context) { h.workflowSave(c, 0) }
-
-func (h *Handler) WorkflowUpdate(c *gin.Context) {
-	var req WorkflowSaveRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	h.workflowSaveWithReq(c, req, req.WorkflowID)
-}
-
-func (h *Handler) workflowSave(c *gin.Context, id int64) {
-	var req WorkflowSaveRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	h.workflowSaveWithReq(c, req, id)
-}
-
-func (h *Handler) workflowSaveWithReq(c *gin.Context, req WorkflowSaveRequest, id int64) {
-	definition, err := toWorkflowDefinition(req.Definition)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "工作流定义格式错误")
-		return
-	}
-	item, err := h.workflow.Save(c.Request.Context(), workflowdomain.WorkflowMutation{
-		ID:            id,
-		AppID:         req.AppID,
-		Name:          maybeString(req.Name),
-		Description:   maybeString(req.Description),
-		Category:      maybeString(req.Category),
-		Status:        maybeString(req.Status),
-		Definition:    definition,
-		TriggerConfig: req.TriggerConfig,
-		UIConfig:      req.UIConfig,
-		Permissions:   req.Permissions,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	message := "创建成功"
-	if id > 0 {
-		message = "更新成功"
-	}
-	response.Success(c, 200, message, item)
-}
-
-func (h *Handler) WorkflowDetail(c *gin.Context) {
-	var req WorkflowDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	item, err := h.workflow.Detail(c.Request.Context(), req.AppID, req.WorkflowID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", item)
-}
-
-func (h *Handler) WorkflowDelete(c *gin.Context) {
-	var req WorkflowDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	if err := h.workflow.Delete(c.Request.Context(), req.AppID, req.WorkflowID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "删除成功", nil)
-}
-
-func (h *Handler) WorkflowStart(c *gin.Context) {
-	var req WorkflowStartRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	workflowID := req.WorkflowID
-	if workflowID == 0 {
-		workflowID = req.WorkflowID2
-	}
-	item, err := h.workflow.Start(c.Request.Context(), req.AppID, workflowID, nil, req.InputData, req.InstanceName, req.Priority)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "启动成功", item)
-}
-
-func (h *Handler) WorkflowInstances(c *gin.Context) {
-	var req WorkflowInstancesRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	workflowID := req.WorkflowID
-	if workflowID == 0 {
-		workflowID = req.WorkflowID2
-	}
-	result, err := h.workflow.Instances(c.Request.Context(), req.AppID, workflowdomain.InstanceQuery{Page: normalizePage(req.Page), Limit: normalizeLimit(req.Limit), WorkflowID: workflowID, Status: req.Status})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", result)
-}
-
-func (h *Handler) WorkflowInstanceDetail(c *gin.Context) {
-	var req WorkflowInstanceDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	instanceID := req.InstanceID
-	if instanceID == 0 {
-		instanceID = req.InstanceID2
-	}
-	item, err := h.workflow.InstanceDetail(c.Request.Context(), req.AppID, instanceID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", item)
-}
-
-func (h *Handler) WorkflowInstancePause(c *gin.Context) {
-	var req WorkflowInstanceDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	instanceID := req.InstanceID
-	if instanceID == 0 {
-		instanceID = req.InstanceID2
-	}
-	item, err := h.workflow.PauseInstance(c.Request.Context(), req.AppID, instanceID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "暂停成功", item)
-}
-
-func (h *Handler) WorkflowInstanceResume(c *gin.Context) {
-	var req WorkflowInstanceDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	instanceID := req.InstanceID
-	if instanceID == 0 {
-		instanceID = req.InstanceID2
-	}
-	item, err := h.workflow.ResumeInstance(c.Request.Context(), req.AppID, instanceID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "恢复成功", item)
-}
-
-func (h *Handler) WorkflowInstanceCancel(c *gin.Context) {
-	var req WorkflowInstanceDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	instanceID := req.InstanceID
-	if instanceID == 0 {
-		instanceID = req.InstanceID2
-	}
-	item, err := h.workflow.CancelInstance(c.Request.Context(), req.AppID, instanceID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "取消成功", item)
-}
-
-func (h *Handler) WorkflowTasksTodo(c *gin.Context) {
-	var req WorkflowTaskQueryRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	result, err := h.workflow.UserTasks(c.Request.Context(), req.AppID, workflowdomain.TaskQuery{Page: normalizePage(req.Page), Limit: normalizeLimit(req.Limit), UserID: req.UserID, Status: req.Status, Priority: req.Priority})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", result)
-}
-
-func (h *Handler) WorkflowTaskDetail(c *gin.Context) {
-	var req WorkflowTaskDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	item, err := h.workflow.TaskDetail(c.Request.Context(), req.AppID, req.TaskID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", item)
-}
-
-func (h *Handler) WorkflowTaskComplete(c *gin.Context) {
-	var req WorkflowTaskCompleteRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	taskID := req.TaskID
-	if taskID == 0 {
-		taskID = req.TaskID2
-	}
-	item, err := h.workflow.CompleteTask(c.Request.Context(), req.AppID, taskID, req.Output, req.Comment)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "处理成功", item)
-}
-
-func (h *Handler) WorkflowTaskAssign(c *gin.Context) {
-	var req WorkflowTaskAssignRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	item, err := h.workflow.AssignTask(c.Request.Context(), req.AppID, req.TaskID, req.AssignedTo, req.Comment)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "分配成功", item)
-}
-
-func (h *Handler) WorkflowTaskHistory(c *gin.Context) {
-	var req WorkflowTaskDetailRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	items, err := h.workflow.TaskHistory(c.Request.Context(), req.AppID, req.TaskID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", items)
-}
-
-func (h *Handler) WorkflowTemplates(c *gin.Context) {
-	var req WorkflowTemplatesRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	result, err := h.workflow.Templates(c.Request.Context(), req.AppID, req.Category, normalizePage(req.Page), normalizeLimit(req.Limit))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", result)
-}
-
-func (h *Handler) WorkflowCreateFromTemplate(c *gin.Context) {
-	var req WorkflowCreateFromTemplateRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	item, err := h.workflow.CreateFromTemplate(c.Request.Context(), req.AppID, req.TemplateID, req.Name, req.Description, 0)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "创建成功", item)
-}
-
-func (h *Handler) WorkflowSaveAsTemplate(c *gin.Context) {
-	var req WorkflowSaveAsTemplateRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	item, err := h.workflow.SaveAsTemplate(c.Request.Context(), req.AppID, req.WorkflowID, req.TemplateName, req.TemplateDescription, req.Category, req.IsPublic)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "保存成功", item)
-}
-
-func (h *Handler) WorkflowValidate(c *gin.Context) {
-	var req WorkflowValidateRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	definition, err := toWorkflowDefinition(req.Definition)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, "工作流定义格式错误")
-		return
-	}
-	if err := h.workflow.ValidateDefinition(*definition); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "校验通过", gin.H{"valid": true})
-}
-
-func (h *Handler) WorkflowNodeTypes(c *gin.Context) {
-	response.Success(c, 200, "获取成功", h.workflow.NodeTypes())
-}
-
-func (h *Handler) WorkflowStatistics(c *gin.Context) {
-	var req RoleAppIDQuery
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	result, err := h.workflow.Statistics(c.Request.Context(), req.AppID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", result)
-}
-
-func (h *Handler) WorkflowLogs(c *gin.Context) {
-	var req WorkflowLogsRequest
-	if err := bind(c, &req); err != nil {
-		response.Error(c, http.StatusBadRequest, 40000, err.Error())
-		return
-	}
-	items, err := h.workflow.Logs(c.Request.Context(), req.AppID, req.WorkflowID, req.InstanceID, req.Limit)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.Success(c, 200, "获取成功", items)
-}
-
-func (h *Handler) WorkflowEngineStatus(c *gin.Context) {
-	response.Success(c, 200, "获取成功", h.workflow.EngineStatus())
-}
-
 // normalizeEmailExpire 调用方希望的有效期。不传返回 0，由应用邮件策略决定；传了也只能比策略里的短。
 func normalizeEmailExpire(value int) int {
 	if value <= 0 {
@@ -1062,17 +702,6 @@ func normalizeEmailExpire(value int) int {
 		return 60
 	}
 	return value
-}
-
-func toWorkflowDefinition(input map[string]any) (*workflowdomain.Definition, error) {
-	if input == nil {
-		return &workflowdomain.Definition{}, nil
-	}
-	var item workflowdomain.Definition
-	if err := decodeJSON(input, &item); err != nil {
-		return nil, err
-	}
-	return &item, nil
 }
 
 func decodeJSON(input any, target any) error {

@@ -5,8 +5,7 @@ import { area as turfArea } from "@turf/turf";
 import { toast } from "sonner";
 import { FlaskConical, Layers, Loader2, Plus, Save, Search, Trash2 } from "lucide-react";
 
-import { CardEmpty } from "@/components/overview/overview-kit";
-import { Field, NumberField, Panel, Segmented, TabStack } from "@/components/traffic/traffic-kit";
+import { CardEmpty, Field, NumberField, Panel, Segmented, TabStack } from "@/components/risk/kit/surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { GeoPrecision, GeoPreview, GeoZone, GeoZoneView, ZoneKind } from "@/lib/api/risk-geo";
 import { formatRelative } from "@/lib/datetime";
-import { usePermissionChecker } from "@/lib/permissions";
+import { useRiskScope } from "@/lib/risk-scope";
 import { useDeleteGeoZone, useGeoZones, usePreviewGeo, useSaveGeoZone } from "@/lib/risk-geo-hooks";
 import { cn } from "@/lib/utils";
 
@@ -43,8 +42,8 @@ const EMPTY: GeoZone = { key: "", name: "", kind: "polygon", minPrecision: "city
  */
 export function GeoZones({ app }: { app?: number }) {
   const zones = useGeoZones();
-  const can = usePermissionChecker();
-  const canWrite = can("system:risk:write");
+  const { can } = useRiskScope();
+  const canWrite = can("geo.write");
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<GeoZone | null>(null);
   const [query, setQuery] = useState("");

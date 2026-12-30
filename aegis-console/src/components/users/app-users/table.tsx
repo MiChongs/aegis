@@ -190,6 +190,8 @@ export function AppUsersTable({
   detailHref: (user: AdminAppUserItem) => string;
   empty: React.ReactNode;
 }) {
+  "use no memo";
+  // TanStack Virtual 的实例是可变对象，React Compiler 记忆化后滚动时列表不更新
   const columns = React.useMemo<UserColumnDef[]>(
     () => [
       {

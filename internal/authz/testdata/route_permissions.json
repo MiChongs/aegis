@@ -351,6 +351,62 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/releases/audiences/:aid",
+    "permission": "version:release:delete",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/storage/cdn/:configId",
+    "permission": "storage:cdn:delete",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId",
+    "permission": "storage:config:delete",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId/redirect",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/storage/objects/:objectId",
+    "permission": "storage:file:delete",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/storage/objects/:objectId/permanent",
+    "permission": "storage:file:purge",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/apps/:appkey/storage/rules/:ruleId",
+    "permission": "storage:rule:delete",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
     "path": "/api/admin/apps/:appkey/users/:userId",
     "permission": "app:user:delete",
     "appScoped": true,
@@ -485,14 +541,14 @@
   {
     "method": "DELETE",
     "path": "/api/admin/platform/storage/configs/:configId/redirect",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/platform/storage/pools/:poolId",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:pool:delete",
     "appScoped": false,
     "unmapped": false
   },
@@ -625,77 +681,70 @@
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/approval-chains/:chainId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/apps/:appId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/collab-groups/:groupId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/departments/:deptId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/departments/:deptId/members/:adminId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/members/:adminId",
-    "permission": "org:write",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/admin/system/organizations/:orgId/perm-templates/:templateId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/positions/:posId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/roles/:roleId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/organizations/:orgId/roles/:roleId/grants/:adminId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
@@ -708,8 +757,50 @@
   },
   {
     "method": "DELETE",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
+    "path": "/api/admin/system/risk/cep/patterns/:key",
+    "permission": "system:risk:pattern:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/features/:key",
+    "permission": "system:risk:feature:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/geo/rules/:id",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/geo/zones/:key",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/models/:key",
+    "permission": "system:risk:model:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/rules/:id",
+    "permission": "system:risk:scene:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/system/risk/scenes/:key",
+    "permission": "system:risk:scene:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -730,21 +821,21 @@
   {
     "method": "DELETE",
     "path": "/api/admin/system/storage/cdn/:configId",
-    "permission": "system:storage:delete",
+    "permission": "system:storage:cdn:delete",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/storage/image-rules/:ruleId",
-    "permission": "system:storage:delete",
+    "permission": "system:storage:rule:delete",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "DELETE",
     "path": "/api/admin/system/storage/objects/:objectId",
-    "permission": "system:storage:delete",
+    "permission": "system:storage:file:delete",
     "appScoped": false,
     "unmapped": false
   },
@@ -758,7 +849,7 @@
   {
     "method": "DELETE",
     "path": "/api/admin/system/storage/rules/:ruleId",
-    "permission": "system:storage:delete",
+    "permission": "system:storage:rule:delete",
     "appScoped": false,
     "unmapped": false
   },
@@ -1416,21 +1507,21 @@
   {
     "method": "GET",
     "path": "/api/admin/apps/:appkey/cloud-storage/config",
-    "permission": "storage:read",
+    "permission": "storage:cloud:read",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/apps/:appkey/cloud-storage/stats",
-    "permission": "storage:read",
+    "permission": "storage:cloud:read",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/apps/:appkey/cloud-storage/users",
-    "permission": "storage:read",
+    "permission": "storage:cloud:read",
     "appScoped": true,
     "unmapped": false
   },
@@ -1443,7 +1534,42 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/export",
+    "permission": "app:commerce:export",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/finance",
+    "permission": "app:commerce:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/finance/export",
+    "permission": "app:commerce:export",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/finance/settings",
+    "permission": "app:commerce:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/commerce/overview",
+    "permission": "app:commerce:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/commerce/reconciliation",
     "permission": "app:commerce:read",
     "appScoped": true,
     "unmapped": false
@@ -2556,7 +2682,56 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/:rid/checklist",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/:rid/history",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/releases/:rid/stats",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/audiences",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/catalog",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/clients/stats",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/releases/history",
     "permission": "version:release:read",
     "appScoped": true,
     "unmapped": false
@@ -2710,6 +2885,174 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk-ops/banned",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk-ops/candidates",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/alerts",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/cases",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/cases/stats",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/cep/patterns",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/control",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/dashboard",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/decisions",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/decisions/:id",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/events",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/features",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/geo/trail",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/graph",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/lists",
+    "permission": "app:risk:list:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/lists/stats",
+    "permission": "app:risk:list:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/meta",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/models",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/profile",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/rules",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/rules/hits",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/scenes",
+    "permission": "app:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/subjects/related",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/risk/users/score",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/apps/:appkey/signin-reward",
     "permission": "app:signin:read",
     "appScoped": true,
@@ -2754,6 +3097,104 @@
     "method": "GET",
     "path": "/api/admin/apps/:appkey/stats/user-trend",
     "permission": "app:stats:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/cdn/:configId",
+    "permission": "storage:cdn:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/configs",
+    "permission": "storage:config:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId",
+    "permission": "storage:config:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId/cors",
+    "permission": "storage:config:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/events",
+    "permission": "storage:config:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/migrations",
+    "permission": "storage:migration:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/migrations/:migrationId",
+    "permission": "storage:migration:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/objects",
+    "permission": "storage:file:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/objects/:objectId",
+    "permission": "storage:file:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/objects/:objectId/thumbnail",
+    "permission": "storage:file:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/overview",
+    "permission": "storage:config:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/rules",
+    "permission": "storage:rule:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/usage",
+    "permission": "storage:usage:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/apps/:appkey/storage/usage/history",
+    "permission": "storage:usage:read",
     "appScoped": true,
     "unmapped": false
   },
@@ -3397,49 +3838,49 @@
   {
     "method": "GET",
     "path": "/api/admin/platform/storage/configs/:configId/cors",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:config:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/platform/storage/events",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:config:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/platform/storage/migrations",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:migration:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/platform/storage/migrations/:migrationId",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:migration:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/platform/storage/overview",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:config:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/platform/storage/pools",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:pool:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/platform/storage/pools/:poolId",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:pool:read",
     "appScoped": false,
     "unmapped": false
   },
@@ -4131,29 +4572,29 @@
   },
   {
     "method": "GET",
-    "path": "/api/admin/system/org-approvals/pending",
-    "permission": "system:org_flow:read",
+    "path": "/api/admin/system/org-approvals",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/org-invitations",
-    "permission": "system:org_flow:read",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/org-invitations/count",
-    "permission": "system:org_flow:read",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/org-metadata",
-    "permission": "system:org_flow:read",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
@@ -4215,6 +4656,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/system/organizations/:orgId/bindable-apps",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/system/organizations/:orgId/collab-groups",
     "permission": "",
     "appScoped": false,
@@ -4243,20 +4691,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/admin/system/organizations/:orgId/departments/:deptId/members/:adminId/reporting-chain",
-    "permission": "",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "GET",
-    "path": "/api/admin/system/organizations/:orgId/departments/:deptId/members/:adminId/reports",
-    "permission": "",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "GET",
     "path": "/api/admin/system/organizations/:orgId/export",
     "permission": "",
     "appScoped": false,
@@ -4265,6 +4699,13 @@
   {
     "method": "GET",
     "path": "/api/admin/system/organizations/:orgId/import-template",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/organizations/:orgId/invitations",
     "permission": "",
     "appScoped": false,
     "unmapped": false
@@ -4285,6 +4726,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/system/organizations/:orgId/members/:adminId/access",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/system/organizations/:orgId/overview",
     "permission": "",
     "appScoped": false,
@@ -4292,14 +4740,14 @@
   },
   {
     "method": "GET",
-    "path": "/api/admin/system/organizations/:orgId/perm-templates",
+    "path": "/api/admin/system/organizations/:orgId/positions",
     "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
-    "path": "/api/admin/system/organizations/:orgId/positions",
+    "path": "/api/admin/system/organizations/:orgId/reporting-lines",
     "permission": "",
     "appScoped": false,
     "unmapped": false
@@ -4314,6 +4762,13 @@
   {
     "method": "GET",
     "path": "/api/admin/system/organizations/:orgId/roles/:roleId/grants",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/organizations/summary",
     "permission": "",
     "appScoped": false,
     "unmapped": false
@@ -4383,8 +4838,323 @@
   },
   {
     "method": "GET",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:read",
+    "path": "/api/admin/system/risk/alerts",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/audit",
+    "permission": "system:risk:status:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/cases",
+    "permission": "system:risk:case:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/cases/stats",
+    "permission": "system:risk:case:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/cep/patterns",
+    "permission": "system:risk:pattern:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/control",
+    "permission": "system:risk:control:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/dashboard",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/decisions",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/decisions/:id",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/events",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/features",
+    "permission": "system:risk:feature:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/features/:key/sql",
+    "permission": "system:risk:feature:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/anomaly",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/areas",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/clusters",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/draft",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/heatmap",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/locate",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/meta",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/overview",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/releases",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/releases/:id",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/rules",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/scene-rules",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/trail",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/geo/zones",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/graph",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/graph/backfill",
+    "permission": "system:risk:status:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/lists",
+    "permission": "system:risk:list:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/lists/stats",
+    "permission": "system:risk:list:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/meta",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/models",
+    "permission": "system:risk:model:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/profile",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/releases/:id",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/report",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/rules",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/rules/hits",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes/:key",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes/:key/bundle",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/scenes/:key/releases",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/status",
+    "permission": "system:risk:status:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/subjects/candidates",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/subjects/related",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/templates",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/system/risk/users/score",
+    "permission": "system:risk:event:read",
     "appScoped": false,
     "unmapped": false
   },
@@ -4461,63 +5231,63 @@
   {
     "method": "GET",
     "path": "/api/admin/system/storage/cdn/:configId",
-    "permission": "system:storage:read",
+    "permission": "system:storage:cdn:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/image-rules",
-    "permission": "system:storage:read",
+    "permission": "system:storage:rule:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/objects",
-    "permission": "system:storage:read",
+    "permission": "system:storage:file:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/objects/:objectId",
-    "permission": "system:storage:read",
+    "permission": "system:storage:file:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/objects/:objectId/thumbnail",
-    "permission": "system:storage:read",
+    "permission": "system:storage:file:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/rules",
-    "permission": "system:storage:read",
+    "permission": "system:storage:rule:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/trash",
-    "permission": "system:storage:read",
+    "permission": "system:storage:file:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/usage",
-    "permission": "system:storage:read",
+    "permission": "system:storage:usage:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "GET",
     "path": "/api/admin/system/storage/usage/history",
-    "permission": "system:storage:read",
+    "permission": "system:storage:usage:read",
     "appScoped": false,
     "unmapped": false
   },
@@ -4896,13 +5666,6 @@
     "method": "PATCH",
     "path": "/api/admin/system/firewall/rules/:ruleId",
     "permission": "system:firewall:policy",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -5301,42 +6064,42 @@
   {
     "method": "POST",
     "path": "/api/admin/app/storage-config/create",
-    "permission": "storage:write",
+    "permission": "storage:config:write",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/app/storage-config/delete",
-    "permission": "storage:write",
+    "permission": "storage:config:delete",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/app/storage-config/detail",
-    "permission": "storage:read",
+    "permission": "storage:config:read",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/app/storage-config/list",
-    "permission": "storage:read",
+    "permission": "storage:config:read",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/app/storage-config/test",
-    "permission": "storage:write",
+    "permission": "storage:config:probe",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/app/storage-config/update",
-    "permission": "storage:write",
+    "permission": "storage:config:write",
     "appScoped": true,
     "unmapped": false
   },
@@ -5805,7 +6568,14 @@
   {
     "method": "POST",
     "path": "/api/admin/apps/:appkey/cloud-storage/purge-expired",
-    "permission": "storage:write",
+    "permission": "storage:cloud:purge",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/commerce/reconciliation/statement",
+    "permission": "app:commerce:export",
     "appScoped": true,
     "unmapped": false
   },
@@ -6679,6 +7449,20 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/:rid/advance",
+    "permission": "version:release:publish",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/:rid/duplicate",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/apps/:appkey/releases/:rid/pause",
     "permission": "version:release:publish",
     "appScoped": true,
@@ -6735,6 +7519,41 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId/complete",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/audience-estimate",
+    "permission": "version:release:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/audiences",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/releases/bulk",
+    "permission": "version:release:publish",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/apps/:appkey/releases/import",
     "permission": "version:release:publish",
     "appScoped": true,
@@ -6763,6 +7582,62 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk-ops/inspect",
+    "permission": "app:user:risk:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk-ops/purge",
+    "permission": "app:user:risk:purge",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk-ops/release",
+    "permission": "app:user:risk:release",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/cases/:id/review",
+    "permission": "app:user:risk:review",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/dispose",
+    "permission": "app:user:risk:dispose",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/lists",
+    "permission": "app:risk:list:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/lists/check",
+    "permission": "app:risk:list:read",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/risk/lists/remove",
+    "permission": "app:risk:list:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/apps/:appkey/signin-reward/reset",
     "permission": "app:signin:write",
     "appScoped": true,
@@ -6772,6 +7647,146 @@
     "method": "POST",
     "path": "/api/admin/apps/:appkey/signin-reward/test",
     "permission": "app:signin:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/cloudflare/bucket",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/cloudflare/buckets",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/cloudflare/connect",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/cloudflare/resources",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/cloudflare/setup",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/configs",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId/probe",
+    "permission": "storage:config:probe",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId/reset-health",
+    "permission": "storage:config:probe",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId/test",
+    "permission": "storage:config:probe",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/migrations",
+    "permission": "storage:migration:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/migrations/:migrationId/cancel",
+    "permission": "storage:migration:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/migrations/:migrationId/pause",
+    "permission": "storage:migration:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/migrations/:migrationId/resume",
+    "permission": "storage:migration:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/objects/:objectId/link",
+    "permission": "storage:file:download",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/objects/:objectId/restore",
+    "permission": "storage:file:restore",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/objects/batch/delete",
+    "permission": "storage:file:delete",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/objects/batch/purge",
+    "permission": "storage:file:purge",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/objects/batch/restore",
+    "permission": "storage:file:restore",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/rules",
+    "permission": "storage:rule:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/apps/:appkey/storage/trash/cleanup",
+    "permission": "storage:file:purge",
     "appScoped": true,
     "unmapped": false
   },
@@ -7324,140 +8339,140 @@
   {
     "method": "POST",
     "path": "/api/admin/platform/storage-config/create",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage-config/delete",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:delete",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage-config/detail",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:config:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage-config/list",
-    "permission": "platform:storage:read",
+    "permission": "platform:storage:config:read",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage-config/test",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:probe",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage-config/update",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/cloudflare/bucket",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/cloudflare/buckets",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/cloudflare/connect",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/cloudflare/resources",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/cloudflare/setup",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/configs/:configId/probe",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:probe",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/configs/:configId/reset-health",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:probe",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/migrations",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:migration:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/migrations/:migrationId/cancel",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:migration:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/migrations/:migrationId/pause",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:migration:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/migrations/:migrationId/resume",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:migration:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/pools",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:pool:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/pools/:poolId/simulate",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:pool:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/platform/storage/usage/collect",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:probe",
     "appScoped": false,
     "unmapped": false
   },
@@ -8045,112 +9060,182 @@
   {
     "method": "POST",
     "path": "/api/admin/system/org-approvals/:instanceId/decision",
-    "permission": "system:org_flow:handle",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/org-approvals/:instanceId/withdraw",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/org-invitations/:inviteId/:action",
-    "permission": "system:org_flow:handle",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations",
-    "permission": "org:create",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/approval-chains",
-    "permission": "org:create",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/approvals/:instanceId/reassign",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/approvals/:instanceId/retry",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/apps",
-    "permission": "org:create",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/collab-groups",
-    "permission": "org:create",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/departments",
-    "permission": "org:create",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/departments/:deptId/members",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/departments/:deptId/merge",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/departments/batch",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/import",
-    "permission": "org:create",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/invitations",
-    "permission": "org:create",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/invitations/:inviteId/:action",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/leave",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/members",
-    "permission": "org:create",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
-    "path": "/api/admin/system/organizations/:orgId/perm-templates",
-    "permission": "org:create",
+    "path": "/api/admin/system/organizations/:orgId/members/batch",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
-    "path": "/api/admin/system/organizations/:orgId/perm-templates/:templateId/apply",
-    "permission": "org:create",
+    "path": "/api/admin/system/organizations/:orgId/move",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/positions",
-    "permission": "org:create",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/roles",
-    "permission": "org:create",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/roles/:roleId/grants",
-    "permission": "org:create",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/:orgId/status",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/organizations/:orgId/transfer",
-    "permission": "org:create",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/organizations/batch-status",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
@@ -8192,21 +9277,203 @@
   {
     "method": "POST",
     "path": "/api/admin/system/risk-ops/purge",
-    "permission": "system:risk_ops:manage",
+    "permission": "system:risk_ops:purge",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/risk-ops/release",
-    "permission": "system:risk_ops:manage",
+    "permission": "system:risk_ops:release",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
+    "path": "/api/admin/system/risk/cases/:id/review",
+    "permission": "system:risk:case:review",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/dispose",
+    "permission": "system:risk:dispose",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/expr/validate",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/features/sync",
+    "permission": "system:risk:maintain",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/preview",
+    "permission": "system:risk:geo:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/publish",
+    "permission": "system:risk:geo:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/rollback",
+    "permission": "system:risk:geo:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/rules",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/rules/batch",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/geo/withdraw",
+    "permission": "system:risk:geo:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/graph/backfill",
+    "permission": "system:risk:maintain",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists",
+    "permission": "system:risk:list:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists/check",
+    "permission": "system:risk:list:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists/rebuild",
+    "permission": "system:risk:maintain",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/lists/remove",
+    "permission": "system:risk:list:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/models",
+    "permission": "system:risk:model:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/models/:key/predict",
+    "permission": "system:risk:model:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/rules",
+    "permission": "system:risk:scene:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/promote",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/publish",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/rollback",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/simulate",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/traffic",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/validate",
+    "permission": "system:risk:scene:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/scenes/:key/withdraw",
+    "permission": "system:risk:scene:publish",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/subjects/inspect",
+    "permission": "system:risk:event:read",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/risk/templates/apply",
+    "permission": "system:risk:scene:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -8248,35 +9515,56 @@
   {
     "method": "POST",
     "path": "/api/admin/system/storage/image-rules",
-    "permission": "system:storage:write",
+    "permission": "system:storage:rule:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/storage/objects/:objectId/link",
-    "permission": "system:storage:write",
+    "permission": "system:storage:file:download",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/storage/objects/:objectId/restore",
-    "permission": "system:storage:write",
+    "permission": "system:storage:file:restore",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/storage/objects/batch",
-    "permission": "system:storage:write",
+    "permission": "system:storage:file:restore",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/storage/objects/batch/delete",
+    "permission": "system:storage:file:delete",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/storage/objects/batch/purge",
+    "permission": "system:storage:purge",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/system/storage/objects/batch/restore",
+    "permission": "system:storage:file:restore",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "POST",
     "path": "/api/admin/system/storage/rules",
-    "permission": "system:storage:write",
+    "permission": "system:storage:rule:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -8673,237 +9961,6 @@
     "unmapped": false
   },
   {
-    "method": "POST",
-    "path": "/api/app/workflow/create",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/create-from-template",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/delete",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/detail",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/engine/status",
-    "permission": "",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/info",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instance/cancel",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instance/detail",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instance/pause",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instance/resume",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instances",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instances/cancel",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instances/info",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instances/list",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instances/pause",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/instances/resume",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/list",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/logs",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/node-types",
-    "permission": "",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/save-as-template",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/start",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/statistics",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/task/assign",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/task/complete",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/task/detail",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/task/history",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/tasks/complete",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/tasks/todo",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/templates",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/templates/create",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/templates/list",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/update",
-    "permission": "workflow:write",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
-    "method": "POST",
-    "path": "/api/app/workflow/validate",
-    "permission": "workflow:read",
-    "appScoped": true,
-    "unmapped": false
-  },
-  {
     "method": "PUT",
     "path": "/api/admin/apps/:appkey",
     "permission": "app:info:edit",
@@ -9081,13 +10138,20 @@
   {
     "method": "PUT",
     "path": "/api/admin/apps/:appkey/cloud-storage/config",
-    "permission": "storage:write",
+    "permission": "storage:cloud:write",
     "appScoped": true,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/apps/:appkey/commerce",
+    "permission": "app:commerce:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/commerce/finance/settings",
     "permission": "app:commerce:write",
     "appScoped": true,
     "unmapped": false
@@ -9430,6 +10494,27 @@
   },
   {
     "method": "PUT",
+    "path": "/api/admin/apps/:appkey/releases/:rid/rollout-plan",
+    "permission": "version:release:publish",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/releases/assets/uploads/:uploadId",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/releases/audiences/:aid",
+    "permission": "version:release:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
     "path": "/api/admin/apps/:appkey/releases/tool-catalog",
     "permission": "version:release:catalog",
     "appScoped": true,
@@ -9444,8 +10529,43 @@
   },
   {
     "method": "PUT",
+    "path": "/api/admin/apps/:appkey/risk/control",
+    "permission": "app:risk:switch",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
     "path": "/api/admin/apps/:appkey/signin-reward",
     "permission": "app:signin:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/storage/cdn/:configId",
+    "permission": "storage:cdn:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/storage/configs/:configId/cors",
+    "permission": "storage:config:write",
+    "appScoped": true,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/apps/:appkey/storage/rules/:ruleId",
+    "permission": "storage:rule:write",
     "appScoped": true,
     "unmapped": false
   },
@@ -9571,14 +10691,14 @@
   {
     "method": "PUT",
     "path": "/api/admin/platform/storage/configs/:configId/cors",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:config:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/platform/storage/pools/:poolId",
-    "permission": "platform:storage:write",
+    "permission": "platform:storage:pool:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -9725,77 +10845,84 @@
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/approval-chains/:chainId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/collab-groups/:groupId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/departments/:deptId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/departments/:deptId/members/:adminId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/departments/:deptId/move",
-    "permission": "org:write",
-    "appScoped": false,
-    "unmapped": false
-  },
-  {
-    "method": "PUT",
-    "path": "/api/admin/system/organizations/:orgId/dept-order",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/members/:adminId",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/members/:adminId/departments",
-    "permission": "org:write",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/positions/:posId",
-    "permission": "org:write",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/organizations/:orgId/quota",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/organizations/:orgId/roles/:roleId",
-    "permission": "org:write",
+    "permission": "",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/organizations/:orgId/rules",
+    "permission": "",
     "appScoped": false,
     "unmapped": false
   },
@@ -9808,8 +10935,64 @@
   },
   {
     "method": "PUT",
-    "path": "/api/admin/system/risk/*path",
-    "permission": "system:risk:write",
+    "path": "/api/admin/system/risk/cep/patterns/:key",
+    "permission": "system:risk:pattern:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/control",
+    "permission": "system:risk:control:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/features/:key",
+    "permission": "system:risk:feature:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/geo/anomaly",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/geo/rules/:id",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/geo/zones/:key",
+    "permission": "system:risk:geo:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/models/:key",
+    "permission": "system:risk:model:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/rules/:id",
+    "permission": "system:risk:scene:write",
+    "appScoped": false,
+    "unmapped": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/system/risk/scenes/:key",
+    "permission": "system:risk:scene:write",
     "appScoped": false,
     "unmapped": false
   },
@@ -9844,14 +11027,14 @@
   {
     "method": "PUT",
     "path": "/api/admin/system/storage/cdn/:configId",
-    "permission": "system:storage:write",
+    "permission": "system:storage:cdn:write",
     "appScoped": false,
     "unmapped": false
   },
   {
     "method": "PUT",
     "path": "/api/admin/system/storage/rules/:ruleId",
-    "permission": "system:storage:write",
+    "permission": "system:storage:rule:write",
     "appScoped": false,
     "unmapped": false
   },

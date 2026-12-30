@@ -33,7 +33,6 @@ import type {
   CloudflareConnection,
   CloudflareSetupResult,
   StorageMemberMode,
-  StoragePool,
   StorageSource
 } from "@/lib/api/storage-center";
 import { formatDate } from "@/lib/datetime";
@@ -42,8 +41,10 @@ import {
   useCloudflareResourcesQuery,
   useConnectCloudflareMutation,
   useCreateCloudflareBucketMutation,
-  useSetupCloudflareMutation
+  useSetupCloudflareMutation,
+  useStorageCatalog
 } from "@/lib/storage-center-hooks";
+import { useStorageScope } from "@/lib/storage-scope";
 import { cn } from "@/lib/utils";
 import { MODE_META, StorageBrandBadge } from "./storage-shared";
 
@@ -108,12 +109,10 @@ type ConfigForm = {
 export function StorageCloudflareWizard({
   open,
   onOpenChange,
-  pools,
   existing
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  pools: StoragePool[];
   existing?: StorageSource | null;
 }) {
   const [step, setStep] = useState<Step>("connect");
@@ -253,7 +252,6 @@ export function StorageCloudflareWizard({
             token={token}
             accountId={accountId}
             bucket={bucket}
-            pools={pools}
             existing={existing}
             form={form}
             onForm={setForm}
@@ -528,7 +526,7 @@ function BucketStep({
                         ) : null}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        {[item.location, item.createdAt ? formatDate(item.createdAt) : ""].filter(Boolean).join(" · ")}
+                        {[item.location, item.createdAt ? formatDate(item.createdAt) : ""].filter(Boolean).join("，")}
                       </div>
                     </div>
                     <ArrowRight className="size-4 text-muted-foreground" />
@@ -556,7 +554,6 @@ function ConfigureStep({
   token,
   accountId,
   bucket,
-  pools,
   existing,
   form,
   onForm,
@@ -567,7 +564,6 @@ function ConfigureStep({
   token: string;
   accountId: string;
   bucket: CloudflareBucket;
-  pools: StoragePool[];
   existing?: StorageSource | null;
   form: ConfigForm | null;
   onForm: (form: ConfigForm) => void;
@@ -575,6 +571,8 @@ function ConfigureStep({
   onBack: () => void;
   onSubmit: (form: ConfigForm, zoneName: string) => void;
 }) {
+  const { isPlatform, can } = useStorageScope();
+  const { pools } = useStorageCatalog();
   const detail = useCloudflareBucketDetailQuery({ token: token.trim(), accountId, bucket: bucket.name, jurisdiction: bucket.jurisdiction });
   const resources = useCloudflareResourcesQuery(token.trim(), accountId);
   const zones = resources.data?.zones ?? [];
@@ -696,41 +694,43 @@ function ConfigureStep({
             onChange={(e) => patch({ configName: e.target.value })}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs">加入存储池</Label>
-          <div className="flex gap-1.5">
-            <Select value={values.poolId} onValueChange={(poolId) => patch({ poolId })}>
-              <SelectTrigger className="flex-1">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">不加入</SelectItem>
-                {pools.map((pool) => (
-                  <SelectItem key={pool.id} value={String(pool.id)}>
-                    {pool.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {values.poolId !== "none" ? (
-              <Select value={values.poolMode} onValueChange={(poolMode) => patch({ poolMode: poolMode as StorageMemberMode })}>
-                <SelectTrigger className="w-24">
+        {isPlatform && can("pool.write") ? (
+          <div className="space-y-1.5">
+            <Label className="text-xs">加入存储池</Label>
+            <div className="flex gap-1.5">
+              <Select value={values.poolId} onValueChange={(poolId) => patch({ poolId })}>
+                <SelectTrigger className="flex-1">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {(Object.keys(MODE_META) as StorageMemberMode[]).map((mode) => (
-                    <SelectItem key={mode} value={mode}>
-                      {MODE_META[mode].label}
+                  <SelectItem value="none">不加入</SelectItem>
+                  {pools.map((pool) => (
+                    <SelectItem key={pool.id} value={String(pool.id)}>
+                      {pool.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-            ) : null}
+              {values.poolId !== "none" ? (
+                <Select value={values.poolMode} onValueChange={(poolMode) => patch({ poolMode: poolMode as StorageMemberMode })}>
+                  <SelectTrigger className="w-24">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(MODE_META) as StorageMemberMode[]).map((mode) => (
+                      <SelectItem key={mode} value={mode}>
+                        {MODE_META[mode].label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : null}
       </section>
 
-      <SwitchRow label="设为平台默认存储" checked={values.setDefault} onChange={(setDefault) => patch({ setDefault })} />
+      <SwitchRow label={isPlatform ? "设为平台默认存储" : "设为应用默认存储"} checked={values.setDefault} onChange={(setDefault) => patch({ setDefault })} />
 
       <div className="flex items-center gap-2 border-t pt-4">
         <Button variant="ghost" onClick={onBack}>

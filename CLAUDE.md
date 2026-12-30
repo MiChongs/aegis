@@ -7,7 +7,7 @@
 **Aegis** 是一套生产级多租户用户系统平台，提供：
 - 完整的用户认证 / 授权 / OAuth2 / 多因子 / 会话管理
 - 多应用（App）隔离，每个 App 独立用户库
-- 积分、签到、等级、通知、工作流、存储等增值能力
+- 积分、签到、等级、通知、存储等增值能力
 - 管理后台 API + 管理前端（aegis-console）
 
 ## 架构总览
@@ -23,7 +23,7 @@ graph TD
   subgraph core["后端核心 (internal/)"]
     Bootstrap["bootstrap — 依赖组装 & 应用生命周期"]
     Config["config — 配置加载 (Viper/.env)"]
-    DB["db — 连接层 (Postgres/Redis/NATS/Temporal/MySQL)"]
+    DB["db — 连接层 (Postgres/Redis/NATS/MySQL)"]
     Domain["domain — 领域类型 (admin/auth/user/app/...)"]
     Event["event — NATS 事件主题 & 发布者"]
     Middleware["middleware — Gin 中间件栈"]
@@ -36,7 +36,6 @@ graph TD
     PG[("PostgreSQL")]
     Redis[("Redis")]
     NATS[("NATS JetStream")]
-    Temporal[("Temporal")]
     MySQL[("Legacy MySQL")]
     GeoIP[("IP 归属地接口<br/>美团 / 宝塔 / UAPIs")]
   end
@@ -66,7 +65,7 @@ graph TD
   Repository --> PG
   Repository --> Redis
   Repository --> MySQL
-  DB --> PG & Redis & NATS & Temporal & MySQL
+  DB --> PG & Redis & NATS & MySQL
   Service --> GeoIP
   Service --> Egress
   Egress --> Overseas[(境外 API<br/>Stripe / Google / S3 …)]
@@ -84,7 +83,7 @@ graph TD
 | `internal/db/` | 数据库/中间件连接 | — |
 | `internal/authz/` | **授权引擎**：Casbin 模型 + 权限词汇 + 内置角色 + 路由规则表 + 策略存储 | [CLAUDE.md](internal/authz/CLAUDE.md) |
 | `internal/domain/` | 所有领域类型定义 | [CLAUDE.md](internal/domain/CLAUDE.md) |
-| `internal/domain/organization/` | **组织架构**：租户边界、UUID 对外标识、内置角色与权限目录 | [docs](docs/organization.md) |
+| `internal/domain/organization/` | **组织架构**：租户边界，组织、部门、岗位、角色代码与工号由数据库自动生成；有效权限 = 平台级（`org:*` 对全部组织生效）+ 全组织 + 部门范围三层，服务端与控制台读同一份；六类动作可配审批，预检后提交、通过后自动执行 | [docs](docs/organization.md) |
 | `internal/domain/appfunction/` | **远程函数能力目录**：能力键 / 风险档 / TS 声明 / 内置模板，一份目录同时驱动服务端校验、SDK 绑定、控制台勾选框与编辑器提示；另有入参契约（JSON Schema → TypeScript）的唯一转换实现 | [docs](docs/app-functions.md) |
 | `internal/event/` | NATS 事件主题常量 | — |
 | `internal/middleware/` | Gin 中间件（防火墙/认证/加密/限流） | [CLAUDE.md](internal/middleware/CLAUDE.md) |
@@ -95,7 +94,8 @@ graph TD
 | **平台治理** | 全站应用的冻结 / 封禁 / 限制（超管与平台管理员）；一次违规按案件办理：立案取证、整改通知（逾期自动升级）、处置（可预约）、申诉（多轮对话、部分通过、二级复审、处理时限）、结案记分与信用分、关注标签、异常信号、治理策略 | [docs](docs/platform-governance.md) |
 | `pkg/clientip/` | **真实客户端 IP**：受信代理网段 + 平台探测 + 转发链判定 | [docs](docs/client-ip.md) |
 | `pkg/egress/` | **出海代理网关**：域名后缀路由 + 多协议端点 + 健康检查 | [docs](docs/egress-gateway.md) |
-| `pkg/pkginspect/` | **安装包解析**：APK / HAP / IPA 的包名、版本、SDK、架构、图标与签名证书，发布中心读取外部下载地址时使用 | [docs](docs/releases.md#外部下载地址的读取) |
+| **发布中心** | 应用版本发布：多安装包、渠道、可见范围与定时发布；定向 = 基本条件 + 规则树 + 可复用人群，灰度按万分位稳定分桶、可分阶段自动放量（手动调整比例即停用计划），失败率越线自动暂停。检测、模拟与受众预估同一份纯函数判定，走内存快照不查库（Redis 广播失效）；漏斗计数内存聚合约 5 秒落库、关机写完；发布前检查、操作历史、客户端分布 | [docs](docs/releases.md) |
+| `pkg/pkginspect/` | **安装包解析**：APK / AAB / APKS·XAPK·APKM / HAP 与 HarmonyOS .app / IPA / EXE / MSI / MSIX·APPX 与合包 / macOS pkg 与 zip / deb / rpm / AppImage / wgt 的包名、版本、架构、最低系统、图标与签名证书（各格式能读到的项见支持矩阵），发布中心读取外部下载地址时使用，与控制台的浏览器端解析器同一套规则 | [docs](docs/releases.md#安装包解析) |
 | `pkg/httpserve/` | **HTTPS + HTTP/3（QUIC）**：自己终止 TLS 时同端口号 TCP/UDP 双监听、Alt-Svc 宣告、证书热加载 / ACME、0-RTT 非幂等请求回 425；CDN 后面不必开 | [docs](docs/http3.md) |
 | `pkg/banner/` | **启动横幅渲染引擎**：FIGlet 艺术字 + 明细表格 + 终端能力降级 | [bootstrap](internal/bootstrap/CLAUDE.md#启动横幅) |
 | `pkg/montecarlo/` | **可复现的并行蒙特卡洛框架**：每次重复实验一条只由（种子，序号）决定的随机流，并行执行、按序号合并（同一个种子在几个核上都是逐字节相同的结果），内存有界、panic 变错误；配套可合并的统计件（Welford 均值方差与 Student t 置信区间、整数直方图、DDSketch 分位数、Wilson 区间）。抽奖的大规模推演建在它上面 | [docs](docs/lottery.md#大规模推演) |
@@ -104,7 +104,8 @@ graph TD
 | **邮件系统** | 平台级 + 应用级两种作用域，十档服务商（SMTP / Cloud Mail / Zeabur / AWS SES / Resend / SendGrid / Mailgun / Postmark / 阿里云 / 腾讯云）一律优先官方 SDK；Cloud Mail 通道还能在控制台「邮局」里直接管收件箱、邮箱账号、用户与注册码；服务商目录自述驱动服务端校验与控制台表单 | [docs](docs/email.md) |
 | **头像服务** | 地址**永久**不失效（编码的是「谁」不是「哪个对象」）+ EXIF 纠正 / 多尺寸 / blurhash + 服务端自绘默认头像 | [docs](docs/avatar.md) |
 | **地图底图** | 13 家供应商自述式目录，默认档跟随**浏览器语言**（简体中文走境内、其余走全球）；GCJ-02 底图在瓦片管线里纠偏，业务坐标恒为 WGS-84 | [aegis-console](aegis-console/CLAUDE.md#地图底图多供应商--跟随浏览器语言) |
-| `pkg/receipt/` | **支付凭证 PDF**：10 语言 A4 排版 + 字体决策 + 分页 | [docs](docs/payment-receipt.md) |
+| `pkg/receipt/` | **支付凭证 PDF**：10 语言 A4 排版，中日韩字体内嵌（与系统无关），账号邮箱脱敏、不含平台内部信息 | [docs](docs/payment-receipt.md) |
+| **财务报表与对账** | 交易中心的报表、导出与对账：现金口径收支表与权责口径收入确认表（余额支付不重复计收款，花掉本金才确认收入），渠道费率 / 税率 / 月度目标可配，按币种分开算、金额用整数「分」；对比期、付费用户分层与集中度、付款时段、异常波动、净收入预测。页面与 Excel（excelize：公式 + 原生图表）/ CSV / PDF 用同一份 `Report`；计算在 `financeengine`（不碰库）、排版在 `financebook`。账务自查 11 项，另可上传渠道账单逐笔比对。导出单独权限 `app:commerce:export` | [docs](docs/finance.md) |
 | **交易与凭证** | 订单与钱包流水**两类主体**都能出凭证；同一笔钱只出一份（挂着订单的流水由订单出具） | [docs](docs/payment-receipt.md#两类凭证主体) |
 | **会员与试用** | 会员判定收成一个入口（是不是会员 / 还剩多久 / 是不是**试用** / 试用还能不能领）；试用是套餐的一种，一人一次由唯一约束保证。功能权益**跟随套餐当前配置**（改套餐即对在期会员生效，含降级），退款冲正与扣减会让对应那段会员期不再算数 | [service](internal/service/CLAUDE.md#权益跟随套餐会员段segmentgo--vip_segment_repositorygo) |
 | **会员权益折算** | 「已拥有」只有一个判据（`vip.Holdings`）。永久会员收到已包含的会员 / 功能时按应用策略折成积分、不记会员段；**开通永久时**被覆盖的限时会员、限时功能解锁、功能时长、免广告时长按剩余时间折成积分并结束（后面没被覆盖的段前移）；取消永久 / 退款时还回并收回积分。策略、记录、发放预览都有接口 | [docs](docs/vip-conversion.md) |
@@ -130,8 +131,10 @@ graph TD
 | **推广活动** | 一期活动两项任务：活动期间邀请满 N 人自己领档位奖励（人数按时间段数邀请关系）；在允许的平台（默认公众号、小红书、酷安）发文提交链接，审核通过发奖。抖音系平台写死禁止。判定是纯函数，领取与提交锁用户行 | [docs](docs/promo.md) |
 | **优惠券与优惠活动** | 券（模板 → 用户券：立减 / 折扣、门槛、范围、叠加、固定或领取后有效期、库存与每人限领、领券中心、退款返还）与活动（限时折扣 / 满减 / 支付返券返积分；人群、时段、每人与总次数、预算）。定价是 `coupon.PriceQuote` 一个纯函数：最多一个价格活动 + 一张券，按用户少付的钱选最优，试算与下单同一口径；下单时锁用户 → 预占名额与预算 → 占用券 → 写订单同一事务，付款后核销与返券（幂等），过期 15 分钟释放，全额退款按设置返还、收回返利。卡密、积分商城、抽奖、物品发放、邀请（含排行榜、推广）都能发券（`grantCouponTx`） | [docs](docs/coupons.md) |
 | **积分排行榜** | 总榜 / 日榜 / ISO 周榜 / 月榜（另可开经验榜、等级榜）：`RANK()` 并列名次、只展示前 topLimit 名、`me` 实时算；周期榜只算「获得」的积分（退回、排行榜奖励不计，管理员调整可配），分类目录与全部写入方双向钉死。接口永不返回原始账号（昵称或脱敏）、可匿名上榜、管理员可移出；周期到期由 API 进程后台循环结算成快照（ON CONFLICT 抢占）并按名次档位发奖（复用邀请的权益目录，SKIP LOCKED 一人一事务、可重试） | [docs](docs/leaderboard.md) |
+| **在线用户** | 在线有两种来源：实时连接（`/api/ws`），以及没有接实时的客户端按带登录态的接口请求推断（`PRESENCE_HTTP_*`，默认 5 分钟窗口）；同一台设备只算一次，连上实时后由实时连接接管，令牌失效即下线。控制台经一条加密 WebSocket 收快照、地理分布、动态与曲线，实时地图、跨应用搜索筛选、强制下线；推送只发给有实时连接的人 | [docs](docs/online-live.md) |
 | **用户消息中心** | 应用用户站内信：六个分类（type 推分类，单一事实源 + 源码扫描钉死写入点）、跳转动作（路由键白名单 / https 链接）、配图与过期时间；列表 / 详情 / summary / 标已读未读 / 批量删除 / 按分类已读与清空，写操作都带回分类未读；按分类的提醒偏好（账号安全不可关）。一切写入只走 `NotificationService.Deliver`，新消息、已读、删除经 `/api/ws` 实时推到用户全部设备。管理员群发是**群发任务**：一键全站 / 指定用户 / 条件筛选（会员、注册、活跃与沉默、等级、平台、关键词、排除、上限），可定时、取消、撤回；任意实例 SKIP LOCKED 认领，每批 2000 人一条语句写入、同一事务推进游标，中断后接着发、唯一索引防重；缓存每人一个哈希键（失效是 DEL 不是 SCAN），事件只推在线的人 | [docs](docs/notification-center.md) |
 | **地理风控** | 风控平台的一部分：区域（多边形 / 圆形 / 行政区）、访问规则（地区 / ASN / 运营商 / 区域，主服务防火墙对每个请求判定）、异地登录判定（登录地理画像在 Redis Cluster，不可能旅行 / 新国家 / 新省份 / 远离常住地进 `geo.*`）整份发布到 etcd，三处共用 `services/risk/geopolicy`；位置来自离线的 netgeo（ip2region + GeoNames 代表坐标） | [docs](docs/risk-geo.md) |
+| **风控开关与两级权限** | 平台、应用各一份：总开关 + 六个模块（场景决策、自动处置、注册准入、地理访问、营销风控、行为分析），应用还能逐场景关闭；**应用总开关关闭后该应用的风控全部不生效**。判定只有 `services/risk/control` 的 `Resolve` 一个纯函数，主服务、risk-decision、risk-ingest 读同一份快照。平台 `system:risk:*` 与应用 `app:risk:*` / `app:user:risk:*` 两套权限点、两组接口，不要求超级管理员 | [docs](docs/risk-center.md#风控开关) |
 | **风控中心** | 名单（黑 / 白 / 观察，十种对象）→ 规则（按应用与场景生效、八个维度汇总得分、观察模式、强制处置）→ 分数策略分层（应用优先）→ 执行（账号封禁、设备与 IP 黑名单、防火墙）。十二个业务场景经 `Guard` 统一接入，验证码处置走 40015 加验；规则模板一键装；规则 / 策略 / 名单在内存快照里，评估不查库 | [docs](docs/risk-center.md) |
 | **音乐个性化** | 独立微服务 `services/music`（music-rec / music-ingest / music-trainer）：客户端行为事件经主服务校验后进 JetStream（`MUSIC` 流，全部确认才回 200、事件 ID 去重），落 ClickHouse 与 Redis 实时状态；隐式 ALS + ItemCF + 热度训练、离线评估胜过热度基线才自动发布；推荐（为你推荐 / 每日 / 电台 / 相似）、听歌画像、清除数据经 Connect，控制台 `/api/admin/apps/:appkey/music/*` 反代到 music-rec；第二期加实时折入、逻辑回归精排、续播 / 雷达 / 风格歌单 / 歌手场景、偏好与不喜欢撤销、听歌报告、热搜与重排、导出、运营干预规则、A/B 实验 | [docs](docs/music-personalization.md)、[第二期](docs/music-personalization-2.md) |
 | **登录设备数控制** | 总数 / 终端类别（手机·电脑·网页）/ 会员档位 / 单人例外 / 新设备频率 / 同设备顶替多维叠加；超限自动下线最早或最久未活动的、拒绝，或让用户选择（登录结果带 `deviceLimit`、凭证完成登录）。按刷新令牌族聚合再按设备 Key 合并，被挤下线的令牌报 40130；唯一执行点 `issueSession`，判定是 `devicelimit.Plan` 纯函数 | [docs](docs/device-limit.md) |
@@ -141,7 +144,7 @@ graph TD
 | **账号注销** | 立即注销 / 冷静期注销（1–180 天）/ 可选人工审核；验证为密码、邮箱码、短信码任选其一（开了两步验证再加动态码），换绑 72 小时内的联系方式不算；前置条件（封禁、待支付订单、退款、余额、会员、积分）逐项 off / warn / block；到期由 API 进程后台循环 SKIP LOCKED 认领执行，硬删除并按配置写墓碑限制重新注册；冷静期内登录可配置为自动撤销 | [docs](docs/account-deletion.md) |
 | **安全要素** | 两步验证、恢复码、Passkey、第三方登录的查看、解除与重置：用户自助时开了两步验证就要带动态码或恢复码再验证，可凭旧码重新绑定验证器；管理员按要素或一次多项解除（`app:user:security`），先校验再改动（无密码账号解除全部第三方登录要强制），可同时下线会话，默认发站内信写明原因 | [docs](docs/security-factors.md) |
 | **AI 中转网关** | 应用的终端用户凭自己的 `sk-ag-` 密钥（或访问令牌）调 `/api/ai/v1` 的 OpenAI / Anthropic 兼容面（对话、嵌入、图像、语音、重排），按模型价格 × 会员与等级倍率，从免费额度、会员额度、赠送额度、积分、余额里按顺序扣。调用前**暂扣不写流水**、成功后各来源只写一条消费流水、**失败整笔放回不扣费**；积分与余额零头累计凑整，结算永不超过暂扣，超出部分从实时余额补、补不上记 shortfall | [docs](docs/ai-gateway.md) |
-| **MCP 密钥与 MCP 服务** | 管理员给 AI 助手签发长期凭证（`aegis_mcp_` 前缀，只存摘要）：能做的是**签发人此刻的权限 ∩ 密钥范围**（权限点含 `组:*`、应用、只读、来源 IP、每分钟次数），范围判定落在 `Authorize` 第一道、超管密钥同样受约束；密钥管理只接受控制台会话。`mcp/` 是 Rust MCP 服务（官方 SDK rmcp，stdio / Streamable HTTP，HTTP 模式按请求头分密钥）：30 个领域模块 656 个带类型工具（用户、流水、会员、抽奖、商城、卡密、风控、注册准入、工单……），通用层经 `/api/admin/mcp/endpoints` + `/openapi.json` 覆盖其余全部管理端接口；`--read-only`、`--modules`、`--tool-search` 按需裁剪。支持 MCP Events（轮询、推送流、Webhook），事件由业务表触发器在同一事务写入 `admin_events`，经 `/api/admin/mcp/events` 按游标提供 | [docs](docs/mcp.md)、[事件](docs/mcp-events.md) |
+| **MCP 密钥与 MCP 服务** | 管理员给 AI 助手签发长期凭证（`aegis_mcp_` 前缀，只存摘要）：能做的是**签发人此刻的权限 ∩ 密钥范围**（权限点含 `组:*`、应用、只读、来源 IP、每分钟次数），范围判定落在 `Authorize` 第一道、超管密钥同样受约束；密钥管理只接受控制台会话。`mcp/` 是 Rust MCP 服务（官方 SDK rmcp，stdio / Streamable HTTP，HTTP 模式按请求头分密钥）：32 个领域模块 778 个带类型工具（用户、流水、会员、抽奖、商城、卡密、风控、注册准入、工单……），通用层经 `/api/admin/mcp/endpoints` + `/openapi.json` 覆盖其余全部管理端接口；`--read-only`、`--modules`、`--tool-search` 按需裁剪。支持 MCP Events（轮询、推送流、Webhook），事件由业务表触发器在同一事务写入 `admin_events`，经 `/api/admin/mcp/events` 按游标提供 | [docs](docs/mcp.md)、[事件](docs/mcp-events.md) |
 | **远程函数** | 接入方把自定义 API 逻辑放进服务端 JS 沙箱；**试跑读真写假**、版本正文取得回、能力/闸门/配置随时可改；**发布前静态门禁**说出「第几行缺哪项能力」；**入参契约**一份 JSON Schema 同时驱动调用校验、试跑补全与 `ctx.input` 的类型 | [docs](docs/app-functions.md) |
 | **服务端会员校验** | 接入方后端用应用密钥直接问「这个用户是不是会员」，可细到**功能标识**（`export` / `ai.chat`）；套餐改名不影响判定 | [service](internal/service/CLAUDE.md#服务端会员校验与功能标识) |
 | `pkg/i18n/` | **通用国际化**：语言协商 + CLDR 复数 + 定点金额/日期格式化 | [docs](docs/payment-receipt.md#语言协商) |
@@ -225,7 +228,6 @@ bun run lint        # ESLint
 ```bash
 # 后端（BuildKit cache mount 持有 GOMODCACHE + GOCACHE，改一个包不再全量重编 1800+ 个）
 docker build -f deploy/docker/Dockerfile -t aegis-server .
-docker build -f deploy/docker/Dockerfile --build-arg WITH_CJK_FONTS=0 -t aegis-server .  # 不出中日韩凭证，镜像 370MB → 197MB
 
 # 前端（构建上下文是 aegis-console/，后端地址是构建期烘死的，必须传且必须是内网地址）
 docker build -f deploy/docker/console.Dockerfile \
@@ -432,7 +434,6 @@ docker build -f deploy/docker/console.Dockerfile \
 | 主数据库 | PostgreSQL + PostGIS（pgx/v5 连接池；PostGIS 只有历史迁移 000054 用到，地理风控在风控平台，镜像见 deploy/docker/postgres/Dockerfile） |
 | 缓存/会话 | Redis v9 |
 | 消息队列 | NATS JetStream |
-| 工作流引擎 | Temporal |
 | WAF | Coraza v3 + OWASP CRS v4 |
 | 权限控制 | Casbin v2 (RBAC) |
 | 密码强度 | zxcvbn（trustelem 端口，猜测次数估算）+ PRECIS RFC 8265 OpaqueString（x/text，归一化与合法性）+ 自带中文语境弱口令补充表，详见 [internal/service](internal/service/CLAUDE.md#密码强度评估--zxcvbn不是字符类规则) |
@@ -443,7 +444,7 @@ docker build -f deploy/docker/console.Dockerfile \
 | 邮件出口 | 十档可插拔 provider，一律优先官方 SDK：`smtp` 直连（go-mail）/ `skymail` Cloud Mail 自建邮局（REST，令牌缓存 + 发件箱对账回填状态）/ `zeabur` REST / `ses`（aws-sdk-go-v2 sesv2，Raw MIME 带附件）/ `resend`（resend-go）/ `sendgrid`（sendgrid-go）/ `mailgun`（mailgun-go v5）/ `postmark`（REST，无官方 Go SDK）/ `aliyun`（dm-20151123）/ `tencent`（tencentcloud-sdk-go ses）。配置全部落库、控制台动态表单由服务商自述驱动，详见 [docs/email.md](docs/email.md)<br>**Zeabur 平台封禁出站 SMTP 端口**，部署在其上时不能用 `smtp` 档 |
 | 出海代理 | 自研网关（`pkg/egress`）：域名后缀路由 + http/https/socks5/socks5h/ssh/trojan/shadowsocks，协议实现分别来自 x/net/proxy、x/crypto/ssh、go-shadowsocks2 |
 | 启动横幅 | `pkg/banner`：go-figure（FIGlet 艺术字，内嵌 148 字体）+ go-pretty（表格/着色，自带 NO_COLOR 与 Windows VT 识别）+ gopsutil（主机事实）+ go-humanize + go-isatty/x/term（终端探测） |
-| 支付凭证 | `pkg/receipt`：gopdf（PDF 引擎，支持 TTF 子集嵌入）+ `pkg/fontkit`（TTC → 独立 sfnt，gopdf 读不了 TTC/OTF）+ `pkg/i18n`（x/text 的语言协商与 CLDR 复数）+ x/image/gofont（内嵌拉丁字形，保证英文凭证零依赖）+ go-colorful（Lab 空间配色派生与 WCAG 对比度）+ boombuler/barcode（矢量二维码）。10 语言、默认 en、Claude 暖调配色，详见 [docs](docs/payment-receipt.md) |
+| 支付凭证 | `pkg/receipt`：gopdf（PDF 引擎，子集嵌入）+ 内嵌 Noto Sans 静态字体（`scripts/receiptfonts` 由可变字体生成，逐字符选字型、按需解压）+ `pkg/fontkit`（字体归一化与字符覆盖）+ `pkg/i18n`（x/text 的语言协商与 CLDR 复数）+ boombuler/barcode（矢量二维码）。10 语言、默认 en，详见 [docs](docs/payment-receipt.md) |
 | 客户端 IP | realclientip-go（XFF 与 RFC 7239 Forwarded 解析 + 五种取值策略 + 随库发布的 Cloudflare 网段）+ go4.org/netipx（受信网段集合运算），详见 [docs](docs/client-ip.md) |
 | 验证码 | 静态图形 / 算术 / 数字走 base64Captcha；音频 WAV 走 dchest/captcha；**动态 GIF 是自研的 `pkg/gifcaptcha`**：image/gif（逐帧编码 + 全局色表）+ fogleman/gg（噪点与干扰曲线）+ x/image 的 opentype/gofont（内嵌字体）与 draw（仿射变换）+ go-colorful（HCL 取色）。外观按应用/平台分别动态配置，详见 [internal/service](internal/service/CLAUDE.md#动态图片验证码gifcaptcha) |
 | 地理位置 | 远程归属地接口：美团、宝塔面板、UAPIs 按优先级合并 + 每来源熔断 + Redis 缓存，详见 [internal/service](internal/service/CLAUDE.md#locationservice) |

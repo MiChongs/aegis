@@ -27,7 +27,7 @@ PostgreSQL（独立库 `aegis_risk`）是配置与名单的权威存储；NATS J
 
 ```
             ┌───────────── 控制台 ─────────────┐
-            │  /api/admin/risk/*               │
+            │  /api/admin/system/risk/*        │
             ▼                                  │
      aegis-server ──反向代理（签名身份头）──► risk-admin (Hertz :8891)
        │  Guard() ── Kitex ──► risk-decision (:8890) ◄── Kitex ── risk-admin（模拟 / 回放）
@@ -255,8 +255,11 @@ JetStream 流 `RISK`（subjects `risk.event.>`、`risk.decision.>`、`risk.cep.a
   拦截 → 403/40398（业务可指定），验证码 → 40015，与旧实现一致，SDK 无需改动。
 - 业务结果事件：`RiskService.Report` 发 `risk.event.*`（登录成功 / 失败、注册、支付、邀请、签到……）。
 - 命令消费：`risk.command.account_ban` / `account_unban` / `firewall_ban` / `revoke_sessions`，按命令 ID 幂等执行。
-- 管理接口：`/api/admin/risk/*` 反向代理到 `risk-admin`（经 etcd 发现实例），读接口要 `risk:read`、写接口要
-  `risk:write`，操作者身份用内部令牌 HMAC 签进请求头。
+- 管理接口按作用域分两组，都反向代理到 `risk-admin`（经 etcd 发现实例），逐条登记在 `router_risk.go`：
+  `/api/admin/system/risk/*` → `/v1/*`（平台），`/api/admin/apps/:appkey/risk/*` → `/v1/apps/:app/*`（应用，`internal/admin/app_scope.go`）。
+  权限点见 [两级权限](risk-center.md#两级权限)；请求带内部令牌 `X-Risk-Token` 与操作者 `X-Risk-Operator`。
+- 风控开关：主服务写 etcd，risk-decision 与 risk-ingest watch 同一份快照，见 [风控开关](risk-center.md#风控开关)。
+- 升级顺序：先升 risk-admin 再升主服务；旧的 risk-admin 没有应用作用域接口，返回 404。
 
 ## 部署
 

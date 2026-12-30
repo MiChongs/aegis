@@ -6,6 +6,7 @@ import { CalendarDays, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 
 /**
  * 交易时间窗。
@@ -59,10 +60,12 @@ export function commerceRangePreset(days: number) {
 
 export function CommerceRangePicker({
   value,
-  onChange
+  onChange,
+  className
 }: {
   value: CommerceRange;
   onChange: (range: CommerceRange) => void;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const from = parseDateInput(value.start);
@@ -78,7 +81,7 @@ export function CommerceRangePicker({
           size="sm"
           variant="outline"
           data-active={Boolean(from || to)}
-          className="h-8 gap-1.5 text-xs data-[active=true]:border-foreground/40"
+          className={cn("h-8 gap-1.5 text-xs data-[active=true]:border-foreground/40", className)}
         >
           <CalendarDays className="size-3.5" />
           <span className="max-w-[186px] truncate tabular-nums">{label}</span>

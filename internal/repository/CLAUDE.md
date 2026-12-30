@@ -16,12 +16,8 @@ repository/
 │   ├── app_content_repository.go # 应用级 Banner 与公告：展示端/管理端两套过滤、排序事务、总览聚合
 │   ├── app_oauth_repository.go  # 应用级第三方登录渠道 & oauth_bindings 绑定记录
 │   ├── email_repository.go      # 邮件渠道配置 + 投递留痕（状态推进判定写在 SQL 里）
-│   ├── org_repository.go        # 组织 CRUD / 层级 / 概览统计 / 活动留痕 / 应用绑定
-│   ├── org_department_repository.go # 部门：物化路径 + 闭包表双写、环检测、三种删除策略
-│   ├── org_member_repository.go # 组织成员 + 部门成员（岗位/汇报线/代理）+ 汇报环检测
-│   ├── org_position_repository.go # 岗位 + 组织邀请
-│   ├── org_role_repository.go   # 组织自定义角色与授权（可限定部门子树）
-│   ├── org_access_repository.go # 审批链 / 实例 / 权限模板 / 协作组
+│   ├── org_store.go             # 组织域数据访问 `OrgStore`：只执行语句、不自己开事务；写操作经 `Repository.OrgTx` 锁组织行
+│   ├── org_store_{department,member,role}.go # 部门树与任职 / 成员与邀请 / 岗位、角色、协作组、审批、绑定
 │   ├── payment_repository.go    # 支付订单
 │   ├── payment_refund_repository.go  # 退款单：额度预占/释放、结算、履约冲正（均为单事务）
 │   ├── platform_governance_repository.go # 平台治理：状态 + 流水（同事务）+ 申诉 + 全站总览聚合
@@ -30,13 +26,11 @@ repository/
 │   ├── site_repository.go       # 站点信息
 │   ├── storage_repository.go    # 存储桶 & 文件元数据
 │   ├── version_repository.go    # App 版本 & 渠道
-│   ├── workflow_repository.go   # 工作流定义
-│   ├── workflow_scan.go         # 工作流结果扫描辅助
 │   └── sqlcgen/                 # sqlc 生成产物（勿手改）：源在 sql/queries/*.sql
 ├── redis/             # Redis 缓存与会话
 │   ├── session_repository.go        # 用户会话 Token（JWT 黑名单 & 活跃会话）
 │   ├── admin_session_repository.go  # 管理员会话
-│   ├── realtime_repository.go       # 实时连接状态
+│   ├── realtime_repository.go       # 在线状态：实时连接与接口活跃两种来源、地理位置、曲线
 │   └── auto_sign_repository.go      # 自动签到调度（Sorted Set）
 └── legacymysql/       # 遗留 MySQL（仅数据迁移用）
     └── repository.go

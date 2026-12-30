@@ -22,6 +22,7 @@ const (
 	TopicAdminUserSearch  = "admin-user-search" // payload: {"op":"index"|"delete"|"sync-app", ...}
 	TopicStorageMigration = "storage-migration" // payload: {"op":"cancel","id":...}
 	TopicFirewallPolicy   = "firewall-policy"   // 自定义规则 / WAF 例外变更，收到后从库重载
+	TopicRiskControl      = "risk-control"      // 平台或应用的风控开关变更，收到后从库重读
 )
 
 // Bus 是集群内的失效广播。

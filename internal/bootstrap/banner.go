@@ -19,7 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	redislib "github.com/redis/go-redis/v9"
-	"go.temporal.io/sdk/client"
 )
 
 // 启动横幅的业务侧组装。
@@ -65,7 +64,6 @@ type BannerRuntime struct {
 	Postgres   *pgxpool.Pool
 	Redis      *redislib.Client
 	NATS       *nats.Conn
-	Temporal   client.Client
 	Egress     *egress.Gateway
 	OwnsEgress bool
 	// Router 用来数「这个进程到底暴露了哪些接口」。
@@ -88,7 +86,6 @@ func (a *APIApp) BannerRuntimeOf(role Role, elapsed time.Duration) BannerRuntime
 		Postgres:   a.Postgres,
 		Redis:      a.Redis,
 		NATS:       a.NATSConn,
-		Temporal:   a.Temporal,
 		Egress:     a.EgressGateway,
 		OwnsEgress: a.OwnsEgress,
 		Router:     a.Router,
@@ -108,7 +105,6 @@ func (w *WorkerApp) BannerRuntimeOf(role Role, elapsed time.Duration) BannerRunt
 		Postgres:   w.Postgres,
 		Redis:      w.Redis,
 		NATS:       w.NATSConn,
-		Temporal:   w.Temporal,
 		Egress:     w.EgressGateway,
 		OwnsEgress: w.OwnsEgress,
 	}
@@ -380,12 +376,6 @@ func dataPlaneSection(rt BannerRuntime) banner.Section {
 		postgresField(rt),
 		redisField(rt),
 		natsField(rt),
-		{
-			Key:   "Temporal",
-			Value: banner.Fallback(cfg.Temporal.HostPort, "未配置"),
-			State: stateOf(rt.Temporal != nil),
-			Note:  banner.Join("命名空间 "+cfg.Temporal.Namespace, "队列 "+cfg.Temporal.TaskQueue),
-		},
 	}
 
 	// 遗留 MySQL 只在迁移命令里用，没配是常态，不该显示成故障

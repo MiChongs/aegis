@@ -6,25 +6,15 @@ import (
 	"testing"
 	"time"
 
-	temporalworker "go.temporal.io/sdk/worker"
 	"go.uber.org/zap"
 )
 
-// fakeTemporalWorker 复刻 SDK 的行为：Stop 关闭内部 channel，第二次 Stop 会 panic。
-type fakeTemporalWorker struct {
-	temporalworker.Worker
-	stopCh chan struct{}
-	stops  atomic.Int32
-}
-
-func (f *fakeTemporalWorker) Stop() {
-	f.stops.Add(1)
-	close(f.stopCh)
-}
-
 func TestWorkerAppCloseIsIdempotent(t *testing.T) {
-	tw := &fakeTemporalWorker{stopCh: make(chan struct{})}
-	w := &WorkerApp{TemporalWorker: tw}
+	var closes atomic.Int32
+	w := &WorkerApp{ShutdownTracing: func(context.Context) error {
+		closes.Add(1)
+		return nil
+	}}
 
 	// 信号路径与 fx OnStop 各调用一次，且可能并发
 	done := make(chan struct{})
@@ -35,8 +25,8 @@ func TestWorkerAppCloseIsIdempotent(t *testing.T) {
 	w.Close(context.Background())
 	<-done
 
-	if got := tw.stops.Load(); got != 1 {
-		t.Fatalf("temporal worker stopped %d times, want 1", got)
+	if got := closes.Load(); got != 1 {
+		t.Fatalf("worker resources released %d times, want 1", got)
 	}
 }
 

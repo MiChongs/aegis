@@ -224,45 +224,63 @@ func (r *Repository) ListPaymentOrdersByUser(ctx context.Context, appID int64, u
 	return items, total, rows.Err()
 }
 
-// ListPaymentOrdersByApp 管理端按应用分页查询订单（支持状态 / 支付方式 / 订单号关键字 / 用户过滤）
-func (r *Repository) ListPaymentOrdersByApp(ctx context.Context, appID int64, status string, method string, keyword string, userID int64, page int, limit int) ([]paymentdomain.Order, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 {
-		limit = 20
-	}
+// paymentOrderWhere 管理端订单筛选的条件，列表与导出共用。列名带别名 o
+func paymentOrderWhere(appID int64, f paymentdomain.OrderFilter) (string, []any) {
 	args := []any{appID}
-	where := ` WHERE appid = $1`
-	if status = strings.TrimSpace(status); status == paymentdomain.OrderFilterReview {
+	where := ` WHERE o.appid = $1`
+	if status := strings.TrimSpace(f.Status); status == paymentdomain.OrderFilterReview {
 		// 不是订单状态：待人工处理的订单（实付与订单金额对不上，见 docs/payment-review.md）
-		where += " AND review_reason IS NOT NULL"
+		where += " AND o.review_reason IS NOT NULL"
 	} else if status == paymentdomain.OrderFilterUnfulfilled {
 		// 不是订单状态：钱收了、东西没发（docs/payment-fulfillment.md）
 		args = append(args, paymentdomain.LegacyIntentMetaKeys(), paymentdomain.LegacyIntentTypes())
 		where += fmt.Sprintf(" AND "+unfulfilledOrderCondition, len(args)-1, len(args))
 	} else if status != "" {
 		args = append(args, status)
-		where += fmt.Sprintf(" AND status = $%d", len(args))
+		where += fmt.Sprintf(" AND o.status = $%d", len(args))
 	}
-	if method = strings.TrimSpace(method); method != "" {
+	if method := strings.TrimSpace(f.Method); method != "" {
 		args = append(args, method)
-		where += fmt.Sprintf(" AND payment_method = $%d", len(args))
+		where += fmt.Sprintf(" AND o.payment_method = $%d", len(args))
 	}
-	if keyword = strings.TrimSpace(keyword); keyword != "" {
+	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		args = append(args, "%"+keyword+"%")
-		where += fmt.Sprintf(" AND (order_no ILIKE $%d OR provider_order_no ILIKE $%d OR subject ILIKE $%d)", len(args), len(args), len(args))
+		where += fmt.Sprintf(" AND (o.order_no ILIKE $%d OR o.provider_order_no ILIKE $%d OR o.subject ILIKE $%d)", len(args), len(args), len(args))
 	}
-	if userID > 0 {
-		args = append(args, userID)
-		where += fmt.Sprintf(" AND user_id = $%d", len(args))
+	if f.UserID > 0 {
+		args = append(args, f.UserID)
+		where += fmt.Sprintf(" AND o.user_id = $%d", len(args))
 	}
+	column := "o.created_at"
+	if f.ByPaidAt {
+		column = "o.paid_at"
+	}
+	if f.Start != nil {
+		args = append(args, *f.Start)
+		where += fmt.Sprintf(" AND %s >= $%d", column, len(args))
+	}
+	if f.End != nil {
+		args = append(args, *f.End)
+		where += fmt.Sprintf(" AND %s < $%d", column, len(args))
+	}
+	return where, args
+}
+
+// ListPaymentOrdersByApp 管理端按应用分页查询订单
+func (r *Repository) ListPaymentOrdersByApp(ctx context.Context, appID int64, filter paymentdomain.OrderFilter, page int, limit int) ([]paymentdomain.Order, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 20
+	}
+	where, args := paymentOrderWhere(appID, filter)
 	var total int64
-	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM payment_orders`+where, args...).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM payment_orders o`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	args = append(args, limit, (page-1)*limit)
-	query := `SELECT id, appid, user_id, config_id, order_no, COALESCE(provider_order_no, ''), subject, COALESCE(body, ''), amount, payment_method, provider_type, status, notify_status, COALESCE(client_ip, ''), COALESCE(notify_url, ''), COALESCE(return_url, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(raw_callback, '{}'::jsonb), refunded_amount, refund_status, COALESCE(currency, ''), paid_at, expire_at, created_at, updated_at, paid_amount, COALESCE(review_reason, ''), COALESCE(review_note, ''), review_at, fulfillment_status, fulfilled_at FROM payment_orders` +
+	query := `SELECT id, appid, user_id, config_id, order_no, COALESCE(provider_order_no, ''), subject, COALESCE(body, ''), amount, payment_method, provider_type, status, notify_status, COALESCE(client_ip, ''), COALESCE(notify_url, ''), COALESCE(return_url, ''), COALESCE(metadata, '{}'::jsonb), COALESCE(raw_callback, '{}'::jsonb), refunded_amount, refund_status, COALESCE(currency, ''), paid_at, expire_at, created_at, updated_at, paid_amount, COALESCE(review_reason, ''), COALESCE(review_note, ''), review_at, fulfillment_status, fulfilled_at FROM payment_orders o` +
 		where + fmt.Sprintf(" ORDER BY id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {

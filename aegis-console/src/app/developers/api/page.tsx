@@ -43,7 +43,6 @@ function ReferenceSkeleton() {
   return (
     <div className="mx-auto w-full max-w-[1680px] px-4 md:px-6" aria-busy aria-label="正在加载接口文档">
       <div className="space-y-3 border-b py-8">
-        <Skeleton className="h-3.5 w-28" />
         <Skeleton className="h-8 w-44" />
         <Skeleton className="h-4 w-80 max-w-full" />
       </div>
@@ -152,7 +151,7 @@ function ApiReferenceInner() {
         </span>
         <h2 className="mt-4 text-lg font-semibold">无法加载接口文档</h2>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          拉取 <code className="font-mono">/openapi.json</code> 失败，请确认后端服务可达。
+          拉取 <code className="font-mono">/openapi.json</code> 失败。请检查后端服务是否已启动，再重试。
         </p>
         <Button
           variant="outline"
@@ -186,12 +185,9 @@ function ApiReferenceInner() {
     <div className="mx-auto w-full max-w-[1680px] px-4 md:px-6">
       <div className="flex flex-col gap-5 border-b py-8 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
-          <p className="text-xs font-medium tracking-[0.18em] text-muted-foreground uppercase">
-            {specQuery.data?.info?.title || "OpenAPI"}
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">接口文档</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">接口文档</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            由后端路由实时生成，可直接在页面中调试。
+            查看每个接口的参数和返回内容，填好参数就能在页面里直接发送请求。
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
             <Stat value={specQuery.data?.info?.version || "—"} label="版本" />
@@ -265,7 +261,7 @@ function ApiReferenceInner() {
           <SheetHeader className="border-b">
             <SheetTitle>调试凭据</SheetTitle>
             <SheetDescription>
-              按各接口声明的认证方式自动附加到请求头，仅保存在本浏览器中。请勿填入生产环境的长期凭据。
+              发送请求时自动带上接口需要的凭据，只保存在这个浏览器里。不要填生产环境的长期凭据。
             </SheetDescription>
           </SheetHeader>
           <div className="flex-1 space-y-5 overflow-y-auto p-4">
@@ -281,7 +277,7 @@ function ApiReferenceInner() {
                 onChange={(event) => setBaseUrl(event.target.value.trim())}
               />
               <p className="text-xs leading-relaxed text-muted-foreground">
-                留空则使用当前站点，经同源代理转发到后端。跨域时需要目标服务允许本页来源。
+                留空时使用当前站点。填其他地址时，对方服务要允许本页跨域访问。
               </p>
             </div>
             {CREDENTIAL_FIELDS.map((field) => (

@@ -24,12 +24,12 @@ import (
 
 // AdminReleaseSaveRequest 新建 / 更新版本。字段缺省表示不修改；channelId 为 null 或 0 表示不限渠道。
 type AdminReleaseSaveRequest struct {
-	Version          *string                       `json:"version"`
-	VersionCode      *int64                        `json:"versionCode"`
-	Title            *string                       `json:"title"`
-	Notes            *string                       `json:"notes"`
-	NotesFormat      *string                       `json:"notesFormat"`
-	NotesMarkdown    *string                       `json:"notesMarkdown"`
+	Version       *string `json:"version"`
+	VersionCode   *int64  `json:"versionCode"`
+	Title         *string `json:"title"`
+	Notes         *string `json:"notes"`
+	NotesFormat   *string `json:"notesFormat"`
+	NotesMarkdown *string `json:"notesMarkdown"`
 	// ToolChanges 按工具的变更，提交即整组替换；省略表示不修改。title 由服务端从工具目录补上，提交时可省略
 	ToolChanges      []appdomain.ReleaseToolChange `json:"toolChanges"`
 	Platform         *string                       `json:"platform"`
@@ -38,9 +38,13 @@ type AdminReleaseSaveRequest struct {
 	MinSupportedCode *int64                        `json:"minSupportedCode"`
 	Visibility       *string                       `json:"visibility"`
 	Targeting        *appdomain.ReleaseTargeting   `json:"targeting"`
-	RolloutPct       *int                          `json:"rolloutPct"`
-	ChannelID        *int64                        `json:"channelId"`
-	Assets           []appdomain.ReleaseAssetInput `json:"assets"`
+	// RolloutBps 灰度比例（万分位，10000 = 全量），与旧字段 rolloutPct 同时给出时以它为准
+	RolloutBps *int `json:"rolloutBps"`
+	RolloutPct *int `json:"rolloutPct"`
+	// RolloutPlan 分阶段放量计划与失败率熔断，省略表示不修改
+	RolloutPlan *appdomain.ReleaseRolloutPlan `json:"rolloutPlan"`
+	ChannelID   *int64                        `json:"channelId"`
+	Assets      []appdomain.ReleaseAssetInput `json:"assets"`
 }
 
 // mutation 换成服务层的 ReleaseMutation。channelId 大于 0 才挂渠道；清空渠道（显式 null 或 0）由调用方按原始请求体判断。
@@ -61,7 +65,9 @@ func (req AdminReleaseSaveRequest) mutation(appID int64, releaseID int64, create
 		MinSupportedCode: req.MinSupportedCode,
 		Visibility:       req.Visibility,
 		Targeting:        req.Targeting,
+		RolloutBps:       req.RolloutBps,
 		RolloutPct:       req.RolloutPct,
+		RolloutPlan:      req.RolloutPlan,
 		Assets:           req.Assets,
 		CreatedBy:        createdBy,
 	}
@@ -91,8 +97,15 @@ type AdminReleasePublishRequest struct {
 	PublishAt *time.Time `json:"publishAt"`
 }
 
+// AdminReleaseRolloutRequest 手动调整灰度。rolloutBps 为万分位（50 = 0.5%）；只给旧字段 rolloutPct 时按百分比换算。
 type AdminReleaseRolloutRequest struct {
-	RolloutPct int `json:"rolloutPct"`
+	RolloutBps *int `json:"rolloutBps"`
+	RolloutPct *int `json:"rolloutPct"`
+}
+
+// AdminReleaseTransitionRequest 暂停、恢复与撤回。reason 选填，显示在版本上并写进历史。
+type AdminReleaseTransitionRequest struct {
+	Reason string `json:"reason"`
 }
 
 // AdminReleaseNotesPreviewRequest 更新说明预览。format 为 markdown 时读 markdown，否则读 notes（HTML）。
@@ -121,6 +134,16 @@ type AdminReleaseSimulateRequest struct {
 	DeviceModel string   `json:"deviceModel"`
 	Locale      string   `json:"locale"`
 	Region      string   `json:"region"`
+	VersionName string   `json:"versionName"`
+	OSName      string   `json:"osName"`
+	// OSVersionName 系统版本号文字，如 17.2.1；Android 可以只给 osVersion（API level）
+	OSVersionName string            `json:"osVersionName"`
+	Brand         string            `json:"brand"`
+	Country       string            `json:"country"`
+	Province      string            `json:"province"`
+	City          string            `json:"city"`
+	ISP           string            `json:"isp"`
+	Attributes    map[string]string `json:"attributes"`
 }
 
 // AppReleaseCheckQuery 检测更新的查询参数（仅用于接口文档）。abis 以逗号分隔、按偏好排序。
@@ -133,6 +156,13 @@ type AppReleaseCheckQuery struct {
 	Model       string `json:"model" form:"model"`
 	Locale      string `json:"locale" form:"locale"`
 	Region      string `json:"region" form:"region"`
+	// VersionName 当前版本名
+	VersionName string `json:"versionName" form:"versionName"`
+	// OSName 系统名，如 iOS、HarmonyOS、Windows
+	OSName string `json:"osName" form:"osName"`
+	// OSVersionName 系统版本号文字，如 17.2.1
+	OSVersionName string `json:"osVersionName" form:"osVersionName"`
+	Brand         string `json:"brand" form:"brand"`
 }
 
 // AppReleaseLatestQuery 最新版本的查询参数（仅用于接口文档）。
@@ -155,6 +185,12 @@ type AppReleaseEventRequest struct {
 	Event     string `json:"event" binding:"required"`
 	AssetID   int64  `json:"assetId"`
 	DeviceID  string `json:"deviceId"`
+	// 以下选填，供按来源版本、系统与品牌看漏斗；不带时用这台设备最近一次检测时的环境
+	VersionCode   int64  `json:"versionCode"`
+	OSName        string `json:"osName"`
+	OSVersion     int    `json:"osVersion"`
+	OSVersionName string `json:"osVersionName"`
+	Brand         string `json:"brand"`
 	// Install 安装现场，随 failed 与 install_issue 上报。
 	Install *appdomain.ReleaseInstallDetail `json:"install"`
 }
@@ -190,6 +226,7 @@ func (h *Handler) AdminListReleases(c *gin.Context) {
 		Platform:  c.Query("platform"),
 		ChannelID: channelID,
 		Keyword:   c.Query("keyword"),
+		Sort:      c.Query("sort"),
 		Page:      queryInt(c, "page", 1),
 		Limit:     queryInt(c, "limit", 20),
 	}, requestBaseURL(c.Request))
@@ -243,7 +280,7 @@ func (h *Handler) saveRelease(c *gin.Context, releaseID int64) {
 	if mutation.ChannelID == nil && (req.ChannelID != nil || explicitNullFields(raw, "channelId")["channelId"]) {
 		mutation.ClearChannel = true
 	}
-	item, err := h.release.Save(c.Request.Context(), mutation, requestBaseURL(c.Request))
+	item, err := h.release.Save(releaseOperatorContext(c), mutation, requestBaseURL(c.Request))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -280,7 +317,7 @@ func (h *Handler) AdminImportReleases(c *gin.Context) {
 		}
 		items = append(items, item)
 	}
-	result, err := h.release.Import(c.Request.Context(), appID, items, req.SkipExisting, requestBaseURL(c.Request))
+	result, err := h.release.Import(releaseOperatorContext(c), appID, items, req.SkipExisting, requestBaseURL(c.Request))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -316,7 +353,7 @@ func (h *Handler) AdminDeleteRelease(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.release.Delete(c.Request.Context(), appID, id); err != nil {
+	if err := h.release.Delete(releaseOperatorContext(c), appID, id); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -340,7 +377,7 @@ func (h *Handler) AdminPublishRelease(c *gin.Context) {
 			return
 		}
 	}
-	item, err := h.release.Publish(c.Request.Context(), appID, id, req.PublishAt, requestBaseURL(c.Request))
+	item, err := h.release.Publish(releaseOperatorContext(c), appID, id, req.PublishAt, requestBaseURL(c.Request))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -361,7 +398,14 @@ func (h *Handler) transitionRelease(c *gin.Context, action string, message strin
 	if !ok {
 		return
 	}
-	item, err := h.release.Transition(c.Request.Context(), appID, id, action, requestBaseURL(c.Request))
+	var req AdminReleaseTransitionRequest
+	if c.Request.ContentLength != 0 {
+		if err := bind(c, &req); err != nil {
+			response.Error(c, http.StatusBadRequest, 40000, err.Error())
+			return
+		}
+	}
+	item, err := h.release.Transition(releaseOperatorContext(c), appID, id, action, req.Reason, requestBaseURL(c.Request))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -397,7 +441,17 @@ func (h *Handler) AdminSetReleaseRollout(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	item, err := h.release.SetRollout(c.Request.Context(), appID, id, req.RolloutPct, requestBaseURL(c.Request))
+	bps := 0
+	switch {
+	case req.RolloutBps != nil:
+		bps = *req.RolloutBps
+	case req.RolloutPct != nil:
+		bps = *req.RolloutPct * 100
+	default:
+		response.Error(c, http.StatusBadRequest, 40000, "缺少 rolloutBps")
+		return
+	}
+	item, err := h.release.SetRollout(releaseOperatorContext(c), appID, id, bps, requestBaseURL(c.Request))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -415,7 +469,7 @@ func (h *Handler) AdminReleaseStats(c *gin.Context) {
 	if !ok {
 		return
 	}
-	stats, err := h.release.Stats(c.Request.Context(), appID, id)
+	stats, err := h.release.Stats(c.Request.Context(), appID, id, queryInt(c, "days", 14))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -438,6 +492,8 @@ func (h *Handler) AdminSimulateRelease(c *gin.Context) {
 		VersionCode: req.VersionCode, Platform: strings.ToLower(strings.TrimSpace(req.Platform)),
 		UserID: req.UserID, DeviceID: req.DeviceID, Abis: req.Abis, OSVersion: req.OSVersion,
 		DeviceModel: req.DeviceModel, Locale: req.Locale, Region: req.Region,
+		VersionName: req.VersionName, OSName: req.OSName, OSVersionName: req.OSVersionName, Brand: req.Brand,
+		Country: strings.ToUpper(strings.TrimSpace(req.Country)), Province: req.Province, City: req.City, ISP: req.ISP, Attributes: req.Attributes,
 	}, requestBaseURL(c.Request))
 	if err != nil {
 		h.writeError(c, err)
@@ -615,6 +671,8 @@ func releaseClientFromQuery(c *gin.Context, appID int64) appdomain.ReleaseClient
 		DeviceModel: strings.TrimSpace(c.Query("model")),
 		Locale:      strings.TrimSpace(c.Query("locale")),
 		Region:      strings.TrimSpace(c.Query("region")),
+		VersionName: c.Query("versionName"), OSName: c.Query("osName"), OSVersionName: c.Query("osVersionName"),
+		Brand: c.Query("brand"), IP: c.ClientIP(), Attributes: releaseAttributesFromQuery(c),
 	}
 	client.VersionCode, _ = strconv.ParseInt(strings.TrimSpace(c.Query("versionCode")), 10, 64)
 	client.OSVersion, _ = strconv.Atoi(strings.TrimSpace(c.Query("osVersion")))
@@ -630,6 +688,22 @@ func releaseClientFromQuery(c *gin.Context, appID int64) appdomain.ReleaseClient
 		}
 	}
 	return client
+}
+
+// releaseAttributesFromQuery 接入方自定义属性：查询参数里 attr. 开头的那些，最多 20 个。
+func releaseAttributesFromQuery(c *gin.Context) map[string]string {
+	var out map[string]string
+	for key, values := range c.Request.URL.Query() {
+		name, ok := strings.CutPrefix(key, "attr.")
+		if !ok || len(values) == 0 || len(values[0]) > 200 || !appdomain.ValidReleaseAttributeKey(name) || len(out) >= 20 {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = values[0]
+	}
+	return out
 }
 
 func gatewayReleaseSession(c *gin.Context) *authdomain.Session {
@@ -704,7 +778,10 @@ func (h *Handler) AppReleaseEvent(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	client := appdomain.ReleaseClient{DeviceID: strings.TrimSpace(req.DeviceID)}
+	client := appdomain.ReleaseClient{
+		DeviceID: strings.TrimSpace(req.DeviceID), IP: c.ClientIP(), VersionCode: max(req.VersionCode, 0),
+		OSName: req.OSName, OSVersion: max(req.OSVersion, 0), OSVersionName: req.OSVersionName, Brand: req.Brand,
+	}
 	if session := gatewayReleaseSession(c); session != nil && session.AppID == app.ID {
 		client.UserID = session.UserID
 	}
@@ -768,6 +845,7 @@ func (h *Handler) checkVersionViaRelease(c *gin.Context, query VersionCheckQuery
 		VersionCode: query.VersionCode,
 		Platform:    strings.ToLower(strings.TrimSpace(query.Platform)),
 		DeviceID:    strings.TrimSpace(c.Query("deviceId")),
+		IP:          c.ClientIP(),
 	}
 	if client.Platform == "" || client.Platform == "all" {
 		client.Platform = "android"
