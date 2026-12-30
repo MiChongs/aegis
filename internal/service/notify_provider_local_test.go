@@ -155,7 +155,7 @@ func TestInAppProviderNeverLeaksConsoleLinkToUsers(t *testing.T) {
 	}
 	call := users.calls[0]
 	link, _ := call.Metadata["link"].(string)
-	if link != "/tickets/42" {
+	if link != "/feedback/42" {
 		t.Fatalf("用户站内信应带应用侧路径，实际 %q", link)
 	}
 	if strings.Contains(link, "console.example.com") {
@@ -231,7 +231,7 @@ func TestRealtimeProviderPublishesAdminsOnAdminNamespace(t *testing.T) {
 			if evt.AppID != 7 {
 				t.Fatalf("用户推送应走应用命名空间 appid=7，实际 %d", evt.AppID)
 			}
-			if evt.Data["link"] != "/tickets/42" {
+			if evt.Data["link"] != "/feedback/42" {
 				t.Fatalf("用户推送应带应用侧路径，实际 %v", evt.Data["link"])
 			}
 		case "admin":

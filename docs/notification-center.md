@@ -317,7 +317,7 @@ finishedAt, recalledAt, heartbeatAt, createdAt, updatedAt`。
 
 - `internal/domain/notification/category_test.go`：分类目录与顺序、type 映射、偏好判定、级别归一、动作校验、可空字段输出 null。
 - `internal/service/notification_writers_test.go`：只有 NotificationService 调 `CreateUserNotification`；全部写入点的 type 都已登记。
-- `internal/service/notify_provider_local_test.go`：工单站内信带 `tickets` 动作。
+- `internal/service/notify_provider_local_test.go` 验证工单通知的收件人和链接。工单转为管理员处理后，用户站内信与实时推送都使用 `/feedback/{id}`，管理员收到控制台工单链接。站内信另带 `tickets` 动作，供客户端导航。
 - `internal/domain/notification/campaign_test.go`：人群归一与校验、摘要、预设人群合法、目录完整。
 - `TestNotificationCampaignIntegration`（真实 Postgres + miniredis + 假的实时发布器，2300 个用户）：人群预览各条件的人数、
   一键全站跨批发完一人一条、缓存失效、created 事件、requestId 幂等、中断后接手（旧持有者被拒、不重不漏）、重放只跳过、
