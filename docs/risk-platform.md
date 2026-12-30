@@ -258,6 +258,9 @@ JetStream 流 `RISK`（subjects `risk.event.>`、`risk.decision.>`、`risk.cep.a
 - 管理接口按作用域分两组，都反向代理到 `risk-admin`（经 etcd 发现实例），逐条登记在 `router_risk.go`：
   `/api/admin/system/risk/*` → `/v1/*`（平台），`/api/admin/apps/:appkey/risk/*` → `/v1/apps/:app/*`（应用，`internal/admin/app_scope.go`）。
   权限点见 [两级权限](risk-center.md#两级权限)；请求带内部令牌 `X-Risk-Token` 与操作者 `X-Risk-Operator`。
+- 审计目录按请求方法和完整路由匹配。平台和应用共用的 `GET /geo/trail` 需要在 `internal/auditcatalog/ops_security.go`
+  分别登记为“查看用户登录轨迹”和“查看应用用户登录轨迹”。新增作用域时同步登记对应路径，运行
+  `go test ./internal/auditcatalog` 核对管理端路由快照。
 - 风控开关：主服务写 etcd，risk-decision 与 risk-ingest watch 同一份快照，见 [风控开关](risk-center.md#风控开关)。
 - 升级顺序：先升 risk-admin 再升主服务；旧的 risk-admin 没有应用作用域接口，返回 404。
 

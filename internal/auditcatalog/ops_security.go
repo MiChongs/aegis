@@ -157,6 +157,7 @@ func init() {
 		Write("POST /api/admin/apps/:appkey/risk/cases/:id/review", "复核应用风控决策", "复核单", SeverityHigh),
 		View("GET /api/admin/apps/:appkey/risk/graph", "查看应用风控关系图", ""),
 		View("GET /api/admin/apps/:appkey/risk/profile", "查看应用风控画像", ""),
+		View("GET /api/admin/apps/:appkey/risk/geo/trail", "查看应用用户登录轨迹", "用户"),
 		View("GET /api/admin/apps/:appkey/risk/users/score", "应用风控：查看用户风险分", "用户"),
 		Write("POST /api/admin/apps/:appkey/risk/dispose", "执行应用风控处置", "用户", SeverityHigh),
 		View("GET /api/admin/apps/:appkey/risk/subjects/related", "应用风控：查看关联账号", "用户"),
