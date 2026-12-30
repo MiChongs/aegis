@@ -314,14 +314,16 @@ const (
 
 // ChatRequest 一次统一格式的对话请求。
 type ChatRequest struct {
-	SystemBlocks         []ContentPart `json:"-"`
-	PromptCacheKey       string        `json:"promptCacheKey,omitempty"`
-	PromptCacheRetention string        `json:"promptCacheRetention,omitempty"`
-	CacheTTL             string        `json:"cacheTtl,omitempty"`
-	Model                string        `json:"model"`
-	System               string        `json:"system,omitempty"`
-	Messages             []ChatMessage `json:"messages"`
-	Tools                []Tool        `json:"tools,omitempty"`
+	// WebSearchOptions 为 nil 时沿用通道默认行为，空对象表示主动请求联网搜索。
+	WebSearchOptions     map[string]json.RawMessage `json:"webSearchOptions,omitzero"`
+	SystemBlocks         []ContentPart              `json:"-"`
+	PromptCacheKey       string                     `json:"promptCacheKey,omitempty"`
+	PromptCacheRetention string                     `json:"promptCacheRetention,omitempty"`
+	CacheTTL             string                     `json:"cacheTtl,omitempty"`
+	Model                string                     `json:"model"`
+	System               string                     `json:"system,omitempty"`
+	Messages             []ChatMessage              `json:"messages"`
+	Tools                []Tool                     `json:"tools,omitempty"`
 	// ToolChoice 空串等价 auto。
 	ToolChoice  string   `json:"toolChoice,omitempty"`
 	MaxTokens   int      `json:"maxTokens,omitempty"`
@@ -468,6 +470,8 @@ type ChatResponse struct {
 	// Text 正文；Reasoning 思考块（供应商支持时才有）。
 	Text      string `json:"text"`
 	Reasoning string `json:"reasoning,omitempty"`
+	// 引用由上游定位到原始正文，保留每一项的扩展字段及字符位置。
+	Annotations []json.RawMessage `json:"annotations,omitzero"`
 	// Thinking 带签名的思考块（Anthropic）；Reasoning 是它们的文字拼接。
 	Thinking     []ThinkingBlock `json:"thinking,omitempty"`
 	ToolCalls    []ToolCall      `json:"toolCalls,omitempty"`
@@ -482,10 +486,11 @@ type ChatResponse struct {
 
 // 流事件类型。
 const (
-	StreamText      = "text"       // 正文增量
-	StreamReasoning = "reasoning"  // 思考增量
-	StreamToolStart = "tool-start" // 一次工具调用开始（已知 id 与名字）
-	StreamToolDelta = "tool-delta" // 工具入参 JSON 增量
+	StreamText        = "text"        // 正文增量
+	StreamReasoning   = "reasoning"   // 思考增量
+	StreamAnnotations = "annotations" // 本次增量附带的引用
+	StreamToolStart   = "tool-start"  // 一次工具调用开始（已知 id 与名字）
+	StreamToolDelta   = "tool-delta"  // 工具入参 JSON 增量
 )
 
 // StreamEvent 统一格式的流式增量。终态不走事件 —— ChatStream 返回聚合好的 ChatResponse。
@@ -494,7 +499,8 @@ type StreamEvent struct {
 	Usage Usage  `json:"-"`
 	Type  string `json:"type"`
 	// Delta 正文/思考/入参的文本增量。
-	Delta string `json:"delta,omitempty"`
+	Delta       string            `json:"delta,omitempty"`
+	Annotations []json.RawMessage `json:"annotations,omitzero"`
 	// ToolIndex / ToolID / ToolName 标识这段增量属于哪次工具调用。
 	ToolIndex int    `json:"toolIndex,omitempty"`
 	ToolID    string `json:"toolId,omitempty"`
