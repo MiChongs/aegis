@@ -1009,6 +1009,8 @@ var gatewayErrors = []authprotocol.ErrorDescriptor{
 	{Code: 40965, Name: "CLOUD_REVISION_CONFLICT", Message: "条目已被其它设备修改",
 		Recovery: authprotocol.RecoveryNone, Hint: "写入冲突时重新读取并合并，再按新修订提交。删除冲突时保留当前条目"},
 	{Code: 40966, Name: "CLOUD_NOT_IN_TRASH", Message: "条目不在回收站中", Recovery: authprotocol.RecoveryNone},
+	{Code: 40971, Name: "CLOUD_IMAGE_REFERENCED", Message: "图片仍在使用，暂时无法清理",
+		Recovery: authprotocol.RecoveryNone, Hint: "保留清理待办，所有引用解除后按原条目编号和修订号重试"},
 	{Code: 41060, Name: "CLOUD_CONTENT_LOST", Message: "云端内容已丢失",
 		Recovery: authprotocol.RecoveryNone, Hint: "这个修订的内容在存储里已经不存在，重试也读不回来；用本机数据带当前 revision（从 revisions 取 current）重新写入即可覆盖"},
 	{Code: 41360, Name: "CLOUD_QUOTA_EXCEEDED", Message: "云存储空间不足",

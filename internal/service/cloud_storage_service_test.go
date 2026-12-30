@@ -25,7 +25,7 @@ func TestCloudErrorCodesAreInGatewayCatalog(t *testing.T) {
 	for _, code := range []int{
 		errCodeCloudDisabled, errCodeCloudFrozen, errCodeCloudNamespaceDenied,
 		errCodeCloudItemNotFound, errCodeCloudRevisionNotFound, errCodeCloudRevisionConflict,
-		errCodeCloudNotInTrash, errCodeCloudQuotaExceeded, errCodeCloudItemTooLarge,
+		errCodeCloudNotInTrash, errCodeCloudImageReferenced, errCodeCloudQuotaExceeded, errCodeCloudItemTooLarge,
 		errCodeCloudItemLimit, errCodeCloudInvalidNamespace, errCodeCloudInvalidKey,
 		errCodeCloudInvalidContent, errCodeCloudInvalidMetadata, errCodeCloudContentUnreadable,
 	} {
@@ -45,6 +45,7 @@ func TestMapCloudErrorTranslatesRepositoryErrors(t *testing.T) {
 	}{
 		{pgrepo.ErrCloudItemNotFound, errCodeCloudItemNotFound, http.StatusNotFound},
 		{pgrepo.ErrCloudItemChanged, errCodeCloudRevisionConflict, http.StatusConflict},
+		{pgrepo.ErrCloudImageReferenced, 40971, http.StatusConflict},
 		{pgrepo.ErrCloudRevisionNotFound, errCodeCloudRevisionNotFound, http.StatusNotFound},
 		{pgrepo.ErrCloudFrozen, errCodeCloudFrozen, http.StatusForbidden},
 		{pgrepo.ErrCloudItemLimit, errCodeCloudItemLimit, http.StatusRequestEntityTooLarge},

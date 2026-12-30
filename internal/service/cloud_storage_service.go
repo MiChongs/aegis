@@ -31,6 +31,7 @@ const (
 	errCodeCloudRevisionNotFound = 40466 // 404
 	errCodeCloudRevisionConflict = 40965 // 409 当前条目或修订与请求不一致
 	errCodeCloudNotInTrash       = 40966 // 409 条目不在回收站里
+	errCodeCloudImageReferenced  = 40971 // 409 云端正文仍引用图片
 	errCodeCloudQuotaExceeded    = 41360 // 413 配额不足
 	errCodeCloudItemTooLarge     = 41361 // 413 单条目超过上限
 	errCodeCloudItemLimit        = 41362 // 413 条目数已达上限
@@ -377,7 +378,7 @@ func (s *CloudStorageService) DeleteItem(ctx context.Context, appID, userID int6
 	if err != nil {
 		return nil, err
 	}
-	return s.deleteItem(ctx, cfg, item, ifRevision, permanent, false)
+	return s.deleteItem(ctx, cfg, item, pgrepo.CloudDeleteOptions{IfRevision: ifRevision, Permanent: permanent})
 }
 
 // DeleteItemIfCurrent 只删除客户端已确认的有效条目，条件在删除事务内判定。
@@ -393,7 +394,9 @@ func (s *CloudStorageService) DeleteItemIfCurrent(ctx context.Context, appID, us
 		return nil, err
 	}
 	target := &cloudstorage.Item{AppID: appID, UserID: userID, Namespace: namespace, Key: key, ID: itemID}
-	return s.deleteItem(ctx, cfg, target, &ifRevision, permanent, false)
+	return s.deleteItem(ctx, cfg, target, pgrepo.CloudDeleteOptions{
+		IfRevision: &ifRevision, Permanent: permanent, CheckImageReferences: true,
+	})
 }
 
 // RestoreItem 从回收站恢复条目。
@@ -688,7 +691,7 @@ func (s *CloudStorageService) AdminDelete(ctx context.Context, appID, userID, it
 	if err != nil {
 		return nil, err
 	}
-	return s.deleteItem(ctx, cfg, item, nil, permanent, true)
+	return s.deleteItem(ctx, cfg, item, pgrepo.CloudDeleteOptions{Permanent: permanent, BypassFrozen: true})
 }
 
 // AdminItemLink 管理端下载地址。
@@ -922,13 +925,13 @@ func (s *CloudStorageService) rollback(ctx context.Context, cfg cloudstorage.Con
 	}, opts)
 }
 
-func (s *CloudStorageService) deleteItem(ctx context.Context, cfg cloudstorage.Config, target *cloudstorage.Item, ifRevision *int64, permanent bool, admin bool) (*cloudstorage.Item, error) {
-	purge := permanent || cfg.TrashRetentionDays == 0
-	item, blobs, err := s.pg.DeleteCloudItem(ctx, target, ifRevision, purge, admin)
+func (s *CloudStorageService) deleteItem(ctx context.Context, cfg cloudstorage.Config, target *cloudstorage.Item, opts pgrepo.CloudDeleteOptions) (*cloudstorage.Item, error) {
+	opts.Permanent = opts.Permanent || cfg.TrashRetentionDays == 0
+	item, blobs, err := s.pg.DeleteCloudItem(ctx, target, opts)
 	if err != nil {
 		return nil, mapCloudError(err)
 	}
-	if purge {
+	if opts.Permanent {
 		s.deleteBlobs(ctx, blobs)
 		now := time.Now()
 		item.Deleted = true
@@ -1158,6 +1161,8 @@ func mapCloudError(err error) error {
 		return apperrors.New(errCodeCloudItemNotFound, http.StatusNotFound, "条目不存在")
 	case errors.Is(err, pgrepo.ErrCloudItemChanged):
 		return apperrors.New(errCodeCloudRevisionConflict, http.StatusConflict, "条目已变更，本次删除已取消")
+	case errors.Is(err, pgrepo.ErrCloudImageReferenced):
+		return apperrors.New(errCodeCloudImageReferenced, http.StatusConflict, "图片仍在使用，暂时无法清理")
 	case errors.Is(err, pgrepo.ErrCloudRevisionNotFound):
 		return apperrors.New(errCodeCloudRevisionNotFound, http.StatusNotFound, "修订不存在或已被清理")
 	case errors.Is(err, pgrepo.ErrCloudFrozen):

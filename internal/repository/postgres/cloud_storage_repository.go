@@ -29,6 +29,8 @@ var (
 	ErrCloudItemNotFound = errors.New("cloud item not found")
 	// ErrCloudItemChanged 待删除的条目已被同名条目替代或已移入回收站。
 	ErrCloudItemChanged = errors.New("cloud deletion target changed")
+	// ErrCloudImageReferenced 云端正文仍引用该图片，保留原清理条件以便稍后重试。
+	ErrCloudImageReferenced = errors.New("cloud image still referenced")
 	// ErrCloudRevisionNotFound 修订不存在（可能已被裁掉）。
 	ErrCloudRevisionNotFound = errors.New("cloud revision not found")
 	// ErrCloudFrozen 该用户的云存储已被冻结。
@@ -696,9 +698,17 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 	return &CloudWriteResult{Item: item, Pruned: pruned}, nil
 }
 
+// CloudDeleteOptions 仅按编号和修订执行的自动清理需要核对正文引用。
+type CloudDeleteOptions struct {
+	IfRevision           *int64
+	Permanent            bool
+	BypassFrozen         bool
+	CheckImageReferences bool
+}
+
 // DeleteCloudItem 在写入使用的同一组行锁内核对删除目标。永久删除后同键重建会重新从第 1 版开始，
 // 因此还要核对条目编号。只有事务提交成功才能向存储服务交回待清理的对象。
-func (r *Repository) DeleteCloudItem(ctx context.Context, target *cloudstorage.Item, ifRevision *int64, permanent, bypassFrozen bool) (*cloudstorage.Item, []cloudstorage.StoredBlob, error) {
+func (r *Repository) DeleteCloudItem(ctx context.Context, target *cloudstorage.Item, opts CloudDeleteOptions) (*cloudstorage.Item, []cloudstorage.StoredBlob, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, nil, err
@@ -709,7 +719,7 @@ func (r *Repository) DeleteCloudItem(ctx context.Context, target *cloudstorage.I
 	if err != nil {
 		return nil, nil, err
 	}
-	if frozen && !bypassFrozen {
+	if frozen && !opts.BypassFrozen {
 		return nil, nil, ErrCloudFrozen
 	}
 	item, err := scanCloudItem(tx.QueryRow(ctx, `SELECT `+cloudItemColumns+` FROM app_cloud_items i
@@ -718,14 +728,22 @@ WHERE i.appid = $1 AND i.user_id = $2 AND i.namespace = $3 AND i.item_key = $4 F
 	if err != nil {
 		return nil, nil, err
 	}
-	if item.ID != target.ID || (ifRevision != nil && item.Deleted) {
+	if item.ID != target.ID || (opts.IfRevision != nil && item.Deleted) {
 		return nil, nil, ErrCloudItemChanged
 	}
-	if ifRevision != nil && *ifRevision != item.Revision {
+	if opts.IfRevision != nil && *opts.IfRevision != item.Revision {
 		return nil, nil, &CloudConflictError{Current: item.Revision, Exists: true}
 	}
+	if opts.CheckImageReferences {
+		if opts.IfRevision == nil {
+			return nil, nil, ErrCloudItemChanged
+		}
+		if err = checkCloudImageReferences(ctx, tx, item); err != nil {
+			return nil, nil, err
+		}
+	}
 	var blobs []cloudstorage.StoredBlob
-	if permanent {
+	if opts.Permanent {
 		blobs, err = purgeCloudItemTx(ctx, tx, appID, userID, item.ID)
 		if err != nil {
 			return nil, nil, err
