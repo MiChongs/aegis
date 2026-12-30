@@ -289,6 +289,12 @@ val result = client.releases.check(
 
 完整字段见 [docs/releases.md](../../docs/releases.md)。
 
+## 云文件条件写入与清理
+
+云文件永久清除后，同名新文件可能重新从修订 1 开始。`client.cloud.deleteIfCurrent(namespace, key, itemId, ifRevision, permanent)` 使用独立的 `POST /cloud/items/{namespace}/{key}/delete-if-current`，发送正数条目编号、正数修订号和明确的删除方式。服务端在同一事务内核查条目、版本与有效状态。冲突返回 40965，目标不存在返回 40465。旧服务缺少此接口时保留清理待办，等服务升级后重试。
+
+`uploadWithMetadata` 可在上传时传入 JSON 对象记录上传请求编号。使用 `ifRevision = 0L` 只在当前没有有效文件时创建。上传中断后核对原请求编号、文件大小和 SHA-256。长期清理依据应保留原始条目编号和修订号。
+
 ## 目录里没封的接口
 
 类型化门面覆盖了 `/config` 目录里的全部接口。要调新增的（或自定义的）接口：

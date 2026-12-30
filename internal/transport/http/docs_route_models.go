@@ -879,6 +879,7 @@ func generatedRouteModels() map[string]any {
 		routeKey("DELETE", "/api/v1/apps/{appkey}/cloud/items/{namespace}/{key}"):                                          CloudItemDeleteQuery{},                   // AppDeleteCloudItem
 		routeKey("GET", "/api/v1/apps/{appkey}/cloud/items/{namespace}/{key}"):                                             CloudItemReadQuery{},                     // AppCloudItem
 		routeKey("PUT", "/api/v1/apps/{appkey}/cloud/items/{namespace}/{key}"):                                             CloudItemPutRequest{},                    // AppPutCloudItem
+		routeKey("POST", "/api/v1/apps/{appkey}/cloud/items/{namespace}/{key}/delete-if-current"):                          CloudItemDeleteIfCurrentRequest{},        // AppDeleteCloudItemIfCurrent
 		routeKey("POST", "/api/v1/apps/{appkey}/cloud/items/{namespace}/{key}/link"):                                       CloudItemLinkRequest{},                   // AppCloudItemLink
 		routeKey("POST", "/api/v1/apps/{appkey}/cloud/items/{namespace}/{key}/rollback"):                                   CloudItemRollbackRequest{},               // AppRollbackCloudItem
 		routeKey("GET", "/api/v1/apps/{appkey}/cloud/sync/changes"):                                                        CloudSyncChangesQuery{},                  // AppCloudSyncChanges

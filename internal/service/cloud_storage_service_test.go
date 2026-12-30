@@ -44,6 +44,7 @@ func TestMapCloudErrorTranslatesRepositoryErrors(t *testing.T) {
 		status int
 	}{
 		{pgrepo.ErrCloudItemNotFound, errCodeCloudItemNotFound, http.StatusNotFound},
+		{pgrepo.ErrCloudItemChanged, errCodeCloudRevisionConflict, http.StatusConflict},
 		{pgrepo.ErrCloudRevisionNotFound, errCodeCloudRevisionNotFound, http.StatusNotFound},
 		{pgrepo.ErrCloudFrozen, errCodeCloudFrozen, http.StatusForbidden},
 		{pgrepo.ErrCloudItemLimit, errCodeCloudItemLimit, http.StatusRequestEntityTooLarge},

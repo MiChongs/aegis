@@ -27,6 +27,8 @@ import (
 var (
 	// ErrCloudItemNotFound 条目不存在（或不属于该用户）。
 	ErrCloudItemNotFound = errors.New("cloud item not found")
+	// ErrCloudItemChanged 待删除的条目已被同名条目替代或已移入回收站。
+	ErrCloudItemChanged = errors.New("cloud deletion target changed")
 	// ErrCloudRevisionNotFound 修订不存在（可能已被裁掉）。
 	ErrCloudRevisionNotFound = errors.New("cloud revision not found")
 	// ErrCloudFrozen 该用户的云存储已被冻结。
@@ -692,53 +694,55 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 	return &CloudWriteResult{Item: item, Pruned: pruned}, nil
 }
 
-// TrashCloudItem 把条目移入回收站。已在回收站里的原样返回（幂等）。
-func (r *Repository) TrashCloudItem(ctx context.Context, appID, userID, itemID int64, ifRevision *int64, bypassFrozen bool) (item *cloudstorage.Item, err error) {
+// DeleteCloudItem 在写入使用的同一组行锁内核对删除目标。永久删除后同键重建会重新从第 1 版开始，
+// 因此还要核对条目编号。只有事务提交成功才能向存储服务交回待清理的对象。
+func (r *Repository) DeleteCloudItem(ctx context.Context, target *cloudstorage.Item, ifRevision *int64, permanent, bypassFrozen bool) (*cloudstorage.Item, []cloudstorage.StoredBlob, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback(ctx)
-		}
-	}()
+	defer tx.Rollback(ctx)
+	appID, userID := target.AppID, target.UserID
 	_, frozen, err := lockCloudUser(ctx, tx, appID, userID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if frozen && !bypassFrozen {
-		return nil, ErrCloudFrozen
+		return nil, nil, ErrCloudFrozen
 	}
-	var revision int64
-	var deletedAt *time.Time
-	err = tx.QueryRow(ctx, `SELECT revision, deleted_at FROM app_cloud_items
-WHERE appid = $1 AND user_id = $2 AND id = $3 FOR UPDATE`, appID, userID, itemID).Scan(&revision, &deletedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrCloudItemNotFound
-	}
+	item, err := scanCloudItem(tx.QueryRow(ctx, `SELECT `+cloudItemColumns+` FROM app_cloud_items i
+WHERE i.appid = $1 AND i.user_id = $2 AND i.namespace = $3 AND i.item_key = $4 FOR UPDATE OF i`,
+		appID, userID, target.Namespace, target.Key))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if deletedAt == nil {
-		if ifRevision != nil && *ifRevision != revision {
-			return nil, &CloudConflictError{Current: revision, Exists: true}
+	if item.ID != target.ID || (ifRevision != nil && item.Deleted) {
+		return nil, nil, ErrCloudItemChanged
+	}
+	if ifRevision != nil && *ifRevision != item.Revision {
+		return nil, nil, &CloudConflictError{Current: item.Revision, Exists: true}
+	}
+	var blobs []cloudstorage.StoredBlob
+	if permanent {
+		blobs, err = purgeCloudItemTx(ctx, tx, appID, userID, item.ID)
+		if err != nil {
+			return nil, nil, err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE app_cloud_items SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1`, itemID); err != nil {
-			return nil, err
+	} else if !item.Deleted {
+		err = tx.QueryRow(ctx, `UPDATE app_cloud_items SET deleted_at = NOW(), updated_at = NOW()
+WHERE id = $1 RETURNING deleted_at, updated_at`, item.ID).Scan(&item.DeletedAt, &item.UpdatedAt)
+		if err != nil {
+			return nil, nil, err
 		}
+		item.Deleted = true
 		if err = refreshCloudUsage(ctx, tx, appID, userID, true); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-	}
-	item, err = getCloudItem(ctx, tx, appID, userID, itemID)
-	if err != nil {
-		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return item, nil
+	return item, blobs, nil
 }
 
 // RestoreCloudItem 把条目从回收站恢复。
@@ -795,26 +799,15 @@ WHERE appid = $1 AND user_id = $2 AND deleted_at IS NULL`, appID, userID).Scan(&
 	return item, nil
 }
 
-// PurgeCloudItem 永久删除条目及其全部修订，交回需要从存储桶删掉的对象。
-//
-// deletedBefore 非空时只在条目仍在回收站且删除时间早于它时才动手 —— 后台清理
-// 先挑候选、再逐条进事务，挑完到动手之间用户可能已经把它恢复了。
-func (r *Repository) PurgeCloudItem(ctx context.Context, appID, userID, itemID int64, deletedBefore *time.Time, bypassFrozen bool) (blobs []cloudstorage.StoredBlob, err error) {
+// PurgeExpiredCloudItem 后台清理时再次确认条目仍在回收站且已经过期。
+func (r *Repository) PurgeExpiredCloudItem(ctx context.Context, appID, userID, itemID int64, before time.Time) ([]cloudstorage.StoredBlob, error) {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback(ctx)
-		}
-	}()
-	_, frozen, err := lockCloudUser(ctx, tx, appID, userID)
-	if err != nil {
+	defer tx.Rollback(ctx)
+	if _, _, err = lockCloudUser(ctx, tx, appID, userID); err != nil {
 		return nil, err
-	}
-	if frozen && !bypassFrozen {
-		return nil, ErrCloudFrozen
 	}
 	var deletedAt *time.Time
 	err = tx.QueryRow(ctx, `SELECT deleted_at FROM app_cloud_items
@@ -825,11 +818,22 @@ WHERE appid = $1 AND user_id = $2 AND id = $3 FOR UPDATE`, appID, userID, itemID
 	if err != nil {
 		return nil, err
 	}
-	if deletedBefore != nil && (deletedAt == nil || !deletedAt.Before(*deletedBefore)) {
-		_ = tx.Rollback(ctx)
+	if deletedAt == nil || !deletedAt.Before(before) {
 		return nil, nil
 	}
-	blobs, err = collectCloudBlobs(ctx, tx, `SELECT storage_config_id, object_key FROM app_cloud_item_revisions WHERE item_id = $1`, itemID)
+	blobs, err := purgeCloudItemTx(ctx, tx, appID, userID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return blobs, nil
+}
+
+// 调用者已锁定用户和条目，复核了删除条件。
+func purgeCloudItemTx(ctx context.Context, tx pgx.Tx, appID, userID, itemID int64) ([]cloudstorage.StoredBlob, error) {
+	blobs, err := collectCloudBlobs(ctx, tx, `SELECT storage_config_id, object_key FROM app_cloud_item_revisions WHERE item_id = $1`, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -837,9 +841,6 @@ WHERE appid = $1 AND user_id = $2 AND id = $3 FOR UPDATE`, appID, userID, itemID
 		return nil, err
 	}
 	if err = refreshCloudUsage(ctx, tx, appID, userID, false); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return blobs, nil

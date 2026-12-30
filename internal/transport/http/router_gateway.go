@@ -378,6 +378,7 @@ func registerGatewayRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		appGatewayAuthed.GET("/cloud/items/:namespace/:key", h.AppCloudItem)
 		appGatewayAuthed.PUT("/cloud/items/:namespace/:key", h.AppPutCloudItem)
 		appGatewayAuthed.DELETE("/cloud/items/:namespace/:key", h.AppDeleteCloudItem)
+		appGatewayAuthed.POST("/cloud/items/:namespace/:key/delete-if-current", h.AppDeleteCloudItemIfCurrent)
 		appGatewayAuthed.POST("/cloud/items/:namespace/:key/upload", h.AppUploadCloudItem)
 		appGatewayAuthed.POST("/cloud/items/:namespace/:key/restore", h.AppRestoreCloudItem)
 		appGatewayAuthed.GET("/cloud/items/:namespace/:key/revisions", h.AppCloudItemRevisions)

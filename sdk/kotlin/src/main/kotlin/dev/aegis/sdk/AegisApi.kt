@@ -2574,10 +2574,25 @@ class AegisCloudApi internal constructor(private val client: AegisClient) {
         encoding: String? = null,
         contentType: String? = null,
         deviceId: String? = null,
+    ): JsonElement = uploadWithMetadata(namespace, key, file, null, ifRevision, encoding, contentType, deviceId)
+
+    /** 为文件附加结构化元数据，例如重试时确认原上传请求的编号。 */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun uploadWithMetadata(
+        namespace: String,
+        key: String,
+        file: File,
+        metadata: JsonObject?,
+        ifRevision: Long? = null,
+        encoding: String? = null,
+        contentType: String? = null,
+        deviceId: String? = null,
     ): JsonElement = client.upload(
         "/cloud/items/$namespace/$key/upload", file,
         fields = buildQuery(
             "ifRevision" to ifRevision?.toString(),
+            "metadata" to metadata?.toString(),
             "encoding" to encoding,
             "contentType" to contentType,
             "deviceId" to deviceId,
@@ -2599,6 +2614,28 @@ class AegisCloudApi internal constructor(private val client: AegisClient) {
             ),
             requireAuth = true,
         )
+
+    /**
+     * 仅删除当前仍为 [itemId] 与 [ifRevision] 的有效条目。同名重建的条目可以有相同的修订号。
+     * 服务端在写事务内核对两项条件。旧服务缺少此接口时，调用方保留待办，等待服务升级。
+     */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun deleteIfCurrent(
+        namespace: String,
+        key: String,
+        itemId: Long,
+        ifRevision: Long,
+        permanent: Boolean = false,
+    ): JsonElement {
+        require(itemId > 0 && ifRevision > 0) { "条目编号和修订号必须为正数" }
+        require(NAMESPACE.matches(namespace) && KEY.matches(key)) { "云存储命名空间或条目键无效" }
+        return client.call(
+            "POST", "/cloud/items/$namespace/$key/delete-if-current",
+            buildBody("itemId" to itemId, "ifRevision" to ifRevision, "permanent" to permanent),
+            requireAuth = true,
+        )
+    }
 
     /** 从回收站恢复条目。 */
     @Throws(IOException::class)
@@ -2636,6 +2673,8 @@ class AegisCloudApi internal constructor(private val client: AegisClient) {
         )
 
     companion object {
+        private val NAMESPACE = Regex("[a-z0-9][a-z0-9._-]{0,63}")
+        private val KEY = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
         const val ENCODING_JSON = "json"
         const val ENCODING_TEXT = "text"
         const val ENCODING_BASE64 = "base64"

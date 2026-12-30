@@ -56,7 +56,7 @@ Google Drive / Azure Blob / 本地磁盘都能直接用，平台治理的「限�
 
 ## 并发：修订号
 
-条目的 `revision` 单调递增（进回收站再恢复也不重置）。写入带 `ifRevision`：
+同一条目的 `revision` 单调递增，进回收站再恢复也不重置。永久删除后同键重建会分配新编号，修订号重新从 1 开始。写入时可以指定 `ifRevision`。
 
 | `ifRevision` | 含义 |
 |---|---|
@@ -66,6 +66,23 @@ Google Drive / Azure Blob / 本地磁盘都能直接用，平台治理的「限�
 
 冲突之后客户端重新读取、与本地合并、带新的修订号再写。Voyage 的收藏夹同步就是这么做的
 （三方合并：上次同步的快照 × 本地 × 云端）。
+
+## 按条目编号和修订号删除
+
+跨设备清理图片时，客户端保留确认删除时的条目编号和修订号。使用登录会话向
+`POST /cloud/items/{namespace}/{key}/delete-if-current` 提交 JSON，三个字段均须提供。
+
+```json
+{"itemId":123,"ifRevision":2,"permanent":true}
+```
+
+`itemId` 和 `ifRevision` 都是正的 64 位整数。`permanent` 是布尔值，取 `false` 时依照用户的回收站保留期处理，保留期为零时直接清除。成功响应与 `DELETE` 相同，`data` 返回删除后的条目信息。
+
+事务外检查修订号时，另一台设备可能在检查后写入新修订。删除和写入现在按相同顺序锁定用户行和条目行。服务端按登录会话中的应用、用户和路径中的命名空间、键查找条目，在事务内核对编号、修订号及有效状态，再执行删除并更新用量。只有事务提交成功，才会清理对应的存储对象。
+
+- 编号或修订号变化、条目已在回收站时，返回 HTTP 409 和业务码 `40965`。客户端保留当前内容，删除请求始终使用原先确认的编号和修订号。
+- 该地址已无条目时，返回 HTTP 404 和业务码 `40465`。旧服务缺少此接口时，普通 HTTP 404 不能证明条目不存在，客户端保留待办，重试仍使用本接口。
+- 原 `DELETE` 接口带 `ifRevision` 时也在事务内检查修订号和有效状态。它按键定位，单凭修订号无法区分同键重建的条目。手动清理回收站仍可使用省略 `ifRevision` 的 `DELETE`。
 
 ## 修订、回滚与回收站
 
@@ -114,6 +131,7 @@ base64 膨胀三分之一），更大的走 multipart 上传（上限 25 MiB）�
 | GET | `/cloud/items/{namespace}/{key}` | 读取（`revision` 读历史修订） |
 | PUT | `/cloud/items/{namespace}/{key}` | 写入（JSON 请求体） |
 | DELETE | `/cloud/items/{namespace}/{key}` | 删除（`ifRevision` / `permanent`） |
+| POST | `…/delete-if-current` | 对照 `itemId` 和 `ifRevision` 删除有效条目 |
 | POST | `…/upload` | multipart 写入 |
 | POST | `…/restore` | 从回收站恢复 |
 | GET | `…/revisions` | 留存修订 |
@@ -133,9 +151,9 @@ base64 膨胀三分之一），更大的走 multipart 上传（上限 25 MiB）�
 | 40360 | CLOUD_STORAGE_DISABLED | 应用没开启 |
 | 40361 | CLOUD_STORAGE_FROZEN | 管理员冻结了该用户（只读） |
 | 40362 | CLOUD_NAMESPACE_FORBIDDEN | 限定了命名空间目录，这个不在里面 |
-| 40465 | CLOUD_ITEM_NOT_FOUND | 条目不存在（或在回收站里） |
+| 40465 | CLOUD_ITEM_NOT_FOUND | 条目不存在，或读取的条目在回收站里 |
 | 40466 | CLOUD_REVISION_NOT_FOUND | 修订不存在或已被裁掉 |
-| 40965 | CLOUD_REVISION_CONFLICT | `ifRevision` 与当前修订不一致 |
+| 40965 | CLOUD_REVISION_CONFLICT | 修订不匹配，或条件删除的条目编号、有效状态已变化 |
 | 40966 | CLOUD_NOT_IN_TRASH | 恢复一个不在回收站里的条目 |
 | 41060 | CLOUD_CONTENT_LOST | 对象已不在存储里、也没有副本（HTTP 410）。重试无用，客户端拿本机数据带当前修订覆盖写 |
 | 41360 | CLOUD_QUOTA_EXCEEDED | 配额不足 |

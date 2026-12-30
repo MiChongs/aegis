@@ -53,6 +53,13 @@ type CloudItemDeleteQuery struct {
 	Permanent  bool   `json:"permanent" form:"permanent"`
 }
 
+// CloudItemDeleteIfCurrentRequest 指定已确认的条目、修订和删除方式。
+type CloudItemDeleteIfCurrentRequest struct {
+	ItemID     int64 `json:"itemId" binding:"required,gt=0"`
+	IfRevision int64 `json:"ifRevision" binding:"required,gt=0"`
+	Permanent  *bool `json:"permanent" binding:"required"`
+}
+
 // CloudItemRollbackRequest 回滚到某个修订（生成一个新修订）。
 type CloudItemRollbackRequest struct {
 	Revision   int64  `json:"revision" binding:"required"`
@@ -316,6 +323,27 @@ func (h *Handler) AppDeleteCloudItem(c *gin.Context) {
 	}
 	item, err := h.cloudStorage.DeleteItem(c.Request.Context(), session.AppID, session.UserID,
 		c.Param("namespace"), c.Param("key"), query.IfRevision, query.Permanent)
+	h.writeCloudDeleteResult(c, item, err)
+}
+
+// AppDeleteCloudItemIfCurrent 仅在指定条目和修订仍然有效时执行删除。
+func (h *Handler) AppDeleteCloudItemIfCurrent(c *gin.Context) {
+	session, ok := authSession(c)
+	if !ok {
+		respondSignInRequired(c)
+		return
+	}
+	var req CloudItemDeleteIfCurrentRequest
+	if err := bindLimitedJSON(c, &req, 1<<10); err != nil || req.ItemID <= 0 || req.IfRevision <= 0 || req.Permanent == nil {
+		response.Error(c, http.StatusBadRequest, 40000, "请确认要删除的条目、版本和删除方式")
+		return
+	}
+	item, err := h.cloudStorage.DeleteItemIfCurrent(c.Request.Context(), session.AppID, session.UserID,
+		c.Param("namespace"), c.Param("key"), req.ItemID, req.IfRevision, *req.Permanent)
+	h.writeCloudDeleteResult(c, item, err)
+}
+
+func (h *Handler) writeCloudDeleteResult(c *gin.Context, item *cloudstorage.Item, err error) {
 	if err != nil {
 		h.writeError(c, err)
 		return
