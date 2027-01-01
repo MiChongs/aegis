@@ -136,8 +136,8 @@ func (s *AIProviderService) ChannelExists(ctx context.Context, appID, configID i
 	return err
 }
 
-// Passthrough 带链路回退的原样转发：只走 OpenAI 协议的通道，可重试的失败换下一条。
-func (s *AIProviderService) Passthrough(ctx context.Context, appID, configID int64, req aiPassthroughRequest) (*aiPassthroughResponse, error) {
+// openAIChannels 为原样转发和 Responses 选择支持 OpenAI 协议的通道。
+func (s *AIProviderService) openAIChannels(ctx context.Context, appID, configID int64, model string) ([]resolvedChannel, error) {
 	if err := s.ensureUsable(ctx, appID); err != nil {
 		return nil, err
 	}
@@ -149,7 +149,7 @@ func (s *AIProviderService) Passthrough(ctx context.Context, appID, configID int
 		}
 		chain = []resolvedChannel{*channel}
 	} else {
-		resolved, err := s.ResolveChain(ctx, appID, req.Model)
+		resolved, err := s.ResolveChain(ctx, appID, model)
 		if err != nil {
 			return nil, err
 		}
@@ -163,7 +163,15 @@ func (s *AIProviderService) Passthrough(ctx context.Context, appID, configID int
 	}
 	if len(usable) == 0 {
 		return nil, apperrors.New(40222, http.StatusFailedDependency,
-			"没有支持该接口的 AI 通道：图像、嵌入、语音与重排只能走 OpenAI 兼容协议的通道")
+			"没有支持该接口的 OpenAI 兼容通道")
+	}
+	return usable, nil
+}
+
+func (s *AIProviderService) Passthrough(ctx context.Context, appID, configID int64, req aiPassthroughRequest) (*aiPassthroughResponse, error) {
+	usable, err := s.openAIChannels(ctx, appID, configID, req.Model)
+	if err != nil {
+		return nil, err
 	}
 
 	var lastErr error

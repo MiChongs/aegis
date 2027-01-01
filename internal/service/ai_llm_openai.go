@@ -37,6 +37,10 @@ import (
 //     SDK 默认的两次重试只会拖慢切换；
 //  3. 非 2xx 由 upstreamErrorMiddleware 收敛，绕开 SDK 只认标准信封的错误解析。
 func (c *aiLLMClient) openAIClient(cfg aidomain.Config, meta aidomain.ProviderMeta, model string) openai.Client {
+	return c.openAIEndpointClient(cfg, meta, model, false)
+}
+
+func (c *aiLLMClient) openAIEndpointClient(cfg aidomain.Config, meta aidomain.ProviderMeta, model string, responses bool) openai.Client {
 	options := []openaioption.RequestOption{
 		openaioption.WithHTTPClient(c.httpClient(meta.Provider)),
 		openaioption.WithMaxRetries(0),
@@ -48,7 +52,14 @@ func (c *aiLLMClient) openAIClient(cfg aidomain.Config, meta aidomain.ProviderMe
 
 	base := c.baseURL(cfg, meta)
 	key := cfg.Secret(aidomain.KeyAPIKey)
-	if cfg.Provider == aidomain.ProviderAzureOpenAI {
+	if responses {
+		base = responseBaseURL(base)
+	}
+	if cfg.Provider == aidomain.ProviderAzureOpenAI && responses {
+		// Azure Responses 用统一的 v1 地址，部署名通过 model 传入。
+		base = strings.TrimSuffix(strings.TrimSuffix(base, "/openai/v1"), "/openai")
+		options = append(options, openaioption.WithBaseURL(base+"/openai/v1/"), openaioption.WithAPIKey(""), openaioption.WithHeader("api-key", key))
+	} else if cfg.Provider == aidomain.ProviderAzureOpenAI {
 		// Azure 的路径形状与标准 OpenAI 不同：
 		// {endpoint}/openai/deployments/{model}/chat/completions?api-version=…
 		// SDK 以「BaseURL + 相对路径 chat/completions」解析最终地址，

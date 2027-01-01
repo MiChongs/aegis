@@ -113,6 +113,9 @@ const (
 // 网关接口（记在调用记录的 endpoint 列）。
 const (
 	EndpointChat          = "chat.completions"
+	EndpointResponses     = "responses"
+	EndpointCompact       = "responses.compact"
+	EndpointInputTokens   = "responses.input_tokens"
 	EndpointMessages      = "messages"
 	EndpointEmbeddings    = "embeddings"
 	EndpointImageGenerate = "images.generations"
@@ -145,7 +148,7 @@ const (
 )
 
 var kindCatalog = []KindMeta{
-	{Key: KindChat, Label: "对话", Endpoints: []string{EndpointChat, EndpointMessages},
+	{Key: KindChat, Label: "对话", Endpoints: []string{EndpointChat, EndpointMessages, EndpointResponses, EndpointCompact, EndpointInputTokens},
 		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceOutput, PriceRequest}},
 	{Key: KindEmbedding, Label: "向量嵌入", Endpoints: []string{EndpointEmbeddings},
 		Prices: []string{PriceInput, PriceCacheRead, PriceCacheWrite, PriceRequest}},

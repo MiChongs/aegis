@@ -68,6 +68,7 @@ func registerUserRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		// /api/apps/{appkey}/ai/v1，api key 填函数调用密钥即可。
 		appServer.POST("/ai/v1/chat/completions", h.AppAIChatCompletions)
 		appServer.POST("/ai/v1/messages", h.AppAIMessages)
+		registerResponseRoutes(appServer.Group("/ai/v1"), h.AppAIResponses)
 	}
 
 	// 用户 AI 中转（docs/ai-gateway.md）：应用的**终端用户**调用的 OpenAI / Anthropic 兼容面。
@@ -79,6 +80,7 @@ func registerUserRoutes(router *gin.Engine, h *Handler, deps RouterDeps) {
 		relay.GET("/models", h.AIRelayModels)
 		relay.POST("/chat/completions", h.AIRelayChatCompletions)
 		relay.POST("/messages", h.AIRelayMessages)
+		registerResponseRoutes(relay, h.AIRelayResponses)
 		relay.POST("/embeddings", h.AIRelayEmbeddings)
 		relay.POST("/images/generations", h.AIRelayImageGenerations)
 		relay.POST("/images/edits", h.AIRelayImageEdits)

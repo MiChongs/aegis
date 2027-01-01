@@ -141,6 +141,15 @@ func (c *aiLLMClient) baseURL(cfg aidomain.Config, meta aidomain.ProviderMeta) s
 	return normalizeAIBaseURL(base)
 }
 
+func responseBaseURL(base string) string {
+	for _, suffix := range []string{"/responses", "/chat/completions"} {
+		if strings.HasSuffix(strings.ToLower(base), suffix) {
+			return base[:len(base)-len(suffix)]
+		}
+	}
+	return base
+}
+
 // normalizeAIBaseURL 把「站点地址」归一成「端点根地址」：
 //   - 粘贴了完整端点（…/chat/completions、…/messages）→ 掐掉端点段，其余原样使用
 //     （这是表达任意挂载形状的出口，掐完不再补版本段）；
@@ -152,7 +161,7 @@ func normalizeAIBaseURL(base string) string {
 		return base
 	}
 	lower := strings.ToLower(base)
-	for _, suffix := range []string{"/chat/completions", "/messages"} {
+	for _, suffix := range []string{"/chat/completions", "/messages", "/responses"} {
 		if strings.HasSuffix(lower, suffix) {
 			return base[:len(base)-len(suffix)]
 		}

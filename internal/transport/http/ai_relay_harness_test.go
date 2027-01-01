@@ -87,6 +87,7 @@ func TestAIRelayHarness(t *testing.T) {
 	h := &Handler{aiGateway: gw}
 	relay := router.Group("/api/ai/v1")
 	relay.GET("/models", h.AIRelayModels)
+	registerResponseRoutes(relay, h.AIRelayResponses)
 	relay.POST("/chat/completions", h.AIRelayChatCompletions)
 	relay.POST("/messages", h.AIRelayMessages)
 	relay.POST("/images/generations", h.AIRelayImageGenerations)

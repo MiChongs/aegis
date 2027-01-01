@@ -13,7 +13,7 @@
 | 调用方 | 接入方**服务端** | 应用的**终端用户**（App 内或任意 OpenAI 客户端） |
 | 凭据 | 应用的函数调用密钥 | 用户的 `sk-ag-` 密钥 / 访问令牌 |
 | 谁付钱 | 应用 | 用户自己的额度、积分、余额 |
-| 接口 | chat / messages | chat、messages、embeddings、images、audio、rerank |
+| 接口 | chat、messages、responses、conversations | chat、messages、responses、conversations、embeddings、images、audio、rerank |
 
 代码位置：领域规则 `internal/domain/aigateway`（计价、倍率、分摊、零头、估算、用量解析，全是纯函数），
 事务 `internal/repository/postgres/ai_gateway_billing_repository.go`，编排 `internal/service/ai_gateway_relay.go`，
@@ -50,6 +50,9 @@ client.chat.completions.create(model="gpt-4o", messages=[{"role": "user", "conte
 |---|---|---|
 | `GET /models` | — | 列出开放的、密钥白名单允许的模型 |
 | `POST /chat/completions` | chat | `usage.prompt_tokens / completion_tokens`；流式自动带 `include_usage` |
+| `POST /responses`、WebSocket `GET /responses` | chat | `usage.input_tokens`、`usage.output_tokens` 及缓存明细 |
+| `POST /responses/compact` | chat | 按上游返回的压缩用量结算 |
+| `POST /responses/input_tokens` | chat | 估算输入数量，免费 |
 | `POST /messages` | chat | 同上（Anthropic 形状进出，内部走同一条对话链路） |
 | `POST /embeddings` | embedding | `usage.prompt_tokens` |
 | `POST /images/generations`、`/images/edits` | image | **实际返回的张数**（要 3 张给 2 张收 2 张）；gpt-image 系列另报的 token 一并计入 |
@@ -65,6 +68,52 @@ Azure 部署路径与 api-version、附加请求头、错误收敛与对话一�
 
 转写的客户端要 `response_format=text` 时，网关向上游要 `json`（带用量），再把 `text` 作为纯文本交回 ——
 text 格式不带任何用量，原样转发就只能估算。上游什么用量都没报时，按上传文件大小以 32 kbps 估算时长并标记「估算」。
+
+## OpenAI Responses 和 Conversations
+
+用户中转和应用网关均提供下列路径。通道需要原生支持对应功能。OpenAI 兼容通道沿用现有根地址、密钥和附加请求头，
+Azure 使用 `/openai/v1/` 与 `api-key`，模型字段传部署名。创建响应时可以传入多模态输入、工具定义、原生
+`web_search`、推理参数、结构化输出、提示缓存参数和 `include`。网关保留输出条目、引用、工具事件、序号与用量，
+将返回的模型名称还原为用户选择的对外名称。通道的 RPM 和并发限制适用于每次上游调用。
+
+```python
+answer = client.responses.create(
+    model="gpt-4o", input="查找今天的科技新闻并附上来源", tools=[{"type": "web_search"}]
+)
+for event in client.responses.create(
+    model="gpt-4o", previous_response_id=answer.id, input="列出其中的关键日期", stream=True
+):
+    if event.type == "response.output_text.delta":
+        print(event.delta, end="")
+```
+
+| 操作 | 请求 |
+|---|---|
+| 创建、流式输出、后台生成 | `POST /responses`，使用 `stream` 和 `background` |
+| 查询与续传 | `GET /responses/{id}`，续传时使用 `stream=true&starting_after=序号` |
+| 按页查询输入 | `GET /responses/{id}/input_items` |
+| 取消后台生成、删除已保存响应 | `POST /responses/{id}/cancel`、`DELETE /responses/{id}` |
+| 输入计数、上下文压缩 | `POST /responses/input_tokens`、`POST /responses/compact` |
+| 创建会话、查询、修改、删除 | `POST /conversations`，`GET`、`POST`、`DELETE /conversations/{id}` |
+| 列出、追加、查询、删除会话条目 | `GET`、`POST /conversations/{id}/items`，`GET`、`DELETE /conversations/{id}/items/{item_id}` |
+
+沿用 [OpenAI 会话状态](https://developers.openai.com/api/docs/guides/conversation-state/) 的两种方式。
+同一请求从 `previous_response_id` 和 `conversation` 中选择一种。创建会话时可额外提供 `model` 指定通道，
+网关在转发前移除该字段。用户中转默认从密钥可用的对话模型中选择支持 OpenAI 协议的通道。
+共享通道的上游凭据相同，单凭资源编号无法区分调用方。迁移 `000223_ai_responses` 增加归属索引，按应用、用户和凭据
+核对响应、输出条目引用和会话，后续访问固定原通道。该表保存编号、路由、上下文用量和结算进度，正文按上游存储策略保管。
+响应索引保留 30 天，会话索引随访问续期。使用 `store=false` 时，普通同步响应仅在当前请求内交付。
+
+[后台任务](https://developers.openai.com/api/docs/guides/background) 处于 `queued` 或 `in_progress` 时保留暂扣。
+查询、取消、续传与后台轮询共用同一笔调用，结算事务按原调用编号加锁。后台任务等待上限为 24 小时。
+输入总量中扣除缓存读取和写入数量后按普通输入计价，缓存分别按模型读写价格计价，缺省采用输入价。
+推理用量已包含在输出中。流式请求收到终态后完成结算，提前结束时报告错误，客户端主动断开沿用中转的中断保护。
+查询记录、管理会话和条目不会创建新的扣费记录。
+
+[WebSocket 模式](https://developers.openai.com/api/docs/guides/websocket-mode) 连接到 `GET /responses`，
+每轮发送 `response.create`。同名 `stream_id` 依次执行，不同流最多并行 16 个，一条连接支持 32 个命名流及默认流，
+连接时长最多一小时。每轮重新鉴权并核对限额。网关在同一条通道复用上游连接，可以引用该连接各流最近的响应，
+包括 `store=false` 下仍在上游连接缓存中的响应。客户端可以发送 `response.cancel` 终止指定流的当前调用。
 
 ## 联网搜索与网页引用
 
@@ -499,7 +548,7 @@ go test ./internal/service -run 'LiveHub|AITrace'   # 实时推送的分发与�
 
 ## 未做
 
-- `/v1/responses`、`/v1/completions`（旧版补全）、实时语音（Realtime）、视频生成接口。
+- `/v1/completions`（旧版补全）、实时语音（Realtime）、视频生成接口。
 - 调用记录与追踪没有自动清理，量大后需要按 `created_at` 归档或分区。
 - 推理 token 计入输出，按输出单价结算。
 - 思考签名只记在本实例内存，多实例的续轮可能退化为不开思考（见「思考」）。

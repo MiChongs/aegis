@@ -96,7 +96,9 @@ FROM ai_gateway_requests WHERE appid = $1 AND created_at >= $2`, appID, since).S
 	}
 	out.Charged = aigateway.MicroToPoints(charged)
 	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM ai_gateway_requests
-WHERE appid = $1 AND status = 'reserved' AND expires_at > $2`, appID, now).Scan(&out.InFlight); err != nil {
+WHERE appid = $1 AND status = 'reserved' AND (expires_at > $2 OR EXISTS (
+    SELECT 1 FROM ai_gateway_responses b WHERE b.request_no=ai_gateway_requests.request_no
+    AND b.pending AND b.created_at > $2::timestamptz - interval '24 hours'))`, appID, now).Scan(&out.InFlight); err != nil {
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `SELECT COALESCE((a->>'configId')::bigint, 0), COALESCE(a->>'configName', ''),

@@ -156,6 +156,7 @@ func mapAIGatewayError(err error) error {
 // 放回在锁住调用记录后重查状态，已经被结算或被别的实例放回的直接跳过。
 func (s *AIGatewayService) Start(ctx context.Context) {
 	s.startCatalogLoop(ctx)
+	go s.watchResponses(ctx)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -171,6 +172,9 @@ func (s *AIGatewayService) Start(ctx context.Context) {
 			case <-s.stop:
 				return
 			case <-timer.C:
+				if err := s.pg.SweepAIResponses(ctx); err != nil {
+					s.log.Warn("清理过期的 AI 响应索引失败", zap.Error(err))
+				}
 				if released, err := s.SweepExpiredHolds(ctx); err != nil {
 					s.log.Warn("回收超时的 AI 暂扣失败", zap.Error(err))
 				} else if released > 0 {

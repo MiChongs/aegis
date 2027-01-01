@@ -354,7 +354,9 @@ WHERE user_id = $1 AND idempotency_key = $2 AND status NOT IN ('failed', 'expire
 	if maxConcurrent := settings.EffectiveConcurrency(member); maxConcurrent > 0 {
 		var inFlight int
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM ai_gateway_requests
-WHERE user_id = $1 AND status = 'reserved' AND expires_at > $2`, in.UserID, now).Scan(&inFlight); err != nil {
+WHERE user_id = $1 AND status = 'reserved' AND (expires_at > $2 OR EXISTS (
+    SELECT 1 FROM ai_gateway_responses b WHERE b.request_no=ai_gateway_requests.request_no
+    AND b.pending AND b.created_at > $2::timestamptz - interval '24 hours'))`, in.UserID, now).Scan(&inFlight); err != nil {
 			return nil, err
 		}
 		if inFlight >= maxConcurrent {
@@ -1147,7 +1149,10 @@ WHERE id = $1`, req.ID, status, truncateColumn(in.ErrorCode, 64), truncateColumn
 // ListExpiredAIGatewayHolds 已过期仍在暂扣的调用编号（后台回收用，逐条走 ReleaseAIGatewayRequest）。
 func (r *Repository) ListExpiredAIGatewayHolds(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	rows, err := r.pool.Query(ctx, `SELECT request_no FROM ai_gateway_requests
-WHERE status = 'reserved' AND expires_at < $1 ORDER BY expires_at LIMIT $2`, now, limit)
+WHERE status = 'reserved' AND expires_at < $1
+AND NOT EXISTS (SELECT 1 FROM ai_gateway_responses b WHERE b.request_no=ai_gateway_requests.request_no
+    AND b.pending AND b.created_at > $1::timestamptz - interval '24 hours')
+ORDER BY expires_at LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, err
 	}

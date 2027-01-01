@@ -105,6 +105,10 @@ func (c *aiGatewayCall) finish(ctx context.Context, record *aigateway.Request, r
 		}
 		record = fetched
 	}
+	if record.Status == aigateway.StatusReserved {
+		c.publishProgress()
+		return
+	}
 	copied := *record
 	copied.TraceSummary = summary
 	if copied.Account == "" {
