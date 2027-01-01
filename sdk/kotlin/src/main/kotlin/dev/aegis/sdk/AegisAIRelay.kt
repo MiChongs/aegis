@@ -74,6 +74,123 @@ class AegisAIRelay internal constructor(
         return stream("chat/completions", payload, cancellation) { _, data -> onChunk(data) }
     }
 
+    /** Responses 同步创建，设置 background 后可用返回的 id 查询进度。 */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun response(body: JsonObject, cancellation: AegisAICancellation? = null): AegisAIResult =
+        jsonCall("responses", body.with("stream", JsonPrimitive(false)), cancellation)
+
+    /** 保留 Responses 事件名、序号、工具参数和终态中的完整用量。 */
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun responseStream(
+        body: JsonObject,
+        cancellation: AegisAICancellation? = null,
+        onEvent: (String, JsonObject) -> Unit,
+    ): String = stream("responses", body.with("stream", JsonPrimitive(true)), cancellation, onEvent)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun getResponse(id: String, query: Map<String, String> = emptyMap(), cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("GET", responsePath(id), query - "stream", cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun resumeResponse(
+        id: String,
+        startingAfter: Long? = null,
+        cancellation: AegisAICancellation? = null,
+        onEvent: (String, JsonObject) -> Unit,
+    ): String {
+        val query = mutableMapOf("stream" to "true")
+        startingAfter?.let { query["starting_after"] = it.toString() }
+        val response = request("GET", responsePath(id), query = query, cancellation = cancellation,
+            readTimeoutSeconds = SYNC_READ_TIMEOUT_SECONDS, headers = mapOf("Accept" to "text/event-stream"))
+        return consumeStream(response, cancellation, true, onEvent)
+    }
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun responseInputItems(id: String, query: Map<String, String> = emptyMap(), cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("GET", responsePath(id) + "/input_items", query, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun cancelResponse(id: String, cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("POST", responsePath(id) + "/cancel", emptyMap(), cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun deleteResponse(id: String, cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("DELETE", responsePath(id), emptyMap(), cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun countResponseInputTokens(body: JsonObject, cancellation: AegisAICancellation? = null): AegisAIResult =
+        jsonCall("responses/input_tokens", body, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun compactResponse(body: JsonObject, cancellation: AegisAICancellation? = null): AegisAIResult =
+        jsonCall("responses/compact", body, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun createConversation(body: JsonObject = JsonObject(emptyMap()), cancellation: AegisAICancellation? = null): AegisAIResult =
+        jsonCall("conversations", body, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun getConversation(id: String, cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("GET", conversationPath(id), emptyMap(), cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun updateConversation(id: String, body: JsonObject, cancellation: AegisAICancellation? = null): AegisAIResult =
+        jsonCall(conversationPath(id), body, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun deleteConversation(id: String, cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("DELETE", conversationPath(id), emptyMap(), cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun conversationItems(id: String, query: Map<String, String> = emptyMap(), cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("GET", conversationPath(id) + "/items", query, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun addConversationItems(id: String, body: JsonObject, cancellation: AegisAICancellation? = null): AegisAIResult =
+        jsonCall(conversationPath(id) + "/items", body, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun getConversationItem(id: String, itemId: String, query: Map<String, String> = emptyMap(), cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("GET", conversationPath(id) + "/items/" + resourceId(itemId), query, cancellation)
+
+    @Throws(IOException::class)
+    @JvmOverloads
+    fun deleteConversationItem(id: String, itemId: String, cancellation: AegisAICancellation? = null): AegisAIResult =
+        responseRequest("DELETE", conversationPath(id) + "/items/" + resourceId(itemId), emptyMap(), cancellation)
+
+    private fun responsePath(id: String) = "responses/" + resourceId(id)
+    private fun conversationPath(id: String) = "conversations/" + resourceId(id)
+    private fun resourceId(id: String): String {
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,256}"))) { "资源编号无效" }
+        return id
+    }
+
+    private fun responseRequest(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        cancellation: AegisAICancellation?,
+    ): AegisAIResult = request(method, path, query = query, cancellation = cancellation).use { response ->
+        AegisAIResult(response.header(REQUEST_NO).orEmpty(), if (response.code == 204) null else parseObject(response),
+            response.header("Content-Type").orEmpty(), null)
+    }
+
     /** Anthropic Messages（非流式）。 */
     @Throws(IOException::class)
     @JvmOverloads
@@ -272,7 +389,7 @@ class AegisAIRelay internal constructor(
                 response.header("Content-Type").orEmpty(), null)
         }
 
-    /** SSE：OpenAI 只有 data 行（`[DONE]` 结束），Anthropic 带 event 行。 */
+    /** Chat Completions 用 [DONE] 结束，Messages 和 Responses 用各自的终态事件。 */
     private fun stream(
         path: String,
         body: JsonObject,
@@ -281,9 +398,18 @@ class AegisAIRelay internal constructor(
     ): String {
         val response = request("POST", path, body = body.toString().toRequestBody(JSON), cancellation = cancellation,
             readTimeoutSeconds = SYNC_READ_TIMEOUT_SECONDS, headers = mapOf("Accept" to "text/event-stream"))
+        return consumeStream(response, cancellation, path == "responses", onEvent)
+    }
+
+    private fun consumeStream(
+        response: Response,
+        cancellation: AegisAICancellation?,
+        responses: Boolean,
+        onEvent: (String, JsonObject) -> Unit,
+    ): String {
         response.use {
             val requestNo = response.header(REQUEST_NO).orEmpty()
-            val source = response.body?.source() ?: return requestNo
+            val source = response.body?.source() ?: throw AegisException.network("流式响应为空")
             var event = ""
             try {
                 while (true) {
@@ -292,9 +418,19 @@ class AegisAIRelay internal constructor(
                         line.startsWith("event:") -> event = line.substring(6).trim()
                         line.startsWith("data:") -> {
                             val data = line.substring(5).trim()
-                            if (data == "[DONE]") return requestNo
+                            if (data == "[DONE]" && !responses) return requestNo
                             val element = runCatching { json.parseToJsonElement(data) }.getOrNull() as? JsonObject
+                            if (element == null && responses) throw AegisException.network("响应事件格式无效")
                             if (element != null) {
+                                if (responses) {
+                                    val type = (element["type"] as? JsonPrimitive)?.contentOrNull ?: event
+                                    if (type == "error") {
+                                        throw relayFailure(if (element["error"] is JsonObject) element else JsonObject(mapOf("error" to element)), 502)
+                                    }
+                                    onEvent(type, element)
+                                    if (type in RESPONSE_TERMINALS) return requestNo
+                                    continue
+                                }
                                 streamError(event, element)?.let { throw it }
                                 onEvent(event.ifEmpty { "message" }, element)
                                 if (event == "message_stop") return requestNo
@@ -308,6 +444,7 @@ class AegisAIRelay internal constructor(
                 if (cancellation?.isCanceled == true) throw AegisException.canceled()
                 throw AegisException.network("流式响应中断：${failure.message ?: failure.javaClass.simpleName}", failure)
             }
+            if (responses) throw AegisException.network("流式响应缺少终态事件")
             return requestNo
         }
     }
@@ -429,6 +566,7 @@ class AegisAIRelay internal constructor(
     }
 
     internal companion object {
+        private val RESPONSE_TERMINALS = setOf("response.completed", "response.failed", "response.incomplete", "response.cancelled", "response.canceled")
         val JSON: MediaType = "application/json; charset=utf-8".toMediaType()
         const val REQUEST_NO = "X-Aegis-Request-No"
         /** 网关对同键重复提交原样回放上一次的任务时带的头。 */

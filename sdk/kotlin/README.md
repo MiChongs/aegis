@@ -199,6 +199,13 @@ val relay = client.ai.relay
 val reply = relay.chat(buildJsonObject { put("model", "gpt-4o"); putJsonArray("messages") { addJsonObject { put("role", "user"); put("content", "你好") } } })
 relay.chatStream(body) { chunk -> /* chat.completion.chunk */ }
 
+val prompt = buildJsonObject { put("model", "gpt-4o"); put("input", "你好") }
+val estimate = relay.countResponseInputTokens(prompt)
+val answer = relay.response(prompt)
+relay.responseStream(prompt) { type, event ->
+    if (type == "response.output_text.delta") println(event["delta"])
+}
+
 val cancel = AegisAICancellation()          // 别的线程调 cancel()：断开连接、取消任务，不扣费
 val images = relay.generateImages(
     buildJsonObject { put("model", "gpt-image-1"); put("prompt", "一只猫"); put("size", "1024x1024") },
@@ -206,6 +213,12 @@ val images = relay.generateImages(
 )
 val png = images.images.first().bytes()
 ```
+
+Responses 的后台任务在创建时传入 `background=true`。使用响应的 `id` 调用 `getResponse`、`responseInputItems`、
+`cancelResponse` 或 `deleteResponse`。已开启流式输出的后台任务可用 `resumeResponse(id, startingAfter)` 按事件序号续传。
+用 `compactResponse` 压缩上下文。多轮对话可以传入 `previous_response_id`，也可以通过 `createConversation`
+创建会话并传入 `conversation`。会话支持 `getConversation`、`updateConversation`、`deleteConversation`，
+条目支持 `conversationItems`、`addConversationItems`、`getConversationItem`、`deleteConversationItem`。
 
 生图、改图、语音合成、转写走**异步任务**：提交后立刻拿到任务编号，再长轮询取结果。每个请求都很短，
 不会被中间反向代理的读超时（常见 60–100 秒）切断，轮询途中断网自动重试，任务不受影响。
