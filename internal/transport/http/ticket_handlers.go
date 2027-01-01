@@ -143,14 +143,20 @@ func (h *Handler) AdminTicketSearchSuggest(c *gin.Context) {
 }
 
 // AdminTicketApps 按应用汇总的计数（我创建的应用在前）
-// GET /api/admin/tickets/apps?kind=ticket|feedback&proposals=exclude
+// GET /api/admin/tickets/apps?kind=ticket|feedback&proposals=exclude，scope=numbers 只列可查看号码的应用。
 func (h *Handler) AdminTicketApps(c *gin.Context) {
 	session, ok := adminAccessSession(c)
 	if !ok {
 		response.Error(c, http.StatusUnauthorized, 40110, "管理员未认证")
 		return
 	}
-	items, err := h.ticket.AppSummaries(c.Request.Context(), session, c.Query("kind"), excludeProposalsQuery(c))
+	var items []ticketdomain.AppSummary
+	var err error
+	if c.Query("scope") == "numbers" {
+		items, err = h.ticket.NumberReviewApps(c.Request.Context(), session)
+	} else {
+		items, err = h.ticket.AppSummaries(c.Request.Context(), session, c.Query("kind"), excludeProposalsQuery(c))
+	}
 	if err != nil {
 		h.writeError(c, err)
 		return

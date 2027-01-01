@@ -745,8 +745,7 @@ type Stats struct {
 // AppSummary 某个应用下的工单 / 反馈计数，工作台左侧「按应用」一栏用。
 //
 // 计数受 Scope 约束：看不到的工单不计入，所以同一个应用在不同管理员那里数字可以不同。
-// 自己创建的应用即使一条都没有也会列出（Owned=true、计数为 0），
-// 这样新建的应用不会因为「还没收到反馈」而在栏里找不到。
+// 具有工单查看权限的应用和自己创建的应用即使计数为零也会列出。
 type AppSummary struct {
 	AppID   int64  `json:"appid"`
 	AppKey  string `json:"appKey,omitempty"`

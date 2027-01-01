@@ -603,7 +603,7 @@ export type TicketSearchSuggestParams = {
 };
 
 /**
- * 某应用下的计数（受可见范围约束）。我创建的应用即使一条都没有也会列出；
+ * 某应用下的计数（受可见范围约束）。我创建或有权查看工单的应用计数为零时也会列出。
  * 后端已排好序：我创建的在前，其次未结多的、最近有动静的。appid 0 是平台内部工单。
  */
 export type TicketAppSummary = {
@@ -704,8 +704,8 @@ export function suggestTicketSearchValues(token: string, params: TicketSearchSug
 }
 
 /** proposals=exclude 不算新功能提议（反馈台的应用栏用） */
-export function getTicketApps(token: string, kind?: TicketKind, proposals?: "exclude") {
-  return apiRequest<TicketAppSummary[]>(`/api/admin/tickets/apps${buildQuery({ kind, proposals })}`, { token });
+export function getTicketApps(token: string, kind?: TicketKind, proposals?: "exclude", scope?: "numbers") {
+  return apiRequest<TicketAppSummary[]>(`/api/admin/tickets/apps${buildQuery({ kind, proposals, scope })}`, { token });
 }
 
 export function getTicketTrend(token: string, days = 30, appid?: number, kind?: TicketKind) {

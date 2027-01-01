@@ -1885,7 +1885,7 @@ func (r *Repository) TicketStats(ctx context.Context, appID *int64, kind string,
 	return stats, rows.Err()
 }
 
-// TicketAppSummaries 按应用汇总可见范围内的工单计数，并补上自己创建但还没有工单的应用。
+// TicketAppSummaries 分别计算工单计数和可选应用。筛选后计数为零的应用仍可切换。
 func (r *Repository) TicketAppSummaries(ctx context.Context, kind string, excludeProposals bool, scope ticketdomain.Scope) ([]ticketdomain.AppSummary, error) {
 	args := make([]any, 0, 6)
 	clauses := make([]string, 0, 3)
@@ -1905,6 +1905,14 @@ func (r *Repository) TicketAppSummaries(ctx context.Context, kind string, exclud
 	}
 	args = append(args, scope.AdminID)
 	me := fmt.Sprintf("$%d", len(args))
+
+	visibleApps := "ap.created_by = " + me
+	if scope.All {
+		visibleApps = "TRUE"
+	} else if !scope.PersonalOnly && len(scope.AppIDs) > 0 {
+		args = append(args, scope.AppIDs)
+		visibleApps += fmt.Sprintf(" OR ap.id = ANY($%d::bigint[])", len(args))
+	}
 
 	const active = `t.status IN ('open','processing','pending')`
 	sql := `WITH s AS (
@@ -1926,9 +1934,9 @@ func (r *Repository) TicketAppSummaries(ctx context.Context, kind string, exclud
 		s.total, s.active, s.unaccepted, s.unassigned, s.overdue, s.mine, s.today, s.last_at
 	FROM s LEFT JOIN apps ap ON ap.id = s.appid
 	UNION ALL
-	SELECT ap.id, COALESCE(ap.app_key, ''), ap.name, TRUE, 0, 0, 0, 0, 0, 0, 0, NULL::timestamptz
+	SELECT ap.id, COALESCE(ap.app_key, ''), ap.name, COALESCE(ap.created_by = ` + me + `, FALSE), 0, 0, 0, 0, 0, 0, 0, NULL::timestamptz
 	FROM apps ap
-	WHERE ap.created_by = ` + me + ` AND NOT EXISTS (SELECT 1 FROM s WHERE s.appid = ap.id)`
+	WHERE (` + visibleApps + `) AND NOT EXISTS (SELECT 1 FROM s WHERE s.appid = ap.id)`
 
 	rows, err := r.pool.Query(ctx, sql, args...)
 	if err != nil {
@@ -1941,6 +1949,25 @@ func (r *Repository) TicketAppSummaries(ctx context.Context, kind string, exclud
 		if err := rows.Scan(&item.AppID, &item.AppKey, &item.AppName, &item.Owned,
 			&item.Total, &item.Active, &item.Unaccepted, &item.Unassigned, &item.Overdue, &item.Mine,
 			&item.CreatedToday, &item.LastAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// NumberReviewApps 号码审核与工单独立，只读取选择应用需要的字段。
+func (r *Repository) NumberReviewApps(ctx context.Context, adminID int64) ([]ticketdomain.AppSummary, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id, COALESCE(app_key,''), name, COALESCE(created_by=$1,FALSE) AS owned
+		FROM apps WHERE id>0 ORDER BY owned DESC, id`, adminID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]ticketdomain.AppSummary, 0)
+	for rows.Next() {
+		var item ticketdomain.AppSummary
+		if err := rows.Scan(&item.AppID, &item.AppKey, &item.AppName, &item.Owned); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

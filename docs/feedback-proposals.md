@@ -84,6 +84,17 @@
 
 历史 `/tickets` 链接自动转到对应页面，保留原应用、记录编号和筛选条件。设置中单独选择的范围用 `scope` 表示，优先于 `app`。通知出口沿用平台统一配置及通知权限，子页面参数 `notify` 与设置分节 `section` 各自独立。
 
+### 应用切换
+
+应用选择器使用 `GET /api/admin/tickets/apps?kind=feedback`。按工单分组只能得到有可见记录的应用，
+因此汇总还会补齐有 `ticket:read` 权限的应用和自己创建的应用，零条记录时计数为 0。
+按人员或处理组获得的工单仍按可见记录统计。创建人决定分组和排序，只有显式选择 `own=true` 才筛选自建应用。
+
+反馈台、新功能提议、短号申请与统计分析共用 `useAppScope`。原先切换应用与清除页码分别调用
+Next.js 路由和 nuqs，两次写入可能读取不同的地址，导致新选择被旧地址覆盖。
+现在用 `useQueryStates` 同时更新 `app`、`own`，清除 `id`、`pid`、`category`、`ppage` 和 `npage`，
+保留阶段、排序、申请状态与搜索条件。切换应用时，列表只展示所选应用的数据。
+
 ## 反馈台与排队
 
 意见反馈的反馈台不列提议：列表 `GET /api/admin/tickets`、统计 `GET /api/admin/tickets/stats`、

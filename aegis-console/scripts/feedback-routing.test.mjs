@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  deskAppChange,
+  sameDeskScope,
   deskKindChange,
   feedbackDeskHref,
   feedbackSettingsScope,
@@ -12,6 +14,28 @@ import {
 const url = (path) => new URL(path, "https://console.example.com");
 
 describe("意见反馈", () => {
+  it("切换应用同时清除旧详情和页码，保留提议阶段、排序和短号筛选", () => {
+    const start = { app: 10001, own: true, id: 7, category: 1, pid: 8, ppage: 3, npage: 4, phase: "planned", psort: "want", nq: "123", nstatus: "pending" };
+    const next = { ...start, ...deskAppChange(10002) };
+    assert.deepEqual(next, {
+      app: 10002, own: null, id: null, category: null, pid: null, ppage: null, npage: null,
+      phase: "planned", psort: "want", nq: "123", nstatus: "pending"
+    });
+    assert.equal(deskAppChange(null).own, null);
+    assert.equal(deskAppChange(null, true).own, true);
+    assert.equal(deskAppChange(0).app, 0);
+    assert.equal(deskAppChange(10002, true).own, null);
+  });
+
+  it("只有同一应用范围内的列表可以沿用上一页", () => {
+    assert.equal(sameDeskScope({ appid: 2, page: 3 }, { appid: 2 }), true);
+    assert.equal(sameDeskScope({ appid: 1 }, { appid: 2 }), false);
+    assert.equal(sameDeskScope({ appid: 1 }, {}), false);
+    assert.equal(sameDeskScope({ appid: 1, kind: "ticket" }, { appid: 1, kind: "feedback" }), false);
+    assert.equal(sameDeskScope({ owned: true }, {}), false);
+    assert.equal(sameDeskScope({}, { appid: 0 }), false);
+  });
+
   it("侧栏和页面共用五个页签", () => {
     assert.deepEqual(feedbackTabs.map(({ tab }) => tab), ["desk", "proposals", "numbers", "analytics", "settings"]);
   });

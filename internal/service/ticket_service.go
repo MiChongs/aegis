@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -262,6 +263,9 @@ func (s *TicketService) AppSummaries(ctx context.Context, access *admindomain.Ac
 	if err != nil {
 		return nil, err
 	}
+	if access.MCPKey.RestrictsApps() {
+		items = slices.DeleteFunc(items, func(item ticketdomain.AppSummary) bool { return !access.MCPKey.AllowsApp(item.AppID) })
+	}
 	for i := range items {
 		if items[i].AppID == 0 && items[i].AppName == "" {
 			items[i].AppName = "平台内部"
@@ -284,6 +288,41 @@ func (s *TicketService) AppSummaries(ctx context.Context, access *admindomain.Ac
 		return a.AppID < b.AppID
 	})
 	return items, nil
+}
+
+// NumberReviewApps 按应用的号码查看权限筛选，不要求同时具备应用配置和工单查看权限。
+func (s *TicketService) NumberReviewApps(ctx context.Context, access *admindomain.AccessContext) ([]ticketdomain.AppSummary, error) {
+	if access == nil {
+		return nil, apperrors.New(40110, http.StatusUnauthorized, "管理员未认证")
+	}
+	const read = "app:number:read"
+	if access.MCPKey != nil && !access.MCPKey.AllowsPermission(read) {
+		return []ticketdomain.AppSummary{}, nil
+	}
+	items, err := s.pg.NumberReviewApps(ctx, access.AdminID)
+	if err != nil {
+		return nil, err
+	}
+	var snapshot admindomain.PermissionSnapshot
+	if !access.IsSuperAdmin {
+		if s.admin == nil {
+			return []ticketdomain.AppSummary{}, nil
+		}
+		snapshot = s.admin.EffectivePermissions(ctx, access)
+	}
+	return slices.DeleteFunc(items, func(item ticketdomain.AppSummary) bool {
+		if !access.MCPKey.AllowsApp(item.AppID) {
+			return true
+		}
+		if access.IsSuperAdmin {
+			return false
+		}
+		perms, ok := snapshot.Apps[strconv.FormatInt(item.AppID, 10)]
+		if !ok {
+			perms = snapshot.AnyApp
+		}
+		return !slices.Contains(perms, read)
+	}), nil
 }
 
 // MyWorkbenchCount 我的待办数量（侧边栏角标）。

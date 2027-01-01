@@ -3,6 +3,8 @@
 import { parseAsBoolean, parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import type { TicketKind, TicketListParams } from "@/lib/api/tickets";
 import { browserTimeZone } from "@/lib/datetime";
+import { deskAppChange } from "@/lib/feedback-routing";
+import { useCallback } from "react";
 
 // 服务台的页面状态全部放在地址栏里（nuqs）。
 //
@@ -57,6 +59,27 @@ const parsers = {
 export function useDeskState() {
   // replace：切视图、打字搜索不该各占一条历史记录；默认值不写进地址栏
   return useQueryStates(parsers, { history: "replace", clearOnDefault: true });
+}
+
+const appScopeParams = {
+  app: parsers.app,
+  own: parsers.own,
+  category: parsers.category,
+  id: parsers.id,
+  pid: parseAsInteger,
+  ppage: parseAsInteger,
+  npage: parseAsInteger
+};
+
+/** 各页签共用一次地址更新，清除旧应用的详情、分类和页码。 */
+export function useAppScope() {
+  const [{ app }, update] = useQueryStates(appScopeParams, { history: "replace", clearOnDefault: true });
+  const selectApp = useCallback(
+    (next: number | null | undefined, own = false) => void update(deskAppChange(next ?? null, own)),
+    [update]
+  );
+  const appId = app !== null && Number.isSafeInteger(app) && app >= 0 ? app : undefined;
+  return [appId, selectApp] as const;
 }
 
 export type DeskState = ReturnType<typeof useDeskState>[0];

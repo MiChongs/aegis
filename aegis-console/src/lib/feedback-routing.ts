@@ -10,6 +10,18 @@ export const feedbackTabs = [
 
 export type FeedbackTab = (typeof feedbackTabs)[number]["tab"];
 
+/** 应用和依赖它的页码、详情必须同时写入地址栏。 */
+export function deskAppChange(app: number | null, own = false) {
+  return { app, own: app === null && own ? true : null, category: null, id: null, pid: null, ppage: null, npage: null };
+}
+
+/** 切换应用、类型或创建者分组时，上一份列表不能用于占位。 */
+export function sameDeskScope(previous: unknown, next: { appid?: number; owned?: boolean; kind?: TicketKind }) {
+  if (!previous || typeof previous !== "object") return false;
+  const scope = previous as typeof next;
+  return scope.appid === next.appid && scope.kind === next.kind && Boolean(scope.owned) === Boolean(next.owned);
+}
+
 export function feedbackTabHref(tab: string, search: Pick<URLSearchParams, "get">) {
   const params = new URLSearchParams({ tab });
   const app = search.get("app");

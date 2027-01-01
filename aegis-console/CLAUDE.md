@@ -1779,7 +1779,7 @@ SP 私钥 / IdP 元数据 XML / 对称密钥 / Client Secret 等编辑态**从�
 | `tickets/ticket-attachments.tsx` | 附件：图片走 `ImageGrid`（查看器），其余为下载条 |
 
 **按应用区分**：`GET /api/admin/tickets/apps?kind=` 返回可见范围内每个应用的计数（`TicketAppSummary`：未结 / 待受理 / 未指派 / 超时 / 我受理 / 今日 / 最近更新，`owned` = `apps.created_by` 是我）。
-后端已排好序：**我创建的应用在前**，其次未结多的、最近有动静的；我创建但还没有任何一条的应用也列出（计数为 0）。
+后端按自建应用优先、未结数量和最近更新时间排序。具有工单查看权限的应用和自己创建的应用即使计数为零也会列出。短号申请使用 `scope=numbers` 按号码查看权限读取目录。反馈台、提议、短号申请和统计分析共用 `desk-state.ts` 的 `useAppScope`，切换应用与清除旧页码和详情通过一次 nuqs 更新完成。
 列表接口配套两个参数：`owned=true` 只看我创建的应用，`ownedFirst=true` 我创建的应用排前面（不改范围只改顺序）。
 工作台不选应用时默认带 `ownedFirst`；应用栏里「我创建的应用」一项对应 `?own=true`。
 

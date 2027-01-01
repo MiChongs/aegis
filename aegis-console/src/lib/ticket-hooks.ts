@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { sameDeskScope } from "./feedback-routing";
 import { useAuthStore } from "@/lib/auth-store";
 import { useAdminAccountsQuery } from "@/lib/admin-hooks";
 import type { FeedbackRewardGrantPayload } from "@/lib/api/feedback-rewards";
@@ -149,11 +150,12 @@ export function useTicketsQuery(params: TicketListParams = {}, enabled = true) {
  */
 export function useTicketsInfiniteQuery(params: Omit<TicketListParams, "page"> = {}, enabled = true) {
   const token = useToken();
-  return useInfiniteQuery({
+  return useInfiniteQuery<Awaited<ReturnType<typeof listTickets>>>({
     queryKey: ["tickets", token, "infinite", params],
     initialPageParam: 1,
     enabled: Boolean(token) && enabled,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) =>
+      previous?.queryKey[1] === token && sameDeskScope(previous?.queryKey[3], params) ? data : undefined,
     staleTime: 15_000,
     queryFn: ({ pageParam }) =>
       listTickets(token as string, { ...params, page: pageParam as number, limit: params.limit ?? 30 }),
@@ -171,7 +173,8 @@ export function useProposalsQuery(params: ProposalListParams = {}) {
     queryKey: ["tickets", token, "proposals", params],
     queryFn: () => listProposals(token as string, params),
     enabled: Boolean(token),
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) =>
+      previous?.queryKey[1] === token && sameDeskScope(previous?.queryKey[3], params) ? data : undefined,
     staleTime: 15_000
   });
 }
@@ -228,11 +231,11 @@ export function useProposalPolicy(appid: number) {
 }
 
 /** 按应用汇总的计数，工作台左侧应用栏与配置页的应用选择器共用；proposals=exclude 不算新功能提议 */
-export function useTicketAppsQuery(kind?: TicketKind, proposals?: "exclude") {
+export function useTicketAppsQuery(kind?: TicketKind, proposals?: "exclude", scope?: "numbers") {
   const token = useToken();
   return useQuery({
-    queryKey: ["ticket-apps", token, kind, proposals],
-    queryFn: () => getTicketApps(token as string, kind, proposals),
+    queryKey: ["ticket-apps", token, kind, proposals, scope],
+    queryFn: () => getTicketApps(token as string, kind, proposals, scope),
     enabled: Boolean(token),
     staleTime: 30_000
   });
@@ -295,7 +298,8 @@ export function useTicketSearchSuggestQuery(params: TicketSearchSuggestParams | 
     queryKey: ["ticket-search-suggest", token, params],
     queryFn: () => suggestTicketSearchValues(token as string, params as TicketSearchSuggestParams),
     enabled: Boolean(token && params),
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) =>
+      params && previous?.queryKey[1] === token && sameDeskScope(previous?.queryKey[2], params) ? data : undefined,
     staleTime: 60_000
   });
 }
@@ -363,7 +367,8 @@ export function useProposalCommentsQuery(id: number, params: ProposalCommentPara
     queryKey: ["proposal-comments", token, id, params],
     queryFn: () => listProposalComments(token as string, id, params),
     enabled: Boolean(token) && enabled,
-    placeholderData: keepPreviousData
+    placeholderData: (data, previous) =>
+      previous?.queryKey[1] === token && previous?.queryKey[2] === id ? data : undefined
   });
 }
 

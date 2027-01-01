@@ -10,7 +10,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AppScopePicker, useAppScope } from "@/components/tickets/ticket-analytics";
+import { AppScopePicker } from "@/components/tickets/ticket-analytics";
+import { useAppScope } from "./desk-state";
 import { PersonAvatar, formatDateTime, formatRelativeTime } from "@/components/tickets/ticket-shared";
 import type { ProposalPhase, ProposalSort, TicketItem } from "@/lib/api/tickets";
 import { useProposalsQuery, useTicketAppsQuery } from "@/lib/ticket-hooks";
@@ -53,15 +54,11 @@ export function DeskProposals() {
 
   // 换筛选回到第一页
   const pickPhase = (next: ProposalPhase | null) => void Promise.all([setPhase(next), setPage(null)]);
-  const pickApp = (next: number | undefined) => {
-    setAppId(next);
-    void setPage(null);
-  };
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <AppScopePicker apps={appsQuery.data ?? []} loading={appsQuery.isLoading} value={appId} onChange={pickApp} label="提议范围" />
+        <AppScopePicker apps={appsQuery.data ?? []} loading={appsQuery.isLoading} value={appId} onChange={setAppId} label="提议范围" />
         <nav aria-label="提议阶段" className="flex flex-wrap items-center gap-0.5 rounded-xl bg-muted/70 p-1">
           <PhaseTab active={phase === null} label="全部" count={all} onClick={() => pickPhase(null)} />
           {PROPOSAL_PHASES.map((key) => (

@@ -23,7 +23,7 @@ import { toast } from "sonner";
 import { TonalIcon } from "@/components/apps/detail/app-detail-kit";
 import { NumberChip, NumberTierBadge } from "@/components/apps/user-number/number-shared";
 import { PersonAvatar, formatDateTime, formatDuration, formatRelativeTime } from "@/components/tickets/ticket-shared";
-import { useAppScope } from "@/components/tickets/ticket-analytics";
+import { useAppScope } from "./desk-state";
 import { ConfirmActionDialog } from "@/components/users/detail/records/records-shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -34,10 +34,10 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api-client";
-import { numberApplicationApps, type NumberApplicationApp } from "@/lib/number-application-apps";
+import { numberApplicationApps, selectedNumberApp, type NumberApplicationApp } from "@/lib/number-application-apps";
 import { NUMBER_GRANT, NUMBER_READ, type NumberApplication, type NumberApplicationStatus } from "@/lib/api/user-number";
 import { useAdminAppsQuery } from "@/lib/admin-hooks";
-import { useAppAccessFilter, useAppPermissionChecker, usePermissionsLoading } from "@/lib/permissions";
+import { useAppAccessFilter, useAppPermissionChecker, usePermission } from "@/lib/permissions";
 import { useTicketAppsQuery } from "@/lib/ticket-hooks";
 import {
   useApproveNumberApplicationMutation,
@@ -80,14 +80,14 @@ const URL_OPTIONS = { history: "replace", clearOnDefault: true } as const;
 
 export function DeskNumberApplications() {
   const [scopeApp, setScopeApp] = useAppScope();
-  const appsQuery = useTicketAppsQuery("feedback");
-  const adminApps = useAdminAppsQuery();
+  const appsQuery = useTicketAppsQuery("feedback", undefined, "numbers");
+  const { allowed: canListApps, loading: permissionsLoading } = usePermission("app:info:read");
+  const adminApps = useAdminAppsQuery(canListApps);
   const canRead = useAppAccessFilter(NUMBER_READ);
-  const permissionsLoading = usePermissionsLoading();
-  const loading = permissionsLoading || appsQuery.isLoading || adminApps.isLoading;
-  const apps = useMemo(() => numberApplicationApps(appsQuery.data ?? [], adminApps.data ?? [], canRead),
-    [appsQuery.data, adminApps.data, canRead]);
-  const current = loading ? undefined : apps.find((app) => app.appid === scopeApp) ?? apps[0];
+  const loading = permissionsLoading || appsQuery.isLoading || (canListApps && adminApps.isLoading);
+  const apps = useMemo(() => numberApplicationApps(appsQuery.data ?? [], canListApps ? adminApps.data ?? [] : [], canRead),
+    [appsQuery.data, adminApps.data, canListApps, canRead]);
+  const current = loading ? undefined : selectedNumberApp(apps, scopeApp);
   const appId = current?.appid;
 
   const [status, setStatus] = useQueryState("nstatus", parseAsStringLiteral(STATUS_FILTERS).withDefault("pending").withOptions(URL_OPTIONS));
@@ -137,15 +137,14 @@ export function DeskNumberApplications() {
   const policy = query.data?.policy;
 
   const pickStatus = (next: StatusFilter) => void Promise.all([setStatus(next === "pending" ? null : next), setPage(null)]);
-  const pickApp = (next: number) => {
-    setScopeApp(next);
-    void setPage(null);
-  };
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <AppPicker apps={apps} loading={loading} value={appId} onChange={pickApp} />
+        <AppPicker apps={apps} loading={loading} value={appId} onChange={(next) => {
+          setSelected([]);
+          setScopeApp(next);
+        }} />
         <nav aria-label="申请状态" className="flex flex-wrap items-center gap-0.5 rounded-xl bg-muted/70 p-1">
           {STATUSES.map((key) => (
             <StatusTab key={key} active={status === key} label={STATUS_LABEL[key]} count={counts[key] ?? 0} onClick={() => pickStatus(key)} />
@@ -188,8 +187,11 @@ export function DeskNumberApplications() {
         <BatchBar appKey={appKey} ids={selected} onDone={() => setSelected([])} onClear={() => setSelected([])} />
       ) : null}
 
-      {!loading && !appKey && (adminApps.isError || appsQuery.isError) ? (
-        <ErrorBlock onRetry={() => void Promise.all([adminApps.refetch(), appsQuery.refetch()])} />
+      {!loading && !appKey && ((canListApps && adminApps.isError) || appsQuery.isError) ? (
+        <ErrorBlock onRetry={() => {
+          if (canListApps) void adminApps.refetch();
+          void appsQuery.refetch();
+        }} />
       ) : !loading && !appKey ? (
         <Empty><EmptyHeader><EmptyTitle>暂无可查看短号申请的应用</EmptyTitle></EmptyHeader></Empty>
       ) : query.isError ? (

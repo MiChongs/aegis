@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useMemo, useState } from "react";
+import { useAppScope } from "@/components/service-desk/desk-state";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   AlarmClock,
@@ -96,29 +96,6 @@ function percent(value: number, total: number) {
 }
 
 // ─────────────── 范围（地址栏） ───────────────
-
-/** 应用范围 `?app=`：统计分析与新功能提议两个页签共用，切页签时范围不变 */
-export function useAppScope() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const raw = searchParams.get("app");
-  const parsed = raw === null || raw === "" ? NaN : Number(raw);
-  const appId = Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;
-
-  const setAppId = useCallback(
-    (next: number | undefined) => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (next === undefined) params.delete("app");
-      else params.set("app", String(next));
-      const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-    },
-    [pathname, router, searchParams]
-  );
-
-  return [appId, setAppId] as const;
-}
 
 // ─────────────── 入口 ───────────────
 

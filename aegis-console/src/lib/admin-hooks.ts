@@ -195,12 +195,12 @@ export function useAdminSessionQuery() {
   });
 }
 
-export function useAdminAppsQuery() {
+export function useAdminAppsQuery(enabled = true) {
   const token = useAdminToken();
   return useQuery({
     queryKey: ["admin-apps", token],
     queryFn: () => getAdminApps(token as string),
-    enabled: Boolean(token)
+    enabled: enabled && Boolean(token)
   });
 }
 

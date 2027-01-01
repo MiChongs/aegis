@@ -19,7 +19,7 @@ import { useDesk } from "./desk-context";
 import { DeskInbox, deskSearchCounts, deskViewCounts } from "./desk-inbox";
 import { DeskOverview } from "./desk-overview";
 import { DeskQueue } from "./desk-queue";
-import { deskListParams, type DeskState, type SetDeskState } from "./desk-state";
+import { deskListParams, useAppScope, type DeskState, type SetDeskState } from "./desk-state";
 import { DeskThread } from "./desk-thread";
 
 // 反馈台共用应用栏、收件箱、会话和资料栏，DeskProvider 指定记录类型。
@@ -134,10 +134,7 @@ export function DeskWorkspace({ state, setState }: { state: DeskState; setState:
     [state.q, recordSearch, desk.kind, select]
   );
   const showQueue = useCallback((open: boolean) => void setState({ queue: open, id: null }), [setState]);
-  const selectApp = useCallback(
-    (appid: number | null, own = false) => void setState({ app: appid, own: appid === null && own, category: null, id: null }),
-    [setState]
-  );
+  const [, selectApp] = useAppScope();
 
   const selectedIndex = selectedId ? items.findIndex((item) => item.id === selectedId) : -1;
   const step = useCallback(
