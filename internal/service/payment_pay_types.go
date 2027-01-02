@@ -229,6 +229,16 @@ func buildUserPayMethods(
 				base.PayerMinAmount = minimum.StringFixed(2)
 			}
 		}
+		mode, _ := config.ConfigData["orderMode"].(string)
+		if config.PaymentMethod == paymentdomain.MethodAfdian && strings.TrimSpace(mode) == afdianModeShop {
+			if purpose == paymentdomain.PurposeVipPurchase {
+				if configFloat(config.ConfigData, "minAmount") < 1 {
+					base.MinAmount = "1.00"
+				}
+			} else {
+				base.PayerMinAmount = afdianCustomMinimum.StringFixed(2)
+			}
+		}
 		isDefaultConfig := index == 0
 
 		router, routed := provider.(payTypeRouter)

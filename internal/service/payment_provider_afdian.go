@@ -55,6 +55,7 @@ const (
 
 	afdianModeCustom = "custom" // 自选金额：custom_price 填订单金额
 	afdianModePlan   = "plan"   // 赞助方案：按金额映射到方案 plan_id
+	afdianModeShop   = "shop"   // 电铺按会员优惠后的应付金额匹配商品型号
 
 	afdianStatusPaid = 2 // 交易成功（目前爱发电只推送这一种）
 )
@@ -104,10 +105,14 @@ func (p *afdianProvider) Describe() paymentdomain.ProviderMeta {
 				fSecret("token", "API Token", "开发者后台生成的 Token", "只参与签名，不会发送给爱发电", true),
 			),
 			inGroup(paymentdomain.GroupGateway,
-				fSelect("orderMode", "下单方式", "自选金额直接按订单金额付款；赞助方案需按金额映射到已建好的方案", afdianModeCustom,
+				fSelect("orderMode", "下单方式", "电铺商品按会员应付金额匹配型号，其他业务使用自选金额", afdianModeCustom,
 					opt(afdianModeCustom, "自选金额"),
 					opt(afdianModePlan, "赞助方案"),
+					opt(afdianModeShop, "电铺商品"),
 				),
+				fText("shopProductId", "电铺商品 ID", "商品链接中 /item/ 后的 32 位 ID", "会员支付使用的商品", false),
+				fArea("shopSkus", "电铺型号与单价", `[{"planId":14,"price":"1.00","skuId":"型号 ID"}]`,
+					"填写 JSON 数组。planId 为会员套餐编号，省略时各套餐共用。没有同价型号时，满 5 元使用自选金额，低于 5 元按应付金额组合通用型号。", false),
 				fArea("planMap", "方案映射", "29.90=a45353328af911eb973052540025c377",
 					"赞助方案模式使用。每行一条「金额=方案 ID」，下单金额必须与方案单月价格一致", false),
 				fSelect("siteUrl", "爱发电域名", "下单链接与开放 API 使用的域名", afdianDefaultSite,
@@ -126,11 +131,13 @@ func (p *afdianProvider) Describe() paymentdomain.ProviderMeta {
 // ── 配置 ──
 
 type afdianConfig struct {
-	UserID    string `json:"userId"`
-	Token     string `json:"token"`
-	OrderMode string `json:"orderMode"`
-	PlanMap   string `json:"planMap"`
-	SiteURL   string `json:"siteUrl"`
+	UserID        string `json:"userId"`
+	Token         string `json:"token"`
+	OrderMode     string `json:"orderMode"`
+	PlanMap       string `json:"planMap"`
+	ShopProductID string `json:"shopProductId"`
+	ShopSKUs      string `json:"shopSkus"`
+	SiteURL       string `json:"siteUrl"`
 }
 
 func decodeAfdianConfig(data map[string]any) (*afdianConfig, error) {
@@ -193,6 +200,10 @@ func (p *afdianProvider) ValidateConfig(data map[string]any) error {
 	}
 	switch cfg.OrderMode {
 	case afdianModeCustom:
+	case afdianModeShop:
+		if _, err := cfg.shopCatalog(); err != nil {
+			return err
+		}
 	case afdianModePlan:
 		plans, err := parseAfdianPlanMap(cfg.PlanMap)
 		if err != nil {
@@ -477,6 +488,25 @@ func (p *afdianProvider) CreateOrder(ctx context.Context, data map[string]any, r
 	}
 	query := url.Values{}
 	switch cfg.OrderMode {
+	case afdianModeShop:
+		cart, err := cfg.membershipCart(req.Metadata, req.Amount)
+		if err != nil {
+			return nil, err
+		}
+		if cart != nil {
+			lines, err := json.Marshal(cart.Items)
+			if err != nil {
+				return nil, err
+			}
+			query.Set("product_type", "1")
+			query.Set("plan_id", cart.ProductID)
+			query.Set("sku", string(lines))
+			break
+		}
+		fallthrough
+	case afdianModeCustom:
+		query.Set("user_id", cfg.UserID)
+		query.Set("custom_price", req.Amount.StringFixed(2))
 	case afdianModePlan:
 		plans, err := parseAfdianPlanMap(cfg.PlanMap)
 		if err != nil {
@@ -490,10 +520,11 @@ func (p *afdianProvider) CreateOrder(ctx context.Context, data map[string]any, r
 		query.Set("plan_id", planID)
 		query.Set("product_type", "0")
 	default:
-		query.Set("user_id", cfg.UserID)
-		query.Set("custom_price", req.Amount.StringFixed(2))
+		return nil, apperrors.New(40078, http.StatusBadRequest, "支付方式配置有误")
 	}
-	query.Set("month", "1")
+	if query.Get("product_type") != "1" {
+		query.Set("month", "1")
+	}
 	query.Set("custom_order_id", req.OrderNo)
 	query.Set("remark", "订单 "+req.OrderNo)
 

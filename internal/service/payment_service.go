@@ -585,6 +585,11 @@ func (s *PaymentService) CreateOrderFromInput(ctx context.Context, session *auth
 		return nil, nil, err
 	}
 	metadata = ApplyDiscountMetadata(metadata, reservation)
+	if config.PaymentMethod == paymentdomain.MethodAfdian {
+		if err := prepareAfdianShop(config.ConfigData, metadata, payable); err != nil {
+			return nil, nil, err
+		}
+	}
 	// 余额支付约束：余额充值订单不允许用余额支付（自我抵消且会造成累计值虚增）
 	if config.PaymentMethod == paymentdomain.MethodBalance &&
 		metaString(metadata, paymentdomain.MetaKeyPurpose) == paymentdomain.PurposeWalletRecharge {
@@ -1030,11 +1035,19 @@ func (s *PaymentService) applyVerifiedResult(ctx context.Context, order *payment
 		_ = s.pg.CreatePaymentCallbackLog(ctx, order.AppID, &order.ID, method, callbackMethod, clientIP, result.RawData, "order_mismatch", "回调订单号与本地订单不一致")
 		return nil, apperrors.New(40095, http.StatusBadRequest, "回调订单号不一致")
 	}
+	_, shop := order.Metadata[afdianCartKey]
+	shop = shop && method == paymentdomain.MethodAfdian
+	if result.Paid && method == paymentdomain.MethodAfdian && !afdianProductMatches(order, result) {
+		const note = "电铺商品、型号、数量或关联单号与订单不一致"
+		_ = s.pg.CreatePaymentCallbackLog(ctx, order.AppID, &order.ID, method, callbackMethod, clientIP, result.RawData, afdianReviewProduct, note)
+		s.flagOrderForReview(ctx, order, method, result.Amount, afdianReviewProduct, note)
+		return nil, apperrors.New(40095, http.StatusBadRequest, "付款商品与订单不一致")
+	}
 	paidAmount := order.Amount
 	if result.Paid && result.Amount.IsPositive() && !result.Amount.Equal(order.Amount) {
 		// 付款页上付款人能改金额的渠道（爱发电自选金额）：多付照常结单，记下实付与差额，差额在履约后转入余额。
 		// 少付、或别的渠道金额对不上：不结单，标成待人工处理（不再自动查单），通知管理员一次。
-		if result.Amount.GreaterThan(order.Amount) && s.payerAdjustsAmount(method) {
+		if !shop && result.Amount.GreaterThan(order.Amount) && s.payerAdjustsAmount(method) {
 			_ = s.pg.CreatePaymentCallbackLog(ctx, order.AppID, &order.ID, method, callbackMethod, clientIP, result.RawData, "overpaid",
 				fmt.Sprintf("实付 %s 多于订单金额 %s（多付 %s），按已支付处理，多付部分转入余额", result.Amount.StringFixed(2),
 					order.Amount.StringFixed(2), result.Amount.Sub(order.Amount).StringFixed(2)))
@@ -1043,7 +1056,7 @@ func (s *PaymentService) applyVerifiedResult(ctx context.Context, order *payment
 			message := fmt.Sprintf("回调金额 %s 与订单金额 %s 不一致", result.Amount.StringFixed(2), order.Amount.StringFixed(2))
 			_ = s.pg.CreatePaymentCallbackLog(ctx, order.AppID, &order.ID, method, callbackMethod, clientIP, result.RawData,
 				"amount_mismatch", message)
-			s.flagOrderForReview(ctx, order, method, result.Amount, message+"，未自动结单")
+			s.flagOrderForReview(ctx, order, method, result.Amount, paymentdomain.ReviewAmountMismatch, message+"，未自动结单")
 			return nil, apperrors.New(40096, http.StatusBadRequest, "回调金额与订单不一致")
 		}
 	}

@@ -42,8 +42,8 @@ func (s *PaymentService) payerAdjustsAmount(method string) bool {
 
 // flagOrderForReview 标成待人工处理；第一次标记时通知管理员（重复到达的回调与查单不再通知）。
 func (s *PaymentService) flagOrderForReview(ctx context.Context, order *paymentdomain.Order, method string,
-	paidAmount decimal.Decimal, note string) {
-	first, err := s.pg.FlagPaymentOrderForReview(ctx, order.ID, paymentdomain.ReviewAmountMismatch, note, paidAmount)
+	paidAmount decimal.Decimal, reason, note string) {
+	first, err := s.pg.FlagPaymentOrderForReview(ctx, order.ID, reason, note, paidAmount)
 	if err != nil {
 		s.log.Warn("标记订单待人工处理失败", zap.String("orderNo", order.OrderNo), zap.Error(err))
 		return
@@ -51,9 +51,11 @@ func (s *PaymentService) flagOrderForReview(ctx context.Context, order *paymentd
 	if !first {
 		return
 	}
-	s.log.Warn("订单金额与实付不一致，已标为待人工处理", zap.String("orderNo", order.OrderNo),
+	s.log.Warn("订单需要人工处理", zap.String("reason", reason), zap.String("orderNo", order.OrderNo),
 		zap.String("amount", order.Amount.StringFixed(2)), zap.String("paid", paidAmount.StringFixed(2)))
-	go s.notifyOrderReview(context.WithoutCancel(ctx), *order, method, paidAmount)
+	review := *order
+	review.ReviewReason, review.ReviewNote = reason, note
+	go s.notifyOrderReview(context.WithoutCancel(ctx), review, method, paidAmount)
 }
 
 // notifyOrderReview 给应用管理员与超级管理员各发一条站内信（同一笔订单只进一次收件箱）。
@@ -86,12 +88,17 @@ func (s *PaymentService) notifyOrderReview(ctx context.Context, order paymentdom
 	content := fmt.Sprintf("订单 %s（%s，%s）：订单金额 %s，渠道实付 %s，未自动结单、也不会再自动查单。"+
 		"请核实后处理（补发商品或退款）。", order.OrderNo, order.Subject, user, order.Amount.StringFixed(2),
 		paidAmount.StringFixed(2))
+	title := "订单实付与订单金额不一致"
+	if order.ReviewReason == afdianReviewProduct {
+		title = "付款商品与订单不一致"
+		content = order.ReviewNote + "。" + content
+	}
 	pushes := make([]notificationdomain.AdminInboxPush, 0, len(recipients))
 	for adminID := range recipients {
 		pushes = append(pushes, notificationdomain.AdminInboxPush{
 			AdminID:    adminID,
 			Type:       "payment_review",
-			Title:      fmt.Sprintf("订单实付与订单金额不一致：%s", order.Subject),
+			Title:      fmt.Sprintf("%s：%s", title, order.Subject),
 			Content:    content,
 			Level:      notificationdomain.AdminLevelWarning,
 			Resource:   "payment_order",
